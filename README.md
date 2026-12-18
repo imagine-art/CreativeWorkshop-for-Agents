@@ -9,7 +9,8 @@
 
 # CreativeWorkshop for Agents
 
-**Everything creative, one toolbox: 132 image, video, audio, document, font, 3D and colour utilities for people and AI agents, run alone or chained into YAML recipes, from one CLI or over MCP.**
+Edit images, cut video, clean up audio and process PDFs locally with **CreativeWorkshop**.<br />
+Run a command with `cw`, connect the **MCP server**, or combine steps in a **YAML recipe**.
 
 [![Checks](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-6A3FE0.svg?style=flat-square)](LICENSE)
@@ -18,38 +19,19 @@
 
 <h3><a href="https://imagine-art.github.io/CreativeWorkshop-for-Agents/">Search every utility →</a></h3>
 
-[Quickstart](#quickstart) • [How it works](#how-it-works) • [Recipes](#recipes-building-blocks-all-the-way-down) • [What's inside](#whats-inside) • [For AI agents](#for-ai-agents) • [Contribute](#contribute) • [Pioneers](#pioneers)
+[Quickstart](#quickstart) • [How it works](#how-it-works) • [Recipes](#recipes) • [What's inside](#whats-inside) • [MCP setup](#mcp-setup) • [Contribute](#contribute) • [Pioneers](#pioneers)
 
 <br />
 
 <img src="docs/assets/hero.png" alt="Write a recipe, run it with cw, get results: a photo turned into a negative glow, a retro avatar and a vector logo" width="100%" />
 
-
 </div>
-
----
-
-## Simple on the surface. A whole workshop underneath.
-
-Every creative tool you need already exists. It's just scattered across thousands of repositories,
-languages and licenses. CreativeWorkshop gathers them into one box with one way in.
-
-| Promise | What it means for you |
-| :--- | :--- |
-| **Ask for *what*, never *which tool*** | You say `image.geometry.crop`, `video.timeline.trim` or `image.vectorize.trace`. Picking and running the tool is the box's job. Curious? Add `--explain`. |
-| **One utility, one implementation** | No duplicates and no settings jungle. Each utility is covered by one chosen open-source project. |
-| **Building blocks all the way down** | Utilities snap into recipes. Recipes are utilities too, so they nest into bigger ones. |
-| **Nothing is coupled** | Every part is a small machine with a contract. Replace one, or delete it, and the rest keeps working. |
-| **Safe by default** | Every tool runs in its own isolated environment, pinned to an exact version (with network access blocked on macOS). |
-| **Credit first** | Everyone we build on is on the [Pioneers](#pioneers) wall, automatically. |
 
 ---
 
 ## Quickstart
 
-**Using an AI assistant (Claude, Cursor, Codex, etc.)?** Share this repository link and tell it what you need, or [search the utility catalog](https://imagine-art.github.io/CreativeWorkshop-for-Agents/) and click **Give to AI** on any tool.
-
-**Running it yourself (macOS, Linux, or Windows):** you need Git and [uv](https://github.com/astral-sh/uv).
+Install [Git](https://git-scm.com/) and [uv](https://github.com/astral-sh/uv). Try the bundled landscape image first. This recipe resizes it, applies a vintage print effect and writes `retro-avatar.webp` in the repository folder.
 
 macOS / Linux:
 
@@ -57,7 +39,7 @@ macOS / Linux:
 git clone --depth 1 --filter=blob:none --sparse https://github.com/imagine-art/CreativeWorkshop-for-Agents
 cd CreativeWorkshop-for-Agents
 git sparse-checkout set bin assembly spec modules runtimes interfaces providers recipes examples
-bin/cw search
+bin/cw search resize
 bin/cw run recipes/image/social/retro-avatar.yaml examples/landscape.png -o retro-avatar.webp
 ```
 
@@ -67,109 +49,92 @@ Windows (PowerShell):
 git clone --depth 1 --filter=blob:none --sparse https://github.com/imagine-art/CreativeWorkshop-for-Agents
 cd CreativeWorkshop-for-Agents
 git sparse-checkout set bin assembly spec modules runtimes interfaces providers recipes examples
-bin\cw.cmd search
+bin\cw.cmd search resize
 bin\cw.cmd run recipes\image\social\retro-avatar.yaml examples\landscape.png -o retro-avatar.webp
 ```
 
-The last command writes `retro-avatar.webp` in the repository folder. No git history or unused docs are downloaded, and each tool installs only the files and packages it needs on first use. After that, repeated steps come straight from the cache.
+The first run installs the dependencies for the tools the recipe uses. Repeat runs can reuse cached steps. For a full development checkout, clone without the sparse options.
+
+<div align="center">
 
 <a href="https://imagine-art.github.io/CreativeWorkshop-for-Agents/"><img src="https://imagine-art.github.io/CreativeWorkshop-for-Agents/assets/stats.svg" alt="How many utilities CreativeWorkshop maps, how many work today, across how many creative domains and open-source projects" width="100%" /></a>
 
----
+</div>
 
 ## How it works
 
-**1. Ask.** Name a utility, or hand over a recipe.<br />
-**2. Plan.** Names are resolved, every connection is type checked, and steps already done are reused.<br />
-**3. Run.** Each step runs in its tool's own sandbox and hands back a result. Nothing else is touched.
+Start with a utility name. Use `describe` to check the settings and `plan` to see the steps before writing a result.
 
-```mermaid
-flowchart LR
-    you["You or an AI agent"] -->|"cw run"| pipeline["Pipeline<br/>resolve · type check · plan"]
-    pipeline --> router["Router<br/>pick the implementation"]
-    router --> executor["Executor<br/>cache · run · fall back"]
-    executor --> a["Tool A<br/>own sandbox"]
-    executor --> b["Tool B<br/>own sandbox"]
-    executor --> c["Tool C<br/>own sandbox"]
+```bash
+bin/cw describe image.geometry.resize
+bin/cw plan image.geometry.resize examples/landscape.png --width 320 --explain
+bin/cw run image.geometry.resize examples/landscape.png --width 320 -o thumbnail.png
+bin/cw inspect thumbnail.png
 ```
 
-Five verbs do everything:
+The result is a 320 × 213 PNG. Without `-o`, the CLI writes beside the input. Use a unique output path to keep earlier results.
 
-| Verb | Does |
-| :--- | :--- |
-| `cw search` | find utilities by words or by type (`--in Image --out Vector`) |
-| `cw describe` | what a utility does, its inputs and settings |
-| `cw plan` | what will happen, before it happens |
-| `cw run` | run a utility or a recipe on one file or a whole folder |
-| `cw inspect` | a file's properties |
+Each utility has a typed input, a typed output and one implementation. The engine checks that the steps fit together and runs each provider in its own Python environment. Use `--explain` to see the provider, version and license.
 
----
+Use trusted inputs and providers. Separate environments isolate dependencies. Network blocking requires macOS with `sandbox-exec` available. See [Security](SECURITY.md) and the [architecture guide](docs/ARCHITECTURE.md).
 
-## Recipes: building blocks all the way down
+## Recipes
 
-A recipe is a YAML file. Each line is one utility, like a chained call:
+The [photo-to-logo recipe](recipes/image/logo/from-photo.yaml) turns a raster image into an SVG. Save a recipe as YAML or run it by ID.
 
 ```yaml
 recipe: image.logo.from-photo
+version: 1.0.0
+summary: Turn a photo into a flat, scalable logo-style SVG.
 input: Image
 output: Vector
 steps:
   - geometry.resize:  { width: 640 }
   - adjust.posterize: { bits: 2 }
-  - vectorize.trace:  { curves: smooth }    # Image goes in, Vector comes out
+  - vectorize.trace:  { curves: smooth, ignore_specks: 8 }
 ```
 
-The type flowing through decides which names are available, so `path.simplify` after
-`vectorize.trace` just works. Recipes are utilities too, which builds a pyramid:
+```bash
+bin/cw run image.logo.from-photo examples/landscape.png -o logo.svg
+```
 
-| Level | What | Example |
-| :--- | :--- | :--- |
-| Atoms | one operation | `image.filter.blur` |
-| Techniques | a few atoms | `image.effect.vintage-print` |
-| Tasks | a job someone needs done | `image.social.retro-avatar` |
-| Productions | a whole deliverable | planned: a finished set of social images |
-
-Improve one block at the bottom and everything built on it gets better.
-
----
+Recipes can call other recipes. For example, [retro avatar](recipes/image/social/retro-avatar.yaml) runs [vintage print](recipes/image/effect/vintage-print.yaml) between resizing the image and saving it as WebP.
 
 ## What's inside
 
-**[Search every utility on the website →](https://imagine-art.github.io/CreativeWorkshop-for-Agents/)** Type what you want to do in plain words and it finds the
-utility, with what goes in, what comes out, and whether it works today.
+[Browse runnable utilities](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?status=working) or open the [CLI reference](https://imagine-art.github.io/CreativeWorkshop-for-Agents/reference.html) for flags and defaults.
 
-- **Working today:** **132 utilities** across image editing & vision (crop, resize, retouch, denoise, edge detection, perspective warp, perceptual hashing, palette extraction, SVG tracing), video (trim, reframe 9:16, compress, GIF/WebP, thumbnails, subtitles), audio (trim, fade, LUFS normalize, denoise, dehum, format conversion, beat/tempo/pitch analysis), PDF & documents (page edit, rotate, encrypt/decrypt, watermark, page numbers, repair, text/PNG render, Markdown/HTML/DOCX/EPUB conversion, typesetting), vector (SVG to PNG), fonts (WOFF2/WOFF/TTF, subset, rename, glyph SVGs), 3D meshes (inspect, measure, repair, transform/export), colour (OKLCH/HSL/RGB, WCAG contrast, harmonies, CVD simulation, 30,000+ colour names), including 14 ready-to-use cross-domain recipes.
-- **Mapped next:** AI background removal, upscaling, speech-to-text, OCR, stem separation, Blender 3D rendering, Office conversions, and metadata. Each one already has the open-source project that will power it picked out.
-  See the [coverage map](docs/research/coverage.md).
-- **Not covered yet:** a short list of utilities with no good open-source option. Know one?
-  [Suggest a tool](../../issues/new?template=tool-suggestion.yml).
+| Task | Utility or recipe | Input → output |
+| --- | --- | --- |
+| [Trace an image](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?q=image.vectorize.trace) | `image.vectorize.trace` | Image → SVG |
+| [Make a GIF](recipes/video/social/clip-to-gif.yaml) | `video.social.clip-to-gif` | Video → GIF |
+| [Clean up a podcast](recipes/audio/podcast/clean-and-loud.yaml) | `audio.podcast.clean-and-loud` | Audio → Audio |
+| [Preview a PDF](recipes/document/pdf/to-preview-image.yaml) | `document.pdf.to-preview-image` | PDF → WebP |
+| [Prepare a web font](recipes/font/web/optimize-latin.yaml) | `font.web.optimize-latin` | Font → WOFF2 |
+| [Prepare a mesh for printing](recipes/3d/print/ready-mesh.yaml) | `3d.print.ready-mesh` | Mesh → STL |
 
-The numbers above and the website update themselves from this repository on every change.
+The [roadmap](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?status=coming) includes utilities still under research. See the [coverage map](docs/research/coverage.md) for proposed implementations and gaps.
 
----
+## MCP setup
 
-## For AI agents
-
-CreativeWorkshop is built so an agent never needs to know a single tool by name.
-
-- **Today:** an agent writes a recipe or calls `cw` directly. Every error says what went wrong, where, and how to fix it.
-- **Today, over MCP:** `bin/cw-mcp` (`bin\cw-mcp.cmd` on Windows) is an MCP server with the same five verbs as tools (`search`, `describe`, `plan`, `run`, `inspect`), so any MCP client can use the whole box. Results stay inside a workspace folder you choose.
+Point your MCP client at the local server and choose a workspace for output files. It exposes five tools, `search`, `describe`, `plan`, `run` and `inspect`.
 
 ```json
-{ "mcpServers": { "creative-workshop": {
-    "command": "/path/to/CreativeWorkshop-for-Agents/bin/cw-mcp",
-    "env": { "CW_WORKSPACE": "/path/to/your/project" } } } }
+{
+  "mcpServers": {
+    "creative-workshop": {
+      "command": "/path/to/CreativeWorkshop-for-Agents/bin/cw-mcp",
+      "env": { "CW_WORKSPACE": "/path/to/your/project" }
+    }
+  }
+}
 ```
 
-On Windows, set `"command"` to `"C:\\path\\to\\CreativeWorkshop-for-Agents\\bin\\cw-mcp.cmd"`.
-
-More in [interfaces/interface-mcp](interfaces/interface-mcp/README.md). Read the full design in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
----
+See the [MCP guide](interfaces/interface-mcp/README.md) for Windows, client configuration and a test session. You can also select **Give to AI** on a [ready utility](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?status=working) to copy a prompt.
 
 ## Contribute
 
-This is a true open-source project: the box grows with every utility people add.
+Run `bin/cw search <words>` to check what already exists.
 
 | You are adding | You touch |
 | :--- | :--- |
@@ -178,8 +143,8 @@ This is a true open-source project: the box grows with every utility people add.
 | A new kind of file | `spec/media-types/` |
 
 The engine never changes for any of these. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
-[request a utility](../../issues/new?template=utility-request.yml) or
-[suggest a tool](../../issues/new?template=tool-suggestion.yml). Sign your commits with
+[request a utility](https://github.com/imagine-art/CreativeWorkshop-for-Agents/issues/new?template=utility-request.yml) or
+[suggest a tool](https://github.com/imagine-art/CreativeWorkshop-for-Agents/issues/new?template=tool-suggestion.yml). Sign your commits with
 `git commit -s`.
 
 <details>
@@ -190,8 +155,8 @@ The engine never changes for any of these. Start with [CONTRIBUTING.md](CONTRIBU
 | `spec/` | contracts: utilities, media types, machine contracts, provider protocol |
 | `providers/` | the tools behind the utilities, one folder each |
 | `modules/` | store, registry, router, executor, pipeline, each replaceable |
-| `runtimes/` | one isolated environment per tool (network blocked on macOS) |
-| `interfaces/` | the `cw` command |
+| `runtimes/` | dependencies and process management for each provider |
+| `interfaces/` | the `cw` command and MCP server |
 | `assembly/` | the only place that names machines |
 | `recipes/` | blocks made of blocks |
 | `conformance/`, `tests/`, `tools/` | the checks that keep every promise true |
