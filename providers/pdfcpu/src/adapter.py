@@ -10,16 +10,22 @@ PROVIDER = "pdfcpu"
 
 
 def _bin():
-    bin_dir = os.environ.get("CW_BIN_DIR") or os.path.dirname(sys.executable)
-    exe = os.path.join(bin_dir, "pdfcpu")
+    name = "pdfcpu.exe" if os.name == "nt" else "pdfcpu"
+    bin_dir = os.environ.get("CW_BIN_DIR") or os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")
+    exe = os.path.join(bin_dir, name)
     if not os.path.isfile(exe):
-        exe = shutil.which("pdfcpu") or exe
+        exe = shutil.which(name) or exe
     return exe
 
 
+def _isolated_env(out_dir):
+    return {**os.environ, "HOME": out_dir, "XDG_CONFIG_HOME": out_dir,
+            "USERPROFILE": out_dir, "APPDATA": out_dir, "LOCALAPPDATA": out_dir}
+
+
 def _run(args, out_dir):
-    env = {**os.environ, "HOME": out_dir, "XDG_CONFIG_HOME": out_dir}
-    proc = subprocess.run([_bin(), "-c", "disable"] + args, capture_output=True, text=True, env=env)
+    proc = subprocess.run([_bin(), "-c", "disable"] + args, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=_isolated_env(out_dir))
     if proc.returncode != 0:
         msg = (proc.stderr or proc.stdout).strip()
         raise RuntimeError(f"pdfcpu failed: {msg[-400:]}")
@@ -27,7 +33,7 @@ def _run(args, out_dir):
 
 
 def _version():
-    proc = subprocess.run([_bin(), "version"], capture_output=True, text=True)
+    proc = subprocess.run([_bin(), "version"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     m = re.search(r"v?(\d+\.\d+\.\d+)", proc.stdout or proc.stderr or "")
     return m.group(1) if m else "0.16.4"
 
@@ -88,16 +94,16 @@ def encrypt(inp, s, out_dir):
 def decrypt(inp, s, out_dir):
     pw = str(s.get("password", "secret"))
     out = os.path.join(out_dir, "document.pdf")
-    env = {**os.environ, "HOME": out_dir, "XDG_CONFIG_HOME": out_dir}
+    env = _isolated_env(out_dir)
     proc = subprocess.run([_bin(), "-c", "disable", "decrypt", "--upw", pw, "--", inp, out],
-                          capture_output=True, text=True, env=env)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     if proc.returncode != 0:
         msg = (proc.stderr or proc.stdout).lower()
         if "not encrypted" in msg:
             shutil.copyfile(inp, out)
             return _doc_out(out, out_dir, {"was_encrypted": False})
         proc2 = subprocess.run([_bin(), "-c", "disable", "decrypt", "--opw", pw, "--", inp, out],
-                               capture_output=True, text=True, env=env)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
         if proc2.returncode != 0:
             raise RuntimeError(f"pdfcpu decrypt failed: {(proc2.stderr or proc2.stdout).strip()[-300:]}")
     return _doc_out(out, out_dir, {"was_encrypted": True})
@@ -124,15 +130,15 @@ def watermark(inp, s, out_dir):
 
 def read_form(inp, s, out_dir):
     json_path = os.path.join(out_dir, "fields.json")
-    env = {**os.environ, "HOME": out_dir, "XDG_CONFIG_HOME": out_dir}
+    env = _isolated_env(out_dir)
     proc = subprocess.run([_bin(), "-c", "disable", "form", "export", "--", inp, json_path],
-                          capture_output=True, text=True, env=env)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     if proc.returncode == 0 and os.path.isfile(json_path):
-        with open(json_path) as f:
+        with open(json_path, encoding="utf-8") as f:
             data = json.load(f)
     else:
         data = {"forms": [], "field_count": 0}
-        with open(json_path, "w") as f:
+        with open(json_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
     count = len(data.get("forms", [])) if isinstance(data, dict) else 0
     return {"fields": {"path": json_path, "format": "json", "props": {"field_count": count}}}

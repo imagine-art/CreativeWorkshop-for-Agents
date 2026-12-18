@@ -21,15 +21,16 @@ TO_FORMAT = {
 
 
 def _bin():
-    bin_dir = os.environ.get("CW_BIN_DIR") or os.path.dirname(sys.executable)
-    exe = os.path.join(bin_dir, "pandoc")
+    name = "pandoc.exe" if os.name == "nt" else "pandoc"
+    bin_dir = os.environ.get("CW_BIN_DIR") or os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")
+    exe = os.path.join(bin_dir, name)
     if not os.path.isfile(exe):
-        exe = shutil.which("pandoc") or exe
+        exe = shutil.which(name) or exe
     return exe
 
 
 def _version():
-    proc = subprocess.run([_bin(), "--version"], capture_output=True, text=True)
+    proc = subprocess.run([_bin(), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     m = re.search(r"pandoc\s+(\S+)", proc.stdout or "")
     return m.group(1) if m else "3.15"
 
@@ -44,7 +45,7 @@ def convert_markup(inp, s, out_dir):
         args.append("--standalone")
     if fmt == "html":
         args += ["--metadata", "pagetitle=Document"]
-    proc = subprocess.run(args, capture_output=True, text=True)
+    proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise RuntimeError(f"pandoc failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
     return {"document": {"path": out, "format": fmt,

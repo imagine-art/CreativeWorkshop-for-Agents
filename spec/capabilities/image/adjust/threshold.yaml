@@ -6,6 +6,6 @@ inputs:
 outputs:
   image: { type: Image, primary: true }
 settings:
-  level: { type: integer, minimum: 0, maximum: 255, default: 128, description: "luminance cutoff (0–255); ignored when auto is true" }
+  level: { type: integer, minimum: 0, maximum: 255, default: 128, description: "luminance cutoff (0-255); ignored when auto is true" }
   auto:  { type: boolean, default: false, description: "choose the cutoff automatically with Otsu's method" }
 deterministic: true

@@ -24,7 +24,7 @@ def trace(params):
         color_precision=s["color_detail"],
     )
     vtracer.convert_file(source, target, config)
-    with open(target) as f:
+    with open(target, encoding="utf-8") as f:
         svg = f.read()
     size = re.search(r'width="(\d+)" height="(\d+)"', svg)
     props = {"paths": svg.count("<path"), "bytes": len(svg.encode())}

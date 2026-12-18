@@ -17,7 +17,9 @@ contract, plans, and runs. Every error comes back as `error@1` (`code`, `message
 
 ## Use it
 
-Point any MCP client at `bin/cw-mcp` (stdio). You need [uv](https://github.com/astral-sh/uv), as for `cw`.
+Point any MCP client at `bin/cw-mcp` on macOS/Linux, or `bin\cw-mcp.cmd` on Windows (stdio). You need [uv](https://github.com/astral-sh/uv), as for `cw`.
+
+macOS / Linux:
 
 ```json
 {
@@ -30,7 +32,22 @@ Point any MCP client at `bin/cw-mcp` (stdio). You need [uv](https://github.com/a
 }
 ```
 
-Claude Code: `claude mcp add creative-workshop -e CW_WORKSPACE=$PWD -- /path/to/CreativeWorkshop-for-Agents/bin/cw-mcp`
+Windows:
+
+```json
+{
+  "mcpServers": {
+    "creative-workshop": {
+      "command": "C:\\path\\to\\CreativeWorkshop-for-Agents\\bin\\cw-mcp.cmd",
+      "env": { "CW_WORKSPACE": "C:\\path\\to\\your\\project" }
+    }
+  }
+}
+```
+
+Claude Code:
+- macOS / Linux: `claude mcp add creative-workshop -e CW_WORKSPACE=$PWD -- /path/to/CreativeWorkshop-for-Agents/bin/cw-mcp`
+- Windows (PowerShell): `claude mcp add creative-workshop -e CW_WORKSPACE=$PWD -- C:\path\to\CreativeWorkshop-for-Agents\bin\cw-mcp.cmd`
 
 ## Safety
 

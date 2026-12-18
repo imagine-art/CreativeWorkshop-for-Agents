@@ -42,9 +42,9 @@ class FFmpegAdapterTests(unittest.TestCase):
             "-map", "[a]", "-c:a", "pcm_s16le", cls.audio,
         ], check=True, capture_output=True)
 
-        with open(cls.srt, "w") as f:
+        with open(cls.srt, "w", encoding="utf-8") as f:
             f.write("1\n00:00:00,100 --> 00:00:01,500\nHello world\n")
-        with open(cls.spec, "w") as f:
+        with open(cls.spec, "w", encoding="utf-8") as f:
             json.dump({"waveform": "sine", "frequency": 523.25, "duration": 0.5}, f)
 
     @classmethod
@@ -53,7 +53,9 @@ class FFmpegAdapterTests(unittest.TestCase):
 
     def call(self, *requests):
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True).stdout
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+                             encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
     def invoke(self, cap, port, path, settings=None):
@@ -102,7 +104,7 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertIn("integrated_lufs", loud["result"]["outputs"]["loudness"]["props"])
 
         sil = self.invoke("audio.analyze.silence@1", "audio", self.audio, {"threshold_db": -40, "min_duration": 0.25})
-        with open(sil["result"]["outputs"]["silences"]["path"]) as f:
+        with open(sil["result"]["outputs"]["silences"]["path"], encoding="utf-8") as f:
             sdata = json.load(f)
         self.assertGreaterEqual(sdata["count"], 1)
 
@@ -119,7 +121,7 @@ class FFmpegAdapterTests(unittest.TestCase):
 
     def test_subtitle_convert_and_unsupported_error(self):
         vtt = self.invoke("video.subtitle.convert@1", "subtitle", self.srt, {"format": "vtt"})
-        with open(vtt["result"]["outputs"]["subtitle"]["path"]) as f:
+        with open(vtt["result"]["outputs"]["subtitle"]["path"], encoding="utf-8") as f:
             self.assertIn("WEBVTT", f.read())
 
         bad = self.invoke("video.nope@1", "video", self.video)

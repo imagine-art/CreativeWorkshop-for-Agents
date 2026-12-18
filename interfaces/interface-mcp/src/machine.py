@@ -91,6 +91,9 @@ class MCP:
 
     def main(self, argv):
         """Serve MCP on stdin/stdout until stdin closes."""
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8")
         out = sys.stdout
         sys.stdout = sys.stderr        # stray prints from any machine must never corrupt the protocol
         for line in sys.stdin:
@@ -212,7 +215,7 @@ class MCP:
             item = {"input": result["input"], "output": path, "format": ref["format"],
                     "steps": [_step(s, explain) for s in result["steps"]]}
             if ref["format"] == "json" and os.path.getsize(ref["path"]) <= MAX_INLINE_BYTES:
-                with open(ref["path"]) as f:
+                with open(ref["path"], encoding="utf-8") as f:
                     item["data"] = json.load(f)
             outputs.append(item)
         return {"target": target, "results": outputs,
@@ -228,7 +231,7 @@ class MCP:
             raise ToolError("inspect.unsupported", f"no way to inspect {kind or 'this file type'} yet",
                             "add a provider with an <domain>.analyze.properties binding")
         result = self.pipeline.run(block["id"], [path], None, None, {})[0]
-        with open(result["output"]["path"]) as f:
+        with open(result["output"]["path"], encoding="utf-8") as f:
             return {"file": path, "type": kind, "properties": json.load(f)}
 
     # ------------------------------------------------------------ helpers

@@ -1,6 +1,6 @@
 name: checks
 
-# Lean by design: Linux on pull requests, Linux + macOS only when code lands on main,
+# Lean by design: Linux + Windows on pull requests, Linux + macOS + Windows on main,
 # docs-only changes skipped, stale runs cancelled, every job time-boxed.
 on:
   pull_request:
@@ -34,12 +34,17 @@ permissions:
 jobs:
   checks:
     name: checks (${{ matrix.os }})
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -52,19 +57,45 @@ jobs:
       - name: Prepare the engine
         run: |
           uv venv --python 3.12 .venv
-          uv pip install --python .venv/bin/python -r assembly/requirements.txt
+          PY=".venv/bin/python"
+          [ -f ".venv/Scripts/python.exe" ] && PY=".venv/Scripts/python.exe"
+          uv pip install --python "$PY" -r assembly/requirements.txt
+          echo "CW_PY=$PY" >> "$GITHUB_ENV"
+
+      - name: Smoke-test native Windows launchers (PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $search = & .\bin\cw.cmd search
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $search | Select-Object -First 5
+          $desc = & .\bin\cw.cmd describe image.filter.blur
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $desc | Select-Object -First 5
+          $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+          $reply = ($init | & .\bin\cw-mcp.cmd) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $reply -notmatch '"protocolVersion"') {
+            Write-Error "bin\cw-mcp.cmd failed: $reply"
+            exit 1
+          }
 
       - name: Prepare every tool, each in its own environment
-        run: for dir in providers/*/; do bin/cw add "$(basename "$dir")"; done
+        run: |
+          for dir in providers/*/; do
+            name=$(basename "$dir")
+            echo "::group::add $name"
+            bin/cw add "$name"
+            echo "::endgroup::"
+          done
 
       - name: Validate (rules, no coupling, no tool names, one implementation, credits)
-        run: .venv/bin/python tools/validate.py
+        run: '"$CW_PY" tools/validate.py'
 
       - name: Architecture tests
-        run: .venv/bin/python -m unittest discover -s tests
+        run: '"$CW_PY" -m unittest discover -s tests'
 
       - name: Conformance (every utility honours its contract)
-        run: .venv/bin/python conformance/run.py
+        run: '"$CW_PY" conformance/run.py'
 
       - name: Tool tests, each in its own environment
         run: |
@@ -72,7 +103,9 @@ jobs:
             name=$(basename "$dir")
             if [ -f "$dir/tests/test_adapter.py" ]; then
               echo "::group::$name"
-              ".cw/envs/$name/bin/python" -I "$dir/tests/test_adapter.py"
+              PPY=".cw/envs/$name/bin/python"
+              [ -f ".cw/envs/$name/Scripts/python.exe" ] && PPY=".cw/envs/$name/Scripts/python.exe"
+              "$PPY" -I -X utf8 "$dir/tests/test_adapter.py"
               echo "::endgroup::"
             fi
           done

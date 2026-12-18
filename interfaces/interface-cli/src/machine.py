@@ -166,7 +166,7 @@ class CLI:
             return self._fail({"code": "inspect.unsupported", "message": f"no way to inspect {kind or 'this file type'} yet",
                                "fix": "add a provider with an <domain>.analyze.properties binding"})
         result = self.pipeline.run(block["id"], words)[0]   # inspect is just a block
-        with open(result["output"]["path"]) as f:
+        with open(result["output"]["path"], encoding="utf-8") as f:
             props = json.load(f)
         c = self.c
         print(f"{c['b']}{os.path.basename(words[0])}{c['r']}  {c['cy']}{kind}{c['r']}")
@@ -195,7 +195,7 @@ class CLI:
         stem = os.path.splitext(os.path.basename(source))[0]
         name = os.path.splitext(os.path.basename(target))[0] if target.endswith((".yaml", ".yml")) else target.rsplit(".", 1)[-1]
         filename = f"{stem}.{name}.{'jpg' if ref['format'] == 'jpeg' else ref['format']}"
-        if output and (count > 1 or output.endswith(os.sep) or os.path.isdir(output)):
+        if output and (count > 1 or output.endswith((os.sep, "/")) or os.path.isdir(output)):
             os.makedirs(output, exist_ok=True)
             dest = os.path.join(output, filename)
         else:

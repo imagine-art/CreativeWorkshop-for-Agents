@@ -28,9 +28,14 @@ PROVIDER = "pillow"
 # ---------------------------------------------------------------- helpers
 
 def _open(ref):
-    image = Image.open(ref["path"])
-    image.load()
-    return image
+    with Image.open(ref["path"]) as im:
+        fmt = im.format
+        info = dict(im.info)
+        im.load()
+        copied = im.copy()
+        copied.format = fmt
+        copied.info.update(info)
+        return copied
 
 
 def _has_alpha(image):
@@ -594,7 +599,7 @@ def analyze_histogram(image, output_dir):
         }
     data = {"width": image.width, "height": image.height, "mode": image.mode, "channels": channels}
     path = os.path.join(output_dir, "histogram.json")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"path": path, "format": "json", "props": {"channels": ["red", "green", "blue"],
                                                       "mean_rgb": [channels[c]["mean"] for c in ("red", "green", "blue")]}}
@@ -620,7 +625,7 @@ def analyze_palette(image, s, output_dir):
         })
     payload = {"colors": swatches, "count": len(swatches)}
     path = os.path.join(output_dir, "palette.palette")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
     return {"path": path, "format": "palette", "props": {"count": len(swatches),
                                                          "colors": [c["hex"] for c in swatches]}}
@@ -687,7 +692,7 @@ def invoke(params):
         props = _props(image, (image.format or "").lower())
         props["source_format"] = props.pop("format")
         path = os.path.join(output_dir, "properties.json")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(props, f, indent=2)
         return {"outputs": {"properties": {"path": path, "format": "json", "props": props}}}
 

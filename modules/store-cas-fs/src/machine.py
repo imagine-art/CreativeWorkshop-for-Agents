@@ -41,13 +41,13 @@ class Store:
         path = self._cache_path(key)
         if not os.path.exists(path):
             return None
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             outputs = json.load(f)
         # a cache entry is only valid while every object it points to still exists
         return outputs if all(os.path.exists(ref["path"]) for ref in outputs.values()) else None
 
     def cache_put(self, key, outputs):
-        with open(self._cache_path(key), "w") as f:
+        with open(self._cache_path(key), "w", encoding="utf-8") as f:
             json.dump(outputs, f)
 
     def _cache_path(self, key):

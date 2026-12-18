@@ -20,9 +20,11 @@ class PandocTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def call(self, *requests):
-        env = {**os.environ, "CW_BIN_DIR": os.path.dirname(sys.executable)}
+        bin_dir = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")
+        env = {**os.environ, "CW_BIN_DIR": bin_dir}
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True, env=env).stdout
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+                             encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
     def test_markdown_to_html_and_docx(self):

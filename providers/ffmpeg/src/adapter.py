@@ -20,14 +20,15 @@ FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 # ---------------------------------------------------------------- helpers
 
 def _ffmpeg_version():
-    out = subprocess.check_output([FFMPEG, "-version"], text=True, stderr=subprocess.STDOUT)
+    out = subprocess.check_output([FFMPEG, "-version"], text=True, encoding="utf-8", errors="replace",
+                                  stderr=subprocess.STDOUT)
     m = re.search(r"ffmpeg version (\S+)", out)
     return m.group(1) if m else "9.0"
 
 
 def _run(args):
     cmd = [FFMPEG, "-hide_banner", "-y", "-nostdin"] + args
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         tail = "\n".join((proc.stderr or proc.stdout).strip().splitlines()[-8:])
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {tail}")
@@ -36,7 +37,8 @@ def _run(args):
 
 def _probe(path):
     """Extract duration, resolution, sample rate, and stream presence via `ffmpeg -i`."""
-    proc = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True)
+    proc = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
     text = proc.stderr or ""
     info = {"duration": 0.0, "width": 0, "height": 0, "sample_rate": 44100, "has_video": False, "has_audio": False}
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
@@ -120,7 +122,7 @@ def audio_analyze_loudness(inp, s, out_dir):
         "duration": round(_probe(inp)["duration"], 3),
     }
     path = os.path.join(out_dir, "loudness.json")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"loudness": {"path": path, "format": "json", "props": data}}
 
@@ -146,7 +148,7 @@ def audio_analyze_silence(inp, s, out_dir):
         silences.append({"start": round(cur_start, 4), "end": round(total, 4), "duration": round(max(0.0, total - cur_start), 4)})
     data = {"count": len(silences), "silences": silences}
     path = os.path.join(out_dir, "silences.json")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"silences": {"path": path, "format": "json", "props": {"count": len(silences)}}}
 
@@ -361,7 +363,7 @@ def audio_restore_denoise(inp, s, out_dir):
 def audio_synthesize_tone(spec_path, s, out_dir):
     overrides = {}
     try:
-        with open(spec_path) as f:
+        with open(spec_path, encoding="utf-8") as f:
             raw = json.load(f)
         if isinstance(raw, dict):
             overrides = raw

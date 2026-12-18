@@ -1,13 +1,21 @@
 #!/bin/sh
 # cw: CreativeWorkshop. Runs the assembly in $CW_ASSEMBLY (default: assembly/default.yaml).
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-if [ ! -x "$ROOT/.venv/bin/python" ]; then
+PY="$ROOT/.venv/bin/python"
+if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
+  PY="$ROOT/.venv/Scripts/python.exe"
+fi
+if [ ! -x "$PY" ]; then
   if ! command -v uv >/dev/null 2>&1; then
     echo "CreativeWorkshop needs uv (https://docs.astral.sh/uv/). Install it with:" >&2
     echo "  curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
     exit 1
   fi
   echo "first run: preparing .venv …" >&2
-  uv venv --quiet --python 3.12 "$ROOT/.venv" && uv pip install --quiet --python "$ROOT/.venv/bin/python" -r "$ROOT/assembly/requirements.txt" || exit 1
+  uv venv --quiet --python 3.12 "$ROOT/.venv" || exit 1
+  if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
+    PY="$ROOT/.venv/Scripts/python.exe"
+  fi
+  uv pip install --quiet --python "$PY" -r "$ROOT/assembly/requirements.txt" || exit 1
 fi
-exec "$ROOT/.venv/bin/python" "$ROOT/assembly/compose.py" "$@"
+PYTHONUTF8=1 exec "$PY" -X utf8 "$ROOT/assembly/compose.py" "$@"

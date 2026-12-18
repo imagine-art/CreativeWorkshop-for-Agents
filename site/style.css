@@ -180,7 +180,7 @@ mark { background: none; color: var(--lavender); }
 }
 .detail-tag { color: var(--green); font-size: 12.5px; font-weight: 600; }
 .run-tabs {
-  display: inline-flex; background: #0E0E11; border: 1px solid var(--line); border-radius: 999px; padding: 2px;
+  display: inline-flex; flex-wrap: wrap; background: #0E0E11; border: 1px solid var(--line); border-radius: 999px; padding: 2px;
 }
 .run-tab {
   font: 12px var(--sans); font-weight: 500; color: var(--muted); background: none; border: 0;

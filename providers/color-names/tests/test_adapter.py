@@ -18,20 +18,22 @@ class ColorNamesTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def call(self, *requests):
-        env = {**os.environ, "CW_SOURCE_DIR": os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "source")}
+        env = {**os.environ, "PYTHONUTF8": "1",
+               "CW_SOURCE_DIR": os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "source")}
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True, env=env).stdout
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+                             encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
     def test_nearest_name_lookup(self):
         inp = os.path.join(self.tmp, "c.json")
-        with open(inp, "w") as f:
+        with open(inp, "w", encoding="utf-8") as f:
             json.dump({"color": "#ff0000"}, f)
         res = self.call({"method": "invoke", "params": {
             "capability": "color.convert.name@1", "settings": {"top": 3},
             "inputs": {"color": {"path": inp, "format": "json"}}, "output_dir": self.tmp,
         }})[0]["result"]["outputs"]["named"]
-        with open(res["path"]) as f:
+        with open(res["path"], encoding="utf-8") as f:
             data = json.load(f)
         self.assertEqual(len(data["matches"]), 3)
         self.assertLess(data["delta_e"], 1.0)

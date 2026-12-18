@@ -103,7 +103,7 @@ class Tools(unittest.TestCase):
         self.assertFalse(error, data)
         output = data["results"][0]["output"]
         self.assertTrue(os.path.isfile(output))
-        self.assertTrue(output.startswith(os.path.realpath(self.work)))
+        self.assertTrue(os.path.normcase(output).startswith(os.path.normcase(os.path.realpath(self.work))))
         self.assertEqual(data["results"][0]["steps"][0]["block_id"], "image.adjust.invert")
 
     def test_run_a_recipe_file(self):
@@ -161,10 +161,10 @@ class RealStdio(unittest.TestCase):
                 request(2, "tools/list"),
                 request(3, "tools/call", {"name": "run", "arguments": {"target": "image.adjust.invert", "files": ["photo.png"]}}),
             ]
-            env = {**os.environ, "CW_ASSEMBLY": ASSEMBLY, "CW_WORKSPACE": work}
+            env = {**os.environ, "CW_ASSEMBLY": ASSEMBLY, "CW_WORKSPACE": work, "PYTHONUTF8": "1"}
             done = subprocess.run([sys.executable, os.path.join(ROOT, "assembly", "compose.py")], env=env, cwd=work,
                                   input="\n".join(json.dumps(m) for m in script) + "\n",
-                                  capture_output=True, text=True, timeout=300)
+                                  capture_output=True, text=True, encoding="utf-8", timeout=300)
             self.assertEqual(done.returncode, 0, done.stderr)
             replies = [json.loads(line) for line in done.stdout.splitlines()]      # every line must be valid JSON
             self.assertEqual([r["id"] for r in replies], [1, 2, 3])

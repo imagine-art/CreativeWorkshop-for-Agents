@@ -19,7 +19,7 @@ class Pipeline:
         if target.endswith((".yaml", ".yml")) or os.path.isfile(target):
             if not os.path.isfile(target):
                 raise _error("recipe.not-found", f"no recipe file at {target}", "check the path")
-            with open(target) as f:
+            with open(target, encoding="utf-8") as f:
                 recipe = yaml.safe_load(f)
             if settings:
                 raise _error("recipe.no-settings", "recipes don't expose settings in this version",
@@ -67,7 +67,7 @@ class Pipeline:
                 if settings:
                     raise _error("recipe.no-settings", f"{block_id} is a recipe and exposes no settings",
                                  "remove the settings from this step", here)
-                with open(chosen["path"]) as f:
+                with open(chosen["path"], encoding="utf-8") as f:
                     inner = {**yaml.safe_load(f), "name": block_id}
                 steps += self.compile(inner, stack + (block_id,), depth + 1, f"{where} › {block_id}", constraints)
             else:
