@@ -1,0 +1,31 @@
+capability: audio.master.normalize
+version: 1.0.0
+summary: Normalise integrated loudness to a streaming or podcast LUFS target.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  target_lufs:
+    type: number
+    minimum: -30
+    maximum: -5
+    default: -16.0
+    description: target integrated loudness in LUFS (-16 podcast, -14 streaming)
+  true_peak_db:
+    type: number
+    minimum: -9
+    maximum: 0
+    default: -1.5
+    description: maximum true peak in dBTP
+  lra:
+    type: number
+    minimum: 1
+    maximum: 20
+    default: 11.0
+    description: target loudness range in LU
+deterministic: true

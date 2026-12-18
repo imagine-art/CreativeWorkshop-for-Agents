@@ -1,0 +1,19 @@
+capability: audio.edit.pitch-shift
+version: 1.0.0
+summary: Shift audio pitch by semitones while preserving playback duration.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  semitones:
+    type: number
+    minimum: -12
+    maximum: 12
+    default: 2
+    description: pitch shift in semitones (positive raises, negative lowers)
+deterministic: true

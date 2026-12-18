@@ -1,0 +1,35 @@
+capability: video.encode.compress
+version: 1.0.0
+summary: Shrink video file size with configurable CRF quality and web fast-start.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  crf:
+    type: integer
+    minimum: 14
+    maximum: 45
+    default: 28
+    description: "quality factor (lower is sharper/larger; 23\u201328 is balanced)"
+  preset:
+    type: string
+    enum:
+    - ultrafast
+    - veryfast
+    - fast
+    - medium
+    - slow
+    default: fast
+    description: encoding speed vs compression trade-off
+  max_width:
+    type: integer
+    minimum: 0
+    maximum: 7680
+    default: 0
+    description: optional maximum width in pixels (0 keeps original resolution)
+deterministic: true

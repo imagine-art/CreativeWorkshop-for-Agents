@@ -1,0 +1,25 @@
+capability: audio.mix.volume
+version: 1.0.0
+summary: Change audio volume in decibels and adjust stereo pan.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  gain_db:
+    type: number
+    minimum: -60
+    maximum: 36
+    default: 3.0
+    description: volume change in dB (positive louder, negative quieter)
+  pan:
+    type: number
+    minimum: -1.0
+    maximum: 1.0
+    default: 0.0
+    description: stereo balance (-1 full left, 0 center, 1 full right)
+deterministic: true

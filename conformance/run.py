@@ -12,7 +12,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "assembly"))
 from compose import compose  # noqa: E402
 
-FIXTURES = {"Image": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png")}
+FIXTURES = {
+    "Image": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"),
+    "Text": os.path.join(ROOT, "conformance", "fixtures", "text", "sample.txt"),
+    "Video": os.path.join(ROOT, "conformance", "fixtures", "video", "clip.mp4"),
+    "Audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "tone.wav"),
+    "Subtitle": os.path.join(ROOT, "conformance", "fixtures", "subtitle", "sample.srt"),
+    "Data": os.path.join(ROOT, "conformance", "fixtures", "data", "sample.json"),
+}
 
 
 def png_size(path):

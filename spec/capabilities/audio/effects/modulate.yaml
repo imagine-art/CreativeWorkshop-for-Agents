@@ -1,0 +1,29 @@
+capability: audio.effects.modulate
+version: 1.0.0
+summary: 'Apply classic modulation effects: chorus, flanger, phaser, tremolo, or vibrato.'
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  effect:
+    type: string
+    enum:
+    - chorus
+    - flanger
+    - phaser
+    - tremolo
+    - vibrato
+    default: chorus
+    description: modulation effect type
+  depth:
+    type: number
+    minimum: 0.1
+    maximum: 1.0
+    default: 0.5
+    description: modulation depth
+deterministic: true

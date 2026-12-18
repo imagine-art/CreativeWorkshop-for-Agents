@@ -1,0 +1,13 @@
+capability: image.adjust.tint
+version: 1.0.0
+summary: Colourise an image with sepia, duotone, or custom shadow and highlight colours.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  preset: { type: string, enum: [sepia, cyanotype, warm, cool, custom], default: sepia, description: "built-in look, or custom to use black/white/mid hex colours" }
+  black:  { type: string, default: "#2b1d0e", description: "shadow hex colour when preset is custom" }
+  white:  { type: string, default: "#f6e7cb", description: "highlight hex colour when preset is custom" }
+  mid:    { type: string, default: "", description: "optional midtone hex colour when preset is custom" }
+deterministic: true

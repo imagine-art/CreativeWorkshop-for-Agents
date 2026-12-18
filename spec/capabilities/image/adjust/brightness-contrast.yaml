@@ -1,0 +1,11 @@
+capability: image.adjust.brightness-contrast
+version: 1.0.0
+summary: Adjust image brightness and contrast.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  brightness: { type: number, minimum: 0, maximum: 4, default: 1.0, description: "1.0 is unchanged; below 1 darkens, above 1 brightens" }
+  contrast:   { type: number, minimum: 0, maximum: 4, default: 1.0, description: "1.0 is unchanged; below 1 flattens, above 1 punches up contrast" }
+deterministic: true

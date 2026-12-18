@@ -11,11 +11,13 @@
 
 **Everything creative. One toolbox.**
 
-Image and SVG utilities for people and AI agents. Compose them into YAML recipes and run
-them from one CLI (`cw`) or over MCP. Ask for the operation, such as crop or trace to SVG,
-and CreativeWorkshop runs the open-source tool picked for that job.
+Image, video, audio and SVG utilities for people and AI agents. Compose them into YAML
+recipes and run them from one CLI (`cw`) or over MCP. Ask for the operation, such as crop,
+trim a video, clean up audio or trace to SVG, and CreativeWorkshop runs the open-source
+tool picked for that job.
 
-Image and SVG work today. Video, audio, 3D and documents are on the roadmap.
+77 utilities work today across image, video and audio. 3D, documents and fonts are on
+the roadmap.
 
 [![Checks](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-6A3FE0.svg?style=flat-square)](LICENSE)
@@ -41,7 +43,7 @@ languages and licenses. CreativeWorkshop gathers them into one box with one way 
 
 | Promise | What it means for you |
 | :--- | :--- |
-| **Ask for *what*, never *which tool*** | You say `image.geometry.crop` or `image.vectorize.trace`. Picking and running the tool is the box's job. Curious? Add `--explain`. |
+| **Ask for *what*, never *which tool*** | You say `image.geometry.crop`, `video.timeline.trim` or `image.vectorize.trace`. Picking and running the tool is the box's job. Curious? Add `--explain`. |
 | **One utility, one implementation** | No duplicates and no settings jungle. Each utility is covered by one chosen open-source project. |
 | **Building blocks all the way down** | Utilities snap into recipes. Recipes are utilities too, so they nest into bigger ones. |
 | **Nothing is coupled** | Every part is a small machine with a contract. Replace one, or delete it, and the rest keeps working. |
@@ -132,9 +134,11 @@ Improve one block at the bottom and everything built on it gets better.
 **[Search every utility on the website →](https://imagine-art.github.io/CreativeWorkshop-for-Agents/)** Type what you want to do in plain words and it finds the
 utility, with what goes in, what comes out, and whether it works today.
 
-- **Working today:** image editing (crop, flip, trim, resize, rotate, scale, invert, grayscale, posterize, blur, convert, inspect),
-  raster to vector tracing, and five ready-to-use recipes across three pyramid levels (`profile-picture`, `retro-avatar`, `vintage-print`, `negative-glow`, and `logo.from-photo`).
-- **Mapped next:** image (classic and AI), video, audio, vector, design, fonts, 3D, animation, materials,
+- **Working today:** 77 utilities. Image editing (crop, flip, trim, resize, rotate, scale, invert, grayscale, posterize, blur, convert, inspect),
+  raster to vector tracing, video (trim, crop, scale, compress, convert, thumbnails, subtitles),
+  audio (trim, fade, normalize, denoise, convert, loudness), and five ready-to-use recipes
+  (`profile-picture`, `retro-avatar`, `vintage-print`, `negative-glow`, and `logo.from-photo`).
+- **Mapped next:** more image (classic and AI), vector, design, fonts, 3D, animation, materials,
   documents, metadata and colour. Each one already has the open-source project that will power it picked out.
   See the [coverage map](docs/research/coverage.md).
 - **Not covered yet:** a short list of utilities with no good open-source option. Know one?
@@ -202,10 +206,10 @@ The engine never changes for any of these. Start with [CONTRIBUTING.md](CONTRIBU
 Every utility here exists because these people and projects built it first. Thank you.
 
 <p align="left">
-<a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 12 utilities"></a><a href="https://github.com/visioncortex"><img src="https://github.com/visioncortex.png?size=52" width="26" height="26" alt="visioncortex" title="visioncortex: vtracer · powers 1 utility"></a>
+<a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg · powers 44 utilities"></a><a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 32 utilities"></a><a href="https://github.com/visioncortex"><img src="https://github.com/visioncortex.png?size=52" width="26" height="26" alt="visioncortex" title="visioncortex: vtracer · powers 1 utility"></a>
 </p>
 
-<sub>2 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>3 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ---

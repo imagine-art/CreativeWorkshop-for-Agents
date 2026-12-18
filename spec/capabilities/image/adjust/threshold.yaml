@@ -1,0 +1,11 @@
+capability: image.adjust.threshold
+version: 1.0.0
+summary: Turn an image into pure black and white using a fixed cutoff or automatic Otsu threshold.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  level: { type: integer, minimum: 0, maximum: 255, default: 128, description: "luminance cutoff (0–255); ignored when auto is true" }
+  auto:  { type: boolean, default: false, description: "choose the cutoff automatically with Otsu's method" }
+deterministic: true

@@ -1,0 +1,13 @@
+capability: audio.analyze.loudness
+version: 1.0.0
+summary: Measure integrated loudness (LUFS), loudness range, and true peak.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  loudness:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

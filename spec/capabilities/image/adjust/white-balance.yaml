@@ -1,0 +1,11 @@
+capability: image.adjust.white-balance
+version: 1.0.0
+summary: Neutralise a colour cast using gray-world or white-patch auto white balance.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  method:   { type: string, enum: [gray-world, white-patch], default: gray-world, description: "gray-world balances average colour; white-patch anchors to the brightest pixels" }
+  strength: { type: number, minimum: 0, maximum: 1, default: 1.0, description: "blend between original (0) and full correction (1)" }
+deterministic: true

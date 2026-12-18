@@ -105,6 +105,86 @@ class Adapter(unittest.TestCase):
         response = self.invoke("image.nope@1")
         self.assertEqual(response["error"]["data"]["code"], "provider.unsupported")
 
+    def test_brightness_contrast_and_hue_saturation(self):
+        bright = self.invoke("image.adjust.brightness-contrast@1", {"brightness": 2.0, "contrast": 1.0})
+        px = Image.open(bright["result"]["outputs"]["image"]["path"]).getpixel((1, 1))
+        self.assertGreater(px[0], 10)
+        self.assertEqual(Image.open(bright["result"]["outputs"]["image"]["path"]).getpixel((0, 0))[3], 0)
+
+        desat = self.invoke("image.adjust.hue-saturation@1", {"hue": 60, "saturation": 0.0})
+        px2 = Image.open(desat["result"]["outputs"]["image"]["path"]).getpixel((1, 1))
+        self.assertEqual(px2[0], px2[1])
+        self.assertEqual(px2[1], px2[2])
+
+    def test_levels_curves_threshold_tint_wb_and_auto_enhance(self):
+        for cap, settings in (
+            ("image.adjust.auto-enhance@1", {"mode": "autocontrast", "cutoff": 1}),
+            ("image.adjust.curves@1", {"points": "0:0,128:180,255:255", "channel": "all"}),
+            ("image.adjust.levels@1", {"black": 5, "white": 240, "gamma": 1.2, "channel": "all"}),
+            ("image.adjust.threshold@1", {"level": 128, "auto": True}),
+            ("image.adjust.tint@1", {"preset": "sepia", "black": "#000000", "white": "#ffffff", "mid": ""}),
+            ("image.adjust.white-balance@1", {"method": "gray-world", "strength": 1.0}),
+        ):
+            res = self.invoke(cap, settings)
+            self.assertIn("result", res, (cap, res))
+            self.assertEqual(Image.open(res["result"]["outputs"]["image"]["path"]).size, (40, 20))
+
+    def test_filters_and_profile_conversion(self):
+        for cap, settings in (
+            ("image.filter.sharpen@1", {"radius": 2.0, "percent": 150, "threshold": 3}),
+            ("image.filter.pixelate@1", {"block_size": 8}),
+            ("image.filter.vignette@1", {"strength": 0.5, "radius": 0.85}),
+            ("image.color.convert-profile@1", {"target": "srgb", "intent": "perceptual"}),
+            ("image.geometry.auto-orient@1", {}),
+        ):
+            res = self.invoke(cap, settings)
+            self.assertIn("result", res, (cap, res))
+            self.assertEqual(Image.open(res["result"]["outputs"]["image"]["path"]).size, (40, 20))
+
+    def test_pad_border_text_and_watermark(self):
+        padded = self.invoke("image.geometry.pad@1", {"padding": 10, "width": 0, "height": 0, "aspect": "", "color": "#ffffff"})
+        self.assertEqual(Image.open(padded["result"]["outputs"]["image"]["path"]).size, (60, 40))
+
+        bordered = self.invoke("image.composite.border@1", {"width": 5, "color": "#000000", "radius": 4})
+        self.assertEqual(Image.open(bordered["result"]["outputs"]["image"]["path"]).size, (50, 30))
+
+        txt = self.invoke("image.composite.text@1", {
+            "text": "Hi", "size": 12, "color": "#ffffff", "stroke_width": 1,
+            "stroke_color": "#000000", "position": "center", "margin": 2,
+        })
+        self.assertIn("result", txt)
+
+        wm = self.invoke("image.composite.watermark@1", {
+            "text": "DEMO", "opacity": 0.4, "size": 12, "color": "#ffffff", "placement": "tiled",
+        })
+        self.assertIn("result", wm)
+
+    def test_histogram_palette_and_typeset_text(self):
+        hist_out = self.invoke("image.analyze.histogram@1")["result"]["outputs"]["histogram"]
+        with open(hist_out["path"]) as f:
+            hist = json.load(f)
+        self.assertEqual(len(hist["channels"]["red"]["histogram"]), 256)
+
+        pal_out = self.invoke("image.analyze.palette@1", {"colors": 4})["result"]["outputs"]["palette"]
+        with open(pal_out["path"]) as f:
+            pal = json.load(f)
+        self.assertGreaterEqual(pal["count"], 1)
+        self.assertTrue(pal["colors"][0]["hex"].startswith("#"))
+
+        txt_file = os.path.join(self.dir, "hello.txt")
+        with open(txt_file, "w") as f:
+            f.write("Hello world")
+        res = self.call({"method": "invoke", "params": {
+            "capability": "design.typeset.text-image@1",
+            "settings": {"size": 24, "color": "#111111", "background": "#ffffff", "padding": 16, "align": "left"},
+            "inputs": {"text": {"path": txt_file, "format": "txt"}},
+            "output_dir": self.dir,
+        }})[0]
+        self.assertIn("result", res)
+        im = Image.open(res["result"]["outputs"]["image"]["path"])
+        self.assertGreater(im.width, 32)
+        self.assertGreater(im.height, 32)
+
 
 if __name__ == "__main__":
     unittest.main()

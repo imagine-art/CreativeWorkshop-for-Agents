@@ -1,0 +1,37 @@
+capability: audio.master.compress
+version: 1.0.0
+summary: Even out loud and quiet parts using a dynamic range compressor.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  threshold_db:
+    type: number
+    minimum: -60
+    maximum: 0
+    default: -18
+    description: compression threshold in dB
+  ratio:
+    type: number
+    minimum: 1
+    maximum: 20
+    default: 4
+    description: compression ratio (e.g. 4 means 4:1)
+  attack_ms:
+    type: number
+    minimum: 0.1
+    maximum: 500
+    default: 20
+    description: attack time in milliseconds
+  release_ms:
+    type: number
+    minimum: 1
+    maximum: 2000
+    default: 250
+    description: release time in milliseconds
+deterministic: true

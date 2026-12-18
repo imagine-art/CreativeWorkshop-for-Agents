@@ -1,0 +1,27 @@
+capability: audio.effects.reverb
+version: 1.0.0
+summary: Add spatial room or hall reverb to an audio clip.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  room:
+    type: string
+    enum:
+    - small
+    - medium
+    - hall
+    default: medium
+    description: room size preset
+  wet:
+    type: number
+    minimum: 0.05
+    maximum: 0.9
+    default: 0.35
+    description: reverb wet mix
+deterministic: true

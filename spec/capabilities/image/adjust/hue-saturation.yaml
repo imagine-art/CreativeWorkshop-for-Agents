@@ -1,0 +1,11 @@
+capability: image.adjust.hue-saturation
+version: 1.0.0
+summary: Shift hue and adjust colour saturation.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  hue:        { type: number, minimum: -180, maximum: 180, default: 0, description: "hue rotation in degrees (-180 to 180)" }
+  saturation: { type: number, minimum: 0, maximum: 4, default: 1.0, description: "1.0 is unchanged; 0 is grayscale; above 1 boosts colour" }
+deterministic: true

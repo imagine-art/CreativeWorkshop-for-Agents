@@ -1,0 +1,31 @@
+capability: video.frames.contact-sheet
+version: 1.0.0
+summary: Sample frames across a video into a single contact-sheet grid image.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  columns:
+    type: integer
+    minimum: 1
+    maximum: 10
+    default: 3
+    description: grid columns
+  rows:
+    type: integer
+    minimum: 1
+    maximum: 10
+    default: 2
+    description: grid rows
+  tile_width:
+    type: integer
+    minimum: 32
+    maximum: 1000
+    default: 160
+    description: width of each thumbnail tile in pixels
+deterministic: true

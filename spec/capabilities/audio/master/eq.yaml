@@ -1,0 +1,37 @@
+capability: audio.master.eq
+version: 1.0.0
+summary: Shape tonal balance with bass, treble, and optional high-pass / low-pass filters.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  bass_db:
+    type: number
+    minimum: -20
+    maximum: 20
+    default: 0
+    description: low-shelf gain around 100 Hz in dB
+  treble_db:
+    type: number
+    minimum: -20
+    maximum: 20
+    default: 0
+    description: high-shelf gain around 3000 Hz in dB
+  highpass_hz:
+    type: integer
+    minimum: 0
+    maximum: 10000
+    default: 80
+    description: remove rumble below this frequency (0 disables)
+  lowpass_hz:
+    type: integer
+    minimum: 0
+    maximum: 24000
+    default: 0
+    description: roll off frequencies above this Hz (0 disables)
+deterministic: true

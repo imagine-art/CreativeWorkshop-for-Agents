@@ -1,0 +1,19 @@
+capability: video.timeline.change-speed
+version: 1.0.0
+summary: Speed up or slow down a video while keeping audio pitch natural.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  factor:
+    type: number
+    minimum: 0.25
+    maximum: 4.0
+    default: 1.5
+    description: speed multiplier (2.0 is twice as fast, 0.5 is half speed)
+deterministic: true

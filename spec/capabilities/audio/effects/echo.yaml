@@ -1,0 +1,25 @@
+capability: audio.effects.echo
+version: 1.0.0
+summary: Add rhythmic echo repeats to an audio clip.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  delay_ms:
+    type: integer
+    minimum: 20
+    maximum: 2000
+    default: 250
+    description: echo delay in milliseconds
+  decay:
+    type: number
+    minimum: 0.05
+    maximum: 0.9
+    default: 0.4
+    description: echo loudness decay (0.05 to 0.9)
+deterministic: true

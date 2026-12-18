@@ -1,0 +1,37 @@
+capability: video.transform.crop
+version: 1.0.0
+summary: Crop a rectangular pixel region out of every video frame.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  width:
+    type: integer
+    minimum: 2
+    maximum: 7680
+    default: 120
+    description: crop width in pixels (rounded to even)
+  height:
+    type: integer
+    minimum: 2
+    maximum: 4320
+    default: 90
+    description: crop height in pixels (rounded to even)
+  x:
+    type: integer
+    minimum: -1
+    maximum: 7680
+    default: -1
+    description: left offset in pixels (-1 centers horizontally)
+  y:
+    type: integer
+    minimum: -1
+    maximum: 4320
+    default: -1
+    description: top offset in pixels (-1 centers vertically)
+deterministic: true

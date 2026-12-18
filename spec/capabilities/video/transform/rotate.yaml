@@ -1,0 +1,23 @@
+capability: video.transform.rotate
+version: 1.0.0
+summary: Rotate a video by 90/180/270 degrees or mirror horizontally/vertically.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  mode:
+    type: string
+    enum:
+    - cw90
+    - ccw90
+    - '180'
+    - hflip
+    - vflip
+    default: cw90
+    description: rotation or mirror direction
+deterministic: true

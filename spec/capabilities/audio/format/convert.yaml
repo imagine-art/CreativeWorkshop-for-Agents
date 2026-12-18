@@ -1,0 +1,28 @@
+capability: audio.format.convert
+version: 1.0.0
+summary: Convert audio between WAV, MP3, FLAC, OGG, Opus, and M4A formats.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  format:
+    type: string
+    enum:
+    - wav
+    - mp3
+    - flac
+    - ogg
+    - opus
+    - m4a
+    default: mp3
+    description: target audio format
+  bitrate:
+    type: string
+    default: 192k
+    description: bitrate for lossy formats (e.g. 128k, 192k, 320k)
+deterministic: true

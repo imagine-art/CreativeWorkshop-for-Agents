@@ -1,0 +1,25 @@
+capability: video.effects.fade
+version: 1.0.0
+summary: Fade a video (and its audio) in from black and/or out to black.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  fade_in:
+    type: number
+    minimum: 0
+    maximum: 30
+    default: 0.4
+    description: fade-in length in seconds
+  fade_out:
+    type: number
+    minimum: 0
+    maximum: 30
+    default: 0.4
+    description: fade-out length in seconds
+deterministic: true

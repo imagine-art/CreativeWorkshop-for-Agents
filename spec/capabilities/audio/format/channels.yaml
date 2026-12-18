@@ -1,0 +1,19 @@
+capability: audio.format.channels
+version: 1.0.0
+summary: Convert audio between mono and stereo channels.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  channels:
+    type: integer
+    minimum: 1
+    maximum: 2
+    default: 1
+    description: 1 for mono, 2 for stereo
+deterministic: true

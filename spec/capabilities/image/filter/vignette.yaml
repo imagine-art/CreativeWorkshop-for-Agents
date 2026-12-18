@@ -1,0 +1,11 @@
+capability: image.filter.vignette
+version: 1.0.0
+summary: Gently darken the edges and corners of an image with a radial falloff.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  strength: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how dark the corners become (0 none, 1 black)" }
+  radius:   { type: number, minimum: 0.1, maximum: 2.0, default: 0.85, description: "bright center radius relative to the image" }
+deterministic: true

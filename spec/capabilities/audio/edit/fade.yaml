@@ -1,0 +1,36 @@
+capability: audio.edit.fade
+version: 1.0.0
+summary: Fade audio in at the start and/or out at the end.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  fade_in:
+    type: number
+    minimum: 0
+    maximum: 60
+    default: 0.25
+    description: fade-in length in seconds
+  fade_out:
+    type: number
+    minimum: 0
+    maximum: 60
+    default: 0.25
+    description: fade-out length in seconds
+  curve:
+    type: string
+    enum:
+    - tri
+    - qsin
+    - esin
+    - hsin
+    - log
+    - exp
+    default: tri
+    description: fade curve shape
+deterministic: true

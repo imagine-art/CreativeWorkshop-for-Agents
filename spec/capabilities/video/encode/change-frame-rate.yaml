@@ -1,0 +1,19 @@
+capability: video.encode.change-frame-rate
+version: 1.0.0
+summary: Change a video's frame rate by resampling frames.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  fps:
+    type: number
+    minimum: 1
+    maximum: 120
+    default: 24
+    description: target frames per second
+deterministic: true

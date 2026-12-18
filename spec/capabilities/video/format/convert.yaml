@@ -1,0 +1,28 @@
+capability: video.format.convert
+version: 1.0.0
+summary: Convert a video between MP4, WebM, MOV, and MKV containers.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  format:
+    type: string
+    enum:
+    - mp4
+    - webm
+    - mov
+    - mkv
+    default: mp4
+    description: target container format
+  crf:
+    type: integer
+    minimum: 14
+    maximum: 45
+    default: 23
+    description: quality level (lower is higher quality)
+deterministic: true

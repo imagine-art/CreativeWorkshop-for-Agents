@@ -1,0 +1,10 @@
+capability: image.analyze.palette
+version: 1.0.0
+summary: Extract the dominant colour palette and coverage shares from an image.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  palette: { type: Palette, primary: true }
+settings:
+  colors: { type: integer, minimum: 2, maximum: 32, default: 6, description: "number of dominant colours to extract" }
+deterministic: true

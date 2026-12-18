@@ -1,0 +1,25 @@
+capability: audio.edit.trim
+version: 1.0.0
+summary: Cut an audio clip between start and end timestamps.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  start:
+    type: number
+    minimum: 0
+    maximum: 86400
+    default: 0
+    description: start time in seconds
+  end:
+    type: number
+    minimum: 0
+    maximum: 86400
+    default: 1.0
+    description: end time in seconds (0 keeps through the end of the file)
+deterministic: true

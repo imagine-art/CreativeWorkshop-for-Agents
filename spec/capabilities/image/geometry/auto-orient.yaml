@@ -1,0 +1,9 @@
+capability: image.geometry.auto-orient
+version: 1.0.0
+summary: Rotate or flip pixels according to the EXIF orientation tag and clear the tag.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings: {}
+deterministic: true

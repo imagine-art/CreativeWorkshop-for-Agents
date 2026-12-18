@@ -1,0 +1,11 @@
+capability: image.adjust.auto-enhance
+version: 1.0.0
+summary: Automatically stretch contrast and tone or equalize the histogram in one step.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  mode:   { type: string, enum: [autocontrast, equalize], default: autocontrast, description: "autocontrast stretches highlights and shadows; equalize spreads tones evenly" }
+  cutoff: { type: number, minimum: 0, maximum: 25, default: 1, description: "percentage of lightest and darkest pixels to clip when using autocontrast" }
+deterministic: true

@@ -26,12 +26,32 @@ bindings:
   - image.geometry.crop@1
   - image.geometry.flip@1
   - image.geometry.trim@1
+  - image.geometry.auto-orient@1
+  - image.geometry.pad@1
   - image.adjust.invert@1
   - image.adjust.grayscale@1
   - image.adjust.posterize@1
+  - image.adjust.auto-enhance@1
+  - image.adjust.brightness-contrast@1
+  - image.adjust.curves@1
+  - image.adjust.hue-saturation@1
+  - image.adjust.levels@1
+  - image.adjust.threshold@1
+  - image.adjust.tint@1
+  - image.adjust.white-balance@1
   - image.filter.blur@1
+  - image.filter.sharpen@1
+  - image.filter.pixelate@1
+  - image.filter.vignette@1
+  - image.color.convert-profile@1
+  - image.composite.border@1
+  - image.composite.text@1
+  - image.composite.watermark@1
   - image.format.convert@1
   - image.analyze.properties@1
+  - image.analyze.histogram@1
+  - image.analyze.palette@1
+  - design.typeset.text-image@1
 
 version: 0.1.0
 status: experimental

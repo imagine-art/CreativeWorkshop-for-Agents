@@ -1,0 +1,15 @@
+capability: design.typeset.text-image
+version: 1.0.0
+summary: Render a text file into a crisp PNG image with configurable size, colours, and padding.
+title: Render text as an image
+inputs:
+  text: { type: Text, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  size:       { type: integer, minimum: 8, maximum: 300, default: 36, description: "font size in pixels" }
+  color:      { type: string, default: "#111111", description: "text hex colour" }
+  background: { type: string, default: "#ffffff", description: "background hex colour or transparent" }
+  padding:    { type: integer, minimum: 0, maximum: 400, default: 32, description: "padding around text in pixels" }
+  align:      { type: string, enum: [left, center, right], default: left, description: "multiline text alignment" }
+deterministic: true

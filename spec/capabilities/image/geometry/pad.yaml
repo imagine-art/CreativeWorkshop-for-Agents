@@ -1,0 +1,14 @@
+capability: image.geometry.pad
+version: 1.0.0
+summary: Extend the canvas around an image to a target size, aspect ratio, or fixed padding.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  padding: { type: integer, minimum: 0, maximum: 2000, default: 24, description: "pixels added to each side when width/height/aspect are not set" }
+  width:   { type: integer, minimum: 0, maximum: 10000, default: 0, description: "target canvas width in pixels (0 keeps automatic width)" }
+  height:  { type: integer, minimum: 0, maximum: 10000, default: 0, description: "target canvas height in pixels (0 keeps automatic height)" }
+  aspect:  { type: string, default: "", description: "optional target aspect ratio like 1:1, 4:5, or 16:9" }
+  color:   { type: string, default: "#ffffff", description: "fill colour as hex (e.g. #ffffff) or transparent" }
+deterministic: true

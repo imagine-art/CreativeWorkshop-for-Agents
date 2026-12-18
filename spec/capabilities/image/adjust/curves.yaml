@@ -1,0 +1,11 @@
+capability: image.adjust.curves
+version: 1.0.0
+summary: Apply a tone curve through control points, across all channels or a single colour channel.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  points:  { type: string, default: "0:0,128:144,255:255", description: "comma-separated input:output pairs from 0 to 255, e.g. 0:0,64:48,192:212,255:255" }
+  channel: { type: string, enum: [all, red, green, blue], default: all, description: "which colour channel the curve adjusts" }
+deterministic: true

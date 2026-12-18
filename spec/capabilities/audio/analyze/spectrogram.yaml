@@ -1,0 +1,29 @@
+capability: audio.analyze.spectrogram
+version: 1.0.0
+summary: Render a frequency spectrogram image of an audio file.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  width:
+    type: integer
+    minimum: 128
+    maximum: 4096
+    default: 800
+    description: output width in pixels
+  height:
+    type: integer
+    minimum: 64
+    maximum: 2048
+    default: 400
+    description: output height in pixels
+  legend:
+    type: boolean
+    default: true
+    description: include frequency and amplitude legend
+deterministic: true

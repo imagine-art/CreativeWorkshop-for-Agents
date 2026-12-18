@@ -1,0 +1,43 @@
+capability: video.color.adjust
+version: 1.0.0
+summary: Adjust video brightness, contrast, saturation, gamma, and hue.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  brightness:
+    type: number
+    minimum: -1.0
+    maximum: 1.0
+    default: 0.0
+    description: brightness offset (-1 to 1)
+  contrast:
+    type: number
+    minimum: 0.0
+    maximum: 3.0
+    default: 1.0
+    description: contrast multiplier (1.0 unchanged)
+  saturation:
+    type: number
+    minimum: 0.0
+    maximum: 3.0
+    default: 1.0
+    description: saturation multiplier (0 grayscale, 1 unchanged)
+  gamma:
+    type: number
+    minimum: 0.1
+    maximum: 4.0
+    default: 1.0
+    description: gamma adjustment
+  hue:
+    type: number
+    minimum: -180
+    maximum: 180
+    default: 0
+    description: hue rotation in degrees
+deterministic: true

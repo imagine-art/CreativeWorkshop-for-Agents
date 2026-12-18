@@ -7,11 +7,47 @@ types:
   Image:
     home: image
     interchange: [png, tiff]
-    extensions: [png, jpg, jpeg, webp, tif, tiff, bmp, gif]
+    extensions: [png, jpg, jpeg, webp, tif, tiff, bmp, gif, ico, avif]
   Vector:
     home: vector
     interchange: [svg]
     extensions: [svg]
+  Video:
+    home: video
+    interchange: [mp4, mkv]
+    extensions: [mp4, mov, mkv, webm, avi, m4v, flv, ts]
+  Audio:
+    home: audio
+    interchange: [wav, flac]
+    extensions: [wav, mp3, flac, ogg, m4a, aac, opus, aiff, wma]
+  Subtitle:
+    home: video
+    interchange: [srt, vtt]
+    extensions: [srt, vtt, ass, ssa]
+  Document:
+    home: document
+    interchange: [pdf]
+    extensions: [pdf, md, markdown, html, htm, docx, epub, rst, tex, typ, rtf, odt]
+  Font:
+    home: font
+    interchange: [ttf, otf]
+    extensions: [ttf, otf, woff, woff2, ttc]
+  Mesh:
+    home: 3d
+    interchange: [glb, obj]
+    extensions: [glb, gltf, obj, stl, ply, off, 3mf, dae]
+  Palette:
+    home: color
+    interchange: [json]
+    extensions: [palette, gpl]
+  LUT:
+    home: color
+    interchange: [cube]
+    extensions: [cube, 3dl, spi1d, spi3d, csp]
+  Text:
+    home: null
+    interchange: [txt]
+    extensions: [txt]
   Data:
     home: null            # not media: structured results such as properties or analysis
     interchange: [json]

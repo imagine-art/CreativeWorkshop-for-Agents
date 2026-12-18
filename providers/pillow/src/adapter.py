@@ -3,12 +3,24 @@
 This file is the whole adapter. It knows Pillow and the protocol; it knows nothing about
 the rest of CreativeWorkshop.
 """
+import io
 import json
 import os
 import sys
 
 import PIL
-from PIL import Image, ImageChops, ImageFilter, ImageOps
+from PIL import (
+    Image,
+    ImageChops,
+    ImageCms,
+    ImageColor,
+    ImageDraw,
+    ImageEnhance,
+    ImageFilter,
+    ImageFont,
+    ImageOps,
+    ImageStat,
+)
 
 PROVIDER = "pillow"
 
@@ -33,9 +45,9 @@ def _props(image, fmt):
 def _save(image, output_dir, fmt="png", quality=90, name="image"):
     path = os.path.join(output_dir, f"{name}.{'jpg' if fmt == 'jpeg' else fmt}")
     if fmt == "jpeg" and _has_alpha(image):
-        # JPEG has no transparency: flatten onto white rather than black.
         background = Image.new("RGB", image.size, (255, 255, 255))
-        background.paste(image.convert("RGBA"), mask=image.convert("RGBA").getchannel("A"))
+        rgba = image.convert("RGBA")
+        background.paste(rgba, mask=rgba.getchannel("A"))
         image = background
     elif fmt == "jpeg" and image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
@@ -57,7 +69,39 @@ def _on_color(image, operation):
     return operation(image)
 
 
-# ---------------------------------------------------------------- capabilities
+def _on_rgb(image, operation):
+    """Apply an RGB-only operation while preserving alpha if present."""
+    if _has_alpha(image):
+        rgba = image.convert("RGBA")
+        alpha = rgba.getchannel("A")
+        result = operation(rgba.convert("RGB")).convert("RGBA")
+        result.putalpha(alpha)
+        return result
+    return operation(image.convert("RGB"))
+
+
+def _parse_color(value, default=(255, 255, 255, 255)):
+    if not value:
+        return default
+    raw = str(value).strip().lower()
+    if raw == "transparent":
+        return (0, 0, 0, 0)
+    rgb = ImageColor.getrgb(raw)
+    if len(rgb) == 3:
+        return (rgb[0], rgb[1], rgb[2], 255)
+    return rgb
+
+
+def _apply_channel_lut(rgb_image, lut, channel="all"):
+    if channel == "all":
+        return rgb_image.point(lut * 3)
+    bands = list(rgb_image.split())
+    idx = {"red": 0, "green": 1, "blue": 2}[channel]
+    bands[idx] = bands[idx].point(lut)
+    return Image.merge("RGB", bands)
+
+
+# ---------------------------------------------------------------- geometry
 
 def scale(image, s):
     size = (max(1, round(image.width * s["factor"])), max(1, round(image.height * s["factor"])))
@@ -97,9 +141,9 @@ def crop(image, s):
     ratio = float(s.get("aspect", 1))
     if ratio <= 0:
         raise ValueError("aspect must be positive, such as 1 for a square")
-    if width / height > ratio:                         # too wide: keep the full height
+    if width / height > ratio:
         w, h = max(1, round(height * ratio)), height
-    else:                                              # too tall: keep the full width
+    else:
         w, h = width, max(1, round(width / ratio))
     gx, gy = GRAVITY[s.get("gravity", "center")]
     left, top = round((width - w) * gx), round((height - h) * gy)
@@ -125,6 +169,51 @@ def trim(image, s):
     return image.crop(box) if box else image.copy()
 
 
+def auto_orient(image, s):
+    return ImageOps.exif_transpose(image)
+
+
+def pad(image, s):
+    w, h = image.size
+    target_w = int(s.get("width") or 0)
+    target_h = int(s.get("height") or 0)
+    aspect_str = (s.get("aspect") or "").strip()
+    padding = int(s.get("padding", 24))
+    if aspect_str:
+        try:
+            if ":" in aspect_str:
+                aw, ah = (float(p) for p in aspect_str.split(":", 1))
+                ratio = aw / ah
+            else:
+                ratio = float(aspect_str)
+            if ratio <= 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"invalid aspect ratio {aspect_str!r}; use e.g. 1:1 or 16:9") from None
+        if w / h > ratio:
+            target_w, target_h = w, max(h, round(w / ratio))
+        else:
+            target_w, target_h = max(w, round(h * ratio)), h
+    elif target_w or target_h:
+        target_w = max(w, target_w or w)
+        target_h = max(h, target_h or h)
+    else:
+        target_w, target_h = w + padding * 2, h + padding * 2
+    rgba_color = _parse_color(s.get("color", "#ffffff"))
+    use_alpha = rgba_color[3] < 255 or _has_alpha(image)
+    canvas = Image.new("RGBA" if use_alpha else "RGB", (target_w, target_h),
+                       rgba_color if use_alpha else rgba_color[:3])
+    paste_x, paste_y = (target_w - w) // 2, (target_h - h) // 2
+    if use_alpha:
+        src = image.convert("RGBA")
+        canvas.paste(src, (paste_x, paste_y), mask=src.getchannel("A"))
+    else:
+        canvas.paste(image.convert("RGB"), (paste_x, paste_y))
+    return canvas
+
+
+# ---------------------------------------------------------------- adjustments
+
 def invert(image, s):
     return _on_color(image, ImageOps.invert)
 
@@ -139,8 +228,402 @@ def posterize(image, s):
     return _on_color(image, lambda im: ImageOps.posterize(im, s["bits"]))
 
 
+def auto_enhance(image, s):
+    mode = s.get("mode", "autocontrast")
+    cutoff = float(s.get("cutoff", 1))
+    if mode == "equalize":
+        return _on_color(image, ImageOps.equalize)
+    return _on_color(image, lambda im: ImageOps.autocontrast(im, cutoff=cutoff))
+
+
+def brightness_contrast(image, s):
+    brightness = float(s.get("brightness", 1.0))
+    contrast = float(s.get("contrast", 1.0))
+
+    def _op(im):
+        if brightness != 1.0:
+            im = ImageEnhance.Brightness(im).enhance(brightness)
+        if contrast != 1.0:
+            im = ImageEnhance.Contrast(im).enhance(contrast)
+        return im
+
+    return _on_color(image, _op)
+
+
+def curves(image, s):
+    raw = str(s.get("points", "0:0,128:144,255:255"))
+    pts = []
+    for token in raw.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        try:
+            x_s, y_s = token.split(":", 1)
+            pts.append((max(0, min(255, int(round(float(x_s))))),
+                        max(0, min(255, int(round(float(y_s)))))))
+        except ValueError:
+            raise ValueError(f"invalid curve point {token!r}; expected input:output pairs like 0:0,128:144,255:255") from None
+    if len(pts) < 2:
+        raise ValueError("curves requires at least two control points")
+    pts.sort(key=lambda p: p[0])
+    if pts[0][0] > 0:
+        pts.insert(0, (0, pts[0][1]))
+    if pts[-1][0] < 255:
+        pts.append((255, pts[-1][1]))
+    lut = [0] * 256
+    for i in range(len(pts) - 1):
+        x0, y0 = pts[i]
+        x1, y1 = pts[i + 1]
+        span = max(1, x1 - x0)
+        for x in range(x0, x1 + 1):
+            t = (x - x0) / span
+            lut[x] = max(0, min(255, round(y0 + t * (y1 - y0))))
+    channel = s.get("channel", "all")
+    return _on_rgb(image, lambda rgb: _apply_channel_lut(rgb, lut, channel))
+
+
+def hue_saturation(image, s):
+    hue = float(s.get("hue", 0))
+    saturation = float(s.get("saturation", 1.0))
+
+    def _op(rgb):
+        out = rgb
+        if hue % 360 != 0:
+            shift = round((hue / 360.0) * 255) % 256
+            h_ch, s_ch, v_ch = out.convert("HSV").split()
+            h_ch = h_ch.point(lambda v: (v + shift) % 256)
+            out = Image.merge("HSV", (h_ch, s_ch, v_ch)).convert("RGB")
+        if saturation != 1.0:
+            out = ImageEnhance.Color(out).enhance(saturation)
+        return out
+
+    return _on_rgb(image, _op)
+
+
+def levels(image, s):
+    black = int(s.get("black", 0))
+    white = int(s.get("white", 255))
+    if white <= black:
+        raise ValueError("white point must be greater than black point")
+    gamma = float(s.get("gamma", 1.0))
+    inv_gamma = 1.0 / gamma
+    span = white - black
+    lut = []
+    for v in range(256):
+        norm = max(0.0, min(1.0, (v - black) / span))
+        lut.append(max(0, min(255, round((norm ** inv_gamma) * 255))))
+    channel = s.get("channel", "all")
+    return _on_rgb(image, lambda rgb: _apply_channel_lut(rgb, lut, channel))
+
+
+def _otsu_threshold(gray_image):
+    hist = gray_image.histogram()[:256]
+    total = sum(hist)
+    if total == 0:
+        return 128
+    sum_total = sum(i * hist[i] for i in range(256))
+    sum_bg, w_bg, best_var, best_t = 0.0, 0, -1.0, 128
+    for t in range(256):
+        w_bg += hist[t]
+        if w_bg == 0:
+            continue
+        w_fg = total - w_bg
+        if w_fg == 0:
+            break
+        sum_bg += t * hist[t]
+        m_bg = sum_bg / w_bg
+        m_fg = (sum_total - sum_bg) / w_fg
+        var = w_bg * w_fg * (m_bg - m_fg) ** 2
+        if var > best_var:
+            best_var, best_t = var, t
+    return best_t
+
+
+def threshold(image, s):
+    gray = image.convert("L")
+    cutoff = _otsu_threshold(gray) if s.get("auto") else int(s.get("level", 128))
+    binary = gray.point(lambda v: 255 if v >= cutoff else 0)
+    if _has_alpha(image):
+        out = binary.convert("LA")
+        out.putalpha(image.convert("RGBA").getchannel("A"))
+        return out
+    return binary
+
+
+TINT_PRESETS = {
+    "sepia": ("#2b1d0e", "#f6e7cb", "#8b6342"),
+    "cyanotype": ("#0b2239", "#eef7ff", "#3b76a8"),
+    "warm": ("#23140d", "#fff2df", "#b47042"),
+    "cool": ("#101929", "#e9f3ff", "#557fa8"),
+}
+
+
+def tint(image, s):
+    preset = s.get("preset", "sepia")
+    if preset in TINT_PRESETS:
+        black, white, mid = TINT_PRESETS[preset]
+    else:
+        black = s.get("black", "#2b1d0e")
+        white = s.get("white", "#f6e7cb")
+        mid = (s.get("mid") or "").strip() or None
+
+    def _op(rgb):
+        gray = ImageOps.grayscale(rgb)
+        return ImageOps.colorize(gray, black=black, white=white, mid=mid)
+
+    return _on_rgb(image, _op)
+
+
+def white_balance(image, s):
+    method = s.get("method", "gray-world")
+    strength = float(s.get("strength", 1.0))
+
+    def _op(rgb):
+        stat = ImageStat.Stat(rgb)
+        if method == "white-patch":
+            refs = [max(1.0, float(hi)) for _, hi in stat.extrema]
+            target = max(refs)
+        else:
+            refs = [max(1.0, float(m)) for m in stat.mean]
+            target = sum(refs) / 3.0
+        gains = [1.0 + strength * ((target / r) - 1.0) for r in refs]
+        bands = []
+        for band, gain in zip(rgb.split(), gains):
+            lut = [max(0, min(255, round(i * gain))) for i in range(256)]
+            bands.append(band.point(lut))
+        return Image.merge("RGB", bands)
+
+    return _on_rgb(image, _op)
+
+
+# ---------------------------------------------------------------- filters & colour
+
 def blur(image, s):
     return image.filter(ImageFilter.GaussianBlur(s["radius"]))
+
+
+def sharpen(image, s):
+    return image.filter(ImageFilter.UnsharpMask(
+        radius=float(s.get("radius", 2.0)),
+        percent=int(s.get("percent", 150)),
+        threshold=int(s.get("threshold", 3)),
+    ))
+
+
+def pixelate(image, s):
+    block = max(2, int(s.get("block_size", 12)))
+    small = (max(1, image.width // block), max(1, image.height // block))
+    return image.resize(small, Image.Resampling.NEAREST).resize(image.size, Image.Resampling.NEAREST)
+
+
+def vignette(image, s):
+    strength = float(s.get("strength", 0.5))
+    radius = float(s.get("radius", 0.85))
+    if strength <= 0:
+        return image.copy()
+
+    def _op(rgb):
+        grad = Image.radial_gradient("L").resize(rgb.size, Image.Resampling.BILINEAR)
+        # radial_gradient is 0 at center, 255 at edges -> build falloff mask
+        start = max(0.0, min(0.99, radius * 0.55))
+
+        def _curve(v):
+            d = v / 255.0
+            if d <= start:
+                return 0
+            t = min(1.0, (d - start) / max(0.01, 1.0 - start))
+            return round((t * t) * strength * 255)
+
+        mask = grad.point(_curve)
+        dark = Image.new("RGB", rgb.size, (0, 0, 0))
+        return Image.composite(dark, rgb, mask)
+
+    return _on_rgb(image, _op)
+
+
+INTENTS = {
+    "perceptual": ImageCms.Intent.PERCEPTUAL,
+    "relative": ImageCms.Intent.RELATIVE_COLORIMETRIC,
+    "saturation": ImageCms.Intent.SATURATION,
+    "absolute": ImageCms.Intent.ABSOLUTE_COLORIMETRIC,
+}
+
+
+def convert_profile(image, s):
+    target_name = s.get("target", "srgb")
+    intent = INTENTS[s.get("intent", "perceptual")]
+    icc = image.info.get("icc_profile")
+    src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc)) if icc else ImageCms.createProfile("sRGB")
+    dst_profile = ImageCms.createProfile("LAB" if target_name == "lab" else "sRGB")
+    out_mode = "LAB" if target_name == "lab" else "RGB"
+
+    def _op(rgb):
+        converted = ImageCms.profileToProfile(rgb, src_profile, dst_profile, renderingIntent=intent, outputMode=out_mode)
+        if out_mode == "LAB":
+            # Convert back to sRGB for PNG interchange while honouring the requested profile transform.
+            converted = ImageCms.profileToProfile(converted, dst_profile, ImageCms.createProfile("sRGB"),
+                                                  renderingIntent=intent, outputMode="RGB")
+        return converted
+
+    return _on_rgb(image, _op)
+
+
+# ---------------------------------------------------------------- composite & typeset
+
+def border(image, s):
+    bw = int(s.get("width", 16))
+    radius = int(s.get("radius", 0))
+    rgba_color = _parse_color(s.get("color", "#ffffff"))
+    src = image
+    if radius > 0:
+        rgba = src.convert("RGBA")
+        mask = Image.new("L", rgba.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (rgba.width - 1, rgba.height - 1)], radius=radius, fill=255)
+        alpha = ImageChops.darker(rgba.getchannel("A"), mask)
+        rgba.putalpha(alpha)
+        src = rgba
+    if bw <= 0:
+        return src
+    use_alpha = rgba_color[3] < 255 or _has_alpha(src)
+    canvas = Image.new("RGBA" if use_alpha else "RGB", (src.width + bw * 2, src.height + bw * 2),
+                       rgba_color if use_alpha else rgba_color[:3])
+    if use_alpha:
+        s_rgba = src.convert("RGBA")
+        canvas.paste(s_rgba, (bw, bw), mask=s_rgba.getchannel("A"))
+    else:
+        canvas.paste(src.convert("RGB"), (bw, bw))
+    return canvas
+
+
+def composite_text(image, s):
+    text = str(s.get("text", "Sample text"))
+    size = int(s.get("size", 32))
+    fill = _parse_color(s.get("color", "#ffffff"))
+    stroke_w = int(s.get("stroke_width", 2))
+    stroke_fill = _parse_color(s.get("stroke_color", "#000000"))
+    margin = int(s.get("margin", 20))
+    gx, gy = GRAVITY[s.get("position", "bottom")]
+
+    base = image.convert("RGBA")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font = ImageFont.load_default(size=size)
+    bbox = draw.multiline_textbbox((0, 0), text, font=font, stroke_width=stroke_w)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    avail_w = max(0, base.width - tw - 2 * margin)
+    avail_h = max(0, base.height - th - 2 * margin)
+    x = margin + round(avail_w * gx) - bbox[0]
+    y = margin + round(avail_h * gy) - bbox[1]
+    draw.multiline_text((x, y), text, font=font, fill=fill,
+                        stroke_width=stroke_w, stroke_fill=stroke_fill if stroke_w else None)
+    out = Image.alpha_composite(base, overlay)
+    return out if _has_alpha(image) else out.convert("RGB")
+
+
+def watermark(image, s):
+    text = str(s.get("text", "WATERMARK"))
+    opacity = float(s.get("opacity", 0.35))
+    size = int(s.get("size", 28))
+    r, g, b, _ = _parse_color(s.get("color", "#ffffff"))
+    fill = (r, g, b, max(1, min(255, round(opacity * 255))))
+    placement = s.get("placement", "bottom-right")
+
+    base = image.convert("RGBA")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font = ImageFont.load_default(size=size)
+    bbox = draw.textbbox((0, 0), text, font=font)
+    tw, th = max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1])
+
+    if placement == "tiled":
+        tile = Image.new("RGBA", (tw + size * 2, th + size * 2), (0, 0, 0, 0))
+        ImageDraw.Draw(tile).text((size - bbox[0], size - bbox[1]), text, font=font, fill=fill)
+        tile = tile.rotate(30, expand=True, resample=Image.Resampling.BICUBIC)
+        step_x, step_y = max(1, tile.width), max(1, tile.height)
+        for y in range(0, base.height, step_y):
+            for x in range(0, base.width, step_x):
+                overlay.alpha_composite(tile, (x, y))
+    else:
+        margin = max(12, size // 2)
+        gx, gy = GRAVITY[placement]
+        x = margin + round(max(0, base.width - tw - 2 * margin) * gx) - bbox[0]
+        y = margin + round(max(0, base.height - th - 2 * margin) * gy) - bbox[1]
+        draw.text((x, y), text, font=font, fill=fill)
+
+    out = Image.alpha_composite(base, overlay)
+    return out if _has_alpha(image) else out.convert("RGB")
+
+
+def typeset_text_image(text_path, s, output_dir):
+    with open(text_path, encoding="utf-8") as f:
+        text = f.read().strip() or " "
+    size = int(s.get("size", 36))
+    fg = _parse_color(s.get("color", "#111111"))
+    bg = _parse_color(s.get("background", "#ffffff"))
+    pad_px = int(s.get("padding", 32))
+    align = s.get("align", "left")
+
+    font = ImageFont.load_default(size=size)
+    scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    bbox = scratch.multiline_textbbox((0, 0), text, font=font, align=align)
+    tw, th = max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1])
+    w, h = tw + pad_px * 2, th + pad_px * 2
+    use_alpha = bg[3] < 255
+    canvas = Image.new("RGBA" if use_alpha else "RGB", (w, h), bg if use_alpha else bg[:3])
+    draw = ImageDraw.Draw(canvas)
+    draw.multiline_text((pad_px - bbox[0], pad_px - bbox[1]), text, font=font,
+                        fill=fg if use_alpha else fg[:3], align=align)
+    return _save(canvas, output_dir, fmt="png", name="text")
+
+
+# ---------------------------------------------------------------- analysis
+
+def analyze_histogram(image, output_dir):
+    rgb = image.convert("RGB")
+    stat = ImageStat.Stat(rgb)
+    raw = rgb.histogram()
+    channels = {}
+    for idx, name in enumerate(("red", "green", "blue")):
+        channels[name] = {
+            "histogram": raw[idx * 256:(idx + 1) * 256],
+            "mean": round(stat.mean[idx], 3),
+            "median": stat.median[idx],
+            "stddev": round(stat.stddev[idx], 3),
+            "min": stat.extrema[idx][0],
+            "max": stat.extrema[idx][1],
+        }
+    data = {"width": image.width, "height": image.height, "mode": image.mode, "channels": channels}
+    path = os.path.join(output_dir, "histogram.json")
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2)
+    return {"path": path, "format": "json", "props": {"channels": ["red", "green", "blue"],
+                                                      "mean_rgb": [channels[c]["mean"] for c in ("red", "green", "blue")]}}
+
+
+def analyze_palette(image, s, output_dir):
+    n_colors = int(s.get("colors", 6))
+    rgb = image.convert("RGB")
+    # Downscale very large images for fast median-cut quantisation.
+    if max(rgb.size) > 512:
+        rgb.thumbnail((512, 512), Image.Resampling.BILINEAR)
+    quant = rgb.quantize(colors=n_colors, method=Image.Quantize.MEDIANCUT)
+    pal = quant.getpalette() or []
+    counts = sorted(quant.getcolors(maxcolors=256) or [], reverse=True)
+    total = max(1, sum(c for c, _ in counts))
+    swatches = []
+    for count, idx in counts[:n_colors]:
+        r, g, b = pal[idx * 3:idx * 3 + 3]
+        swatches.append({
+            "hex": f"#{r:02x}{g:02x}{b:02x}",
+            "rgb": [r, g, b],
+            "share": round(count / total, 4),
+        })
+    payload = {"colors": swatches, "count": len(swatches)}
+    path = os.path.join(output_dir, "palette.palette")
+    with open(path, "w") as f:
+        json.dump(payload, f, indent=2)
+    return {"path": path, "format": "palette", "props": {"count": len(swatches),
+                                                         "colors": [c["hex"] for c in swatches]}}
 
 
 IMAGE_TO_IMAGE = {
@@ -150,18 +633,47 @@ IMAGE_TO_IMAGE = {
     "image.geometry.crop": crop,
     "image.geometry.flip": flip,
     "image.geometry.trim": trim,
+    "image.geometry.auto-orient": auto_orient,
+    "image.geometry.pad": pad,
     "image.adjust.invert": invert,
     "image.adjust.grayscale": grayscale,
     "image.adjust.posterize": posterize,
+    "image.adjust.auto-enhance": auto_enhance,
+    "image.adjust.brightness-contrast": brightness_contrast,
+    "image.adjust.curves": curves,
+    "image.adjust.hue-saturation": hue_saturation,
+    "image.adjust.levels": levels,
+    "image.adjust.threshold": threshold,
+    "image.adjust.tint": tint,
+    "image.adjust.white-balance": white_balance,
     "image.filter.blur": blur,
+    "image.filter.sharpen": sharpen,
+    "image.filter.pixelate": pixelate,
+    "image.filter.vignette": vignette,
+    "image.color.convert-profile": convert_profile,
+    "image.composite.border": border,
+    "image.composite.text": composite_text,
+    "image.composite.watermark": watermark,
 }
+
+SPECIAL = (
+    "image.format.convert",
+    "image.analyze.properties",
+    "image.analyze.histogram",
+    "image.analyze.palette",
+    "design.typeset.text-image",
+)
 
 
 def invoke(params):
     capability = params["capability"].split("@")[0]
     settings = params.get("settings", {})
     output_dir = params["output_dir"]
-    if capability not in IMAGE_TO_IMAGE and capability not in ("image.format.convert", "image.analyze.properties"):
+
+    if capability == "design.typeset.text-image":
+        return {"outputs": {"image": typeset_text_image(params["inputs"]["text"]["path"], settings, output_dir)}}
+
+    if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)
     image = _open(params["inputs"]["image"])
 
@@ -179,11 +691,17 @@ def invoke(params):
             json.dump(props, f, indent=2)
         return {"outputs": {"properties": {"path": path, "format": "json", "props": props}}}
 
+    if capability == "image.analyze.histogram":
+        return {"outputs": {"histogram": analyze_histogram(image, output_dir)}}
+
+    if capability == "image.analyze.palette":
+        return {"outputs": {"palette": analyze_palette(image, settings, output_dir)}}
+
     raise LookupError(capability)
 
 
 def describe(_params):
-    names = list(IMAGE_TO_IMAGE) + ["image.format.convert", "image.analyze.properties"]
+    names = list(IMAGE_TO_IMAGE) + list(SPECIAL)
     return {"provider": PROVIDER, "upstream_version": PIL.__version__,
             "bindings": [f"{name}@1" for name in names]}
 
@@ -217,7 +735,7 @@ def main():
                               f"pillow does not implement {exc}", "check the bindings in machine.yaml")
         except Exception as exc:  # the provider must never crash the caller
             response = _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}",
-                              "check that the input file is a valid image")
+                              "check that the input file is valid and settings are in range")
         sys.stdout.write(json.dumps(response) + "\n")
         sys.stdout.flush()
 

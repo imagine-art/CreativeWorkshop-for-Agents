@@ -1,0 +1,9 @@
+capability: image.analyze.histogram
+version: 1.0.0
+summary: Compute per-channel histograms and basic statistics (mean, median, stddev, min/max).
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  histogram: { type: Data, primary: true }
+settings: {}
+deterministic: true

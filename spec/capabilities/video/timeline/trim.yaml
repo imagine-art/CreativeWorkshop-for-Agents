@@ -1,0 +1,25 @@
+capability: video.timeline.trim
+version: 1.0.0
+summary: Keep only the portion of a video between start and end timestamps.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  start:
+    type: number
+    minimum: 0
+    maximum: 86400
+    default: 0.0
+    description: start timestamp in seconds
+  end:
+    type: number
+    minimum: 0
+    maximum: 86400
+    default: 1.0
+    description: end timestamp in seconds (0 keeps through the end)
+deterministic: true

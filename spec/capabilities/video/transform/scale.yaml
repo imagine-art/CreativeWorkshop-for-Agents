@@ -1,0 +1,31 @@
+capability: video.transform.scale
+version: 1.0.0
+summary: Resize a video to a target width, height, or scale factor.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  width:
+    type: integer
+    minimum: 0
+    maximum: 7680
+    default: 120
+    description: target width in pixels (0 computes from height or factor)
+  height:
+    type: integer
+    minimum: 0
+    maximum: 4320
+    default: 0
+    description: target height in pixels (0 preserves aspect ratio)
+  factor:
+    type: number
+    minimum: 0
+    maximum: 8
+    default: 0
+    description: optional scale multiplier when width and height are 0
+deterministic: true

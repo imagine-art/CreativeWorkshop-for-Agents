@@ -1,0 +1,71 @@
+machine: ffmpeg
+kind: provider
+implements: provider-protocol@1
+summary: Complete audio, video, and subtitle processing via isolated FFmpeg subprocesses.
+
+upstream:
+  repo: https://github.com/FFmpeg/FFmpeg
+  package: pypi:imageio-ffmpeg
+  version: "9.0"
+  license: LGPL-2.1-or-later
+  forms: [cli]
+integration: cli
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.analyze.loudness@1
+  - audio.analyze.silence@1
+  - audio.analyze.spectrogram@1
+  - audio.analyze.waveform@1
+  - audio.edit.fade@1
+  - audio.edit.pitch-shift@1
+  - audio.edit.remove-silence@1
+  - audio.edit.tempo@1
+  - audio.edit.trim@1
+  - audio.effects.distort@1
+  - audio.effects.echo@1
+  - audio.effects.modulate@1
+  - audio.effects.reverb@1
+  - audio.format.channels@1
+  - audio.format.convert@1
+  - audio.format.resample@1
+  - audio.master.compress@1
+  - audio.master.eq@1
+  - audio.master.limit@1
+  - audio.master.normalize@1
+  - audio.mix.volume@1
+  - audio.restore.declick@1
+  - audio.restore.dehum@1
+  - audio.restore.denoise@1
+  - audio.synthesize.tone@1
+  - video.audio.extract@1
+  - video.audio.mute@1
+  - video.color.adjust@1
+  - video.effects.fade@1
+  - video.encode.change-frame-rate@1
+  - video.encode.compress@1
+  - video.format.convert@1
+  - video.format.to-animation@1
+  - video.frames.contact-sheet@1
+  - video.frames.thumbnail@1
+  - video.stabilize.deshake@1
+  - video.subtitle.convert@1
+  - video.timeline.change-speed@1
+  - video.timeline.cut-out@1
+  - video.timeline.trim@1
+  - video.transform.crop@1
+  - video.transform.reframe@1
+  - video.transform.rotate@1
+  - video.transform.scale@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

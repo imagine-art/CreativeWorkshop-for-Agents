@@ -1,0 +1,26 @@
+capability: audio.restore.dehum
+version: 1.0.0
+summary: Notch out 50 Hz or 60 Hz mains power hum and its harmonics.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  frequency:
+    type: integer
+    enum:
+    - 50
+    - 60
+    default: 60
+    description: mains hum base frequency in Hz (50 Europe/Asia, 60 Americas)
+  harmonics:
+    type: integer
+    minimum: 1
+    maximum: 6
+    default: 4
+    description: number of harmonics to notch out
+deterministic: true

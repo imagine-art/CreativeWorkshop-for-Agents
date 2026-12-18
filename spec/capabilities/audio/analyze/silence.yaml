@@ -1,0 +1,25 @@
+capability: audio.analyze.silence
+version: 1.0.0
+summary: Find silent intervals with start and end timestamps.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  silences:
+    type: Data
+    primary: true
+settings:
+  threshold_db:
+    type: number
+    minimum: -90
+    maximum: 0
+    default: -40
+    description: level in dB below which audio counts as silence
+  min_duration:
+    type: number
+    minimum: 0.05
+    maximum: 60
+    default: 0.25
+    description: minimum silence duration in seconds
+deterministic: true

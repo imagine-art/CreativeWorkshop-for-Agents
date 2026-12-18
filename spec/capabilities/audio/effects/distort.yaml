@@ -1,0 +1,26 @@
+capability: audio.effects.distort
+version: 1.0.0
+summary: Add warm saturation, soft clipping, or lo-fi bit-crushing to audio.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  mode:
+    type: string
+    enum:
+    - softclip
+    - bitcrush
+    default: softclip
+    description: softclip adds harmonic drive; bitcrush lowers bit depth
+  amount:
+    type: number
+    minimum: 0.1
+    maximum: 1.0
+    default: 0.5
+    description: effect intensity (0.1 subtle to 1.0 heavy)
+deterministic: true

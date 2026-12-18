@@ -1,0 +1,16 @@
+capability: image.composite.text
+version: 1.0.0
+summary: Draw styled text onto an image with configurable size, colour, stroke, and placement.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  text:         { type: string, default: "Sample text", description: "text string to draw (supports newlines)" }
+  size:         { type: integer, minimum: 8, maximum: 400, default: 32, description: "font size in pixels" }
+  color:        { type: string, default: "#ffffff", description: "text fill hex colour" }
+  stroke_width: { type: integer, minimum: 0, maximum: 24, default: 2, description: "outline thickness in pixels" }
+  stroke_color: { type: string, default: "#000000", description: "outline hex colour" }
+  position:     { type: string, enum: [center, top, bottom, top-left, top-right, bottom-left, bottom-right], default: bottom, description: "where to anchor the text" }
+  margin:       { type: integer, minimum: 0, maximum: 500, default: 20, description: "inset margin from edges in pixels" }
+deterministic: true

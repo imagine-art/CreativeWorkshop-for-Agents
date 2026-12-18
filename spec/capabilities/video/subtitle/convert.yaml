@@ -1,0 +1,21 @@
+capability: video.subtitle.convert
+version: 1.0.0
+summary: Convert subtitle files between SRT, WebVTT, and ASS formats.
+inputs:
+  subtitle:
+    type: Subtitle
+    primary: true
+outputs:
+  subtitle:
+    type: Subtitle
+    primary: true
+settings:
+  format:
+    type: string
+    enum:
+    - srt
+    - vtt
+    - ass
+    default: vtt
+    description: target subtitle format
+deterministic: true

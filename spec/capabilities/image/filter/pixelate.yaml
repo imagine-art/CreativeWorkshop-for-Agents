@@ -1,0 +1,10 @@
+capability: image.filter.pixelate
+version: 1.0.0
+summary: Pixelate the image into square mosaic blocks.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  block_size: { type: integer, minimum: 2, maximum: 200, default: 12, description: "pixel width of each mosaic block" }
+deterministic: true

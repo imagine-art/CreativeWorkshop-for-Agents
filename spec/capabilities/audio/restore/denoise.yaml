@@ -1,0 +1,25 @@
+capability: audio.restore.denoise
+version: 1.0.0
+summary: Reduce steady broadband background hiss and room noise.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  reduction_db:
+    type: number
+    minimum: 1
+    maximum: 40
+    default: 12
+    description: noise reduction amount in dB
+  noise_floor_db:
+    type: number
+    minimum: -80
+    maximum: -20
+    default: -50
+    description: estimated noise floor in dB
+deterministic: true

@@ -1,0 +1,11 @@
+capability: image.color.convert-profile
+version: 1.0.0
+summary: Convert an image's pixels to a target ICC colour profile (default sRGB) using Little CMS.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  target: { type: string, enum: [srgb, lab], default: srgb, description: "target colour space profile" }
+  intent: { type: string, enum: [perceptual, relative, saturation, absolute], default: perceptual, description: "ICC rendering intent" }
+deterministic: true

@@ -1,0 +1,12 @@
+capability: image.composite.border
+version: 1.0.0
+summary: Add a solid border or frame around an image, with optional rounded corners.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  width:  { type: integer, minimum: 0, maximum: 500, default: 16, description: "border thickness in pixels" }
+  color:  { type: string, default: "#ffffff", description: "border colour as hex (e.g. #ffffff) or transparent" }
+  radius: { type: integer, minimum: 0, maximum: 500, default: 0, description: "optional corner radius in pixels (0 keeps square corners)" }
+deterministic: true

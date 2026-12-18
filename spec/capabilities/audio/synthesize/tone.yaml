@@ -1,0 +1,41 @@
+capability: audio.synthesize.tone
+version: 1.0.0
+summary: 'Synthesize test audio signals: sine tone, white/pink/brown noise, or silence.'
+inputs:
+  spec:
+    type: Data
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  waveform:
+    type: string
+    enum:
+    - sine
+    - white
+    - pink
+    - brown
+    - silence
+    default: sine
+    description: signal type to generate
+  frequency:
+    type: number
+    minimum: 20
+    maximum: 20000
+    default: 440
+    description: frequency in Hz for sine tones
+  duration:
+    type: number
+    minimum: 0.1
+    maximum: 300
+    default: 1.0
+    description: duration in seconds
+  sample_rate:
+    type: integer
+    minimum: 8000
+    maximum: 96000
+    default: 44100
+    description: sample rate in Hz
+deterministic: true

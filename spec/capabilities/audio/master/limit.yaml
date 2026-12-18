@@ -1,0 +1,19 @@
+capability: audio.master.limit
+version: 1.0.0
+summary: Prevent audio peaks from clipping past a ceiling with a brick-wall limiter.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  ceiling_db:
+    type: number
+    minimum: -24
+    maximum: 0
+    default: -1.0
+    description: maximum peak ceiling in dB
+deterministic: true

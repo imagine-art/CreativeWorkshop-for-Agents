@@ -1,0 +1,19 @@
+capability: audio.edit.tempo
+version: 1.0.0
+summary: Speed up or slow down audio without changing pitch.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  factor:
+    type: number
+    minimum: 0.25
+    maximum: 4.0
+    default: 1.25
+    description: speed multiplier (1.0 unchanged, 2.0 twice as fast)
+deterministic: true

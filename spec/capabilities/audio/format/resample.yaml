@@ -1,0 +1,19 @@
+capability: audio.format.resample
+version: 1.0.0
+summary: Resample audio to a target sample rate.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  sample_rate:
+    type: integer
+    minimum: 8000
+    maximum: 192000
+    default: 44100
+    description: target sample rate in Hz (e.g. 16000, 44100, 48000)
+deterministic: true
