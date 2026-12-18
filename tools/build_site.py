@@ -15,8 +15,12 @@ It also writes the numbers the README shows, so they never go stale:
 import glob
 import json
 import os
+import sys
 
 import yaml
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOMAINS = {"image": "Image", "video": "Video", "audio": "Audio", "vector": "Vector", "design": "Design",
@@ -25,7 +29,7 @@ DOMAINS = {"image": "Image", "video": "Video", "audio": "Audio", "vector": "Vect
 
 
 def load(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -153,7 +157,7 @@ def main():
                               "recipe": True}
     out = sorted(items.values(), key=lambda e: ({"working": 0, "mapped": 1, "gap": 2}[e["status"]], e["id"]))
     os.makedirs(os.path.join(ROOT, "site", "data"), exist_ok=True)
-    with open(os.path.join(ROOT, "site", "data", "utilities.json"), "w") as f:
+    with open(os.path.join(ROOT, "site", "data", "utilities.json"), "w", encoding="utf-8") as f:
         json.dump({"utilities": out}, f, separators=(",", ":"), ensure_ascii=False)
     counts = {s: sum(1 for e in out if e["status"] == s) for s in ("working", "mapped", "gap")}
     projects = len({u.get("implementation") for u in research.get("utilities", [])
@@ -163,7 +167,7 @@ def main():
 
 
 def write_stats(total, working, domains, projects):
-    with open(os.path.join(ROOT, "site", "data", "stats.json"), "w") as f:
+    with open(os.path.join(ROOT, "site", "data", "stats.json"), "w", encoding="utf-8") as f:
         json.dump({"utilities": total, "working": working, "domains": domains, "projects": projects,
                    "badge": f"{working} working \u00b7 {total} mapped"}, f)
     cells = [(f"{total}", "utilities"), (f"{working}", "work today"), (f"{domains}", "creative domains"),
@@ -187,7 +191,7 @@ def write_stats(total, working, domains, projects):
         if i:
             parts.append(f'<rect x="{col * i - 1}" y="60" width="2" height="120" fill="#26262D"/>')
     parts.append("</svg>")
-    with open(os.path.join(ROOT, "site", "assets", "stats.svg"), "w") as f:
+    with open(os.path.join(ROOT, "site", "assets", "stats.svg"), "w", encoding="utf-8") as f:
         f.write("".join(parts))
 
 

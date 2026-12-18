@@ -21,7 +21,9 @@ class FontToolsTests(unittest.TestCase):
 
     def call(self, *requests):
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True).stdout
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+                             encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
     def invoke(self, cap, font_path=FONT, settings=None):
@@ -53,7 +55,7 @@ class FontToolsTests(unittest.TestCase):
         self.assertLess(sub["props"]["glyphs_after"], sub["props"]["glyphs_before"])
 
         svg = self.invoke("font.convert.glyphs-to-svg@1", settings={"text": "AB"})["result"]["outputs"]["vector"]
-        with open(svg["path"]) as f:
+        with open(svg["path"], encoding="utf-8") as f:
             self.assertIn("<path", f.read())
 
 

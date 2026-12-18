@@ -21,7 +21,9 @@ class Pypdfium2Tests(unittest.TestCase):
 
     def call(self, *requests):
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True).stdout
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+                             encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
     def test_extract_text_and_render_pages(self):

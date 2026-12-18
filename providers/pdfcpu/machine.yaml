@@ -35,6 +35,11 @@ runtime:
       sha256: 8625744a60b5f008183822e194a376ea920a3df67f283f8f1afb1677a36d0101
       extract: pdfcpu
       executable: pdfcpu
+    windows-x86_64:
+      url: https://github.com/pdfcpu/pdfcpu/releases/download/v0.16.4/pdfcpu_0.16.4_Windows_x86_64.zip
+      sha256: faf6c51d6f54d96a8c1ad5beee02143460b8ae97bd9630cbab1a253adaa43558
+      extract: pdfcpu.exe
+      executable: pdfcpu.exe
 entry: src/adapter.py
 fusable: false
 

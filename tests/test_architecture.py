@@ -21,7 +21,7 @@ FIXTURE = os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"
 
 def system_with(providers_dir=None, recipes_dir=None):
     """Compose the default machines over custom folders (state is shared so environments are reused)."""
-    with open(os.path.join(ROOT, "assembly", "default.yaml")) as f:
+    with open(os.path.join(ROOT, "assembly", "default.yaml"), encoding="utf-8") as f:
         assembly = yaml.safe_load(f)
     paths = {k: os.path.join(ROOT, v) for k, v in assembly["paths"].items()}
     if providers_dir:
@@ -30,7 +30,7 @@ def system_with(providers_dir=None, recipes_dir=None):
         paths["recipes_dir"] = recipes_dir
     assembly["paths"] = paths
     fd, path = tempfile.mkstemp(suffix=".yaml")
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         yaml.safe_dump(assembly, f)
     try:
         return compose(path)
@@ -94,7 +94,7 @@ class Errors(unittest.TestCase):
         try:
             os.makedirs(os.path.join(folder, "image", "loop"))
             for me, other in (("a", "b"), ("b", "a")):
-                with open(os.path.join(folder, "image", "loop", f"{me}.yaml"), "w") as f:
+                with open(os.path.join(folder, "image", "loop", f"{me}.yaml"), "w", encoding="utf-8") as f:
                     yaml.safe_dump({"recipe": f"image.loop.{me}", "input": "Image", "output": "Image",
                                     "steps": [f"loop.{other}"]}, f)
             s = system_with(recipes_dir=folder)
@@ -117,11 +117,12 @@ class Decoupling(unittest.TestCase):
 
     def test_the_dependency_checker_catches_coupling(self):
         violation = os.path.join(ROOT, "modules", "router-simple", "src", "_violation.py")
-        with open(violation, "w") as f:
+        with open(violation, "w", encoding="utf-8") as f:
             f.write("import store_cas_fs\n")
         try:
+            env = {**os.environ, "PYTHONUTF8": "1"}
             result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "validate.py")],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
         finally:
             os.remove(violation)
         self.assertEqual(result.returncode, 1)
@@ -141,8 +142,10 @@ class Coverage(unittest.TestCase):
             for name in ("pillow", "pillow-copy"):
                 shutil.copytree(os.path.join(ROOT, "providers", "pillow"), os.path.join(folder, name))
             manifest = os.path.join(folder, "pillow-copy", "machine.yaml")
-            text = open(manifest).read().replace("machine: pillow", "machine: pillow-copy")
-            open(manifest, "w").write(text)
+            with open(manifest, encoding="utf-8") as f:
+                text = f.read().replace("machine: pillow", "machine: pillow-copy")
+            with open(manifest, "w", encoding="utf-8") as f:
+                f.write(text)
             problems = system_with(providers_dir=folder)["registry"].problems
             self.assertTrue(any("already covered" in p for p in problems), problems)
         finally:
@@ -154,12 +157,15 @@ class Credit(unittest.TestCase):
         folder = os.path.join(ROOT, "providers", "zz-uncredited")
         shutil.copytree(os.path.join(ROOT, "providers", "vtracer"), folder)
         manifest = os.path.join(folder, "machine.yaml")
-        text = open(manifest).read().replace("machine: vtracer", "machine: zz-uncredited") \
-            .replace("visioncortex/vtracer", "someone-new/their-tool").replace("- image.vectorize.trace@1", "")
-        open(manifest, "w").write(text)
+        with open(manifest, encoding="utf-8") as f:
+            text = f.read().replace("machine: vtracer", "machine: zz-uncredited") \
+                .replace("visioncortex/vtracer", "someone-new/their-tool").replace("- image.vectorize.trace@1", "")
+        with open(manifest, "w", encoding="utf-8") as f:
+            f.write(text)
         try:
+            env = {**os.environ, "PYTHONUTF8": "1"}
             result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "validate.py")],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
         finally:
             shutil.rmtree(folder)
         self.assertEqual(result.returncode, 1)

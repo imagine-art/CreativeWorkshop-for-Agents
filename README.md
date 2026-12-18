@@ -55,7 +55,9 @@ languages and licenses. CreativeWorkshop gathers them into one box with one way 
 
 **Using an AI assistant (Claude, Cursor, Codex, etc.)?** Hand it this repository link and tell it what you want done — or [search the utility catalog](https://imagine-art.github.io/CreativeWorkshop-for-Agents/) and click **Give to AI** on any tool.
 
-**Running it yourself (macOS or Linux):** you need Git and [uv](https://github.com/astral-sh/uv).
+**Running it yourself (macOS, Linux, or Windows):** you need Git and [uv](https://github.com/astral-sh/uv).
+
+macOS / Linux:
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/imagine-art/CreativeWorkshop-for-Agents
@@ -63,6 +65,16 @@ cd CreativeWorkshop-for-Agents
 git sparse-checkout set bin assembly spec modules runtimes interfaces providers recipes examples
 bin/cw search
 bin/cw run recipes/image/social/retro-avatar.yaml examples/landscape.png -o retro-avatar.webp
+```
+
+Windows (PowerShell):
+
+```powershell
+git clone --depth 1 --filter=blob:none --sparse https://github.com/imagine-art/CreativeWorkshop-for-Agents
+cd CreativeWorkshop-for-Agents
+git sparse-checkout set bin assembly spec modules runtimes interfaces providers recipes examples
+bin\cw.cmd search
+bin\cw.cmd run recipes\image\social\retro-avatar.yaml examples\landscape.png -o retro-avatar.webp
 ```
 
 The last command writes `retro-avatar.webp` in the repository folder. No git history or unused docs are downloaded, and each tool installs only its own required files and dependencies lazily on first use — after that, repeated steps come straight from the cache.
@@ -145,13 +157,15 @@ The numbers above and the website update themselves from this repository on ever
 CreativeWorkshop is built so an agent never needs to know a single tool by name.
 
 - **Today:** an agent writes a recipe or calls `cw` directly. Every error says what went wrong, where, and how to fix it.
-- **Today, over MCP:** `bin/cw-mcp` is an MCP server with the same five verbs as tools (`search`, `describe`, `plan`, `run`, `inspect`), so any MCP client can use the whole box. Results stay inside a workspace folder you choose.
+- **Today, over MCP:** `bin/cw-mcp` (`bin\cw-mcp.cmd` on Windows) is an MCP server with the same five verbs as tools (`search`, `describe`, `plan`, `run`, `inspect`), so any MCP client can use the whole box. Results stay inside a workspace folder you choose.
 
 ```json
 { "mcpServers": { "creative-workshop": {
     "command": "/path/to/CreativeWorkshop-for-Agents/bin/cw-mcp",
     "env": { "CW_WORKSPACE": "/path/to/your/project" } } } }
 ```
+
+On Windows, set `"command"` to `"C:\\path\\to\\CreativeWorkshop-for-Agents\\bin\\cw-mcp.cmd"`.
 
 More in [interfaces/interface-mcp](interfaces/interface-mcp/README.md). Read the full design in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import shutil
 import stat
 import subprocess
@@ -28,6 +29,12 @@ import zipfile
 
 NO_NETWORK = "(version 1)(allow default)(deny network*)"
 _ARCH_ALIASES = {"aarch64": "arm64", "arm64": "arm64", "amd64": "x86_64", "x86_64": "x86_64"}
+_WIN_KEEP_ENV = (
+    "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP",
+    "PATHEXT", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "SYSTEMDRIVE",
+    "HOMEDRIVE", "HOMEPATH", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
+)
 
 
 def _platform_key():
@@ -40,7 +47,7 @@ def _safe_relpath(rel):
     """Ensure a manifest-declared relative path cannot escape its destination directory."""
     if not isinstance(rel, str) or not rel.strip():
         raise _error("runtime.invalid-path", f"invalid empty path: {rel!r}", "use a clean relative path")
-    norm = os.path.normpath(rel.replace("\\", "/"))
+    norm = posixpath.normpath(rel.replace("\\", "/"))
     if norm.startswith(("/", "..")) or norm == "." or "/../" in f"/{norm}/":
         raise _error("runtime.invalid-path", f"unsafe path {rel!r}", "paths must stay inside the workspace")
     return norm
@@ -48,7 +55,7 @@ def _safe_relpath(rel):
 
 def _safe_filename(name):
     norm = _safe_relpath(name)
-    if os.sep in norm or "/" in norm:
+    if "/" in norm or "\\" in norm:
         raise _error("runtime.invalid-path", f"executable must be a plain filename, got {name!r}",
                      "use a single filename without directories")
     return norm
@@ -65,7 +72,7 @@ def _download_verified(url, expected_sha256, dest_path):
     digest = hashlib.sha256()
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "CreativeWorkshop/0.1"})
-        with urllib.request.urlopen(req, timeout=120) as resp, open(dest_path, "wb") as out:
+        with urllib.request.urlopen(req, timeout=180) as resp, open(dest_path, "wb") as out:
             while True:
                 chunk = resp.read(65536)
                 if not chunk:
@@ -85,13 +92,14 @@ def _download_verified(url, expected_sha256, dest_path):
 def _extract_single_member(archive_path, extract_target, dest_path):
     """Extract only the single declared file from a tar/zip archive (no extractall)."""
     target_norm = _safe_relpath(extract_target)
+    target_base = posixpath.basename(target_norm)
     lower = archive_path.lower()
     if lower.endswith(".zip"):
         with zipfile.ZipFile(archive_path, "r") as zf:
             names = [n for n in zf.namelist() if not n.endswith("/")]
-            match = next((n for n in names if os.path.normpath(n) == target_norm), None)
+            match = next((n for n in names if posixpath.normpath(n.replace("\\", "/")) == target_norm), None)
             if match is None:
-                match = next((n for n in names if os.path.basename(n) == os.path.basename(target_norm)), None)
+                match = next((n for n in names if posixpath.basename(n.replace("\\", "/")) == target_base), None)
             if match is None:
                 raise _error("runtime.extract-failed", f"{extract_target!r} not found in archive",
                              "check runtime.binary.*.extract in machine.yaml")
@@ -101,9 +109,9 @@ def _extract_single_member(archive_path, extract_target, dest_path):
     if lower.endswith((".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tar")):
         with tarfile.open(archive_path, "r:*") as tf:
             members = [m for m in tf.getmembers() if m.isfile()]
-            match = next((m for m in members if os.path.normpath(m.name) == target_norm), None)
+            match = next((m for m in members if posixpath.normpath(m.name.replace("\\", "/")) == target_norm), None)
             if match is None:
-                match = next((m for m in members if os.path.basename(m.name) == os.path.basename(target_norm)), None)
+                match = next((m for m in members if posixpath.basename(m.name.replace("\\", "/")) == target_base), None)
             if match is None:
                 raise _error("runtime.extract-failed", f"{extract_target!r} not found in archive",
                              "check runtime.binary.*.extract in machine.yaml")
@@ -115,6 +123,18 @@ def _extract_single_member(archive_path, extract_target, dest_path):
                 shutil.copyfileobj(src, dst)
         return
     shutil.copyfile(archive_path, dest_path)
+
+
+def _rmtree(path):
+    """Cross-platform rmtree that clears Windows read-only attributes (e.g. .git/objects)."""
+    def _on_err(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            func(p)
+        except Exception:
+            pass
+    if os.path.exists(path):
+        shutil.rmtree(path, onerror=_on_err)
 
 
 def _fetch_sparse_source(source, dest_dir):
@@ -130,8 +150,7 @@ def _fetch_sparse_source(source, dest_dir):
     if not git:
         raise _error("runtime.missing-git", "git is required to fetch sparse provider sources",
                      "install git and try again")
-    if os.path.exists(dest_dir):
-        shutil.rmtree(dest_dir)
+    _rmtree(dest_dir)
     os.makedirs(dest_dir, exist_ok=True)
     _run([git, "init", "--quiet", dest_dir])
     _run([git, "-C", dest_dir, "remote", "add", "origin", repo])
@@ -139,23 +158,32 @@ def _fetch_sparse_source(source, dest_dir):
     _run([git, "-C", dest_dir, "sparse-checkout", "set", "--no-cone", *paths])
     # Prefer blobless shallow fetch (downloads only the trees + requested blobs, zero history).
     filtered = subprocess.run([git, "-C", dest_dir, "fetch", "--quiet", "--depth", "1",
-                               "--filter=blob:none", "origin", ref], capture_output=True, text=True)
+                               "--filter=blob:none", "origin", ref],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
     if filtered.returncode != 0:
         _run([git, "-C", dest_dir, "fetch", "--quiet", "--depth", "1", "origin", ref])
     _run([git, "-C", dest_dir, "checkout", "--quiet", "--detach", "FETCH_HEAD"])
     if source.get("strip_git", True):
-        shutil.rmtree(os.path.join(dest_dir, ".git"), ignore_errors=True)
+        _rmtree(os.path.join(dest_dir, ".git"))
+
+
+def _site_packages(env):
+    win = os.path.join(env, "Lib", "site-packages")
+    if os.path.isdir(win):
+        return win
+    matches = glob.glob(os.path.join(env, "lib", "python*", "site-packages"))
+    return matches[0] if matches else None
 
 
 def _write_source_pth(env, source_dir, subdirs):
-    matches = glob.glob(os.path.join(env, "lib", "python*", "site-packages"))
-    if not matches:
+    site_dir = _site_packages(env)
+    if not site_dir:
         return
     entries = []
     for sub in (subdirs or [""]):
-        entry = os.path.join(source_dir, _safe_relpath(sub)) if sub else source_dir
+        entry = os.path.join(source_dir, *_safe_relpath(sub).split("/")) if sub else source_dir
         entries.append(os.path.abspath(entry))
-    with open(os.path.join(matches[0], "_cw_source.pth"), "w") as f:
+    with open(os.path.join(site_dir, "_cw_source.pth"), "w", encoding="utf-8") as f:
         f.write("\n".join(entries) + "\n")
 
 
@@ -201,7 +229,7 @@ class VenvRuntime:
         stamp = hashlib.sha256(stamp_payload).hexdigest()
         stamp_file = os.path.join(env, ".cw-stamp")
         if os.path.exists(stamp_file):
-            with open(stamp_file) as f:
+            with open(stamp_file, encoding="utf-8") as f:
                 if f.read() == stamp:
                     return env
 
@@ -223,7 +251,7 @@ class VenvRuntime:
         if binary_spec:
             self._install_binary(binary_spec, os.path.join(env, "bin"))
 
-        with open(stamp_file, "w") as f:
+        with open(stamp_file, "w", encoding="utf-8") as f:
             f.write(stamp)
         return env
 
@@ -240,7 +268,8 @@ class VenvRuntime:
                 _extract_single_member(tmp, spec["extract"], dest)
             else:
                 shutil.copyfile(tmp, dest)
-            os.chmod(dest, os.stat(dest).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            if os.name != "nt":
+                os.chmod(dest, os.stat(dest).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
@@ -248,21 +277,26 @@ class VenvRuntime:
     def session(self, provider):
         env = self.ensure(provider)
         manifest = provider["manifest"]
-        command = [_python(env), "-I", os.path.join(provider["dir"], manifest["entry"])]
-        sandboxed = manifest.get("runtime", {}).get("network", "none") == "none" and shutil.which("sandbox-exec")
+        command = [_python(env), "-I", "-X", "utf8", os.path.join(provider["dir"], manifest["entry"])]
+        sandboxed = (
+            os.name != "nt"
+            and manifest.get("runtime", {}).get("network", "none") == "none"
+            and shutil.which("sandbox-exec")
+        )
         if sandboxed:
             command = ["sandbox-exec", "-p", NO_NETWORK] + command
-        proc_env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        proc_env = _base_proc_env(env)
         bin_dir = os.path.join(env, "bin")
         if os.path.isdir(bin_dir):
-            proc_env["PATH"] = f"{bin_dir}:{proc_env['PATH']}"
+            proc_env["PATH"] = f"{bin_dir}{os.pathsep}{proc_env['PATH']}"
             proc_env["CW_BIN_DIR"] = bin_dir
         source_dir = os.path.join(env, "source")
         if os.path.isdir(source_dir):
             proc_env["CW_SOURCE_DIR"] = source_dir
-        log = open(os.path.join(self.logs, f"{manifest['machine']}.log"), "a")
+        log = open(os.path.join(self.logs, f"{manifest['machine']}.log"), "a", encoding="utf-8")
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                   text=True, cwd=provider["dir"], env=proc_env)
+                                   text=True, encoding="utf-8", errors="replace",
+                                   cwd=provider["dir"], env=proc_env)
         return Session(manifest["machine"], process, log, bool(sandboxed))
 
 
@@ -278,7 +312,7 @@ class Session:
                                                  "method": method, "params": params or {}}) + "\n")
             self.process.stdin.flush()
             line = self.process.stdout.readline()
-        except BrokenPipeError:
+        except (BrokenPipeError, OSError):
             line = ""
         if not line:
             raise _error("runtime.crashed", f"provider {self.name} stopped unexpectedly",
@@ -292,15 +326,39 @@ class Session:
 
     def close(self):
         if self.process.poll() is None:
-            self.process.stdin.close()
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass
             try:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+                self.process.wait(timeout=5)
+        for stream in (self.process.stdin, self.process.stdout):
+            try:
+                if stream and not stream.closed:
+                    stream.close()
+            except OSError:
+                pass
         self.log.close()
 
 
+def _base_proc_env(env):
+    if os.name == "nt":
+        proc_env = {k: os.environ[k] for k in _WIN_KEEP_ENV if k in os.environ}
+        sys_root = proc_env.get("SYSTEMROOT") or proc_env.get("WINDIR") or r"C:\Windows"
+        parts = [os.path.join(env, "Scripts"), os.path.join(sys_root, "System32"), sys_root]
+        proc_env["PATH"] = os.pathsep.join(parts)
+        proc_env["PYTHONUTF8"] = "1"
+        proc_env["PYTHONIOENCODING"] = "utf-8"
+        return proc_env
+    return {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONUTF8": "1"}
+
+
 def _python(env):
+    if os.name == "nt":
+        return os.path.join(env, "Scripts", "python.exe")
     return os.path.join(env, "bin", "python")
 
 
@@ -317,7 +375,7 @@ def _archive_suffix(url):
 
 
 def _run(command):
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise _error("runtime.install-failed", f"could not prepare environment: {' '.join(command[:3])}",
                      result.stderr.strip()[-500:] or "check your network connection and try again")

@@ -9,6 +9,9 @@ import sys
 
 import yaml
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GROUPS = ("modules", "runtimes", "interfaces", "providers", "crawlers", "kits")
 REQUIRED = ("machine", "kind", "implements", "entry", "version", "status", "license")
@@ -16,7 +19,7 @@ problems = []
 
 
 def load(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -36,7 +39,8 @@ for group in GROUPS:
 forbidden = {name.replace("-", "_") for name in machines} | set(GROUPS) | {"assembly", "spec"}
 for name, folder in machines.items():
     for py in glob.glob(os.path.join(folder, "**", "*.py"), recursive=True):
-        tree = ast.parse(open(py).read())
+        with open(py, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
         for node in ast.walk(tree):
             mods = []
             if isinstance(node, ast.Import):
@@ -76,7 +80,8 @@ tools = sorted(n for n, folder in machines.items() if os.path.basename(os.path.d
 pattern = re.compile(r"\b(" + "|".join(map(re.escape, tools)) + r")\b", re.IGNORECASE) if tools else None
 for path in glob.glob(os.path.join(ROOT, "spec", "**", "*.yaml"), recursive=True) + \
         glob.glob(os.path.join(ROOT, "recipes", "**", "*.yaml"), recursive=True):
-    match = pattern and pattern.search(open(path).read())
+    with open(path, encoding="utf-8") as f:
+        match = pattern and pattern.search(f.read())
     if match:
         problems.append(f"{os.path.relpath(path, ROOT)}: names the tool {match.group(0)!r}; say what to do, not which tool does it")
 

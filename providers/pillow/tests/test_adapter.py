@@ -4,6 +4,7 @@
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,12 @@ from PIL import Image
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 
 
+def _open_copy(path):
+    with Image.open(path) as im:
+        im.load()
+        return im.copy()
+
+
 class Adapter(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -22,9 +29,14 @@ class Adapter(unittest.TestCase):
         image.putpixel((0, 0), (0, 0, 0, 0))                  # one transparent pixel
         image.save(self.rgba)
 
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
     def call(self, *requests):
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True).stdout
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+                             encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
     def png(self, name, image):
@@ -44,35 +56,35 @@ class Adapter(unittest.TestCase):
 
     def test_invert_keeps_transparency(self):
         out = self.invoke("image.adjust.invert@1")["result"]["outputs"]["image"]
-        image = Image.open(out["path"])
+        image = _open_copy(out["path"])
         self.assertEqual(image.getpixel((0, 0))[3], 0)
         self.assertEqual(image.getpixel((1, 1)), (245, 235, 225, 255))
 
     def test_jpeg_flattens_transparency_onto_white(self):
         out = self.invoke("image.format.convert@1", {"format": "jpeg", "quality": 90})["result"]["outputs"]["image"]
-        self.assertEqual(Image.open(out["path"]).mode, "RGB")
+        self.assertEqual(_open_copy(out["path"]).mode, "RGB")
 
     def test_crop_by_box_keeps_only_that_rectangle(self):
         out = self.invoke("image.geometry.crop@1", {"box": "4, 2, 10, 6", "aspect": 1, "gravity": "center"})
-        image = Image.open(out["result"]["outputs"]["image"]["path"])
+        image = _open_copy(out["result"]["outputs"]["image"]["path"])
         self.assertEqual(image.size, (10, 6))
         self.assertEqual(image.getpixel((0, 0)), (10, 20, 30, 255))
 
     def test_crop_by_box_is_clamped_to_the_image(self):
         out = self.invoke("image.geometry.crop@1", {"box": "-5,-5,12,9", "aspect": 1, "gravity": "center"})
-        self.assertEqual(Image.open(out["result"]["outputs"]["image"]["path"]).size, (7, 4))
+        self.assertEqual(_open_copy(out["result"]["outputs"]["image"]["path"]).size, (7, 4))
 
     def test_crop_by_aspect_and_gravity(self):
         left = self.invoke("image.geometry.crop@1", {"box": "", "aspect": 1, "gravity": "top-left"})
-        image = Image.open(left["result"]["outputs"]["image"]["path"])
+        image = _open_copy(left["result"]["outputs"]["image"]["path"])
         self.assertEqual(image.size, (20, 20))
         self.assertEqual(image.getpixel((0, 0))[3], 0)         # the transparent corner was kept
         right = self.invoke("image.geometry.crop@1", {"box": "", "aspect": 1, "gravity": "bottom-right"})
-        self.assertEqual(Image.open(right["result"]["outputs"]["image"]["path"]).getpixel((0, 0)), (10, 20, 30, 255))
+        self.assertEqual(_open_copy(right["result"]["outputs"]["image"]["path"]).getpixel((0, 0)), (10, 20, 30, 255))
 
     def test_crop_to_wide_aspect_keeps_the_full_height(self):
         out = self.invoke("image.geometry.crop@1", {"box": "", "aspect": 16 / 9, "gravity": "center"})
-        self.assertEqual(Image.open(out["result"]["outputs"]["image"]["path"]).size, (36, 20))
+        self.assertEqual(_open_copy(out["result"]["outputs"]["image"]["path"]).size, (36, 20))
 
     def test_crop_rejects_a_box_that_misses_the_image(self):
         response = self.invoke("image.geometry.crop@1", {"box": "100,100,10,10", "aspect": 1, "gravity": "center"})
@@ -81,25 +93,25 @@ class Adapter(unittest.TestCase):
 
     def test_flip_mirrors_each_direction(self):
         across = self.invoke("image.geometry.flip@1", {"direction": "horizontal"})["result"]["outputs"]["image"]
-        image = Image.open(across["path"])
+        image = _open_copy(across["path"])
         self.assertEqual(image.getpixel((39, 0))[3], 0)
         self.assertEqual(image.getpixel((0, 0)), (10, 20, 30, 255))
         down = self.invoke("image.geometry.flip@1", {"direction": "vertical"})["result"]["outputs"]["image"]
-        self.assertEqual(Image.open(down["path"]).getpixel((0, 19))[3], 0)
+        self.assertEqual(_open_copy(down["path"]).getpixel((0, 19))[3], 0)
 
     def test_trim_removes_a_solid_border(self):
         picture = Image.new("RGB", (40, 20), (255, 255, 255))
         picture.paste(Image.new("RGB", (20, 10), (200, 0, 0)), (10, 5))
         path = self.png("bordered.png", picture)
         out = self.invoke("image.geometry.trim@1", {"tolerance": 0}, path)["result"]["outputs"]["image"]
-        self.assertEqual(Image.open(out["path"]).size, (20, 10))
+        self.assertEqual(_open_copy(out["path"]).size, (20, 10))
 
     def test_trim_removes_transparent_margins(self):
         picture = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
         picture.paste(Image.new("RGBA", (20, 10), (10, 20, 30, 255)), (8, 4))
         path = self.png("margin.png", picture)
         out = self.invoke("image.geometry.trim@1", {"tolerance": 0}, path)["result"]["outputs"]["image"]
-        self.assertEqual(Image.open(out["path"]).size, (20, 10))
+        self.assertEqual(_open_copy(out["path"]).size, (20, 10))
 
     def test_unsupported_capability_is_an_error_not_a_crash(self):
         response = self.invoke("image.nope@1")
@@ -107,12 +119,12 @@ class Adapter(unittest.TestCase):
 
     def test_brightness_contrast_and_hue_saturation(self):
         bright = self.invoke("image.adjust.brightness-contrast@1", {"brightness": 2.0, "contrast": 1.0})
-        px = Image.open(bright["result"]["outputs"]["image"]["path"]).getpixel((1, 1))
+        px = _open_copy(bright["result"]["outputs"]["image"]["path"]).getpixel((1, 1))
         self.assertGreater(px[0], 10)
-        self.assertEqual(Image.open(bright["result"]["outputs"]["image"]["path"]).getpixel((0, 0))[3], 0)
+        self.assertEqual(_open_copy(bright["result"]["outputs"]["image"]["path"]).getpixel((0, 0))[3], 0)
 
         desat = self.invoke("image.adjust.hue-saturation@1", {"hue": 60, "saturation": 0.0})
-        px2 = Image.open(desat["result"]["outputs"]["image"]["path"]).getpixel((1, 1))
+        px2 = _open_copy(desat["result"]["outputs"]["image"]["path"]).getpixel((1, 1))
         self.assertEqual(px2[0], px2[1])
         self.assertEqual(px2[1], px2[2])
 
@@ -127,7 +139,7 @@ class Adapter(unittest.TestCase):
         ):
             res = self.invoke(cap, settings)
             self.assertIn("result", res, (cap, res))
-            self.assertEqual(Image.open(res["result"]["outputs"]["image"]["path"]).size, (40, 20))
+            self.assertEqual(_open_copy(res["result"]["outputs"]["image"]["path"]).size, (40, 20))
 
     def test_filters_and_profile_conversion(self):
         for cap, settings in (
@@ -139,14 +151,14 @@ class Adapter(unittest.TestCase):
         ):
             res = self.invoke(cap, settings)
             self.assertIn("result", res, (cap, res))
-            self.assertEqual(Image.open(res["result"]["outputs"]["image"]["path"]).size, (40, 20))
+            self.assertEqual(_open_copy(res["result"]["outputs"]["image"]["path"]).size, (40, 20))
 
     def test_pad_border_text_and_watermark(self):
         padded = self.invoke("image.geometry.pad@1", {"padding": 10, "width": 0, "height": 0, "aspect": "", "color": "#ffffff"})
-        self.assertEqual(Image.open(padded["result"]["outputs"]["image"]["path"]).size, (60, 40))
+        self.assertEqual(_open_copy(padded["result"]["outputs"]["image"]["path"]).size, (60, 40))
 
         bordered = self.invoke("image.composite.border@1", {"width": 5, "color": "#000000", "radius": 4})
-        self.assertEqual(Image.open(bordered["result"]["outputs"]["image"]["path"]).size, (50, 30))
+        self.assertEqual(_open_copy(bordered["result"]["outputs"]["image"]["path"]).size, (50, 30))
 
         txt = self.invoke("image.composite.text@1", {
             "text": "Hi", "size": 12, "color": "#ffffff", "stroke_width": 1,
@@ -161,18 +173,18 @@ class Adapter(unittest.TestCase):
 
     def test_histogram_palette_and_typeset_text(self):
         hist_out = self.invoke("image.analyze.histogram@1")["result"]["outputs"]["histogram"]
-        with open(hist_out["path"]) as f:
+        with open(hist_out["path"], encoding="utf-8") as f:
             hist = json.load(f)
         self.assertEqual(len(hist["channels"]["red"]["histogram"]), 256)
 
         pal_out = self.invoke("image.analyze.palette@1", {"colors": 4})["result"]["outputs"]["palette"]
-        with open(pal_out["path"]) as f:
+        with open(pal_out["path"], encoding="utf-8") as f:
             pal = json.load(f)
         self.assertGreaterEqual(pal["count"], 1)
         self.assertTrue(pal["colors"][0]["hex"].startswith("#"))
 
         txt_file = os.path.join(self.dir, "hello.txt")
-        with open(txt_file, "w") as f:
+        with open(txt_file, "w", encoding="utf-8") as f:
             f.write("Hello world")
         res = self.call({"method": "invoke", "params": {
             "capability": "design.typeset.text-image@1",
@@ -181,7 +193,7 @@ class Adapter(unittest.TestCase):
             "output_dir": self.dir,
         }})[0]
         self.assertIn("result", res)
-        im = Image.open(res["result"]["outputs"]["image"]["path"])
+        im = _open_copy(res["result"]["outputs"]["image"]["path"])
         self.assertGreater(im.width, 32)
         self.assertGreater(im.height, 32)
 

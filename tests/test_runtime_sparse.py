@@ -14,6 +14,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -22,6 +23,20 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_PATH = os.path.join(ROOT, "runtimes", "runtime-venv", "src", "machine.py")
+
+
+def _rmtree(path):
+    if not os.path.exists(path):
+        return
+
+    def _on_error(func, target, _exc):
+        try:
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            func(target)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onerror=_on_error)
 
 
 def _load_runtime():
@@ -39,18 +54,19 @@ def _make_git_repo(path):
     subprocess.run(["git", "-C", path, "config", "user.email", "test@example.com"], check=True)
     subprocess.run(["git", "-C", path, "config", "user.name", "Test"], check=True)
 
-    with open(os.path.join(path, "bloat", "huge.txt"), "w") as f:
+    with open(os.path.join(path, "bloat", "huge.txt"), "w", encoding="utf-8") as f:
         f.write("unused bloat commit 1\n")
     subprocess.run(["git", "-C", path, "add", "."], check=True)
     subprocess.run(["git", "-C", path, "commit", "--quiet", "-m", "initial"], check=True)
 
-    with open(os.path.join(path, "core", "helper.py"), "w") as f:
+    with open(os.path.join(path, "core", "helper.py"), "w", encoding="utf-8") as f:
         f.write("VALUE = 42\n")
-    with open(os.path.join(path, "bloat", "extra.txt"), "w") as f:
+    with open(os.path.join(path, "bloat", "extra.txt"), "w", encoding="utf-8") as f:
         f.write("more unused bloat commit 2\n")
     subprocess.run(["git", "-C", path, "add", "."], check=True)
     subprocess.run(["git", "-C", path, "commit", "--quiet", "-m", "add core"], check=True)
-    head = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+    head = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True,
+                          encoding="utf-8", check=True)
     return head.stdout.strip()
 
 
@@ -64,12 +80,12 @@ class SparseSourceTests(unittest.TestCase):
         os.makedirs(os.path.join(self.provider_dir, "src"), exist_ok=True)
 
     def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        _rmtree(self.tmp)
 
     def test_sparse_source_fetches_only_needed_paths_without_git_history(self):
         commit = _make_git_repo(self.repo_dir)
         adapter_path = os.path.join(self.provider_dir, "src", "adapter.py")
-        with open(adapter_path, "w") as f:
+        with open(adapter_path, "w", encoding="utf-8") as f:
             f.write(
                 "import json, os, sys\n"
                 "from core import helper\n"
@@ -128,13 +144,13 @@ class BinaryProvisionTests(unittest.TestCase):
         os.makedirs(os.path.join(self.provider_dir, "src"), exist_ok=True)
 
     def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        _rmtree(self.tmp)
 
-    def _make_tar_gz(self):
+    def _make_tar_gz(self, exe_name):
         archive = os.path.join(self.tmp, "tool-1.0.tar.gz")
         with tarfile.open(archive, "w:gz") as tf:
-            script = b"#!/bin/sh\necho hello-from-bin\n"
-            info = tarfile.TarInfo("tool-1.0/bin/mytool")
+            script = b"@echo hello-from-bin\r\n" if os.name == "nt" else b"#!/bin/sh\necho hello-from-bin\n"
+            info = tarfile.TarInfo(f"tool-1.0/bin/{exe_name}")
             info.size = len(script)
             tf.addfile(info, io.BytesIO(script))
             readme = b"ignored doc file\n"
@@ -146,16 +162,18 @@ class BinaryProvisionTests(unittest.TestCase):
         return archive, sha
 
     def test_binary_extracts_only_declared_executable_and_runs_in_session(self):
-        archive, sha = self._make_tar_gz()
+        exe_name = "mytool.cmd" if os.name == "nt" else "mytool"
+        archive, sha = self._make_tar_gz(exe_name)
         plat = self.mod._platform_key()
         adapter_path = os.path.join(self.provider_dir, "src", "adapter.py")
-        with open(adapter_path, "w") as f:
+        with open(adapter_path, "w", encoding="utf-8") as f:
             f.write(
                 "import json, os, subprocess, sys\n"
                 "for line in sys.stdin:\n"
                 "    req = json.loads(line)\n"
-                "    exe = os.path.join(os.environ['CW_BIN_DIR'], 'mytool')\n"
-                "    out = subprocess.check_output([exe], text=True).strip()\n"
+                f"    exe = os.path.join(os.environ['CW_BIN_DIR'], {exe_name!r})\n"
+                "    cmd = ['cmd', '/c', exe] if os.name == 'nt' else [exe]\n"
+                "    out = subprocess.check_output(cmd, text=True, encoding='utf-8').strip()\n"
                 "    sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': {'out': out}}) + '\\n')\n"
                 "    sys.stdout.flush()\n"
             )
@@ -173,8 +191,8 @@ class BinaryProvisionTests(unittest.TestCase):
                         plat: {
                             "url": "https://example.invalid/tool-1.0.tar.gz",
                             "sha256": sha,
-                            "extract": "tool-1.0/bin/mytool",
-                            "executable": "mytool",
+                            "extract": f"tool-1.0/bin/{exe_name}",
+                            "executable": exe_name,
                         }
                     },
                 },
@@ -190,7 +208,7 @@ class BinaryProvisionTests(unittest.TestCase):
             env = rt.ensure(provider)
 
         bin_dir = os.path.join(env, "bin")
-        self.assertTrue(os.path.isfile(os.path.join(bin_dir, "mytool")))
+        self.assertTrue(os.path.isfile(os.path.join(bin_dir, exe_name)))
         self.assertFalse(os.path.exists(os.path.join(bin_dir, "README.md")))
 
         session = rt.session(provider)

@@ -18,6 +18,9 @@ from collections import OrderedDict
 
 import yaml
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PER_ROW = 30
 SIZE = 26                 # 30 × 26 px = 780 px: fits GitHub's README column with room to spare
@@ -28,7 +31,7 @@ def pioneers():
     """One entry per owner (a person or organisation), with every project of theirs we use."""
     owners = OrderedDict()
     for path in sorted(glob.glob(os.path.join(ROOT, "providers", "*", "machine.yaml"))):
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             m = yaml.safe_load(f)
         up = m.get("upstream") or {}
         repo = up.get("repo", "")
@@ -97,7 +100,7 @@ def _sized(url, pixels):
 
 def render():
     people = pioneers()
-    with open(os.path.join(ROOT, "README.md")) as f:
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
         readme = f.read()
     section = readme_section(people)
     if START in readme:
@@ -113,8 +116,12 @@ def stale():
     out = []
     for name, content in render().items():
         path = os.path.join(ROOT, name)
-        if not os.path.exists(path) or open(path).read() != content:
+        if not os.path.exists(path):
             out.append(name)
+        else:
+            with open(path, encoding="utf-8") as f:
+                if f.read() != content:
+                    out.append(name)
     return out
 
 
@@ -127,6 +134,6 @@ if __name__ == "__main__":
         print("✓ every project we build on is credited")
         sys.exit(0)
     for name, content in render().items():
-        with open(os.path.join(ROOT, name), "w") as f:
+        with open(os.path.join(ROOT, name), "w", encoding="utf-8", newline="\n") as f:
             f.write(content)
     print(f"✓ credited {len(pioneers())} pioneers in README.md and PIONEERS.md")

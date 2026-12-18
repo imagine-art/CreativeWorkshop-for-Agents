@@ -22,19 +22,29 @@
     Document: "file.pdf", Font: "font.ttf", Mesh: "model.glb", Scene: "scene.glb" };
   const STATUS_LABEL = { working: "Works now", mapped: "Coming", gap: "No tool yet" };
   const RUN_MODES = [
-    { id: "first", label: "First time" },
-    { id: "ai",    label: "Give to AI" },
-    { id: "local", label: "Have the repo" },
+    { id: "first",   label: "Mac / Linux" },
+    { id: "windows", label: "Windows" },
+    { id: "ai",      label: "Give to AI" },
+    { id: "local",   label: "Have the repo" },
   ];
 
   const $ = (id) => document.getElementById(id);
   const input = $("q"), resultsEl = $("results"), wrap = $("results-wrap");
+  const isWindows = (function () {
+    try {
+      const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "";
+      return /win/i.test(plat);
+    } catch (e) {
+      return false;
+    }
+  })();
+  const defaultMode = isWindows ? "windows" : "first";
   const savedMode = (function () {
     try {
       const m = localStorage.getItem("cw-run-mode");
-      return RUN_MODES.some((r) => r.id === m) ? m : "first";
+      return RUN_MODES.some((r) => r.id === m) ? m : defaultMode;
     } catch (e) {
-      return "first";
+      return defaultMode;
     }
   })();
   const state = { task: "all", domain: "all", status: "all", runMode: savedMode, all: [], byId: new Map(), index: null, timer: 0 };
@@ -59,24 +69,34 @@
     const file = SAMPLE_FILE[item.input] || "input.file";
     const id = item.id;
     const sparseClone = "git clone --depth 1 --filter=blob:none --sparse " + REPO + " ~/.creativeworkshop && git -C ~/.creativeworkshop sparse-checkout set " + CLONE_DIRS;
+    const winClone = "git clone --depth 1 --filter=blob:none --sparse " + REPO + " \"$HOME\\.creativeworkshop\"; git -C \"$HOME\\.creativeworkshop\" sparse-checkout set " + CLONE_DIRS;
+    if (mode === "windows") {
+      return {
+        lead: "On Windows (PowerShell)? This grabs only what's needed into <code>%USERPROFILE%\\.creativeworkshop</code> (no git history, only this tool's files on first run), then runs from your current folder:",
+        code: "if (!(Test-Path \"$HOME\\.creativeworkshop\")) { " + winClone + " }\n& \"$HOME\\.creativeworkshop\\bin\\cw.cmd\" run " + id + " " + file,
+        copyLabel: "Copy",
+        note: "Replace <code>" + esc(file) + "</code> with your file · Needs <code>git</code> and <a href=\"" + UV_DOCS + "\" target=\"_blank\" rel=\"noopener\">uv</a> · See settings: <code>&amp; \"$HOME\\.creativeworkshop\\bin\\cw.cmd\" describe " + esc(id) + "</code>",
+      };
+    }
     if (mode === "ai") {
       return {
         lead: "Paste this to Claude, Cursor, Codex or any coding agent — it grabs only the engine (no git history) if it isn't on your PC yet:",
-        code: "Use CreativeWorkshop (" + REPO + "). If ~/.creativeworkshop is missing, fetch only the engine with `" + sparseClone + "` (needs git and uv). Check settings with `~/.creativeworkshop/bin/cw describe " + id + "`, then run `~/.creativeworkshop/bin/cw run " + id + "` on my file.",
+        code: "Use CreativeWorkshop (" + REPO + "). If ~/.creativeworkshop is missing, fetch only the engine with `" + sparseClone + "` (needs git and uv). Use `~/.creativeworkshop/bin/cw` on Mac/Linux or `%USERPROFILE%\\.creativeworkshop\\bin\\cw.cmd` on Windows: check settings with `describe " + id + "`, then run `" + id + "` on my file.",
         copyLabel: "Copy prompt",
-        note: "Already using MCP? Connect <code>bin/cw-mcp</code> and ask your agent to run <code>" + esc(id) + "</code>. · <a href=\"" + MCP_DOCS + "\" target=\"_blank\" rel=\"noopener\">MCP setup</a>",
+        note: "Already using MCP? Connect <code>bin/cw-mcp</code> (<code>bin\\cw-mcp.cmd</code> on Windows) and ask your agent to run <code>" + esc(id) + "</code>. · <a href=\"" + MCP_DOCS + "\" target=\"_blank\" rel=\"noopener\">MCP setup</a>",
       };
     }
     if (mode === "local") {
+      const cmd = isWindows ? "bin\\cw.cmd" : "bin/cw";
       return {
         lead: "Already inside your CreativeWorkshop folder? Run it directly:",
-        code: "bin/cw run " + id + " " + file,
+        code: cmd + " run " + id + " " + file,
         copyLabel: "Copy",
-        note: "<code>bin/cw describe " + esc(id) + "</code> shows every setting · <a href=\"" + REPO + "#quickstart\" target=\"_blank\" rel=\"noopener\">Quickstart</a>",
+        note: "<code>" + esc(cmd) + " describe " + esc(id) + "</code> shows every setting · <a href=\"" + REPO + "#quickstart\" target=\"_blank\" rel=\"noopener\">Quickstart</a>",
       };
     }
     return {
-      lead: "Don't have CreativeWorkshop on your PC yet? This grabs only what's needed into <code>~/.creativeworkshop</code> (no git history, only this tool's files on first run), then runs from your current folder:",
+      lead: "On Mac or Linux? This grabs only what's needed into <code>~/.creativeworkshop</code> (no git history, only this tool's files on first run), then runs from your current folder:",
       code: "[ -d ~/.creativeworkshop ] || (" + sparseClone + ")\n~/.creativeworkshop/bin/cw run " + id + " " + file,
       copyLabel: "Copy",
       note: "Replace <code>" + esc(file) + "</code> with your file · Needs <code>git</code> and <a href=\"" + UV_DOCS + "\" target=\"_blank\" rel=\"noopener\">uv</a> · See settings: <code>~/.creativeworkshop/bin/cw describe " + esc(id) + "</code>",

@@ -16,13 +16,13 @@ MACHINE_GROUPS = ("modules", "runtimes", "interfaces")
 
 
 def compose(assembly_path):
-    with open(assembly_path) as f:
+    with open(assembly_path, encoding="utf-8") as f:
         assembly = yaml.safe_load(f)
     config = {key: os.path.join(ROOT, value) for key, value in assembly["paths"].items()}
     found = {}
     for group in MACHINE_GROUPS:
         for manifest_path in glob.glob(os.path.join(ROOT, group, "*", "machine.yaml")):
-            with open(manifest_path) as f:
+            with open(manifest_path, encoding="utf-8") as f:
                 manifest = yaml.safe_load(f)
             found[manifest["machine"]] = (os.path.dirname(manifest_path), manifest)
 
@@ -65,5 +65,8 @@ def _load(folder, manifest):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     system = compose(os.environ.get("CW_ASSEMBLY", os.path.join(ROOT, "assembly", "default.yaml")))
     sys.exit(system["interface"].main(sys.argv[1:]))

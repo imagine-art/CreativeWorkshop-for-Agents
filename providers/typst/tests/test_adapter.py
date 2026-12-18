@@ -14,10 +14,10 @@ class TypstTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.txt = os.path.join(self.tmp, "note.txt")
-        with open(self.txt, "w") as f:
+        with open(self.txt, "w", encoding="utf-8") as f:
             f.write("= Hello\n\nTypeset cleanly into PDF.\n")
         self.data = os.path.join(self.tmp, "data.json")
-        with open(self.data, "w") as f:
+        with open(self.data, "w", encoding="utf-8") as f:
             json.dump({"title": "Invoice #42", "client": "Studio", "total": "$500"}, f)
 
     def tearDown(self):
@@ -25,7 +25,9 @@ class TypstTests(unittest.TestCase):
 
     def call(self, *requests):
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True).stdout
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+                             encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
     def test_typeset_and_from_template(self):
