@@ -9,7 +9,7 @@
 
 # CreativeWorkshop for Agents
 
-**Everything creative, one toolbox: 132 image, video, audio, document, font, 3D and colour utilities for people and AI agents, run as YAML recipes from one CLI or over MCP.**
+**Everything creative, one toolbox: 132 image, video, audio, document, font, 3D and colour utilities for people and AI agents, run alone or chained into YAML recipes, from one CLI or over MCP.**
 
 [![Checks](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-6A3FE0.svg?style=flat-square)](LICENSE)
@@ -127,7 +127,7 @@ The type flowing through decides which names are available, so `path.simplify` a
 | Atoms | one operation | `image.filter.blur` |
 | Techniques | a few atoms | `image.effect.vintage-print` |
 | Tasks | a job someone needs done | `image.social.retro-avatar` |
-| Productions | a whole deliverable | a finished set of social images |
+| Productions | a whole deliverable | planned: a finished set of social images |
 
 Improve one block at the bottom and everything built on it gets better.
 
@@ -138,7 +138,7 @@ Improve one block at the bottom and everything built on it gets better.
 **[Search every utility on the website →](https://imagine-art.github.io/CreativeWorkshop-for-Agents/)** Type what you want to do in plain words and it finds the
 utility, with what goes in, what comes out, and whether it works today.
 
-- **Working today:** **132 utilities** across image editing & vision (crop, resize, retouch, denoise, edge detection, perspective warp, perceptual hashing, palette extraction, SVG tracing), video (trim, reframe 9:16, compress, GIF/WebP, thumbnails, subtitles), audio (trim, fade, LUFS normalize, denoise, dehum, format conversion, beat/tempo/pitch analysis), PDF & documents (page edit, rotate, encrypt/decrypt, watermark, page numbers, repair, text/PNG render, Markdown/HTML/DOCX/EPUB conversion, typesetting), vector (SVG to PNG), fonts (WOFF2/WOFF/TTF, subset, rename, glyph SVGs), 3D meshes (inspect, measure, repair, transform/export), colour (OKLCH/HSL/RGB, WCAG contrast, harmonies, CVD simulation, 30,000+ colour names), and 14 ready-to-use cross-domain recipes.
+- **Working today:** **132 utilities** across image editing & vision (crop, resize, retouch, denoise, edge detection, perspective warp, perceptual hashing, palette extraction, SVG tracing), video (trim, reframe 9:16, compress, GIF/WebP, thumbnails, subtitles), audio (trim, fade, LUFS normalize, denoise, dehum, format conversion, beat/tempo/pitch analysis), PDF & documents (page edit, rotate, encrypt/decrypt, watermark, page numbers, repair, text/PNG render, Markdown/HTML/DOCX/EPUB conversion, typesetting), vector (SVG to PNG), fonts (WOFF2/WOFF/TTF, subset, rename, glyph SVGs), 3D meshes (inspect, measure, repair, transform/export), colour (OKLCH/HSL/RGB, WCAG contrast, harmonies, CVD simulation, 30,000+ colour names), including 14 ready-to-use cross-domain recipes.
 - **Mapped next:** AI background removal, upscaling, speech-to-text, OCR, stem separation, Blender 3D rendering, Office conversions, and metadata. Each one already has the open-source project that will power it picked out.
   See the [coverage map](docs/research/coverage.md).
 - **Not covered yet:** a short list of utilities with no good open-source option. Know one?
