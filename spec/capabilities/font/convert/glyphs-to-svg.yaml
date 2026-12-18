@@ -1,0 +1,17 @@
+capability: font.convert.glyphs-to-svg
+version: 1.0.0
+summary: Export glyph outlines for a given text string as standalone SVG paths.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  vector:
+    type: Vector
+    primary: true
+settings:
+  text:
+    type: string
+    default: ABC
+    description: characters to export as vector outlines
+deterministic: true

@@ -1,0 +1,9 @@
+capability: color.accessibility.contrast
+version: 1.0.0
+summary: Measure the WCAG 2.1 contrast ratio between foreground and background colours.
+inputs:
+  colors: { type: Data, primary: true }
+outputs:
+  report: { type: Data, primary: true }
+settings: {}
+deterministic: true

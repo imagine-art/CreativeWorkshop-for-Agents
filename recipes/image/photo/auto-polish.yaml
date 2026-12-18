@@ -1,0 +1,10 @@
+recipe: image.photo.auto-polish
+version: 1.0.0
+summary: "One-step photo cleanup: fix EXIF orientation, balance colour cast, stretch contrast, and lightly sharpen."
+input: Image
+output: Image
+steps:
+  - geometry.auto-orient
+  - adjust.white-balance: { method: gray-world, strength: 0.6 }
+  - adjust.auto-enhance:  { mode: autocontrast, cutoff: 1 }
+  - filter.sharpen:       { radius: 1.5, percent: 120, threshold: 3 }

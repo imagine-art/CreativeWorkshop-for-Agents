@@ -1,0 +1,54 @@
+capability: 3d.mesh.transform
+version: 1.0.0
+summary: Center, scale, rotate, floor-align, or re-export a 3D mesh between GLB, OBJ, STL, and PLY.
+inputs:
+  mesh:
+    type: Mesh
+    primary: true
+outputs:
+  mesh:
+    type: Mesh
+    primary: true
+settings:
+  center:
+    type: boolean
+    default: true
+    description: center the mesh at the origin
+  scale:
+    type: number
+    minimum: 0.001
+    maximum: 1000
+    default: 1.0
+    description: uniform scale multiplier
+  rotate_x:
+    type: number
+    minimum: -360
+    maximum: 360
+    default: 0
+    description: rotation around X axis in degrees
+  rotate_y:
+    type: number
+    minimum: -360
+    maximum: 360
+    default: 0
+    description: rotation around Y axis in degrees
+  rotate_z:
+    type: number
+    minimum: -360
+    maximum: 360
+    default: 0
+    description: rotation around Z axis in degrees
+  floor:
+    type: boolean
+    default: false
+    description: shift the mesh so its lowest point sits on Y=0
+  format:
+    type: string
+    enum:
+    - glb
+    - obj
+    - stl
+    - ply
+    default: glb
+    description: output 3D mesh format
+deterministic: true

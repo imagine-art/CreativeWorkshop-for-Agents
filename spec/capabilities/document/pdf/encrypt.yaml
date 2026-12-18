@@ -1,0 +1,21 @@
+capability: document.pdf.encrypt
+version: 1.0.0
+summary: Password-protect a PDF using AES-256 encryption.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  user_password:
+    type: string
+    default: secret
+    description: password required to open the PDF
+  owner_password:
+    type: string
+    default: owner-secret
+    description: owner password for permissions
+deterministic: true

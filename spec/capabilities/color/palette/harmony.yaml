@@ -1,0 +1,25 @@
+capability: color.palette.harmony
+version: 1.0.0
+summary: Build a colour harmony palette (complementary, triadic, analogous and more) from one base colour.
+inputs:
+  color: { type: Data, primary: true }
+outputs:
+  palette: { type: Palette, primary: true }
+settings:
+  harmony:
+    type: string
+    enum: [complement, split, triad, square, rectangle, analogous, mono]
+    default: triad
+    description: "complement = complementary, split = split-complementary, square and rectangle = four-colour harmonies, mono = tints and shades"
+  space:
+    type: string
+    enum: [oklch, lch, hsl, hsv, hwb]
+    default: oklch
+    description: "colour space in which hues are rotated"
+  count:
+    type: integer
+    minimum: 3
+    maximum: 11
+    default: 5
+    description: "number of colours for the mono harmony; ignored by the others"
+deterministic: true

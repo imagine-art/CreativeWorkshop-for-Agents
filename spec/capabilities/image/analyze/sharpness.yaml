@@ -1,0 +1,13 @@
+capability: image.analyze.sharpness
+version: 1.0.0
+summary: Score how blurry or sharp an image is using a no-reference perceptual blur metric.
+inputs:
+  image:
+    type: Image
+    primary: true
+outputs:
+  report:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

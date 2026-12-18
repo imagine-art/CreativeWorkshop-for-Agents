@@ -1,0 +1,13 @@
+capability: font.inspect.metadata
+version: 1.0.0
+summary: Read a font's family, style, version, license, glyph count, metrics, and variable axes.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  metadata:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

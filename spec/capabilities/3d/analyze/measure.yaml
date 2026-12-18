@@ -1,0 +1,13 @@
+capability: 3d.analyze.measure
+version: 1.0.0
+summary: Measure a 3D mesh's volume, surface area, bounding box dimensions, and center of mass.
+inputs:
+  mesh:
+    type: Mesh
+    primary: true
+outputs:
+  measurements:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

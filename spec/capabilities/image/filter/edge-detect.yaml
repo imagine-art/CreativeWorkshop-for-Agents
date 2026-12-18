@@ -1,0 +1,26 @@
+capability: image.filter.edge-detect
+version: 1.0.0
+summary: Detect edges and outlines in an image using Sobel or Canny filters.
+inputs:
+  image:
+    type: Image
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  method:
+    type: string
+    enum:
+    - sobel
+    - canny
+    default: canny
+    description: canny produces crisp thin edges; sobel produces soft gradient magnitudes
+  sigma:
+    type: number
+    minimum: 0.2
+    maximum: 10.0
+    default: 1.5
+    description: Gaussian smoothing sigma for Canny edge detection
+deterministic: true

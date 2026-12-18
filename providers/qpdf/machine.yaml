@@ -1,0 +1,29 @@
+machine: qpdf
+kind: provider
+implements: provider-protocol@1
+summary: Structural PDF repair, web linearization, and form/annotation flattening powered by QPDF.
+
+upstream:
+  repo: https://github.com/qpdf/qpdf
+  package: pypi:pikepdf
+  version: "10.18.5"
+  license: Apache-2.0
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.pdf.repair@1
+  - document.pdf.flatten@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

@@ -1,0 +1,8 @@
+recipe: 3d.print.ready-mesh
+version: 1.0.0
+summary: Repair normals and holes, center on the origin, seat on the build plate (Y=0), and export as STL for 3D printing.
+input: Mesh
+output: Mesh
+steps:
+  - mesh.repair:    { format: glb }
+  - mesh.transform: { center: true, floor: true, format: stl }

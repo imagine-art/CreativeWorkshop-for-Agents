@@ -14,8 +14,14 @@ activity:
   last_push: '2026-12-14'
   latest_release: 8.17.2
   archived: false
-status: triaged
-selected_for:
+status: integrated
+claims:
+- color.accessibility.contrast
+- color.accessibility.simulate-cvd
+- color.convert.values
+- color.palette.harmony
+- color.palette.scale
+adds:
 - color.accessibility.contrast
 - color.accessibility.simulate-cvd
 - color.convert.values

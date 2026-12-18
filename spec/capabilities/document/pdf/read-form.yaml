@@ -1,0 +1,13 @@
+capability: document.pdf.read-form
+version: 1.0.0
+summary: Inspect interactive form fields in a PDF and return them as JSON.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  fields:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

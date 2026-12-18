@@ -1,0 +1,25 @@
+capability: audio.analyze.pitch
+version: 1.0.0
+summary: Track the fundamental pitch (f0 in Hz) of a voice or melody over time.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  pitch:
+    type: Data
+    primary: true
+settings:
+  min_hz:
+    type: number
+    minimum: 30
+    maximum: 1000
+    default: 65
+    description: lowest expected pitch in Hz
+  max_hz:
+    type: number
+    minimum: 100
+    maximum: 8000
+    default: 2093
+    description: highest expected pitch in Hz
+deterministic: true

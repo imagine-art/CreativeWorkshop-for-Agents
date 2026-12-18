@@ -1,0 +1,22 @@
+capability: 3d.mesh.repair
+version: 1.0.0
+summary: Fix normals and face winding, merge duplicate vertices, drop degenerate faces, and fill small holes.
+inputs:
+  mesh:
+    type: Mesh
+    primary: true
+outputs:
+  mesh:
+    type: Mesh
+    primary: true
+settings:
+  format:
+    type: string
+    enum:
+    - glb
+    - obj
+    - stl
+    - ply
+    default: glb
+    description: output 3D mesh format
+deterministic: true

@@ -1,0 +1,17 @@
+capability: font.inspect.coverage
+version: 1.0.0
+summary: List the characters a font supports and check a sample string for missing glyphs.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  coverage:
+    type: Data
+    primary: true
+settings:
+  text:
+    type: string
+    default: ABC
+    description: optional sample string to check for missing characters
+deterministic: true

@@ -1,0 +1,13 @@
+capability: document.pdf.flatten
+version: 1.0.0
+summary: Bake form fields and annotations into static PDF page content.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings: {}
+deterministic: true

@@ -1,0 +1,13 @@
+capability: audio.analyze.tempo
+version: 1.0.0
+summary: Estimate the tempo of a music or rhythm track in beats per minute (BPM).
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  tempo:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

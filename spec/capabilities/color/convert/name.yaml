@@ -1,0 +1,19 @@
+capability: color.convert.name
+version: 1.0.0
+summary: Find the closest human-readable colour name from a curated open dataset by perceptual distance.
+inputs:
+  color:
+    type: Data
+    primary: true
+outputs:
+  named:
+    type: Data
+    primary: true
+settings:
+  top:
+    type: integer
+    minimum: 1
+    maximum: 10
+    default: 3
+    description: number of closest colour name matches to return
+deterministic: true

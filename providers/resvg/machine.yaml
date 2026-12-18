@@ -1,0 +1,28 @@
+machine: resvg
+kind: provider
+implements: provider-protocol@1
+summary: Fast, accurate Rust SVG renderer (resvg) for crisp vector-to-PNG rasterization.
+
+upstream:
+  repo: https://github.com/linebender/resvg
+  package: pypi:resvg-py
+  version: "0.5.0"
+  license: Apache-2.0
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - vector.render.raster@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

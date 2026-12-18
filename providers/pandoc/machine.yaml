@@ -1,0 +1,47 @@
+machine: pandoc
+kind: provider
+implements: provider-protocol@1
+summary: Universal document converter (Markdown, HTML, DOCX, EPUB, RST, RTF, ODT, LaTeX) via Pandoc subprocess.
+
+upstream:
+  repo: https://github.com/jgm/pandoc
+  version: "3.15"
+  license: GPL-2.0-or-later
+  forms: [cli]
+integration: cli
+
+runtime:
+  type: venv
+  python: "3.12"
+  network: none
+  binary:
+    darwin-arm64:
+      url: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-arm64-macOS.zip
+      sha256: 71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903
+      extract: pandoc
+      executable: pandoc
+    darwin-x86_64:
+      url: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-x86_64-macOS.zip
+      sha256: 90e0c66d00fb4dd2333c11d26498f57093548a68e58a1d0f5ffe874dd8624ca8
+      extract: pandoc
+      executable: pandoc
+    linux-x86_64:
+      url: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz
+      sha256: b1b952cf00581713d9141f571b1855bc40fc766061ea97e51bba6f48efa0ddac
+      extract: pandoc
+      executable: pandoc
+    linux-arm64:
+      url: https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-arm64.tar.gz
+      sha256: 715e5137b7594c243c4f5462ebae6d62d9d3f5bfa826f4ae833ade5e40a07052
+      extract: pandoc
+      executable: pandoc
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.convert.markup@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

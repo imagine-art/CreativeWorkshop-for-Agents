@@ -1,0 +1,25 @@
+capability: document.generate.from-template
+version: 1.0.0
+summary: Fill a clean document layout (report, card, or invoice) from JSON data into a PDF.
+inputs:
+  data:
+    type: Data
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  layout:
+    type: string
+    enum:
+    - report
+    - summary
+    - card
+    default: report
+    description: built-in document layout style
+  title:
+    type: string
+    default: Document
+    description: fallback title if the JSON data has no title field
+deterministic: true

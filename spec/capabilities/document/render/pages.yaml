@@ -1,0 +1,32 @@
+capability: document.render.pages
+version: 1.0.0
+summary: Render a PDF page (or stacked pages) to a crisp PNG or JPEG image.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  page:
+    type: integer
+    minimum: 0
+    maximum: 10000
+    default: 1
+    description: 1-based page number (0 stacks all pages vertically)
+  dpi:
+    type: integer
+    minimum: 36
+    maximum: 600
+    default: 150
+    description: render resolution in dots per inch
+  format:
+    type: string
+    enum:
+    - png
+    - jpeg
+    default: png
+    description: output image format
+deterministic: true

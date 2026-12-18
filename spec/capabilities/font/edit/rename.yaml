@@ -1,0 +1,21 @@
+capability: font.edit.rename
+version: 1.0.0
+summary: Update a font's family and style names in its OpenType name table.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  font:
+    type: Font
+    primary: true
+settings:
+  family:
+    type: string
+    default: Custom Font
+    description: new font family name
+  style:
+    type: string
+    default: Regular
+    description: new subfamily / style name
+deterministic: true

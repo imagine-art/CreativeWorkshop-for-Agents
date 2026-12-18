@@ -1,0 +1,97 @@
+"""Pandoc provider: speaks provider-protocol@1 via the single prebuilt Pandoc binary (GPL process boundary)."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PROVIDER = "pandoc"
+
+TO_FORMAT = {
+    "html": "html5",
+    "docx": "docx",
+    "epub": "epub",
+    "md": "gfm",
+    "rst": "rst",
+    "tex": "latex",
+    "rtf": "rtf",
+    "odt": "odt",
+}
+
+
+def _bin():
+    bin_dir = os.environ.get("CW_BIN_DIR") or os.path.dirname(sys.executable)
+    exe = os.path.join(bin_dir, "pandoc")
+    if not os.path.isfile(exe):
+        exe = shutil.which("pandoc") or exe
+    return exe
+
+
+def _version():
+    proc = subprocess.run([_bin(), "--version"], capture_output=True, text=True)
+    m = re.search(r"pandoc\s+(\S+)", proc.stdout or "")
+    return m.group(1) if m else "3.15"
+
+
+def convert_markup(inp, s, out_dir):
+    fmt = s.get("format", "html")
+    standalone = bool(s.get("standalone", True))
+    to_fmt = TO_FORMAT[fmt]
+    out = os.path.join(out_dir, f"document.{fmt}")
+    args = [_bin(), inp, "-t", to_fmt, "-o", out]
+    if standalone or fmt in ("docx", "epub", "odt", "rtf"):
+        args.append("--standalone")
+    if fmt == "html":
+        args += ["--metadata", "pagetitle=Document"]
+    proc = subprocess.run(args, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"pandoc failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
+    return {"document": {"path": out, "format": fmt,
+                         "props": {"format": fmt, "bytes": os.path.getsize(out)}}}
+
+
+def invoke(params):
+    cap = params["capability"].split("@")[0]
+    if cap != "document.convert.markup":
+        raise LookupError(cap)
+    return {"outputs": convert_markup(params["inputs"]["document"]["path"],
+                                      params.get("settings") or {}, params["output_dir"])}
+
+
+def describe(_params):
+    return {"provider": PROVIDER, "upstream_version": _version(),
+            "bindings": ["document.convert.markup@1"]}
+
+
+METHODS = {"describe": describe, "invoke": invoke}
+
+
+def _error(request_id, code, message, fix):
+    return {"jsonrpc": "2.0", "id": request_id,
+            "error": {"code": -32000, "message": message,
+                      "data": {"code": code, "message": message, "fix": fix}}}
+
+
+def main():
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        req = json.loads(line)
+        rid = req.get("id")
+        method = METHODS.get(req.get("method"))
+        try:
+            if method is None:
+                resp = _error(rid, "protocol.unknown-method", f"unknown method {req.get('method')!r}", "use describe or invoke")
+            else:
+                resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
+        except LookupError as exc:
+            resp = _error(rid, "provider.unsupported", f"pandoc does not implement {exc}", "check machine.yaml bindings")
+        except Exception as exc:
+            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a supported markup document")
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

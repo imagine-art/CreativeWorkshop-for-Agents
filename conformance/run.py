@@ -15,10 +15,18 @@ from compose import compose  # noqa: E402
 FIXTURES = {
     "Image": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"),
     "Text": os.path.join(ROOT, "conformance", "fixtures", "text", "sample.txt"),
+    "Vector": os.path.join(ROOT, "conformance", "fixtures", "vector", "mark.svg"),
     "Video": os.path.join(ROOT, "conformance", "fixtures", "video", "clip.mp4"),
     "Audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "tone.wav"),
     "Subtitle": os.path.join(ROOT, "conformance", "fixtures", "subtitle", "sample.srt"),
+    "Document": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf"),
+    "Font": os.path.join(ROOT, "conformance", "fixtures", "font", "sample.ttf"),
+    "Mesh": os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj"),
     "Data": os.path.join(ROOT, "conformance", "fixtures", "data", "sample.json"),
+    "Palette": os.path.join(ROOT, "conformance", "fixtures", "palette", "sample.palette"),
+}
+CAPABILITY_FIXTURES = {
+    "document.convert.markup": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
 }
 
 
@@ -37,7 +45,8 @@ for block in registry.blocks():
         label = f"{impl['machine']} · {block['id']}"
         in_type = next(p["type"] for p in block["inputs"].values() if p.get("primary"))
         try:
-            result = pipeline.run(block["id"], [FIXTURES[in_type]])[0]
+            fixture = CAPABILITY_FIXTURES.get(block["id"], FIXTURES[in_type])
+            result = pipeline.run(block["id"], [fixture])[0]
             out = result["output"]
             want = next(p["type"] for p in block["outputs"].values() if p.get("primary"))
             assert out["type"] == want, f"output type {out['type']}, contract says {want}"

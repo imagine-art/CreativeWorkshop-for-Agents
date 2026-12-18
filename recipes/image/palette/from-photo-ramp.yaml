@@ -1,0 +1,8 @@
+recipe: image.palette.from-photo-ramp
+version: 1.0.0
+summary: Pull the dominant colours from a photo and interpolate them into a smooth 9-swatch perceptual OKLCH palette ramp.
+input: Image
+output: Palette
+steps:
+  - analyze.palette: { colors: 4 }
+  - palette.scale:   { steps: 9, space: oklch }

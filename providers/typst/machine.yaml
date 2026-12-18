@@ -1,0 +1,29 @@
+machine: typst
+kind: provider
+implements: provider-protocol@1
+summary: Fast modern typesetting from markup or JSON data templates into print-ready PDFs.
+
+upstream:
+  repo: https://github.com/typst/typst
+  package: pypi:typst
+  version: "0.15.2"
+  license: Apache-2.0
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.generate.typeset@1
+  - document.generate.from-template@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

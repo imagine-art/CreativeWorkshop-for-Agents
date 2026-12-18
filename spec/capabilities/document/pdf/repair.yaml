@@ -1,0 +1,17 @@
+capability: document.pdf.repair
+version: 1.0.0
+summary: Rebuild and recover a PDF with broken cross-references or structure.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  linearize:
+    type: boolean
+    default: true
+    description: optimize for fast web viewing
+deterministic: true

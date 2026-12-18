@@ -1,0 +1,13 @@
+capability: font.convert.desktop
+version: 1.0.0
+summary: Decompress a WOFF2 or WOFF web font back into an installable TTF/OTF font.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  font:
+    type: Font
+    primary: true
+settings: {}
+deterministic: true

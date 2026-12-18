@@ -1,0 +1,8 @@
+recipe: video.social.vertical-reel
+version: 1.0.0
+summary: Reframe a landscape video to vertical 9:16 with a blurred background fill and compress for social sharing.
+input: Video
+output: Video
+steps:
+  - transform.reframe: { aspect: "9:16", mode: blur, width: 720 }
+  - encode.compress:   { crf: 26, preset: fast }

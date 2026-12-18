@@ -1,0 +1,11 @@
+recipe: audio.podcast.clean-and-loud
+version: 1.0.0
+summary: "Polish a voice recording: notch mains hum, reduce background hiss, trim dead air, normalize to -16 LUFS, and brick-wall limit peaks."
+input: Audio
+output: Audio
+steps:
+  - restore.dehum:       { frequency: 60, harmonics: 3 }
+  - restore.denoise:     { reduction_db: 10, noise_floor_db: -50 }
+  - edit.remove-silence: { threshold_db: -45, min_duration: 0.4 }
+  - master.normalize:    { target_lufs: -16, true_peak_db: -1.5, lra: 11 }
+  - master.limit:        { ceiling_db: -1.0 }

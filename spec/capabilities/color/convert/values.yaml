@@ -1,0 +1,19 @@
+capability: color.convert.values
+version: 1.0.0
+summary: Convert a colour value into another colour space, reporting its channels as JSON.
+inputs:
+  color: { type: Data, primary: true }
+outputs:
+  converted: { type: Data, primary: true }
+settings:
+  space:
+    type: string
+    enum: [srgb, srgb-linear, hsl, hsv, hwb, lab, lch, oklab, oklch, xyz-d50, xyz-d65, display-p3, a98-rgb, prophoto-rgb, rec2020]
+    default: oklch
+    description: "colour space to convert into"
+  mapping:
+    type: string
+    enum: [oklch-chroma, lch-chroma, clip]
+    default: oklch-chroma
+    description: "how out-of-gamut colours are mapped into sRGB"
+deterministic: true

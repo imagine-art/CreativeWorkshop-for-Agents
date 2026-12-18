@@ -1,0 +1,47 @@
+"""Provider tests for librosa adapter."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
+WAV = os.path.join(ROOT, "conformance", "fixtures", "audio", "tone.wav")
+
+
+class LibrosaTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def call(self, *requests):
+        lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
+        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True).stdout
+        return [json.loads(line) for line in out.splitlines()]
+
+    def invoke(self, cap, settings=None):
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        return self.call({"method": "invoke", "params": {
+            "capability": cap, "settings": settings or {},
+            "inputs": {"audio": {"path": WAV, "format": "wav"}}, "output_dir": out_dir,
+        }})[0]
+
+    def test_beats_tempo_and_pitch(self):
+        beats = self.invoke("audio.analyze.beats@1")["result"]["outputs"]["beats"]
+        self.assertIn("tempo_bpm", beats["props"])
+
+        tempo = self.invoke("audio.analyze.tempo@1")["result"]["outputs"]["tempo"]
+        self.assertIn("bpm", tempo["props"])
+
+        pitch = self.invoke("audio.analyze.pitch@1", {"min_hz": 100, "max_hz": 1000})["result"]["outputs"]["pitch"]
+        self.assertGreater(pitch["props"]["voiced_frames"], 0)
+        self.assertGreater(pitch["props"]["median_hz"], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

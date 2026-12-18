@@ -1,0 +1,27 @@
+capability: document.pdf.watermark
+version: 1.0.0
+summary: Stamp a translucent text watermark across PDF pages.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  text:
+    type: string
+    default: DRAFT
+    description: watermark text
+  opacity:
+    type: number
+    minimum: 0.05
+    maximum: 1.0
+    default: 0.3
+    description: watermark opacity (0.05 to 1.0)
+  on_top:
+    type: boolean
+    default: true
+    description: stamp above page content (true) or behind it (false)
+deterministic: true

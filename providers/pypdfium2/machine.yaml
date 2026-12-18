@@ -1,0 +1,29 @@
+machine: pypdfium2
+kind: provider
+implements: provider-protocol@1
+summary: Fast PDF text extraction and high-DPI page rendering powered by PDFium.
+
+upstream:
+  repo: https://github.com/pypdfium2-team/pypdfium2
+  package: pypi:pypdfium2
+  version: "5.15.2"
+  license: Apache-2.0 OR BSD-3-Clause
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.extract.text@1
+  - document.render.pages@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

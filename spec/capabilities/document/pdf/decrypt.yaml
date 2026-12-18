@@ -1,0 +1,17 @@
+capability: document.pdf.decrypt
+version: 1.0.0
+summary: Remove password protection from an encrypted PDF given its password.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  password:
+    type: string
+    default: secret
+    description: user or owner password to unlock the PDF
+deterministic: true

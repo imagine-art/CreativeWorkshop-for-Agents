@@ -1,0 +1,30 @@
+capability: document.convert.markup
+version: 1.0.0
+summary: Convert documents between Markdown, HTML, DOCX, EPUB, RST, RTF, ODT, and LaTeX.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  format:
+    type: string
+    enum:
+    - html
+    - docx
+    - epub
+    - md
+    - rst
+    - tex
+    - rtf
+    - odt
+    default: html
+    description: target document format
+  standalone:
+    type: boolean
+    default: true
+    description: produce a complete standalone document with headers
+deterministic: true

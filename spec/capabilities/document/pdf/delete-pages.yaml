@@ -1,0 +1,17 @@
+capability: document.pdf.delete-pages
+version: 1.0.0
+summary: Remove selected pages from a PDF document.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  pages:
+    type: string
+    default: '2'
+    description: pages or ranges to remove, e.g. 2, 1-3, or odd
+deterministic: true

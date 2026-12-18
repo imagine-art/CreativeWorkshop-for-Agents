@@ -1,0 +1,8 @@
+recipe: video.social.clip-to-gif
+version: 1.0.0
+summary: Trim the opening 3 seconds of a video clip and convert it into a crisp, shareable animated GIF.
+input: Video
+output: Image
+steps:
+  - timeline.trim:       { start: 0, end: 3 }
+  - format.to-animation: { format: gif, fps: 12, width: 480 }

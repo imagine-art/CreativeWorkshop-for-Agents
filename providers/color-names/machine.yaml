@@ -1,0 +1,30 @@
+machine: color-names
+kind: provider
+implements: provider-protocol@1
+summary: Nearest human-readable colour name lookup across 30,000+ curated names (sparse single-file fetch).
+
+upstream:
+  repo: https://github.com/meodai/color-names
+  version: "14.86.0"
+  license: MIT
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  network: none
+  source:
+    repo: https://github.com/meodai/color-names
+    ref: v14.86.0
+    paths: [src/colornames.csv]
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - color.convert.name@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

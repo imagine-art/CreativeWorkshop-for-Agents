@@ -1,0 +1,28 @@
+machine: imagehash
+kind: provider
+implements: provider-protocol@1
+summary: Perceptual image hashing (pHash, dHash, aHash, wHash) for near-duplicate and similarity lookup.
+
+upstream:
+  repo: https://github.com/JohannesBuchner/imagehash
+  package: pypi:imagehash
+  version: "5.0.3"
+  license: BSD-2-Clause
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.perceptual-hash@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

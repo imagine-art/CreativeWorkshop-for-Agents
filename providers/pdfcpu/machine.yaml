@@ -1,0 +1,54 @@
+machine: pdfcpu
+kind: provider
+implements: provider-protocol@1
+summary: Fast PDF page manipulation, rotation, encryption, watermarking, page numbers, and forms.
+
+upstream:
+  repo: https://github.com/pdfcpu/pdfcpu
+  version: "0.16.4"
+  license: Apache-2.0
+  forms: [cli]
+integration: cli
+
+runtime:
+  type: venv
+  python: "3.12"
+  network: none
+  binary:
+    darwin-arm64:
+      url: https://github.com/pdfcpu/pdfcpu/releases/download/v0.16.4/pdfcpu_0.16.4_Darwin_arm64.tar.xz
+      sha256: 1e6232848fcb3d13060e3e8f5d95c4fdd6334cd66a7a547f5f451ca6dc5459d0
+      extract: pdfcpu
+      executable: pdfcpu
+    darwin-x86_64:
+      url: https://github.com/pdfcpu/pdfcpu/releases/download/v0.16.4/pdfcpu_0.16.4_Darwin_x86_64.tar.xz
+      sha256: 5b0d83326a7e70cbf4feca4df14f90a2066527a4a6b50e80a7276f6d4fbc1702
+      extract: pdfcpu
+      executable: pdfcpu
+    linux-x86_64:
+      url: https://github.com/pdfcpu/pdfcpu/releases/download/v0.16.4/pdfcpu_0.16.4_Linux_x86_64.tar.xz
+      sha256: 3271fdd66f4ec32f5a6282f85630f83b92e98d4db7e407cc0f56d9b543f63ecd
+      extract: pdfcpu
+      executable: pdfcpu
+    linux-arm64:
+      url: https://github.com/pdfcpu/pdfcpu/releases/download/v0.16.4/pdfcpu_0.16.4_Linux_arm64.tar.xz
+      sha256: 8625744a60b5f008183822e194a376ea920a3df67f283f8f1afb1677a36d0101
+      extract: pdfcpu
+      executable: pdfcpu
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.pdf.delete-pages@1
+  - document.pdf.extract-pages@1
+  - document.pdf.rotate@1
+  - document.pdf.encrypt@1
+  - document.pdf.decrypt@1
+  - document.pdf.page-numbers@1
+  - document.pdf.watermark@1
+  - document.pdf.read-form@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

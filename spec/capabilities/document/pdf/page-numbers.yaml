@@ -1,0 +1,28 @@
+capability: document.pdf.page-numbers
+version: 1.0.0
+summary: Stamp page numbers onto every page of a PDF.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  format:
+    type: string
+    default: Page %p of %P
+    description: label text (%p = page number, %P = total pages)
+  position:
+    type: string
+    enum:
+    - bc
+    - br
+    - bl
+    - tc
+    - tr
+    - tl
+    default: bc
+    description: placement anchor (bc = bottom-center, br = bottom-right, tc = top-center)
+deterministic: true

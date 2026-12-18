@@ -1,0 +1,31 @@
+capability: vector.render.raster
+version: 1.0.0
+summary: Render an SVG graphic into a crisp PNG image at any width, height, or scale.
+inputs:
+  vector:
+    type: Vector
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  width:
+    type: integer
+    minimum: 0
+    maximum: 8192
+    default: 0
+    description: target width in pixels (0 uses SVG size or zoom)
+  height:
+    type: integer
+    minimum: 0
+    maximum: 8192
+    default: 0
+    description: target height in pixels (0 preserves aspect ratio)
+  zoom:
+    type: number
+    minimum: 0.1
+    maximum: 16.0
+    default: 1.0
+    description: scale multiplier when width and height are 0
+deterministic: true

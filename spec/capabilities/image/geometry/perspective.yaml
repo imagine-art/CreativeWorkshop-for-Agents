@@ -1,0 +1,30 @@
+capability: image.geometry.perspective
+version: 1.0.0
+summary: Correct keystone distortion or warp four corner points into a clean rectangle.
+inputs:
+  image:
+    type: Image
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  corners:
+    type: string
+    default: ''
+    description: four source corner coordinates as x1,y1;x2,y2;x3,y3;x4,y4 (TL,TR,BR,BL); blank applies a gentle 5% inset
+      straighten
+  width:
+    type: integer
+    minimum: 0
+    maximum: 8192
+    default: 0
+    description: output width in pixels (0 keeps input width)
+  height:
+    type: integer
+    minimum: 0
+    maximum: 8192
+    default: 0
+    description: output height in pixels (0 keeps input height)
+deterministic: true

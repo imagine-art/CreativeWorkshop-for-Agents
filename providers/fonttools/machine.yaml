@@ -1,0 +1,34 @@
+machine: fonttools
+kind: provider
+implements: provider-protocol@1
+summary: Complete OpenType & web font toolkit for conversion, subsetting, inspection, renaming, and SVG glyph export.
+
+upstream:
+  repo: https://github.com/fonttools/fonttools
+  package: pypi:fonttools
+  version: "4.69.1"
+  license: MIT
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - font.convert.web@1
+  - font.convert.desktop@1
+  - font.convert.glyphs-to-svg@1
+  - font.edit.rename@1
+  - font.inspect.coverage@1
+  - font.inspect.metadata@1
+  - font.subset.characters@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

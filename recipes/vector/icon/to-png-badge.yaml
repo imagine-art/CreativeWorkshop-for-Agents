@@ -1,0 +1,8 @@
+recipe: vector.icon.to-png-badge
+version: 1.0.0
+summary: Render an SVG logo or icon at 512px, add clean rounded padding, and save as a crisp PNG badge.
+input: Vector
+output: Image
+steps:
+  - render.raster:    { width: 512 }
+  - composite.border: { width: 24, color: "#ffffff", radius: 48 }

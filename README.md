@@ -9,7 +9,7 @@
 
 # CreativeWorkshop for Agents
 
-**Everything creative, one toolbox: image, video, audio and SVG utilities for people and AI agents, run as YAML recipes from one CLI or over MCP.**
+**Everything creative, one toolbox: 132 image, video, audio, document, font, 3D and colour utilities for people and AI agents, run as YAML recipes from one CLI or over MCP.**
 
 [![Checks](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-6A3FE0.svg?style=flat-square)](LICENSE)
@@ -23,6 +23,7 @@
 <br />
 
 <img src="docs/assets/hero.png" alt="Write a recipe, run it with cw, get results: a photo turned into a negative glow, a retro avatar and a vector logo" width="100%" />
+
 
 </div>
 
@@ -126,12 +127,8 @@ Improve one block at the bottom and everything built on it gets better.
 **[Search every utility on the website →](https://imagine-art.github.io/CreativeWorkshop-for-Agents/)** Type what you want to do in plain words and it finds the
 utility, with what goes in, what comes out, and whether it works today.
 
-- **Working today:** 77 utilities. Image editing (crop, flip, trim, resize, rotate, scale, invert, grayscale, posterize, blur, convert, inspect),
-  raster to vector tracing, video (trim, crop, scale, compress, convert, thumbnails, subtitles),
-  audio (trim, fade, normalize, denoise, convert, loudness), and five ready-to-use recipes
-  (`profile-picture`, `retro-avatar`, `vintage-print`, `negative-glow`, and `logo.from-photo`).
-- **Mapped next:** more image (classic and AI), vector, design, fonts, 3D, animation, materials,
-  documents, metadata and colour. Each one already has the open-source project that will power it picked out.
+- **Working today:** **132 utilities** across image editing & vision (crop, resize, retouch, denoise, edge detection, perspective warp, perceptual hashing, palette extraction, SVG tracing), video (trim, reframe 9:16, compress, GIF/WebP, thumbnails, subtitles), audio (trim, fade, LUFS normalize, denoise, dehum, format conversion, beat/tempo/pitch analysis), PDF & documents (page edit, rotate, encrypt/decrypt, watermark, page numbers, repair, text/PNG render, Markdown/HTML/DOCX/EPUB conversion, typesetting), vector (SVG to PNG), fonts (WOFF2/WOFF/TTF, subset, rename, glyph SVGs), 3D meshes (inspect, measure, repair, transform/export), colour (OKLCH/HSL/RGB, WCAG contrast, harmonies, CVD simulation, 30,000+ colour names), and 14 ready-to-use cross-domain recipes.
+- **Mapped next:** AI background removal, upscaling, speech-to-text, OCR, stem separation, Blender 3D rendering, Office conversions, and metadata. Each one already has the open-source project that will power it picked out.
   See the [coverage map](docs/research/coverage.md).
 - **Not covered yet:** a short list of utilities with no good open-source option. Know one?
   [Suggest a tool](../../issues/new?template=tool-suggestion.yml).
@@ -198,10 +195,10 @@ The engine never changes for any of these. Start with [CONTRIBUTING.md](CONTRIBU
 Every utility here exists because these people and projects built it first. Thank you.
 
 <p align="left">
-<a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg · powers 44 utilities"></a><a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 32 utilities"></a><a href="https://github.com/visioncortex"><img src="https://github.com/visioncortex.png?size=52" width="26" height="26" alt="visioncortex" title="visioncortex: vtracer · powers 1 utility"></a>
+<a href="https://github.com/facelessuser"><img src="https://github.com/facelessuser.png?size=52" width="26" height="26" alt="facelessuser" title="facelessuser: coloraide · powers 5 utilities"></a><a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg · powers 44 utilities"></a><a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools · powers 7 utilities"></a><a href="https://github.com/jgm"><img src="https://github.com/jgm.png?size=52" width="26" height="26" alt="jgm" title="jgm: pandoc · powers 1 utility"></a><a href="https://github.com/JohannesBuchner"><img src="https://github.com/JohannesBuchner.png?size=52" width="26" height="26" alt="JohannesBuchner" title="JohannesBuchner: imagehash · powers 1 utility"></a><a href="https://github.com/librosa"><img src="https://github.com/librosa.png?size=52" width="26" height="26" alt="librosa" title="librosa: librosa · powers 3 utilities"></a><a href="https://github.com/linebender"><img src="https://github.com/linebender.png?size=52" width="26" height="26" alt="linebender" title="linebender: resvg · powers 1 utility"></a><a href="https://github.com/meodai"><img src="https://github.com/meodai.png?size=52" width="26" height="26" alt="meodai" title="meodai: color-names · powers 1 utility"></a><a href="https://github.com/mikedh"><img src="https://github.com/mikedh.png?size=52" width="26" height="26" alt="mikedh" title="mikedh: trimesh · powers 4 utilities"></a><a href="https://github.com/pdfcpu"><img src="https://github.com/pdfcpu.png?size=52" width="26" height="26" alt="pdfcpu" title="pdfcpu: pdfcpu · powers 8 utilities"></a><a href="https://github.com/pypdfium2-team"><img src="https://github.com/pypdfium2-team.png?size=52" width="26" height="26" alt="pypdfium2-team" title="pypdfium2-team: pypdfium2 · powers 2 utilities"></a><a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 32 utilities"></a><a href="https://github.com/qpdf"><img src="https://github.com/qpdf.png?size=52" width="26" height="26" alt="qpdf" title="qpdf: qpdf · powers 2 utilities"></a><a href="https://github.com/scikit-image"><img src="https://github.com/scikit-image.png?size=52" width="26" height="26" alt="scikit-image" title="scikit-image: scikit-image · powers 4 utilities"></a><a href="https://github.com/typst"><img src="https://github.com/typst.png?size=52" width="26" height="26" alt="typst" title="typst: typst · powers 2 utilities"></a><a href="https://github.com/visioncortex"><img src="https://github.com/visioncortex.png?size=52" width="26" height="26" alt="visioncortex" title="visioncortex: vtracer · powers 1 utility"></a>
 </p>
 
-<sub>3 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>16 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ---

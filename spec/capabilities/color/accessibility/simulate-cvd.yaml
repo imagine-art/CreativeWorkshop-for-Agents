@@ -1,0 +1,25 @@
+capability: color.accessibility.simulate-cvd
+version: 1.0.0
+summary: Simulate how a colour palette appears with protan, deutan or tritan colour vision deficiency.
+inputs:
+  palette: { type: Palette, primary: true }
+outputs:
+  palette: { type: Palette, primary: true }
+settings:
+  condition:
+    type: string
+    enum: [protan, deutan, tritan]
+    default: deutan
+    description: "which colour vision deficiency to simulate"
+  amount:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 1.0
+    description: "severity, from 0 (unchanged) to 1 (full dichromacy)"
+  method:
+    type: string
+    enum: [vienot, brettel, machado]
+    default: vienot
+    description: "which simulation model to use"
+deterministic: true

@@ -1,0 +1,20 @@
+capability: font.convert.web
+version: 1.0.0
+summary: Compress a desktop font (TTF/OTF) into a web-ready WOFF2 or WOFF file.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  font:
+    type: Font
+    primary: true
+settings:
+  format:
+    type: string
+    enum:
+    - woff2
+    - woff
+    default: woff2
+    description: web font format
+deterministic: true

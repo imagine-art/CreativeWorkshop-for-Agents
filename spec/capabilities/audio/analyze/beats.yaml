@@ -1,0 +1,13 @@
+capability: audio.analyze.beats
+version: 1.0.0
+summary: Detect musical beat and note-onset timestamps in seconds (great for cutting video to music).
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  beats:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

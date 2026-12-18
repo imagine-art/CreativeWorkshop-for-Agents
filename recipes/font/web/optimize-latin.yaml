@@ -1,0 +1,7 @@
+recipe: font.web.optimize-latin
+version: 1.0.0
+summary: Subset a font down to basic Latin ASCII characters and compress to WOFF2 for fast web loading.
+input: Font
+output: Font
+steps:
+  - subset.characters: { text: "", unicodes: "U+0020-007E", format: woff2 }

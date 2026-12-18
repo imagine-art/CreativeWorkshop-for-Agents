@@ -1,0 +1,28 @@
+machine: coloraide
+kind: provider
+implements: provider-protocol@1
+summary: Pure-Python colour library for colour-space conversion, palettes and accessibility.
+upstream:
+  repo: https://github.com/facelessuser/coloraide
+  package: pypi:coloraide
+  version: "8.17.2"
+  license: MIT
+  forms: [library]
+integration: library
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+bindings:
+  - color.convert.values@1
+  - color.accessibility.contrast@1
+  - color.accessibility.simulate-cvd@1
+  - color.palette.harmony@1
+  - color.palette.scale@1
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

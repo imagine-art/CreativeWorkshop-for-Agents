@@ -1,5 +1,7 @@
 {
-  "color": "#7C5CFF",
+  "color": "#ff6600",
+  "foreground": "#1a1a1a",
+  "background": "#fafafa",
   "waveform": "sine",
   "frequency": 440,
   "duration": 1.0

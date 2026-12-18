@@ -1,0 +1,13 @@
+capability: 3d.analyze.inspect
+version: 1.0.0
+summary: 'Inspect a 3D mesh: vertex/face counts, bounds, watertightness, winding, and Euler number.'
+inputs:
+  mesh:
+    type: Mesh
+    primary: true
+outputs:
+  report:
+    type: Data
+    primary: true
+settings: {}
+deterministic: true

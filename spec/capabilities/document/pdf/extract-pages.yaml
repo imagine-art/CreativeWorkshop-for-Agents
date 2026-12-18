@@ -1,0 +1,17 @@
+capability: document.pdf.extract-pages
+version: 1.0.0
+summary: Keep only the selected pages from a PDF document.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  pages:
+    type: string
+    default: '1'
+    description: pages or ranges to keep, e.g. 1, 1-3, or 2-4
+deterministic: true

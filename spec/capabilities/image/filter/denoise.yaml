@@ -1,0 +1,28 @@
+capability: image.filter.denoise
+version: 1.0.0
+summary: Reduce grain and sensor noise using classical edge-preserving filters.
+inputs:
+  image:
+    type: Image
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  method:
+    type: string
+    enum:
+    - tv
+    - bilateral
+    - wavelet
+    - nl-means
+    default: tv
+    description: tv = total variation (fast); bilateral preserves edges; wavelet removes Gaussian noise; nl-means patches
+  strength:
+    type: number
+    minimum: 0.01
+    maximum: 1.0
+    default: 0.1
+    description: denoising strength (0.01 subtle to 1.0 strong)
+deterministic: true

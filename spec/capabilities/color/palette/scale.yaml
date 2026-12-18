@@ -1,0 +1,20 @@
+capability: color.palette.scale
+version: 1.0.0
+summary: Interpolate a smooth colour scale across the colours of a palette.
+inputs:
+  palette: { type: Palette, primary: true }
+outputs:
+  palette: { type: Palette, primary: true }
+settings:
+  steps:
+    type: integer
+    minimum: 2
+    maximum: 33
+    default: 5
+    description: "number of colours in the resulting scale, including both ends"
+  space:
+    type: string
+    enum: [srgb, srgb-linear, hsl, hwb, lab, lch, oklab, oklch]
+    default: oklch
+    description: "colour space in which to interpolate"
+deterministic: true

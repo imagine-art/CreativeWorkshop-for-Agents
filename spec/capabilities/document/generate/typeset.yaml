@@ -1,0 +1,26 @@
+capability: document.generate.typeset
+version: 1.0.0
+summary: Typeset structured markup text into a print-ready PDF document.
+inputs:
+  text:
+    type: Text
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  margin_mm:
+    type: number
+    minimum: 5
+    maximum: 60
+    default: 20
+    description: page margin in millimetres
+  paper:
+    type: string
+    enum:
+    - a4
+    - us-letter
+    default: a4
+    description: paper size
+deterministic: true

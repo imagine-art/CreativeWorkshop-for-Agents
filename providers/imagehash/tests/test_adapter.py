@@ -1,0 +1,37 @@
+"""Provider tests for ImageHash adapter."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
+IMG = os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png")
+
+
+class ImageHashTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def call(self, *requests):
+        lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
+        out = subprocess.run([sys.executable, "-I", ADAPTER], input=lines, capture_output=True, text=True).stdout
+        return [json.loads(line) for line in out.splitlines()]
+
+    def test_perceptual_hashes(self):
+        res = self.call({"method": "invoke", "params": {
+            "capability": "image.analyze.perceptual-hash@1", "settings": {"hash_size": 8},
+            "inputs": {"image": {"path": IMG, "format": "png"}}, "output_dir": self.tmp,
+        }})[0]["result"]["outputs"]["hashes"]
+        for key in ("phash", "dhash", "ahash", "whash"):
+            self.assertEqual(len(res["props"][key]), 16)
+
+
+if __name__ == "__main__":
+    unittest.main()

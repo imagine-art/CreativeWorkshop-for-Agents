@@ -1,0 +1,29 @@
+capability: font.subset.characters
+version: 1.0.0
+summary: Trim a font down to only the glyphs needed for specific text or Unicode ranges.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  font:
+    type: Font
+    primary: true
+settings:
+  text:
+    type: string
+    default: ABC
+    description: characters to keep in the subset font
+  unicodes:
+    type: string
+    default: ''
+    description: optional Unicode ranges (e.g. U+0020-007E)
+  format:
+    type: string
+    enum:
+    - ttf
+    - woff2
+    - woff
+    default: woff2
+    description: output font format
+deterministic: true

@@ -1,0 +1,9 @@
+recipe: document.pdf.to-preview-image
+version: 1.0.0
+summary: Render the first page of a PDF at 150 DPI, frame it with a subtle border, and save as a crisp WebP preview.
+input: Document
+output: Image
+steps:
+  - render.pages:     { page: 1, dpi: 150, format: png }
+  - composite.border: { width: 12, color: "#e5e7eb", radius: 12 }
+  - format.convert:   { format: webp, quality: 88 }

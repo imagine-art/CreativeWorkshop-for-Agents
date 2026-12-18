@@ -1,0 +1,26 @@
+capability: document.pdf.rotate
+version: 1.0.0
+summary: Rotate all or selected pages of a PDF by 90, 180, or 270 degrees.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  degrees:
+    type: integer
+    enum:
+    - 90
+    - 180
+    - 270
+    - -90
+    default: 90
+    description: clockwise rotation angle in degrees
+  pages:
+    type: string
+    default: ''
+    description: optional page selection (e.g. 1, 2-3, odd); blank rotates every page
+deterministic: true
