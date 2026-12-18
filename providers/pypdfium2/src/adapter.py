@@ -10,23 +10,17 @@ PROVIDER = "pypdfium2"
 
 
 def _parse_pages(spec, total):
-    if not spec or not str(spec).strip():
+    if not str(spec).strip():
         return list(range(total))
     indices = []
     for part in str(spec).split(","):
-        part = part.strip()
-        if not part:
-            continue
-        if "-" in part:
-            a, b = part.split("-", 1)
-            lo = max(1, int(a)) if a.strip() else 1
-            hi = min(total, int(b)) if b.strip() else total
-            indices.extend(range(lo - 1, hi))
-        else:
-            p = int(part)
-            if 1 <= p <= total:
-                indices.append(p - 1)
-    return indices or list(range(total))
+        start, dash, end = part.strip().partition("-")
+        lo = int(start.strip() or 1)
+        hi = int(end.strip() or total) if dash else lo
+        if not (start or end) or not 1 <= lo <= hi <= total:
+            raise ValueError(f"invalid page selection {part!r} (PDF has {total} pages)")
+        indices.extend(range(lo - 1, hi))
+    return indices
 
 
 def extract_text(inp, s, out_dir):

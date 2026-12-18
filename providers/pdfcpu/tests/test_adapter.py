@@ -67,7 +67,14 @@ class PdfcpuTests(unittest.TestCase):
             self.assertEqual(res["result"]["outputs"]["document"]["props"]["pages"], 2)
 
         frm = self.invoke("document.pdf.read-form@1")
-        self.assertIn("result", frm)
+        self.assertEqual(frm["result"]["outputs"]["fields"]["props"]["field_count"], 0)
+
+    def test_read_form_does_not_hide_pdf_errors(self):
+        malformed = os.path.join(self.tmp, "broken.pdf")
+        with open(malformed, "wb") as f:
+            f.write(b"bad PDF")
+        response = self.invoke("document.pdf.read-form@1", pdf_path=malformed)
+        self.assertEqual(response["error"]["data"]["code"], "provider.failed")
 
 
 if __name__ == "__main__":

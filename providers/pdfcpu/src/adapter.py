@@ -130,17 +130,18 @@ def watermark(inp, s, out_dir):
 
 def read_form(inp, s, out_dir):
     json_path = os.path.join(out_dir, "fields.json")
-    env = _isolated_env(out_dir)
-    proc = subprocess.run([_bin(), "-c", "disable", "form", "export", "--", inp, json_path],
-                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
-    if proc.returncode == 0 and os.path.isfile(json_path):
-        with open(json_path, encoding="utf-8") as f:
-            data = json.load(f)
-    else:
+    try:
+        _run(["form", "export", "--", inp, json_path], out_dir)
+    except RuntimeError as exc:
+        if not str(exc).endswith("AcroForm Fields: no form available"):
+            raise
         data = {"forms": [], "field_count": 0}
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
-    count = len(data.get("forms", [])) if isinstance(data, dict) else 0
+    else:
+        with open(json_path, encoding="utf-8") as f:
+            data = json.load(f)
+    count = sum(len(fields) for form in data["forms"] for fields in form.values() if isinstance(fields, list))
     return {"fields": {"path": json_path, "format": "json", "props": {"field_count": count}}}
 
 

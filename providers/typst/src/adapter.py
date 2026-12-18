@@ -8,10 +8,6 @@ import typst
 PROVIDER = "typst"
 
 
-def _escape(val):
-    return str(val).replace("\\", "\\\\").replace("#", "\\#").replace("$", "\\$").replace("*", "\\*").replace("_", "\\_")
-
-
 def typeset(inp, s, out_dir):
     margin = float(s.get("margin_mm", 20))
     paper = s.get("paper", "a4")
@@ -36,14 +32,21 @@ def from_template(inp, s, out_dir):
         data = json.load(f)
     if not isinstance(data, dict):
         data = {"items": data}
-    title = _escape(data.get("title") or fallback_title)
-    subtitle = _escape(data.get("subtitle") or "")
+    inputs = {}
+
+    def text(value):
+        key = str(len(inputs))
+        inputs[key] = str(value)
+        return f'#sys.inputs.at("{key}")'
+
+    title = text(data.get("title") or fallback_title)
+    subtitle = data.get("subtitle")
     rows = []
     for k, v in data.items():
         if k in ("title", "subtitle"):
             continue
-        val_str = json.dumps(v) if isinstance(v, (dict, list)) else str(v)
-        rows.append(f"  [*{_escape(k)}*], [{_escape(val_str)}],")
+        val_str = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
+        rows.append(f"  [*{text(k)}*], [{text(val_str)}],")
     table_body = "\n".join(rows) or "  [*Status*], [Ready],"
 
     if layout == "card":
@@ -55,7 +58,7 @@ def from_template(inp, s, out_dir):
         f"{page}\n"
         "#set text(size: 11pt)\n"
         f"= {title}\n"
-        + (f"_{subtitle}_\n\n" if subtitle else "\n")
+        + (f"_{text(subtitle)}_\n\n" if subtitle else "\n")
         + "#table(columns: (auto, 1fr), inset: 6pt, stroke: 0.5pt + luma(200),\n"
         + table_body
         + "\n)\n"
@@ -64,7 +67,7 @@ def from_template(inp, s, out_dir):
     with open(src_path, "w", encoding="utf-8") as f:
         f.write(markup)
     out = os.path.join(out_dir, "document.pdf")
-    pdf_bytes = typst.compile(src_path)
+    pdf_bytes = typst.compile(src_path, sys_inputs=inputs)
     with open(out, "wb") as f:
         f.write(pdf_bytes)
     return {"document": {"path": out, "format": "pdf",

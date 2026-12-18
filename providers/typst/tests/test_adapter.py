@@ -18,7 +18,7 @@ class TypstTests(unittest.TestCase):
             f.write("= Hello\n\nTypeset cleanly into PDF.\n")
         self.data = os.path.join(self.tmp, "data.json")
         with open(self.data, "w", encoding="utf-8") as f:
-            json.dump({"title": "Invoice #42", "client": "Studio", "total": "$500"}, f)
+            json.dump({"title": "Invoice #42", "client": "Studio ] @name", "total": "$500"}, f)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)

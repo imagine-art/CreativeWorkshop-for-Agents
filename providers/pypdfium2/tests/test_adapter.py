@@ -26,6 +26,15 @@ class Pypdfium2Tests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
+    def test_invalid_page_selection_never_extracts_the_entire_document(self):
+        for pages in ("3", "2-1", "0", "1,3", "1-3", ",", "-"):
+            with self.subTest(pages=pages):
+                response = self.call({"method": "invoke", "params": {
+                    "capability": "document.extract.text@1", "settings": {"pages": pages},
+                    "inputs": {"document": {"path": SAMPLE_PDF, "format": "pdf"}}, "output_dir": self.tmp,
+                }})[0]
+                self.assertEqual(response["error"]["data"]["code"], "provider.failed")
+
     def test_extract_text_and_render_pages(self):
         txt = self.call({"method": "invoke", "params": {
             "capability": "document.extract.text@1", "settings": {"pages": ""},

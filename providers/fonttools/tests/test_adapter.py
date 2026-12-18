@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from fontTools.ttLib import TTFont
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 FONT = os.path.join(ROOT, "conformance", "fixtures", "font", "sample.ttf")
@@ -39,6 +41,17 @@ class FontToolsTests(unittest.TestCase):
         self.assertEqual(web["format"], "woff2")
         desk = self.invoke("font.convert.desktop@1", font_path=web["path"])["result"]["outputs"]["font"]
         self.assertEqual(desk["format"], "ttf")
+
+    def test_coverage_lists_every_codepoint(self):
+        path = os.path.join(self.tmp, "many.ttf")
+        with TTFont(FONT) as font:
+            font.getBestCmap().update(dict.fromkeys(range(0x400, 0x500), "A"))
+            font.save(path)
+        coverage = self.invoke("font.inspect.coverage@1", path)["result"]["outputs"]["coverage"]
+        with open(coverage["path"], encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual(len(report["codepoints_hex"]), report["codepoint_count"])
+        self.assertEqual(report["sample_checked"], "ABC")
 
     def test_metadata_coverage_rename_subset_and_svg(self):
         meta = self.invoke("font.inspect.metadata@1")["result"]["outputs"]["metadata"]
