@@ -4,7 +4,6 @@ import math
 import os
 import sys
 
-import numpy as np
 import trimesh
 
 PROVIDER = "trimesh"
@@ -36,7 +35,7 @@ def analyze_inspect(inp, s, out_dir):
     report = {
         "vertices": int(len(mesh.vertices)),
         "faces": int(len(mesh.faces)),
-        "edges": int(len(mesh.edges)),
+        "edges": len(mesh.edges_unique),
         "is_watertight": bool(mesh.is_watertight),
         "is_winding_consistent": bool(mesh.is_winding_consistent),
         "euler_number": int(mesh.euler_number),
@@ -78,9 +77,8 @@ def mesh_repair(inp, s, out_dir):
     mesh.merge_vertices()
     mesh.update_faces(mesh.nondegenerate_faces())
     mesh.update_faces(mesh.unique_faces())
-    trimesh.repair.fix_winding(mesh)
-    trimesh.repair.fix_normals(mesh)
     trimesh.repair.fill_holes(mesh)
+    trimesh.repair.fix_normals(mesh)
     return _export_mesh(mesh, out_dir, fmt)
 
 

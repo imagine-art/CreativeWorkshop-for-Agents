@@ -34,11 +34,21 @@ class TrimeshTests(unittest.TestCase):
             "inputs": {"mesh": {"path": mesh_path, "format": fmt}}, "output_dir": out_dir,
         }})[0]
 
+    def test_repair_fills_a_missing_triangle(self):
+        broken = os.path.join(self.tmp, "broken.obj")
+        with open(CUBE, encoding="utf-8") as src, open(broken, "w", encoding="utf-8") as dest:
+            dest.writelines(src.readlines()[:-1])
+        result = self.invoke("3d.mesh.repair@1", mesh_path=broken)
+        self.assertTrue(result["result"]["outputs"]["mesh"]["props"]["watertight"])
+
     def test_inspect_measure_repair_transform(self):
         ins = self.invoke("3d.analyze.inspect@1")["result"]["outputs"]["report"]
         self.assertEqual(ins["props"]["vertices"], 8)
         self.assertEqual(ins["props"]["faces"], 12)
         self.assertTrue(ins["props"]["is_watertight"])
+        with open(ins["path"], encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual(report["vertices"] - report["edges"] + report["faces"], report["euler_number"])
 
         meas = self.invoke("3d.analyze.measure@1")["result"]["outputs"]["measurements"]
         self.assertAlmostEqual(meas["props"]["volume"], 1.0, places=3)
