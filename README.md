@@ -102,7 +102,7 @@ Recipes can call other recipes. For example, [retro avatar](recipes/image/social
 
 ## What's inside
 
-[Browse runnable utilities](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?status=working) or open the [CLI reference](https://imagine-art.github.io/CreativeWorkshop-for-Agents/reference.html) for flags and defaults.
+[Browse runnable utilities](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?status=working) or run `bin/cw describe <utility>` to check settings and defaults.
 
 | Task | Utility or recipe | Input → output |
 | --- | --- | --- |
