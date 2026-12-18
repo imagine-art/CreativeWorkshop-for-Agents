@@ -2,16 +2,20 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-on-dark.svg">
-  <img src="docs/brand/logo-on-light.svg" alt="CreativeWorkshop" width="440">
+  <img src="docs/brand/logo-on-light.svg" alt="CreativeWorkshop for Agents" width="440">
 </picture>
 
 <br />
 
-# Everything creative. One toolbox.
+# CreativeWorkshop for Agents
 
-**Built for people and AI agents. Ask for what you want: crop it, trace it, master it, render it.**<br />
-**CreativeWorkshop runs the best open-source tool for the job.**<br />
-**Snap utilities into recipes, nest recipes into bigger ones, and build anything from one small step to a full production.**
+**Everything creative. One toolbox.**
+
+Image and SVG utilities for people and AI agents. Compose them into YAML recipes and run
+them from one CLI (`cw`) or over MCP. Ask for the operation, such as crop or trace to SVG,
+and CreativeWorkshop runs the open-source tool picked for that job.
+
+Image and SVG work today. Video, audio, 3D and documents are on the roadmap.
 
 [![Checks](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-6A3FE0.svg?style=flat-square)](LICENSE)
@@ -26,11 +30,6 @@
 
 <img src="docs/assets/hero.png" alt="Write a recipe, run it with cw, get results: a photo turned into a negative glow, a retro avatar and a vector logo" width="100%" />
 
-<br />
-<br />
-
-<a href="https://imagine-art.github.io/CreativeWorkshop-for-Agents/"><img src="https://imagine-art.github.io/CreativeWorkshop-for-Agents/assets/stats.svg" alt="How many utilities CreativeWorkshop maps, how many work today, across how many creative domains and open-source projects" width="100%" /></a>
-
 </div>
 
 ---
@@ -42,8 +41,8 @@ languages and licenses. CreativeWorkshop gathers them into one box with one way 
 
 | Promise | What it means for you |
 | :--- | :--- |
-| **Ask for *what*, never *which tool*** | You say `background.remove` or `vectorize.trace`. Picking and running the tool is the box's job. Curious? Add `--explain`. |
-| **One utility, one implementation** | No duplicates and no settings jungle. Each utility is covered by the single best open-source project for it. |
+| **Ask for *what*, never *which tool*** | You say `image.geometry.crop` or `image.vectorize.trace`. Picking and running the tool is the box's job. Curious? Add `--explain`. |
+| **One utility, one implementation** | No duplicates and no settings jungle. Each utility is covered by one chosen open-source project. |
 | **Building blocks all the way down** | Utilities snap into recipes. Recipes are utilities too, so they nest into bigger ones. |
 | **Nothing is coupled** | Every part is a small machine with a contract. Replace one, or delete it, and the rest keeps working. |
 | **Safe by default** | Every tool runs in its own isolated environment, pinned to an exact version (with network access blocked on macOS). |
@@ -55,7 +54,8 @@ languages and licenses. CreativeWorkshop gathers them into one box with one way 
 
 **Using an AI assistant (Claude, Cursor, Codex, etc.)?** Hand it this repository link and tell it what you want done — or [search the utility catalog](https://imagine-art.github.io/CreativeWorkshop-for-Agents/) and click **Give to AI** on any tool.
 
-**Running it yourself (macOS or Linux):** you need Git and [uv](https://github.com/astral-sh/uv).
+**Running it yourself:** macOS or Linux, with Git and [uv](https://github.com/astral-sh/uv).
+Windows is not supported yet.
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/imagine-art/CreativeWorkshop-for-Agents
@@ -65,7 +65,9 @@ bin/cw search
 bin/cw run recipes/image/social/retro-avatar.yaml examples/landscape.png -o retro-avatar.webp
 ```
 
-The last command writes `retro-avatar.webp` in the repository folder. No git history or unused docs are downloaded, and each tool installs only its own required files and dependencies lazily on first use — after that, repeated steps come straight from the cache.
+The last command writes `retro-avatar.webp` in the repository folder. No git history or unused docs are downloaded, and each tool installs only its own required files and dependencies lazily on first use. After that, repeated steps come straight from the cache.
+
+<a href="https://imagine-art.github.io/CreativeWorkshop-for-Agents/"><img src="https://imagine-art.github.io/CreativeWorkshop-for-Agents/assets/stats.svg" alt="How many utilities CreativeWorkshop maps, how many work today, across how many creative domains and open-source projects" width="100%" /></a>
 
 ---
 
@@ -119,7 +121,7 @@ The type flowing through decides which names are available, so `path.simplify` a
 | Atoms | one operation | `image.filter.blur` |
 | Techniques | a few atoms | `image.effect.vintage-print` |
 | Tasks | a job someone needs done | `image.social.retro-avatar` |
-| Productions | a whole deliverable | a brand kit, a podcast episode |
+| Productions | a whole deliverable | a finished set of social images |
 
 Improve one block at the bottom and everything built on it gets better.
 
