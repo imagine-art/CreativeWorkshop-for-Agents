@@ -18,11 +18,13 @@ import os
 import platform
 import posixpath
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 import zipfile
@@ -48,15 +50,15 @@ def _safe_relpath(rel):
     if not isinstance(rel, str) or not rel.strip():
         raise _error("runtime.invalid-path", f"invalid empty path: {rel!r}", "use a clean relative path")
     norm = posixpath.normpath(rel.replace("\\", "/"))
-    if norm.startswith(("/", "..")) or norm == "." or "/../" in f"/{norm}/":
+    if norm.startswith(("/", "..")) or norm == "." or any(c in rel for c in ":\0\r\n"):
         raise _error("runtime.invalid-path", f"unsafe path {rel!r}", "paths must stay inside the workspace")
     return norm
 
 
 def _safe_filename(name):
     norm = _safe_relpath(name)
-    if "/" in norm or "\\" in norm:
-        raise _error("runtime.invalid-path", f"executable must be a plain filename, got {name!r}",
+    if "/" in norm or name != norm:
+        raise _error("runtime.invalid-path", f"expected a plain filename, got {name!r}",
                      "use a single filename without directories")
     return norm
 
@@ -198,10 +200,10 @@ class VenvRuntime:
         manifest, folder = provider["manifest"], provider["dir"]
         runtime = manifest.get("runtime", {})
         python = str(runtime.get("python", "3.12"))
-        env = os.path.join(self.envs, manifest["machine"])
+        env = os.path.join(self.envs, _safe_filename(manifest["machine"]))
 
         req_rel = runtime.get("requirements")
-        req_path = os.path.join(folder, req_rel) if req_rel else os.path.join(folder, "requirements.txt")
+        req_path = os.path.join(folder, _safe_relpath(req_rel or "requirements.txt"))
         has_req = os.path.isfile(req_path)
         if req_rel and not has_req:
             raise _error("runtime.missing-requirements", f"missing requirements file {req_path}",
@@ -275,9 +277,16 @@ class VenvRuntime:
                 os.remove(tmp)
 
     def session(self, provider):
+        try:
+            timeout = int(os.environ.get("CW_PROVIDER_TIMEOUT", "0"))
+            if not 0 <= timeout <= threading.TIMEOUT_MAX:
+                raise ValueError
+        except ValueError:
+            raise _error("runtime.invalid-timeout", "CW_PROVIDER_TIMEOUT must be a non-negative integer",
+                         "set the limit in seconds or use 0 to disable it")
         env = self.ensure(provider)
         manifest = provider["manifest"]
-        command = [_python(env), "-I", "-X", "utf8", os.path.join(provider["dir"], manifest["entry"])]
+        command = [_python(env), "-I", "-X", "utf8", os.path.join(provider["dir"], _safe_relpath(manifest["entry"]))]
         sandboxed = (
             os.name != "nt"
             and manifest.get("runtime", {}).get("network", "none") == "none"
@@ -294,19 +303,50 @@ class VenvRuntime:
         if os.path.isdir(source_dir):
             proc_env["CW_SOURCE_DIR"] = source_dir
         log = open(os.path.join(self.logs, f"{manifest['machine']}.log"), "a", encoding="utf-8")
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                   text=True, encoding="utf-8", errors="replace",
-                                   cwd=provider["dir"], env=proc_env)
-        return Session(manifest["machine"], process, log, bool(sandboxed))
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                                       text=True, encoding="utf-8", errors="replace", cwd=provider["dir"],
+                                       env=proc_env, start_new_session=os.name != "nt")
+        except OSError:
+            log.close()
+            raise
+        return Session(manifest["machine"], process, log, bool(sandboxed), timeout)
 
 
 class Session:
-    def __init__(self, name, process, log, sandboxed):
+    def __init__(self, name, process, log, sandboxed, timeout):
         self.name, self.process, self.log, self.sandboxed = name, process, log, sandboxed
         self.next_id = 0
+        self.timeout = timeout
+
+    def _stop(self):
+        if os.name == "nt":
+            try:
+                tool = os.path.join(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
+                subprocess.run([tool, "/PID", str(self.process.pid), "/T", "/F"], timeout=5,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (KeyError, OSError, subprocess.TimeoutExpired):
+                pass
+            self.process.kill()
+        else:
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.process.wait(timeout=5)
 
     def call(self, method, params=None):
         self.next_id += 1
+        timed_out = False
+
+        def expire():
+            nonlocal timed_out
+            timed_out = True
+            self._stop()
+
+        if self.timeout:
+            timer = threading.Timer(self.timeout, expire)
+            timer.start()
         try:
             self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.next_id,
                                                  "method": method, "params": params or {}}) + "\n")
@@ -314,6 +354,16 @@ class Session:
             line = self.process.stdout.readline()
         except (BrokenPipeError, OSError):
             line = ""
+        except KeyboardInterrupt:
+            self._stop()
+            raise
+        finally:
+            if self.timeout:
+                timer.cancel()
+                timer.join()
+        if timed_out:
+            raise _error("runtime.timeout", f"provider {self.name} exceeded {self.timeout} seconds",
+                         "increase CW_PROVIDER_TIMEOUT for longer jobs or set it to 0")
         if not line:
             raise _error("runtime.crashed", f"provider {self.name} stopped unexpectedly",
                          f"see .cw/logs/{self.name}.log")
@@ -333,8 +383,7 @@ class Session:
             try:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
+                self._stop()
         for stream in (self.process.stdin, self.process.stdout):
             try:
                 if stream and not stream.closed:

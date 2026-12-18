@@ -5,14 +5,16 @@ PY="$ROOT/.venv/bin/python"
 if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
   PY="$ROOT/.venv/Scripts/python.exe"
 fi
-if [ ! -x "$PY" ]; then
+if [ ! -x "$PY" ] || ! "$PY" -I -c "import yaml" 2>/dev/null; then
   if ! command -v uv >/dev/null 2>&1; then
     echo "CreativeWorkshop needs uv (https://docs.astral.sh/uv/). Install it with:" >&2
     echo "  curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
     exit 1
   fi
-  echo "first run: preparing .venv …" >&2
-  uv venv --quiet --python 3.12 "$ROOT/.venv" || exit 1
+  echo "preparing .venv …" >&2
+  if [ ! -x "$PY" ]; then
+    uv venv --quiet --python 3.12 "$ROOT/.venv" || exit 1
+  fi
   if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
     PY="$ROOT/.venv/Scripts/python.exe"
   fi
