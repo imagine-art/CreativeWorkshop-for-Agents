@@ -99,6 +99,16 @@ class FFmpegAdapterTests(unittest.TestCase):
         rprops = rot["result"]["outputs"]["video"]["props"]
         self.assertEqual((rprops["width"], rprops["height"]), (120, 160))
 
+    def test_contact_sheet_samples_the_whole_video(self):
+        video = os.path.join(self.tmp, "long.mp4")
+        subprocess.run([FFMPEG, "-f", "lavfi", "-i", "color=black:s=32x32:r=1:d=60",
+                        "-vf", "negate=enable='gte(t,30)'", video], check=True, capture_output=True)
+        res = self.invoke("video.frames.contact-sheet@1", "video", video, {"columns": 2, "rows": 1, "tile_width": 32})
+        image = res["result"]["outputs"]["image"]["path"]
+        pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", image, "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        self.assertLess(pixels[0], 10)
+        self.assertGreater(pixels[-1], 245)
+
     def test_audio_analysis_and_processing(self):
         loud = self.invoke("audio.analyze.loudness@1", "audio", self.audio)
         self.assertIn("integrated_lufs", loud["result"]["outputs"]["loudness"]["props"])
@@ -118,6 +128,35 @@ class FFmpegAdapterTests(unittest.TestCase):
         tone = self.invoke("audio.synthesize.tone@1", "spec", self.spec,
                            {"waveform": "sine", "frequency": 440, "duration": 0.5, "sample_rate": 16000})
         self.assertTrue(os.path.getsize(tone["result"]["outputs"]["audio"]["path"]) > 1000)
+
+    def test_tone_rejects_out_of_range_spec_and_repeats_noise(self):
+        spec = os.path.join(self.tmp, "noise.json")
+        with open(spec, "w") as f:
+            json.dump({"duration": 0.01}, f)
+        bad = self.invoke("audio.synthesize.tone@1", "spec", spec)
+        self.assertIn("duration", bad["error"]["message"])
+        with open(spec, "w") as f:
+            json.dump({"waveform": "pink", "duration": 0.1}, f)
+        first, second = [self.invoke("audio.synthesize.tone@1", "spec", spec)["result"]["outputs"]["audio"]["path"]
+                         for _ in range(2)]
+        with open(first, "rb") as a, open(second, "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_silence_removal_preserves_short_sounds(self):
+        res = self.invoke("audio.edit.remove-silence@1", "audio", self.audio, {"min_duration": 1})
+        self.assertAlmostEqual(res["result"]["outputs"]["audio"]["props"]["duration"], 2, delta=0.02)
+
+    def test_spectrogram_size_includes_legend(self):
+        res = self.invoke("audio.analyze.spectrogram@1", "audio", self.audio, {"width": 320, "height": 120})
+        props = res["result"]["outputs"]["image"]["props"]
+        self.assertEqual((props["width"], props["height"]), (320, 120))
+
+    def test_trim_rejects_reversed_times_but_zero_keeps_remainder(self):
+        for cap, port, path in (("audio.edit.trim@1", "audio", self.audio), ("video.timeline.trim@1", "video", self.video)):
+            bad = self.invoke(cap, port, path, {"start": 1, "end": 0.5})
+            self.assertIn("end", bad["error"]["message"])
+            good = self.invoke(cap, port, path, {"start": 1, "end": 0})
+            self.assertAlmostEqual(good["result"]["outputs"][port]["props"]["duration"], 1, delta=0.1)
 
     def test_subtitle_convert_and_unsupported_error(self):
         vtt = self.invoke("video.subtitle.convert@1", "subtitle", self.srt, {"format": "vtt"})

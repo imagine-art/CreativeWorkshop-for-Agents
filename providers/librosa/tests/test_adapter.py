@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -26,11 +27,11 @@ class LibrosaTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
-    def invoke(self, cap, settings=None):
+    def invoke(self, cap, settings=None, path=WAV):
         out_dir = tempfile.mkdtemp(dir=self.tmp)
         return self.call({"method": "invoke", "params": {
             "capability": cap, "settings": settings or {},
-            "inputs": {"audio": {"path": WAV, "format": "wav"}}, "output_dir": out_dir,
+            "inputs": {"audio": {"path": path, "format": "wav"}}, "output_dir": out_dir,
         }})[0]
 
     def test_beats_tempo_and_pitch(self):
@@ -43,6 +44,17 @@ class LibrosaTests(unittest.TestCase):
         pitch = self.invoke("audio.analyze.pitch@1", {"min_hz": 100, "max_hz": 1000})["result"]["outputs"]["pitch"]
         self.assertGreater(pitch["props"]["voiced_frames"], 0)
         self.assertGreater(pitch["props"]["median_hz"], 400)
+
+    def test_pitch_includes_all_frames(self):
+        path = os.path.join(self.tmp, "long.wav")
+        with wave.open(WAV) as src, wave.open(path, "wb") as dst:
+            dst.setparams(src.getparams())
+            dst.writeframes(src.readframes(src.getnframes()) * 9)
+        res = self.invoke("audio.analyze.pitch@1", {"min_hz": 200, "max_hz": 800}, path)
+        with open(res["result"]["outputs"]["pitch"]["path"]) as f:
+            report = json.load(f)
+        self.assertGreater(report["total_frames"], 500)
+        self.assertEqual(len(report["frames"]), report["total_frames"])
 
 
 if __name__ == "__main__":

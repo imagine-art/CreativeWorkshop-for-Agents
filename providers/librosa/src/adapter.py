@@ -46,7 +46,7 @@ def analyze_pitch(inp, s, out_dir):
     fmin = float(s.get("min_hz", 65))
     fmax = float(s.get("max_hz", 2093))
     y, sr = librosa.load(inp, sr=None, mono=True)
-    f0, voiced_flag, voiced_prob = librosa.pyin(y, fmin=fmin, fmax=fmax, sr=sr)
+    f0, voiced_flag, _ = librosa.pyin(y, fmin=fmin, fmax=fmax, sr=sr)
     times = librosa.times_like(f0, sr=sr)
     voiced = [float(v) for v in f0 if np.isfinite(v)]
     median_hz = round(float(np.median(voiced)), 2) if voiced else None
@@ -60,7 +60,7 @@ def analyze_pitch(inp, s, out_dir):
         "median_hz": median_hz,
         "voiced_frames": len(voiced),
         "total_frames": len(frames),
-        "frames": frames[:500],
+        "frames": frames,
     }
     out = os.path.join(out_dir, "pitch.json")
     with open(out, "w", encoding="utf-8") as f:
