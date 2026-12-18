@@ -89,13 +89,13 @@ jobs:
           done
 
       - name: Validate (rules, no coupling, no tool names, one implementation, credits)
-        run: "$CW_PY" tools/validate.py
+        run: '"$CW_PY" tools/validate.py'
 
       - name: Architecture tests
-        run: "$CW_PY" -m unittest discover -s tests
+        run: '"$CW_PY" -m unittest discover -s tests'
 
       - name: Conformance (every utility honours its contract)
-        run: "$CW_PY" conformance/run.py
+        run: '"$CW_PY" conformance/run.py'
 
       - name: Tool tests, each in its own environment
         run: |
