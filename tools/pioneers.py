@@ -58,10 +58,10 @@ def grid(people):
                  if p["avatar"] else f'<sub title="{title}">{p["name"]}</sub>')
         row.append(f'<a href="{p["url"]}">{image}</a>')
         if len(row) == PER_ROW:
-            rows.append("".join(row))     # no whitespace between avatars: spaces would steal width
+            rows.append(" ".join(row))    # a single space: a small gap between avatars
             row = []
     if row:
-        rows.append("".join(row))
+        rows.append(" ".join(row))
     return "<br>\n".join(rows)
 
 
