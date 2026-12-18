@@ -1,4 +1,4 @@
-"""Tests for minimal-fetch ("picky eater") runtime provisioning.
+"""Tests for minimal-fetch runtime provisioning.
 
 Verifies that runtime-venv:
   - fetches only declared `source.paths` from git at depth 1 and strips `.git` history

@@ -53,7 +53,7 @@ languages and licenses. CreativeWorkshop gathers them into one box with one way 
 
 ## Quickstart
 
-**Using an AI assistant (Claude, Cursor, Codex, etc.)?** Hand it this repository link and tell it what you want done — or [search the utility catalog](https://imagine-art.github.io/CreativeWorkshop-for-Agents/) and click **Give to AI** on any tool.
+**Using an AI assistant (Claude, Cursor, Codex, etc.)?** Share this repository link and tell it what you need, or [search the utility catalog](https://imagine-art.github.io/CreativeWorkshop-for-Agents/) and click **Give to AI** on any tool.
 
 **Running it yourself (macOS, Linux, or Windows):** you need Git and [uv](https://github.com/astral-sh/uv).
 
@@ -77,7 +77,7 @@ bin\cw.cmd search
 bin\cw.cmd run recipes\image\social\retro-avatar.yaml examples\landscape.png -o retro-avatar.webp
 ```
 
-The last command writes `retro-avatar.webp` in the repository folder. No git history or unused docs are downloaded, and each tool installs only its own required files and dependencies lazily on first use — after that, repeated steps come straight from the cache.
+The last command writes `retro-avatar.webp` in the repository folder. No git history or unused docs are downloaded, and each tool installs only the files and packages it needs on first use. After that, repeated steps come straight from the cache.
 
 ---
 

@@ -4,7 +4,7 @@ Isolation is what keeps providers independent: each has its own dependencies (no
 dependency tree), its own process (a crash affects nobody else), and no network when its
 manifest says `network: none` (enforced with macOS sandbox-exec when available).
 
-Minimal-fetch ("picky eater") provisioning — never clone full upstream history or unused files:
+Minimal-fetch provisioning (never clone full upstream history or unused files):
   - `requirements`: pinned PyPI packages installed into the provider's own venv.
   - `source`:       shallow, blobless sparse git checkout (`--depth 1 --filter=blob:none --sparse`)
                     fetching only declared `paths` at a pinned `ref`, with `.git` stripped.

@@ -13,8 +13,8 @@
 ### Provider `runtime` minimal-fetch options (`runtime-venv`)
 Providers must never pull full upstream git history or unused repository files. Declare only what is needed:
 - `requirements`: path to a pinned `requirements.txt` (optional when `source` or `binary` is used alone).
-- `source`: `{ repo, ref, paths, strip_git?, python_path? }` — shallow (`--depth 1`), blobless (`--filter=blob:none`), sparse checkout of only `paths`, available via `CW_SOURCE_DIR` and `site-packages`.
-- `binary`: map of `<os>-<arch>` (`darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `linux-arm64`) to `{ url, sha256, executable, extract? }` — downloads and verifies only the single binary into `CW_BIN_DIR`.
+- `source`: `{ repo, ref, paths, strip_git?, python_path? }`: shallow (`--depth 1`), blobless (`--filter=blob:none`), sparse checkout of only `paths`, available via `CW_SOURCE_DIR` and `site-packages`.
+- `binary`: map of `<os>-<arch>` (`darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64`) to `{ url, sha256, executable, extract? }`: downloads and verifies only the single binary into `CW_BIN_DIR`.
 
 In-process Python machines expose `create(config: dict, deps: dict) -> object`.
 `deps` is keyed by contract name (`store`, `runtime` …); a machine never names another machine.

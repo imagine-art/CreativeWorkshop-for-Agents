@@ -6,8 +6,8 @@ inputs:
 outputs:
   image: { type: Image, primary: true }
 settings:
-  black:   { type: integer, minimum: 0, maximum: 254, default: 0, description: "input black point (0–254)" }
-  white:   { type: integer, minimum: 1, maximum: 255, default: 255, description: "input white point (1–255)" }
+  black:   { type: integer, minimum: 0, maximum: 254, default: 0, description: "input black point (0-254)" }
+  white:   { type: integer, minimum: 1, maximum: 255, default: 255, description: "input white point (1-255)" }
   gamma:   { type: number, minimum: 0.1, maximum: 5.0, default: 1.0, description: "midtone gamma (1.0 is neutral; above 1 brightens midtones)" }
   channel: { type: string, enum: [all, red, green, blue], default: all, description: "channel to adjust" }
 deterministic: true
