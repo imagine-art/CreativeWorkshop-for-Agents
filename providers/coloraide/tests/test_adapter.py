@@ -110,6 +110,12 @@ class Adapter(unittest.TestCase):
         self.assertAlmostEqual(report["values"]["l"], 0.5, places=3)
         self.assertIn("hsl(", report["css"])
 
+    def test_achromatic_hue_is_valid_json(self):
+        path = self.write("gray.json", "#555")
+        report = self.read(self.output("color.convert.values@1", {"space": "oklch", "mapping": "clip"},
+                                       path, "color", "converted"))
+        self.assertEqual(report["values"]["h"], 0.0)
+
     def test_convert_values_maps_out_of_gamut_colour(self):
         path = self.write("wide.json", {"color": "color(display-p3 1 0 0)"})
         mapped = self.read(self.output("color.convert.values@1",
@@ -150,6 +156,12 @@ class Adapter(unittest.TestCase):
         self.assertTrue(report["passes"]["aa_large"])
         self.assertFalse(report["passes"]["aaa_normal"])
         self.assertTrue(report["passes"]["aaa_large"])
+
+    def test_contrast_blends_foreground_against_background(self):
+        path = self.write("pair.json", {"foreground": "#00000080", "background": "#fff"})
+        report = self.read(self.output("color.accessibility.contrast@1", {}, path, "colors", "report"))
+        self.assertEqual(report["ratio"], 4.0)
+        self.assertFalse(report["passes"]["aa_normal"])
 
     def test_contrast_requires_two_colours(self):
         path = self.write("bad.json", {"foreground": "#000000"})

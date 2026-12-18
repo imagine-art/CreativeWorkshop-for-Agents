@@ -60,9 +60,26 @@ class Adapter(unittest.TestCase):
         self.assertEqual(image.getpixel((0, 0))[3], 0)
         self.assertEqual(image.getpixel((1, 1)), (245, 235, 225, 255))
 
+    def test_invert_keeps_a_png_transparent_color(self):
+        image = Image.new("RGB", (2, 1), (10, 20, 30))
+        image.putpixel((1, 0), (40, 50, 60))
+        image.save(self.rgba, transparency=(10, 20, 30))
+        out = self.invoke("image.adjust.invert@1")["result"]["outputs"]["image"]
+        alpha = _open_copy(out["path"]).convert("RGBA").getchannel("A")
+        self.assertEqual(alpha.tobytes(), bytes([0, 255]))
+
     def test_jpeg_flattens_transparency_onto_white(self):
         out = self.invoke("image.format.convert@1", {"format": "jpeg", "quality": 90})["result"]["outputs"]["image"]
         self.assertEqual(_open_copy(out["path"]).mode, "RGB")
+
+    def test_transparent_padding_and_border_keep_partial_alpha(self):
+        pixel = (220, 80, 40, 128)
+        path = self.png("translucent.png", Image.new("RGBA", (1, 1), pixel))
+        for cap, key in (("image.geometry.pad@1", "padding"), ("image.composite.border@1", "width")):
+            with self.subTest(cap=cap):
+                res = self.invoke(cap, {key: 1, "color": "transparent"}, path)
+                image = _open_copy(res["result"]["outputs"]["image"]["path"])
+                self.assertEqual(image.getpixel((1, 1)), pixel)
 
     def test_crop_by_box_keeps_only_that_rectangle(self):
         out = self.invoke("image.geometry.crop@1", {"box": "4, 2, 10, 6", "aspect": 1, "gravity": "center"})
@@ -118,14 +135,14 @@ class Adapter(unittest.TestCase):
         picture.paste(Image.new("RGBA", (20, 10), (200, 0, 0, 255)), (10, 5))
         path = self.png("bordered-rgba.png", picture)
         out = self.invoke("image.geometry.trim@1", {"tolerance": 0}, path)["result"]["outputs"]["image"]
-        self.assertEqual(Image.open(out["path"]).size, (20, 10))
+        self.assertEqual(_open_copy(out["path"]).size, (20, 10))
 
     def test_auto_threshold_splits_a_bimodal_image(self):
         picture = Image.new("RGB", (40, 20), (50, 50, 50))
         picture.paste(Image.new("RGB", (20, 20), (200, 200, 200)), (20, 0))
         path = self.png("bimodal.png", picture)
         out = self.invoke("image.adjust.threshold@1", {"auto": True}, path)["result"]["outputs"]["image"]
-        image = Image.open(out["path"])
+        image = _open_copy(out["path"])
         self.assertEqual(image.getpixel((0, 0)), 0)
         self.assertEqual(image.getpixel((39, 0)), 255)
 
@@ -142,7 +159,7 @@ class Adapter(unittest.TestCase):
                 "output_dir": self.dir,
             }})[0]
             self.assertIn("result", res, (align, res))
-            image = Image.open(res["result"]["outputs"]["image"]["path"])
+            image = _open_copy(res["result"]["outputs"]["image"]["path"])
             self.assertGreater(image.width, 32)
             self.assertGreater(image.height, 32)
 
@@ -173,6 +190,24 @@ class Adapter(unittest.TestCase):
             res = self.invoke(cap, settings)
             self.assertIn("result", res, (cap, res))
             self.assertEqual(_open_copy(res["result"]["outputs"]["image"]["path"]).size, (40, 20))
+
+    def test_lab_never_silently_drops_transparency(self):
+        response = self.invoke("image.color.convert-profile@1", {"target": "lab"})
+        self.assertIn("transparency", response["error"]["message"])
+
+    def test_lab_profile_is_preserved_in_tiff_and_converts_back(self):
+        photo = self.png("color.png", Image.new("RGB", (4, 2), (200, 100, 80)))
+        cap = "image.color.convert-profile@1"
+        lab = self.invoke(cap, {"target": "lab"}, photo)["result"]["outputs"]["image"]
+        self.assertEqual(lab["format"], "tiff")
+        image = _open_copy(lab["path"])
+        self.assertEqual(image.mode, "LAB")
+        self.assertIn("icc_profile", image.info)
+        rgb = self.invoke(cap, {"target": "srgb"}, lab["path"])["result"]["outputs"]["image"]
+        self.assertEqual(rgb["props"]["mode"], "RGB")
+        pixel = _open_copy(rgb["path"]).getpixel((0, 0))
+        for actual, expected in zip(pixel, (200, 100, 80)):
+            self.assertAlmostEqual(actual, expected, delta=3)
 
     def test_filters_and_profile_conversion(self):
         for cap, settings in (

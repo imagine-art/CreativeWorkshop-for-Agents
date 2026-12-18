@@ -1,6 +1,6 @@
 capability: image.analyze.perceptual-hash
 version: 1.0.0
-summary: Compute perceptual image hashes (pHash, dHash, aHash, wHash) to find near-duplicates.
+summary: Compute perceptual image hashes (pHash, dHash, aHash, wHash) to find near-duplicates. Use a grid size of 4, 8, 16 or 32.
 inputs:
   image:
     type: Image

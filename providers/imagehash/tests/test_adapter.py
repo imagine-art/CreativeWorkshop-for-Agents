@@ -34,6 +34,13 @@ class ImageHashTests(unittest.TestCase):
         for key in ("phash", "dhash", "ahash", "whash"):
             self.assertEqual(len(res["props"][key]), 16)
 
+    def test_invalid_wavelet_grid_lists_supported_sizes(self):
+        res = self.call({"method": "invoke", "params": {
+            "capability": "image.analyze.perceptual-hash@1", "settings": {"hash_size": 12},
+            "inputs": {"image": {"path": IMG, "format": "png"}}, "output_dir": self.tmp,
+        }})[0]
+        self.assertIn("4, 8, 16", res["error"]["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

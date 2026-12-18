@@ -25,19 +25,25 @@ class ColorNamesTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
-    def test_nearest_name_lookup(self):
+    def lookup(self, color):
         inp = os.path.join(self.tmp, "c.json")
         with open(inp, "w", encoding="utf-8") as f:
-            json.dump({"color": "#ff0000"}, f)
+            json.dump({"color": color}, f)
         res = self.call({"method": "invoke", "params": {
             "capability": "color.convert.name@1", "settings": {"top": 3},
             "inputs": {"color": {"path": inp, "format": "json"}}, "output_dir": self.tmp,
         }})[0]["result"]["outputs"]["named"]
         with open(res["path"], encoding="utf-8") as f:
-            data = json.load(f)
+            return json.load(f)
+
+    def test_nearest_name_lookup(self):
+        data = self.lookup("#ff0000")
         self.assertEqual(len(data["matches"]), 3)
         self.assertLess(data["delta_e"], 1.0)
         self.assertTrue(len(data["name"]) > 0)
+
+    def test_perceptual_match_outside_nearest_rgb_colors(self):
+        self.assertEqual(self.lookup("#2988ba")["closest_hex"], "#0087bd")
 
 
 if __name__ == "__main__":
