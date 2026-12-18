@@ -9,15 +9,7 @@
 
 # CreativeWorkshop for Agents
 
-**Everything creative. One toolbox.**
-
-Image, video, audio and SVG utilities for people and AI agents. Compose them into YAML
-recipes and run them from one CLI (`cw`) or over MCP. Ask for the operation, such as crop,
-trim a video, clean up audio or trace to SVG, and CreativeWorkshop runs the open-source
-tool picked for that job.
-
-77 utilities work today across image, video and audio. 3D, documents and fonts are on
-the roadmap.
+**Everything creative, one toolbox: image, video, audio and SVG utilities for people and AI agents, run as YAML recipes from one CLI or over MCP.**
 
 [![Checks](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/imagine-art/CreativeWorkshop-for-Agents/actions/workflows/checks.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-6A3FE0.svg?style=flat-square)](LICENSE)
