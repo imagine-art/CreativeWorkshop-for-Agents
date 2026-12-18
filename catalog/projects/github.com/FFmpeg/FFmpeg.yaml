@@ -17,7 +17,7 @@ activity:
   last_push: '2026-12-18'
   latest_release: n8.1.4 (tag)
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - animation.sprite.unpack
 - audio.analyze.loudness

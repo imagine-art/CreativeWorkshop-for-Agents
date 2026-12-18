@@ -16,7 +16,7 @@ activity:
   last_push: '2026-12-14'
   latest_release: v0.15.1
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - document.generate.from-template
 - document.generate.typeset

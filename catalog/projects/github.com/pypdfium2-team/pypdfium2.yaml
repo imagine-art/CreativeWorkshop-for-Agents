@@ -15,7 +15,7 @@ activity:
   last_push: '2026-12-18'
   latest_release: 5.15.2
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - document.extract.text
 - document.render.pages

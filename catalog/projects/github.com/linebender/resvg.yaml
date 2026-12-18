@@ -15,7 +15,7 @@ activity:
   last_push: '2026-12-13'
   latest_release: v0.51.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - vector.render.raster
 - vector.svg.normalize

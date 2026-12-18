@@ -14,7 +14,7 @@ activity:
   last_push: '2026-12-17'
   latest_release: 1.1.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - audio.analyze.beats
 - audio.analyze.pitch
