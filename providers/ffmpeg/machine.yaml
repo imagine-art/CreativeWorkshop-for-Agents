@@ -48,6 +48,7 @@ bindings:
   - audio.restore.dehum@1
   - audio.restore.denoise@1
   - audio.synthesize.tone@1
+  - video.analyze.detect-scenes@1
   - video.audio.extract@1
   - video.audio.mute@1
   - video.color.adjust@1

@@ -1,0 +1,15 @@
+capability: video.analyze.detect-scenes
+version: 1.0.1
+summary: Detect abrupt scene cuts in a video and list their timestamps in seconds from the first frame.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  cuts: { type: Data, primary: true, description: "JSON with count and cuts_seconds, an ordered list of cut times" }
+settings:
+  threshold:
+    type: number
+    minimum: 1
+    maximum: 100
+    default: 10
+    description: Minimum visual change score for a cut. Raise it to ignore smaller changes.
+deterministic: true

@@ -67,10 +67,44 @@ class FFmpegAdapterTests(unittest.TestCase):
             "output_dir": out_dir,
         }})[0]
 
-    def test_describe_reports_56_bindings(self):
+    def test_describe_reports_bindings(self):
         res = self.call({"method": "describe"})[0]["result"]
         self.assertEqual(res["provider"], "ffmpeg")
-        self.assertEqual(len(res["bindings"]), 56)
+        self.assertEqual(len(res["bindings"]), 57)
+        self.assertIn("video.analyze.detect-scenes@1", res["bindings"])
+
+    def test_scene_cuts_stay_relative_to_first_frame_across_resolution_changes(self):
+        clip = os.path.join(self.tmp, "changing resolution.mp4")
+        for width, background, flash in ((64, "black", "white"), (128, "black", "white"), (96, "white", "black")):
+            subprocess.run([
+                FFMPEG, "-f", "lavfi", "-i",
+                f"color={background}:s={width}x48:r=10:d=2,drawbox=color={flash}:t=fill:enable='between(n,5,14)'",
+                "-c:v", "libx264", "-bf", "0", "-muxdelay", "0", f"{width}.ts",
+            ], cwd=self.tmp, check=True, capture_output=True)
+        subprocess.run([
+            FFMPEG, "-f", "lavfi", "-i", "anullsrc=d=8", "-itsoffset", "2",
+            "-i", "concat:64.ts|128.ts|96.ts", "-c:v", "copy", "-c:a", "aac", clip,
+        ], cwd=self.tmp, check=True, capture_output=True)
+        for settings, times in (({}, [0.5, 1.5, 2.5, 3.5, 4.0, 4.5, 5.5]), ({"threshold": 100}, [])):
+            with self.subTest(settings=settings):
+                res = self.invoke("video.analyze.detect-scenes@1", "video", clip, settings)
+                self.assertIn("result", res)
+                cuts = res["result"]["outputs"]["cuts"]
+                self.assertEqual(cuts["props"]["count"], len(times))
+                with open(cuts["path"], encoding="utf-8") as f:
+                    self.assertEqual(json.load(f), {"count": len(times), "cuts_seconds": times})
+
+    def test_still_video_has_no_cuts(self):
+        clip = os.path.join(self.tmp, "still.mp4")
+        subprocess.run([FFMPEG, "-f", "lavfi", "-i", "color=black:s=64x48:d=1", clip],
+                       check=True, capture_output=True)
+        res = self.invoke("video.analyze.detect-scenes@1", "video", clip)
+        with open(res["result"]["outputs"]["cuts"]["path"], encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"count": 0, "cuts_seconds": []})
+
+    def test_scene_detection_requires_video(self):
+        res = self.invoke("video.analyze.detect-scenes@1", "video", self.audio)
+        self.assertEqual(res["error"]["data"]["code"], "provider.failed")
 
     def test_video_to_gif_and_thumbnail_and_audio_extract(self):
         gif = self.invoke("video.format.to-animation@1", "video", self.video, {"format": "gif", "fps": 8, "width": 120})

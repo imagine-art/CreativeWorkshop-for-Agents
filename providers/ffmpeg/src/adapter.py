@@ -405,6 +405,24 @@ def audio_synthesize_tone(spec_path, s, out_dir):
 
 # ---------------------------------------------------------------- video & subtitle handlers
 
+def video_analyze_detect_scenes(inp, s, out_dir):
+    threshold = float(s.get("threshold", 10))
+    filters = (f"scale=320:180,format=yuv420p,settb=AVTB,scdet=threshold={threshold},"
+               "metadata=add:key=lavfi.scd.time:value=start:enable='not(n)',"
+               r"metadata=print:key=lavfi.scd.time:file='pipe\:2'")
+    stderr = _run(["-loglevel", "error", "-xerror", "-abort_on", "empty_output",
+                   "-reinit_filter", "0", "-i", inp, "-map", "0:V:0", "-vf", filters, "-f", "null", "-"])
+    frames = re.findall(r"pts:(-?\d+).*\nlavfi\.scd\.time=(\S+)", stderr)
+    if not frames or frames[0][1] != "start":
+        raise RuntimeError("Missing timestamp for the first video frame")
+    start_us = int(frames[0][0])
+    cuts = [(int(pts) - start_us) / 1_000_000 for pts, tag in frames if tag != "start"]
+    path = os.path.join(out_dir, "cuts.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"count": len(cuts), "cuts_seconds": cuts}, f, indent=2)
+    return {"cuts": {"path": path, "format": "json", "props": {"count": len(cuts)}}}
+
+
 def video_audio_extract(inp, s, out_dir):
     fmt = s.get("format", "wav")
     codec, lossy = AUDIO_CODECS[fmt]
@@ -1054,6 +1072,7 @@ HANDLERS = {
     "audio.restore.dehum": ("audio", audio_restore_dehum),
     "audio.restore.denoise": ("audio", audio_restore_denoise),
     "audio.synthesize.tone": ("spec", audio_synthesize_tone),
+    "video.analyze.detect-scenes": ("video", video_analyze_detect_scenes),
     "video.audio.extract": ("video", video_audio_extract),
     "video.audio.mute": ("video", video_audio_mute),
     "video.color.adjust": ("video", video_color_adjust),
