@@ -1,0 +1,12 @@
+capability: vector.svg.optimize
+version: 1.0.0
+summary: Minify an SVG by stripping editor metadata, comments, and redundant path precision.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  precision:     { type: integer, minimum: 1, maximum: 8, default: 4, description: "significant digits kept for numeric coordinates" }
+  strip_comments: { type: boolean, default: true, description: "remove XML comments and editor metadata" }
+  shorten_ids:   { type: boolean, default: false, description: "shorten element IDs for smaller output" }
+deterministic: true

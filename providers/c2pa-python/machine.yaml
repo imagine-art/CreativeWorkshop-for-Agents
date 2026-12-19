@@ -1,0 +1,29 @@
+machine: c2pa-python
+kind: provider
+implements: provider-protocol@1
+summary: Content Credentials (C2PA) manifest signing and verification powered by the Content Authenticity Initiative SDK.
+
+upstream:
+  repo: https://github.com/contentauth/c2pa-python
+  package: pypi:c2pa-python
+  version: "0.39.2"
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - media.provenance.verify@1
+  - media.provenance.sign@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

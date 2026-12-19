@@ -1,0 +1,10 @@
+capability: document.pdf.split
+version: 1.0.0
+summary: Split a PDF into single-page or fixed-span PDF files bundled in a ZIP archive.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  archive: { type: Archive, primary: true }
+settings:
+  span: { type: integer, minimum: 1, maximum: 500, default: 1, description: "pages per output PDF chunk (1 creates one PDF per page)" }
+deterministic: true

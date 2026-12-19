@@ -1,0 +1,50 @@
+machine: rembg
+kind: provider
+implements: provider-protocol@1
+summary: Offline AI background removal, subject masking, and smart subject cropping using U2-Net-P ONNX inference on CPU.
+
+upstream:
+  repo: https://github.com/danielgatis/rembg
+  version: "u2netp-v0.0.0"
+  license: MIT
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  binary:
+    darwin-arm64:
+      url: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+      sha256: 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+      executable: u2netp.onnx
+    darwin-x86_64:
+      url: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+      sha256: 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+      executable: u2netp.onnx
+    linux-x86_64:
+      url: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+      sha256: 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+      executable: u2netp.onnx
+    linux-arm64:
+      url: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+      sha256: 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+      executable: u2netp.onnx
+    windows-x86_64:
+      url: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+      sha256: 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+      executable: u2netp.onnx
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.background.remove@1
+  - image.segment.subject@1
+  - image.geometry.crop-to-subject@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

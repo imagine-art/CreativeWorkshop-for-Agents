@@ -1,0 +1,11 @@
+capability: media.metadata.strip
+version: 1.0.0
+summary: Remove identifying metadata (GPS, camera, author, audio tags, PDF info) for privacy.
+inputs:
+  file: { type: Any, primary: true }
+outputs:
+  file: { type: Any, primary: true }
+settings:
+  keep_icc:         { type: boolean, default: true, description: "preserve embedded ICC color profiles on images" }
+  keep_orientation: { type: boolean, default: true, description: "apply EXIF orientation to pixels before stripping EXIF tags" }
+deterministic: true

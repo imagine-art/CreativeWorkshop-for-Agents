@@ -1,0 +1,14 @@
+capability: design.code.qr
+version: 1.0.0
+summary: Generate a QR code as SVG or PNG from a text file or inline content.
+inputs:
+  text: { type: Text, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  error_correction: { type: string, enum: [L, M, Q, H], default: M, description: "error correction level (L 7%, M 15%, Q 25%, H 30%)" }
+  scale:            { type: integer, minimum: 1, maximum: 40, default: 8, description: "module pixel scale" }
+  border:           { type: integer, minimum: 0, maximum: 20, default: 4, description: "quiet zone border width in modules" }
+  dark:             { type: string, default: "#000000", description: "foreground module hex color" }
+  light:            { type: string, default: "#ffffff", description: "background hex color" }
+deterministic: true

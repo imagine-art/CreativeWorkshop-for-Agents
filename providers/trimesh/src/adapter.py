@@ -101,9 +101,16 @@ def mesh_transform(inp, s, out_dir):
     return _export_mesh(mesh, out_dir, fmt)
 
 
+def format_convert(inp, s, out_dir):
+    fmt = str(s.get("format", "glb")).lower()
+    mesh = _load_mesh(inp)
+    return _export_mesh(mesh, out_dir, fmt)
+
+
 HANDLERS = {
     "3d.analyze.inspect": analyze_inspect,
     "3d.analyze.measure": analyze_measure,
+    "3d.format.convert": format_convert,
     "3d.mesh.repair": mesh_repair,
     "3d.mesh.transform": mesh_transform,
 }

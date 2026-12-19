@@ -1,0 +1,13 @@
+capability: media.metadata.write
+version: 1.0.0
+summary: Write or update common metadata fields (title, author, copyright, description) on images, audio, or PDFs.
+inputs:
+  file: { type: Any, primary: true }
+outputs:
+  file: { type: Any, primary: true }
+settings:
+  title:       { type: string, default: "", description: "document, track, or image title" }
+  author:      { type: string, default: "", description: "creator or artist name" }
+  copyright:   { type: string, default: "", description: "copyright notice" }
+  description: { type: string, default: "", description: "short description or comment" }
+deterministic: true

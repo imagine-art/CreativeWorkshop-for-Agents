@@ -1,0 +1,14 @@
+capability: image.composite.overlay
+version: 1.0.0
+summary: Place an overlay or watermark image on top of a base image at a chosen position, scale, and opacity.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  overlay_path: { type: string, default: "", description: "path to the overlay image file (empty uses a scaled corner copy of the input for testing)" }
+  position:     { type: string, enum: [center, top-left, top-right, bottom-left, bottom-right], default: bottom-right, description: "anchor position on the base image" }
+  scale:        { type: number, minimum: 0.05, maximum: 2.0, default: 0.25, description: "overlay width as a fraction of the base image width" }
+  opacity:      { type: number, minimum: 0.0, maximum: 1.0, default: 0.85, description: "overlay opacity from 0 (invisible) to 1 (opaque)" }
+  margin:       { type: integer, minimum: 0, maximum: 500, default: 16, description: "edge margin in pixels" }
+deterministic: true

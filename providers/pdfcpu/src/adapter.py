@@ -5,6 +5,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import zipfile
 
 PROVIDER = "pdfcpu"
 
@@ -145,10 +147,79 @@ def read_form(inp, s, out_dir):
     return {"fields": {"path": json_path, "format": "json", "props": {"field_count": count}}}
 
 
+def _pack_zip(stage_dir, zip_path, manifest=None):
+    names = []
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for fname in sorted(os.listdir(stage_dir)):
+            full = os.path.join(stage_dir, fname)
+            if not os.path.isfile(full):
+                continue
+            info = zipfile.ZipInfo(fname, date_time=(2020, 1, 1, 0, 0, 0))
+            with open(full, "rb") as src:
+                zf.writestr(info, src.read())
+            names.append(fname)
+        if manifest is not None:
+            info = zipfile.ZipInfo("manifest.json", date_time=(2020, 1, 1, 0, 0, 0))
+            zf.writestr(info, json.dumps({**manifest, "files": names}, indent=2).encode("utf-8"))
+    return names
+
+
+def pdf_split(inp, s, out_dir):
+    span = int(s.get("span", 1))
+    stage = tempfile.mkdtemp(dir=out_dir)
+    try:
+        _run(["split", "--", inp, stage, str(span)], out_dir)
+        out = os.path.join(out_dir, "split-pages.zip")
+        files = _pack_zip(stage, out, {"span": span})
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {"archive": {"path": out, "format": "zip",
+                        "props": {"format": "zip", "count": len(files), "span": span,
+                                  "bytes": os.path.getsize(out)}}}
+
+
+def extract_images(inp, s, out_dir):
+    pages = str(s.get("pages") or "").strip()
+    stage = tempfile.mkdtemp(dir=out_dir)
+    try:
+        args = ["extract", "--mode", "image"]
+        if pages:
+            args += ["--pages", pages]
+        args += ["--", inp, stage]
+        _run(args, out_dir)
+        out = os.path.join(out_dir, "extracted-images.zip")
+        files = _pack_zip(stage, out, {"pages": pages or "all"})
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {"archive": {"path": out, "format": "zip",
+                        "props": {"format": "zip", "count": len(files),
+                                  "bytes": os.path.getsize(out)}}}
+
+
+def pdf_merge(inp, s, out_dir):
+    extras = [p.strip() for p in str(s.get("extra_pdfs") or "").split(",") if p.strip()]
+    sources = [inp] + (extras if extras else [inp])
+    for src in sources:
+        if not os.path.isfile(src):
+            raise FileNotFoundError(f"PDF not found: {src}")
+    out = os.path.join(out_dir, "merged.pdf")
+    args = ["merge"]
+    if not bool(s.get("bookmarks", True)):
+        args.append("--bookmarks=false")
+    if bool(s.get("divider", False)):
+        args.append("--divider")
+    args += ["--", out] + sources
+    _run(args, out_dir)
+    return _doc_out(out, out_dir, {"merged_files": len(sources)})
+
+
 HANDLERS = {
+    "document.extract.images": extract_images,
     "document.pdf.delete-pages": delete_pages,
     "document.pdf.extract-pages": extract_pages,
+    "document.pdf.merge": pdf_merge,
     "document.pdf.rotate": rotate,
+    "document.pdf.split": pdf_split,
     "document.pdf.encrypt": encrypt,
     "document.pdf.decrypt": decrypt,
     "document.pdf.page-numbers": page_numbers,

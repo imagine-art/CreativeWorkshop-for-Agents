@@ -1,0 +1,8 @@
+recipe: video.preview.keyframes-gif
+version: 1.0.0
+summary: Extract sampled frames from a video clip and assemble them into a lightweight looping GIF preview.
+input: Video
+output: Image
+steps:
+  - video.frames.extract: { fps: 2.0, max_frames: 12, format: png }
+  - image.animated.assemble: { fps: 4.0, loop: 0, format: gif }

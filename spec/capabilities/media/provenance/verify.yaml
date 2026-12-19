@@ -1,0 +1,9 @@
+capability: media.provenance.verify
+version: 1.0.0
+summary: Read and validate C2PA Content Credentials manifests attached to a media file.
+inputs:
+  file: { type: Any, primary: true }
+outputs:
+  report: { type: Data, primary: true }
+settings: {}
+deterministic: true

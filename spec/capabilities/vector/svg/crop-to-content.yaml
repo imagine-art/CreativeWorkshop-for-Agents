@@ -1,0 +1,10 @@
+capability: vector.svg.crop-to-content
+version: 1.0.0
+summary: Tighten an SVG canvas and viewBox to fit its drawn artwork closely.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  padding: { type: number, minimum: 0.0, maximum: 200.0, default: 0.0, description: "extra margin in SVG user units around the fitted content" }
+deterministic: true

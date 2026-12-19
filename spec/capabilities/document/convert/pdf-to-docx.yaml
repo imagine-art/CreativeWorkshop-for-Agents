@@ -1,0 +1,11 @@
+capability: document.convert.pdf-to-docx
+version: 1.0.0
+summary: Convert a PDF document into an editable Word (DOCX) file.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  start_page: { type: integer, minimum: 0, maximum: 10000, default: 0, description: "zero-based first page to convert" }
+  end_page:   { type: integer, minimum: 0, maximum: 10000, default: 0, description: "exclusive end page (0 converts through the last page)" }
+deterministic: true

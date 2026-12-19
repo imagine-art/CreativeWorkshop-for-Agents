@@ -1,0 +1,8 @@
+recipe: image.privacy.clean-share
+version: 1.0.0
+summary: Strip EXIF, GPS, and camera metadata from a photo and compress it for safe web sharing.
+input: Image
+output: Image
+steps:
+  - media.metadata.strip: { keep_icc: true, keep_orientation: true }
+  - image.compress.lossy: { quality: 82, keep_metadata: false }

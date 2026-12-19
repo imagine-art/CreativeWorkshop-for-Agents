@@ -1,0 +1,10 @@
+capability: video.frames.assemble
+version: 1.0.0
+summary: Build an MP4 video from a ZIP archive of numbered image frames.
+inputs:
+  frames: { type: Archive, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  fps: { type: number, minimum: 1.0, maximum: 60.0, default: 24.0, description: "output video frame rate" }
+deterministic: true

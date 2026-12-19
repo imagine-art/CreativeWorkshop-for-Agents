@@ -1,0 +1,11 @@
+capability: video.composite.stack
+version: 1.0.0
+summary: Place two videos side by side or stacked vertically into a single comparison frame.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  second_video: { type: string, default: "", description: "path to the second video (empty mirrors the first clip side by side)" }
+  layout:       { type: string, enum: [horizontal, vertical], default: horizontal, description: "side-by-side (horizontal) or top-and-bottom (vertical)" }
+deterministic: true

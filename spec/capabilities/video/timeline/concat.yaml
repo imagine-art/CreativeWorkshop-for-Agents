@@ -1,0 +1,10 @@
+capability: video.timeline.concat
+version: 1.0.0
+summary: Join two or more video clips end to end into a single continuous video.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  extra_videos: { type: string, default: "", description: "comma-separated paths to additional videos to append (empty duplicates the input clip once)" }
+deterministic: true

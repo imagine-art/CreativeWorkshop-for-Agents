@@ -15,7 +15,7 @@ activity:
   last_push: '2026-10-07'
   latest_release: v1.5.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - image.animated.optimize
 - image.compress.lossy

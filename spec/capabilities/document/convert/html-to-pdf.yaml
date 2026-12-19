@@ -1,0 +1,10 @@
+capability: document.convert.html-to-pdf
+version: 1.0.0
+summary: Render an HTML and CSS file into a PDF document.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  encoding: { type: string, default: "utf-8", description: "character encoding of the HTML file" }
+deterministic: true

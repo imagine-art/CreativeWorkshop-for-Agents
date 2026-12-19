@@ -1,0 +1,9 @@
+recipe: image.product.clean-cutout
+version: 1.0.0
+summary: Cut out the main subject onto a transparent background, trim empty edges, and add clean even padding.
+input: Image
+output: Image
+steps:
+  - image.background.remove: { feather: 0.5 }
+  - image.geometry.trim
+  - image.geometry.pad: { padding: 24, color: transparent }

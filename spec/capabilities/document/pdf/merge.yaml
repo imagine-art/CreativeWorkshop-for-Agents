@@ -1,0 +1,12 @@
+capability: document.pdf.merge
+version: 1.0.0
+summary: Combine multiple PDF files into one document in order.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  extra_pdfs: { type: string, default: "", description: "comma-separated paths to additional PDF files to append after the primary PDF" }
+  bookmarks:  { type: boolean, default: true, description: "create top-level bookmarks for each merged PDF" }
+  divider:    { type: boolean, default: false, description: "insert a blank divider page between merged PDFs" }
+deterministic: true

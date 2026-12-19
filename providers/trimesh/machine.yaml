@@ -22,10 +22,11 @@ fusable: false
 bindings:
   - 3d.analyze.inspect@1
   - 3d.analyze.measure@1
+  - 3d.format.convert@1
   - 3d.mesh.repair@1
   - 3d.mesh.transform@1
 
-version: 0.1.1
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

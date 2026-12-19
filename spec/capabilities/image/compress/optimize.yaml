@@ -1,0 +1,10 @@
+capability: image.compress.optimize
+version: 1.0.0
+summary: Losslessly shrink a JPEG, PNG, WebP, or TIFF file without changing visible pixels.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  keep_metadata: { type: boolean, default: false, description: "preserve EXIF and metadata tags when true" }
+deterministic: true

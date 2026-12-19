@@ -1,0 +1,12 @@
+capability: video.frames.extract
+version: 1.0.0
+summary: Extract video frames at a chosen frame rate or count into PNG or JPEG images in a ZIP archive.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  archive: { type: Archive, primary: true }
+settings:
+  fps:        { type: number, minimum: 0.1, maximum: 60.0, default: 2.0, description: "frames to extract per second" }
+  format:     { type: string, enum: [png, jpg], default: png, description: "output image format for each frame" }
+  max_frames: { type: integer, minimum: 1, maximum: 500, default: 24, description: "maximum number of frames to extract" }
+deterministic: true

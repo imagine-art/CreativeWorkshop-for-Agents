@@ -15,7 +15,7 @@ activity:
   last_push: '2026-12-18'
   latest_release: '2.3'
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - document.pdf.redact
 could_add:

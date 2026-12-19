@@ -1,0 +1,29 @@
+machine: rapidocr
+kind: provider
+implements: provider-protocol@1
+summary: Offline OCR engine (PP-OCRv4 ONNX) for extracting text from images and building searchable PDFs.
+
+upstream:
+  repo: https://github.com/RapidAI/RapidOCR
+  package: pypi:rapidocr-onnxruntime
+  version: "1.4.4"
+  license: Apache-2.0
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.text@1
+  - document.ocr.searchable-pdf@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

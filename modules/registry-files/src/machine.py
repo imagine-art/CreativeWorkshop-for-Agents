@@ -56,7 +56,9 @@ class Registry:
         home = (self.types.get(current_type) or {}).get("home")
         if home and f"{home}.{name}" in self._blocks:
             return f"{home}.{name}", []
-        fitting = [b["id"] for b in self.blocks() if _primary(b["inputs"])[1] == current_type]
+        if f"media.{name}" in self._blocks:
+            return f"media.{name}", []
+        fitting = [b["id"] for b in self.blocks() if _primary(b["inputs"])[1] in (current_type, "Any")]
         short = {f.split(".", 1)[1]: f for f in fitting}
         close = difflib.get_close_matches(name, list(short) + fitting, n=5, cutoff=0.4)
         unique = list(dict.fromkeys(short.get(c, c) for c in close))
@@ -67,7 +69,8 @@ class Registry:
         found = []
         for b in self.blocks():
             if input_type and _primary(b["inputs"])[1] != input_type:
-                continue
+                if not (output_type is None and _primary(b["inputs"])[1] == "Any"):
+                    continue
             if output_type and _primary(b["outputs"])[1] != output_type:
                 continue
             haystack = f"{b['id']} {b['summary']}".lower()

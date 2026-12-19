@@ -1,0 +1,12 @@
+capability: image.geometry.slice
+version: 1.0.0
+summary: Slice an image into a grid of tiles (such as carousel panels) and return them in a ZIP archive.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  archive: { type: Archive, primary: true }
+settings:
+  columns: { type: integer, minimum: 1, maximum: 32, default: 2, description: "number of horizontal tile columns" }
+  rows:    { type: integer, minimum: 1, maximum: 32, default: 2, description: "number of vertical tile rows" }
+  format:  { type: string, enum: [png, jpeg, webp], default: png, description: "image format for each tile" }
+deterministic: true

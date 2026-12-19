@@ -1,0 +1,21 @@
+source: github.com/contentauth/c2pa-python
+name: c2pa-python
+discovered: '2026-12-19'
+via:
+- research:document-media-color
+language: Python
+license: Apache-2.0
+forms:
+- library
+integration: library
+install: pip install c2pa-python
+activity:
+  stars: 350
+  last_push: '2026-12-18'
+  latest_release: v0.39.2
+  archived: false
+status: integrated
+selected_for:
+- media.provenance.sign
+- media.provenance.verify
+notes: 'Official Content Authenticity Initiative Python binding over c2pa-rs with native wheels on macOS, Linux, and Windows.'

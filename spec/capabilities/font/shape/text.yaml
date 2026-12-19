@@ -1,0 +1,12 @@
+capability: font.shape.text
+version: 1.0.0
+summary: Shape text with a font into positioned glyph IDs, clusters, advances, and offsets.
+inputs:
+  font: { type: Font, primary: true }
+outputs:
+  glyphs: { type: Data, primary: true }
+settings:
+  text:      { type: string, default: "Hello", description: "text string to shape" }
+  font_size: { type: number, minimum: 1, maximum: 1000, default: 32, description: "font size in points/pixels" }
+  direction: { type: string, enum: [ltr, rtl], default: ltr, description: "text layout direction" }
+deterministic: true

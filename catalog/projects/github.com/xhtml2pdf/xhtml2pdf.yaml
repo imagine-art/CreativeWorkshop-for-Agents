@@ -1,0 +1,16 @@
+source: github.com/xhtml2pdf/xhtml2pdf
+name: xhtml2pdf
+discovered: '2026-12-19'
+via:
+- research:document
+language: Python
+license: Apache-2.0
+forms:
+- library
+- cli
+integration: library
+install: pip install xhtml2pdf
+status: integrated
+selected_for:
+- document.convert.html-to-pdf
+notes: 'Pure-Python HTML and CSS to PDF conversion with zero native GUI library dependencies across Windows, macOS, and Linux.'

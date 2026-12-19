@@ -1,0 +1,16 @@
+source: github.com/WhyNotHugo/python-barcode
+name: python-barcode
+discovered: '2026-12-19'
+via:
+- research:design
+language: Python
+license: MIT
+forms:
+- library
+- cli
+integration: library
+install: pip install python-barcode
+status: integrated
+selected_for:
+- design.code.barcode
+notes: 'Pure-Python SVG barcode generator for Code 128, Code 39, EAN-13, EAN-8, and UPC-A.'

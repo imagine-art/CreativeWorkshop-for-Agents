@@ -1,0 +1,11 @@
+capability: font.convert.outlines
+version: 1.0.0
+summary: Convert font glyph outlines between cubic (OTF/CFF) and quadratic (TTF) curves.
+inputs:
+  font: { type: Font, primary: true }
+outputs:
+  font: { type: Font, primary: true }
+settings:
+  target:    { type: string, enum: [ttf, otf], default: otf, description: "target outline format (ttf quadratic or otf cubic)" }
+  tolerance: { type: number, minimum: 0.1, maximum: 10.0, default: 1.0, description: "maximum curve conversion error in font units" }
+deterministic: true

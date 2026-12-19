@@ -1,0 +1,12 @@
+capability: document.pdf.compress
+version: 1.0.0
+summary: Shrink a PDF by downsampling embedded images and removing unused or duplicate objects.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  dpi:          { type: integer, minimum: 36, maximum: 300, default: 144, description: "maximum resolution for embedded raster images" }
+  jpeg_quality: { type: integer, minimum: 10, maximum: 95, default: 75, description: "JPEG quality used when recompressing embedded images" }
+  deflate:      { type: boolean, default: true, description: "compress PDF streams with Flate compression" }
+deterministic: true

@@ -1,0 +1,10 @@
+capability: image.analyze.compare
+version: 1.0.0
+summary: Compare an image against a reference image and report SSIM, PSNR, and MSE similarity scores.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  report: { type: Data, primary: true }
+settings:
+  reference: { type: string, default: "", description: "path to reference image to compare against (if empty, compares against itself)" }
+deterministic: true

@@ -1,0 +1,11 @@
+capability: media.hash.checksum
+version: 1.0.0
+summary: Compute cryptographic checksums (SHA-256, SHA-1, MD5, BLAKE2b, CRC32) for any file and optionally verify an expected hash.
+inputs:
+  file: { type: Any, primary: true }
+outputs:
+  checksums: { type: Data, primary: true }
+settings:
+  algorithm: { type: string, enum: [all, sha256, sha1, md5, blake2b, crc32], default: all, description: "hash algorithm to compute (all returns every digest)" }
+  expected:  { type: string, default: "", description: "optional expected hex digest to verify against" }
+deterministic: true

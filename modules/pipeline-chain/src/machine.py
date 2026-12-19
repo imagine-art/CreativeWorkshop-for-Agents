@@ -59,7 +59,7 @@ class Pipeline:
                              f"use {block_id}@{block['version'].split('.')[0]}", here)
             in_port, in_type = _primary(block["inputs"])
             out_port, out_type = _primary(block["outputs"])
-            if in_type != current:
+            if in_type != "Any" and in_type != current:
                 converters = [b["id"] for b in self.registry.search(input_type=current, output_type=in_type)]
                 raise _error("wire.type-mismatch", f"{block_id} expects {in_type}, but receives {current}",
                              f"add {converters[0]} before it" if converters else
@@ -82,8 +82,8 @@ class Pipeline:
                     "in_port": in_port, "out_port": out_port, "in_type": in_type, "out_type": out_type,
                     "impl": chosen, "fallbacks": [i for i in impls[1:] if i["kind"] == "provider"],
                     "depth": depth, "parent": where, "where": here})
-            current = out_type
-        if recipe.get("output") and recipe["output"] != current:
+            current = current if out_type == "Any" else out_type
+        if recipe.get("output") and recipe["output"] != "Any" and recipe["output"] != current:
             raise _error("recipe.output-mismatch", f"{recipe['name']} promises {recipe['output']} but ends with {current}",
                          "fix the last step or the recipe's output type", where)
         return steps
@@ -132,10 +132,10 @@ class Pipeline:
             kind = self.registry.type_for_file(path)
             if not os.path.isfile(path):
                 raise _error("input.not-found", f"no file at {path}", "check the path")
-            if kind != recipe["input"]:
+            if recipe["input"] != "Any" and kind != recipe["input"]:
                 raise _error("wire.type-mismatch", f"{path} is {kind or 'an unknown type'}, but "
                              f"{recipe['name']} takes {recipe['input']}", "pass a file of the right type")
-            refs.append(self.store.put(path, kind))
+            refs.append(self.store.put(path, kind or "Any"))
         return refs
 
     def _suggest(self, name):

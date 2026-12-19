@@ -5,7 +5,7 @@ import sys
 
 import numpy as np
 import skimage
-from skimage import color, feature, filters, io, measure, restoration, transform, util
+from skimage import color, feature, filters, io, measure, metrics, restoration, transform, util
 
 PROVIDER = "scikit-image"
 
@@ -119,7 +119,36 @@ def geometry_perspective(inp, s, out_dir):
     return _save_png(warped, None, out_dir)
 
 
+def analyze_compare(inp, s, out_dir):
+    rgb1, _ = _load_rgb(inp)
+    ref_path = str(s.get("reference") or "").strip()
+    rgb2, _ = _load_rgb(ref_path) if ref_path else (rgb1, None)
+    if rgb2.shape[:2] != rgb1.shape[:2]:
+        rgb2 = transform.resize(rgb2, rgb1.shape[:2], anti_aliasing=True, preserve_range=True)
+    mse = float(metrics.mean_squared_error(rgb1, rgb2))
+    psnr = float(metrics.peak_signal_noise_ratio(rgb1, rgb2, data_range=1.0)) if mse > 0 else 100.0
+    win = min(7, rgb1.shape[0], rgb1.shape[1])
+    if win % 2 == 0:
+        win = max(3, win - 1)
+    ssim = float(metrics.structural_similarity(rgb1, rgb2, data_range=1.0, channel_axis=-1, win_size=win))
+    report = {
+        "ssim": round(ssim, 6),
+        "psnr_db": round(psnr, 4),
+        "mse": round(mse, 8),
+        "identical": mse == 0.0,
+        "width": int(rgb1.shape[1]),
+        "height": int(rgb1.shape[0]),
+    }
+    out = os.path.join(out_dir, "compare.json")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    return {"report": {"path": out, "format": "json",
+                       "props": {"ssim": report["ssim"], "psnr_db": report["psnr_db"],
+                                 "mse": report["mse"], "identical": report["identical"]}}}
+
+
 HANDLERS = {
+    "image.analyze.compare": analyze_compare,
     "image.analyze.sharpness": analyze_sharpness,
     "image.filter.denoise": filter_denoise,
     "image.filter.edge-detect": filter_edge_detect,

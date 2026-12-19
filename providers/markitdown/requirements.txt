@@ -1,0 +1,2 @@
+markitdown[pdf,docx,pptx]==0.1.10
+openpyxl==3.1.5

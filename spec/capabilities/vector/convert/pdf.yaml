@@ -1,0 +1,9 @@
+capability: vector.convert.pdf
+version: 1.0.0
+summary: Convert an SVG vector file into a vector PDF document.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings: {}
+deterministic: true

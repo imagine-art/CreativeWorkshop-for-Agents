@@ -1,0 +1,29 @@
+machine: markitdown
+kind: provider
+implements: provider-protocol@1
+summary: Lightweight document-to-Markdown extractor and spreadsheet/office format converter.
+
+upstream:
+  repo: https://github.com/microsoft/markitdown
+  package: pypi:markitdown
+  version: "0.1.10"
+  license: MIT
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.extract.markdown@1
+  - document.convert.office-format@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

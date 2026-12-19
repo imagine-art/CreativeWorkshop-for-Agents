@@ -1,0 +1,10 @@
+capability: 3d.format.convert
+version: 1.0.0
+summary: Convert a 3D mesh between GLB, glTF, OBJ, STL, PLY, OFF, and 3MF formats.
+inputs:
+  mesh: { type: Mesh, primary: true }
+outputs:
+  mesh: { type: Mesh, primary: true }
+settings:
+  format: { type: string, enum: [glb, gltf, obj, stl, ply, off, 3mf], default: glb, description: "target 3D mesh file format" }
+deterministic: true

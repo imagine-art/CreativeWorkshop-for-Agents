@@ -1,0 +1,8 @@
+recipe: document.pdf.web-ready
+version: 1.0.0
+summary: Shrink a PDF for web sharing and strip identifying author and producer metadata.
+input: Document
+output: Document
+steps:
+  - document.pdf.compress: { dpi: 144, jpeg_quality: 75, deflate: true }
+  - media.metadata.strip

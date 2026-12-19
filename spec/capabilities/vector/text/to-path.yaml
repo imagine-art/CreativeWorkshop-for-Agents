@@ -1,0 +1,10 @@
+capability: vector.text.to-path
+version: 1.0.0
+summary: Convert text elements in an SVG into vector outline paths so the file no longer depends on fonts.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  default_font: { type: string, default: "sans-serif", description: "fallback font family when text omits one" }
+deterministic: true

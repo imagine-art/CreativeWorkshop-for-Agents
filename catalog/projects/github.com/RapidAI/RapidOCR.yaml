@@ -1,0 +1,22 @@
+source: github.com/RapidAI/RapidOCR
+name: RapidOCR
+discovered: '2026-12-19'
+via:
+- research:document-media-color
+language: Python
+license: Apache-2.0
+forms:
+- library
+- cli
+integration: library
+install: pip install rapidocr-onnxruntime
+activity:
+  stars: 4200
+  last_push: '2026-12-18'
+  latest_release: v1.4.4
+  archived: false
+status: integrated
+selected_for:
+- image.analyze.text
+- document.ocr.searchable-pdf
+notes: 'Offline PP-OCRv4 ONNX OCR bundled in a single cross-platform wheel with zero system Tesseract dependency.'

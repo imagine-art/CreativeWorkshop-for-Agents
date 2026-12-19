@@ -1,0 +1,12 @@
+capability: image.background.remove
+version: 1.0.0
+summary: Cut the main subject out of a photo and return it on a transparent or solid background.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  threshold: { type: number, minimum: 0.0, maximum: 1.0, default: 0.0, description: "optional hard mask threshold (0 keeps soft alpha edges)" }
+  feather:   { type: number, minimum: 0.0, maximum: 10.0, default: 0.5, description: "soft edge feather radius in pixels" }
+  bgcolor:   { type: string, default: "", description: "optional hex background fill (empty keeps transparency)" }
+deterministic: true

@@ -1,0 +1,15 @@
+capability: image.composite.grid
+version: 1.0.0
+summary: Arrange one or more images into a clean grid or collage with configurable columns, gaps, and background color.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  extra_images: { type: string, default: "", description: "optional comma-separated paths to additional images for the grid (when empty, repeats input to fill columns x rows)" }
+  columns:      { type: integer, minimum: 1, maximum: 12, default: 2, description: "number of columns in the grid" }
+  rows:         { type: integer, minimum: 1, maximum: 12, default: 2, description: "number of rows in the grid" }
+  gap:          { type: integer, minimum: 0, maximum: 100, default: 8, description: "gap between cells in pixels" }
+  background:   { type: string, default: "#ffffff", description: "background hex color" }
+  tile_width:   { type: integer, minimum: 32, maximum: 2048, default: 240, description: "width of each grid cell in pixels" }
+deterministic: true

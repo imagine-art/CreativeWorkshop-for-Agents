@@ -15,7 +15,7 @@ activity:
   last_push: '2026-07-23'
   latest_release: 1.6.6
   archived: false
-status: triaged
+status: integrated
 could_add:
 - design.code.qr
 notes: 'vector-design-font: Best pure-Python QR (Micro QR, artistic QR); bwip-js already covers QR and

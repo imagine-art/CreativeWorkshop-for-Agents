@@ -1,0 +1,12 @@
+capability: image.composite.blend
+version: 1.0.0
+summary: Combine two images with a blend mode (multiply, screen, overlay, difference, darken, lighten, add).
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  top_path: { type: string, default: "", description: "path to the top layer image (empty blends the image with itself)" }
+  mode:     { type: string, enum: [multiply, screen, overlay, difference, darken, lighten, add], default: multiply, description: "pixel blend mode" }
+  opacity:  { type: number, minimum: 0.0, maximum: 1.0, default: 0.5, description: "blend strength from 0 to 1" }
+deterministic: true

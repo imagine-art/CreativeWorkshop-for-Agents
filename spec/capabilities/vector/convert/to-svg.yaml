@@ -1,0 +1,11 @@
+capability: vector.convert.to-svg
+version: 1.0.0
+summary: Convert a PDF page into a standalone scalable SVG file.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  page:         { type: integer, minimum: 1, maximum: 10000, default: 1, description: "1-based page number to export as SVG" }
+  text_as_path: { type: boolean, default: true, description: "convert page text into vector paths so the SVG does not require installed fonts" }
+deterministic: true

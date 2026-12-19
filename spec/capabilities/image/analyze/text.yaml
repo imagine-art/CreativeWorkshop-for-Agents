@@ -1,0 +1,11 @@
+capability: image.analyze.text
+version: 1.0.0
+summary: Extract readable text from an image or screenshot offline using OCR.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  result: { type: Data, primary: true }
+settings:
+  format:         { type: string, enum: [json, txt], default: json, description: "output as structured JSON with boxes and scores, or plain text" }
+  min_confidence: { type: number, minimum: 0.0, maximum: 1.0, default: 0.2, description: "drop recognized text lines below this confidence score" }
+deterministic: true

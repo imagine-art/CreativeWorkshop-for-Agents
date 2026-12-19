@@ -1,0 +1,28 @@
+machine: segno
+kind: provider
+implements: provider-protocol@1
+summary: Pure-Python QR code generator (Segno) with zero runtime dependencies.
+
+upstream:
+  repo: https://github.com/heuer/segno
+  package: pypi:segno
+  version: "1.6.6"
+  license: BSD-3-Clause
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.code.qr@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

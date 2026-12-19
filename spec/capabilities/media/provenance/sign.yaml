@@ -1,0 +1,14 @@
+capability: media.provenance.sign
+version: 1.0.0
+summary: Attach a signed C2PA Content Credentials manifest recording creator, title, and editing actions.
+inputs:
+  file: { type: Any, primary: true }
+outputs:
+  file: { type: Any, primary: true }
+settings:
+  title:     { type: string, default: "Signed Asset", description: "title recorded inside the Content Credentials manifest" }
+  claim_by:  { type: string, default: "CreativeWorkshop", description: "claim generator or creator label" }
+  action:    { type: string, default: "c2pa.created", description: "C2PA action assertion name (for example c2pa.created or c2pa.edited)" }
+  cert_path: { type: string, default: "", description: "optional PEM certificate chain path (empty uses an ephemeral local test certificate)" }
+  key_path:  { type: string, default: "", description: "optional PEM private key path paired with cert_path" }
+deterministic: false

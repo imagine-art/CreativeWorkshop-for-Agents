@@ -1,0 +1,11 @@
+capability: video.color.apply-lut
+version: 1.0.0
+summary: Apply a 3D .cube color grading LUT to a video clip.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  lut_path:  { type: string, default: "", description: "path to a .cube 3D LUT file (empty applies a built-in neutral warm grade LUT)" }
+  intensity: { type: number, minimum: 0.0, maximum: 1.0, default: 1.0, description: "blend intensity between original and graded video" }
+deterministic: true

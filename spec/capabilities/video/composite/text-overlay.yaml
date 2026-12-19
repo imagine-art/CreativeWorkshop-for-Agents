@@ -1,0 +1,15 @@
+capability: video.composite.text-overlay
+version: 1.0.0
+summary: Draw title, caption, or label text onto a video at a chosen position, size, and color.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  text:       { type: string, default: "Sample Title", description: "text to draw on the video" }
+  font_size:  { type: integer, minimum: 10, maximum: 240, default: 28, description: "text size in pixels" }
+  color:      { type: string, default: "white", description: "text color name or hex (e.g. white or #ffffff)" }
+  box_color:  { type: string, default: "black@0.5", description: "background box color with optional @opacity (empty disables box)" }
+  position:   { type: string, enum: [top, center, bottom, top-left, bottom-right], default: bottom, description: "placement on the video frame" }
+  margin:     { type: integer, minimum: 0, maximum: 200, default: 16, description: "edge margin in pixels" }
+deterministic: true

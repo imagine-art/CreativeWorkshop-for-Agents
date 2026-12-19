@@ -1,0 +1,9 @@
+recipe: image.web.hero-compress
+version: 1.0.0
+summary: Resize a photo for web delivery and compress it for fast page loads.
+input: Image
+output: Image
+steps:
+  - geometry.resize: { width: 1200 }
+  - format.convert:  { format: jpeg, quality: 88 }
+  - compress.lossy:  { quality: 78 }

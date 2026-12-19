@@ -1,0 +1,28 @@
+machine: pdfplumber
+kind: provider
+implements: provider-protocol@1
+summary: Structured table extraction from PDF documents to JSON or CSV using pdfplumber.
+
+upstream:
+  repo: https://github.com/jsvine/pdfplumber
+  package: pypi:pdfplumber
+  version: "0.11.11"
+  license: MIT
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.extract.tables@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

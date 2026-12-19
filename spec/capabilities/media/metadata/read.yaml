@@ -1,0 +1,9 @@
+capability: media.metadata.read
+version: 1.0.0
+summary: Read embedded metadata (EXIF, ICC, ID3/audio tags, PDF Info, and file properties) as JSON.
+inputs:
+  file: { type: Any, primary: true }
+outputs:
+  metadata: { type: Data, primary: true }
+settings: {}
+deterministic: true

@@ -1,0 +1,8 @@
+recipe: document.convert.pdf-to-html
+version: 1.0.0
+summary: Convert a PDF into clean standalone HTML by routing through editable Word structure.
+input: Document
+output: Document
+steps:
+  - convert.pdf-to-docx: {}
+  - convert.markup:      { format: html, standalone: true }

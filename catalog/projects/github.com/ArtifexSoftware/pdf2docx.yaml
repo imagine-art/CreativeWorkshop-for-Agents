@@ -15,7 +15,7 @@ activity:
   last_push: '2026-05-01'
   latest_release: v0.5.13
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - document.convert.pdf-to-docx
 notes: 'document-media-color: Best open-source PDF→DOCX with layout and tables.'

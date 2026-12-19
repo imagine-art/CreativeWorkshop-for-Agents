@@ -1,0 +1,8 @@
+recipe: document.convert.markdown-to-pdf
+version: 1.0.0
+summary: Convert a Markdown file directly into a formatted PDF document.
+input: Document
+output: Document
+steps:
+  - convert.markup:      { format: html, standalone: true }
+  - convert.html-to-pdf: {}

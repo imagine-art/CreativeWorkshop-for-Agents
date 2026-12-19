@@ -1,0 +1,22 @@
+source: github.com/hMatoba/Piexif
+name: Piexif
+discovered: '2026-12-19'
+via:
+- research:document-media-color
+language: Python
+license: MIT
+forms:
+- library
+integration: library
+install: pip install piexif
+activity:
+  stars: 1100
+  last_push: '2024-01-01'
+  latest_release: v1.1.3
+  archived: false
+status: integrated
+selected_for:
+- media.metadata.read
+- media.metadata.strip
+- media.metadata.write
+notes: 'Pure-Python EXIF reader and writer paired with Pillow, Mutagen, and PyMuPDF for cross-format metadata privacy tools.'

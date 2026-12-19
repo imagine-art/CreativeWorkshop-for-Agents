@@ -1,0 +1,8 @@
+recipe: vector.print.logo-to-pdf
+version: 1.0.0
+summary: Flatten an SVG logo into standalone paths and export it as a print-ready vector PDF.
+input: Vector
+output: Document
+steps:
+  - svg.normalize: {}
+  - convert.pdf:   {}
