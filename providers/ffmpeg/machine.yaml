@@ -27,6 +27,7 @@ bindings:
   - audio.edit.fade@1
   - audio.edit.pitch-shift@1
   - audio.edit.remove-silence@1
+  - audio.edit.split@1
   - audio.edit.tempo@1
   - audio.edit.trim@1
   - audio.effects.distort@1
@@ -48,24 +49,27 @@ bindings:
   - video.audio.extract@1
   - video.audio.mute@1
   - video.color.adjust@1
+  - video.composite.text-overlay@1
   - video.effects.fade@1
   - video.encode.change-frame-rate@1
   - video.encode.compress@1
   - video.format.convert@1
   - video.format.to-animation@1
   - video.frames.contact-sheet@1
+  - video.frames.extract@1
   - video.frames.thumbnail@1
   - video.stabilize.deshake@1
   - video.subtitle.convert@1
   - video.timeline.change-speed@1
   - video.timeline.cut-out@1
+  - video.timeline.split@1
   - video.timeline.trim@1
   - video.transform.crop@1
   - video.transform.reframe@1
   - video.transform.rotate@1
   - video.transform.scale@1
 
-version: 0.1.1
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

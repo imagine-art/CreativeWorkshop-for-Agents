@@ -20,12 +20,13 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - image.analyze.compare@1
   - image.analyze.sharpness@1
   - image.filter.denoise@1
   - image.filter.edge-detect@1
   - image.geometry.perspective@1
 
-version: 0.1.1
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

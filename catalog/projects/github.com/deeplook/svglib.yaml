@@ -1,0 +1,15 @@
+source: github.com/deeplook/svglib
+name: svglib
+discovered: '2026-12-19'
+via:
+- research:vector
+language: Python
+license: LGPL-3.0-or-later
+forms:
+- library
+integration: library
+install: pip install svglib
+status: integrated
+selected_for:
+- vector.convert.pdf
+notes: 'Pure-Python SVG to vector PDF conversion using ReportLab.'

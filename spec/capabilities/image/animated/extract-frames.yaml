@@ -1,0 +1,11 @@
+capability: image.animated.extract-frames
+version: 1.0.0
+summary: Extract every frame and timing manifest from an animated GIF, WebP, or APNG into a ZIP archive.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  archive: { type: Archive, primary: true }
+settings:
+  format:     { type: string, enum: [png, webp], default: png, description: "image format for extracted frames" }
+  max_frames: { type: integer, minimum: 0, maximum: 1000, default: 0, description: "maximum frames to export (0 exports all frames)" }
+deterministic: true

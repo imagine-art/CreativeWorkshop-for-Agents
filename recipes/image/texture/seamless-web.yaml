@@ -1,0 +1,9 @@
+recipe: image.texture.seamless-web
+version: 1.0.0
+summary: Resize an image, blend its edges into a seamless tileable texture, and losslessly optimize the PNG.
+input: Image
+output: Image
+steps:
+  - geometry.resize:               { width: 512 }
+  - material.texture.make-tileable: { overlap: 0.2 }
+  - compress.optimize:             {}

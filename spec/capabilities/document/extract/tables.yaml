@@ -1,0 +1,11 @@
+capability: document.extract.tables
+version: 1.0.0
+summary: Extract structured tables from a PDF document as JSON or CSV.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  tables: { type: Data, primary: true }
+settings:
+  format: { type: string, enum: [json, csv], default: json, description: "output data format (json with page metadata or flat csv)" }
+  pages:  { type: string, default: "", description: "optional 1-based page list or range such as '1-2' (empty checks all pages)" }
+deterministic: true

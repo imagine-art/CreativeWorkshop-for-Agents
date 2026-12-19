@@ -6,9 +6,12 @@ Knows only FFmpeg and the protocol; knows nothing about the rest of CreativeWork
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
+import zipfile
 
 import imageio_ffmpeg
 
@@ -662,6 +665,122 @@ def video_transform_scale(inp, s, out_dir):
     return {"video": _video_out(out, "mp4")}
 
 
+def _pack_zip(stage_dir, zip_path, manifest=None):
+    names = []
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for fname in sorted(os.listdir(stage_dir)):
+            full = os.path.join(stage_dir, fname)
+            if not os.path.isfile(full):
+                continue
+            info = zipfile.ZipInfo(fname, date_time=(2020, 1, 1, 0, 0, 0))
+            with open(full, "rb") as src:
+                zf.writestr(info, src.read())
+            names.append(fname)
+        if manifest is not None:
+            info = zipfile.ZipInfo("manifest.json", date_time=(2020, 1, 1, 0, 0, 0))
+            zf.writestr(info, json.dumps({**manifest, "files": names}, indent=2).encode("utf-8"))
+    return names
+
+
+def _system_font():
+    candidates = [
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _ff_escape(text):
+    return str(text).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
+
+
+def audio_edit_split(inp, s, out_dir):
+    seg = max(0.25, float(s.get("segment_seconds", 1.0)))
+    fmt = str(s.get("format", "wav")).lower()
+    codec, lossy = AUDIO_CODECS[fmt]
+    stage = tempfile.mkdtemp(dir=out_dir)
+    try:
+        pattern = os.path.join(stage, f"part_%04d.{fmt}")
+        args = ["-i", inp, "-vn", "-f", "segment", "-segment_time", f"{seg:.3f}", "-c:a", codec]
+        if lossy:
+            args += ["-b:a", "192k"]
+        args.append(pattern)
+        _run(args)
+        out = os.path.join(out_dir, "audio-parts.zip")
+        files = _pack_zip(stage, out, {"segment_seconds": seg, "format": fmt})
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {"archive": {"path": out, "format": "zip",
+                        "props": {"format": "zip", "count": len(files), "bytes": os.path.getsize(out)}}}
+
+
+def video_frames_extract(inp, s, out_dir):
+    fps = float(s.get("fps", 2.0))
+    fmt = str(s.get("format", "png")).lower()
+    max_frames = int(s.get("max_frames", 24))
+    stage = tempfile.mkdtemp(dir=out_dir)
+    try:
+        pattern = os.path.join(stage, f"frame_%04d.{fmt}")
+        _run(["-i", inp, "-vf", f"fps={fps}", "-frames:v", str(max_frames), pattern])
+        out = os.path.join(out_dir, "frames.zip")
+        files = _pack_zip(stage, out, {"fps": fps, "format": fmt})
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {"archive": {"path": out, "format": "zip",
+                        "props": {"format": "zip", "count": len(files), "bytes": os.path.getsize(out)}}}
+
+
+def video_timeline_split(inp, s, out_dir):
+    seg = max(0.5, float(s.get("segment_seconds", 1.0)))
+    stage = tempfile.mkdtemp(dir=out_dir)
+    try:
+        pattern = os.path.join(stage, "clip_%04d.mp4")
+        args = ["-i", inp, "-f", "segment", "-segment_time", f"{seg:.3f}", "-reset_timestamps", "1",
+                "-force_key_frames", f"expr:gte(t,n_forced*{seg:.3f})"]
+        args += _video_encode_args("mp4") + [pattern]
+        _run(args)
+        out = os.path.join(out_dir, "video-parts.zip")
+        files = _pack_zip(stage, out, {"segment_seconds": seg})
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {"archive": {"path": out, "format": "zip",
+                        "props": {"format": "zip", "count": len(files), "bytes": os.path.getsize(out)}}}
+
+
+def video_composite_text_overlay(inp, s, out_dir):
+    text = _ff_escape(s.get("text", "Sample Title"))
+    size = int(s.get("font_size", 28))
+    color = str(s.get("color", "white")).strip() or "white"
+    box_color = str(s.get("box_color", "black@0.5")).strip()
+    pos = s.get("position", "bottom")
+    m = int(s.get("margin", 16))
+    coords = {
+        "top": (f"(w-text_w)/2", str(m)),
+        "center": ("(w-text_w)/2", "(h-text_h)/2"),
+        "bottom": ("(w-text_w)/2", f"h-text_h-{m}"),
+        "top-left": (str(m), str(m)),
+        "bottom-right": (f"w-text_w-{m}", f"h-text_h-{m}"),
+    }
+    x_expr, y_expr = coords[pos]
+    parts = [f"text='{text}'", f"fontsize={size}", f"fontcolor={color}", f"x={x_expr}", f"y={y_expr}"]
+    font = _system_font()
+    if font:
+        ff_font = font.replace("\\", "/").replace(":", "\\:")
+        parts.insert(0, f"fontfile='{ff_font}'")
+    if box_color:
+        parts += ["box=1", f"boxcolor={box_color}", "boxborderw=8"]
+    out = os.path.join(out_dir, "video.mp4")
+    _run(["-i", inp, "-vf", "drawtext=" + ":".join(parts)] + _video_encode_args() + [out])
+    return {"video": _video_out(out, "mp4")}
+
+
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
@@ -670,6 +789,7 @@ HANDLERS = {
     "audio.edit.fade": ("audio", audio_edit_fade),
     "audio.edit.pitch-shift": ("audio", audio_edit_pitch_shift),
     "audio.edit.remove-silence": ("audio", audio_edit_remove_silence),
+    "audio.edit.split": ("audio", audio_edit_split),
     "audio.edit.tempo": ("audio", audio_edit_tempo),
     "audio.edit.trim": ("audio", audio_edit_trim),
     "audio.effects.distort": ("audio", audio_effects_distort),
@@ -691,17 +811,20 @@ HANDLERS = {
     "video.audio.extract": ("video", video_audio_extract),
     "video.audio.mute": ("video", video_audio_mute),
     "video.color.adjust": ("video", video_color_adjust),
+    "video.composite.text-overlay": ("video", video_composite_text_overlay),
     "video.effects.fade": ("video", video_effects_fade),
     "video.encode.change-frame-rate": ("video", video_encode_change_fps),
     "video.encode.compress": ("video", video_encode_compress),
     "video.format.convert": ("video", video_format_convert),
     "video.format.to-animation": ("video", video_format_to_animation),
     "video.frames.contact-sheet": ("video", video_frames_contact_sheet),
+    "video.frames.extract": ("video", video_frames_extract),
     "video.frames.thumbnail": ("video", video_frames_thumbnail),
     "video.stabilize.deshake": ("video", video_stabilize_deshake),
     "video.subtitle.convert": ("subtitle", video_subtitle_convert),
     "video.timeline.change-speed": ("video", video_timeline_change_speed),
     "video.timeline.cut-out": ("video", video_timeline_cut_out),
+    "video.timeline.split": ("video", video_timeline_split),
     "video.timeline.trim": ("video", video_timeline_trim),
     "video.transform.crop": ("video", video_transform_crop),
     "video.transform.reframe": ("video", video_transform_reframe),

@@ -5,7 +5,12 @@ import sys
 
 import fontTools
 from fontTools import subset as ft_subset
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.qu2cuPen import Qu2CuPen
 from fontTools.pens.svgPathPen import SVGPathPen
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
 PROVIDER = "fonttools"
@@ -165,9 +170,70 @@ def subset_characters(inp, s, out_dir):
                                "bytes": os.path.getsize(out)}}}
 
 
+def convert_outlines(inp, s, out_dir):
+    target = str(s.get("target", "otf")).lower()
+    tol = float(s.get("tolerance", 1.0))
+    out = os.path.join(out_dir, f"outlines.{target}")
+    with TTFont(inp) as font:
+        is_cff = "CFF " in font or "CFF2" in font
+        if (target == "otf" and is_cff) or (target == "ttf" and not is_cff):
+            font.flavor = None
+            font.save(out)
+            glyphs = len(font.getGlyphOrder())
+            return {"font": {"path": out, "format": target,
+                             "props": {"format": target, "glyphs": glyphs, "converted": False,
+                                       "bytes": os.path.getsize(out)}}}
+        gs = font.getGlyphSet()
+        order = font.getGlyphOrder()
+        upm = int(font["head"].unitsPerEm) if "head" in font else 1000
+        cmap = font.getBestCmap() or {}
+        hmtx = dict(font["hmtx"].metrics)
+        asc = int(font["hhea"].ascent) if "hhea" in font else round(upm * 0.8)
+        desc = int(font["hhea"].descent) if "hhea" in font else -round(upm * 0.2)
+        family = _name(font, 1) or "Font"
+        style = _name(font, 2) or "Regular"
+        ps_name = "".join(c for c in f"{family}-{style}" if c.isalnum() or c == "-")[:63] or "Font-Regular"
+
+        if target == "otf":
+            charstrings = {}
+            for gname in order:
+                t2 = T2CharStringPen(hmtx[gname][0], gs)
+                pen = Qu2CuPen(t2, max_err=tol, all_cubic=True)
+                gs[gname].draw(pen)
+                charstrings[gname] = t2.getCharString()
+            fb = FontBuilder(upm, isTTF=False)
+            fb.setupGlyphOrder(order)
+            fb.setupCharacterMap(cmap)
+            fb.setupCFF(psName=ps_name, fontInfo={"FullName": f"{family} {style}"},
+                        charStringsDict=charstrings, privateDict={})
+        else:
+            glyf = {}
+            for gname in order:
+                tt = TTGlyphPen(gs)
+                pen = Cu2QuPen(tt, max_err=tol, reverse_direction=True)
+                gs[gname].draw(pen)
+                glyf[gname] = tt.glyph()
+            fb = FontBuilder(upm, isTTF=True)
+            fb.setupGlyphOrder(order)
+            fb.setupCharacterMap(cmap)
+            fb.setupGlyf(glyf)
+
+        fb.setupHorizontalMetrics(hmtx)
+        fb.setupHorizontalHeader(ascent=asc, descent=desc)
+        fb.setupNameTable({"familyName": family, "styleName": style})
+        fb.setupOS2()
+        fb.setupPost()
+        fb.save(out)
+        glyphs = len(order)
+    return {"font": {"path": out, "format": target,
+                     "props": {"format": target, "glyphs": glyphs, "converted": True,
+                               "bytes": os.path.getsize(out)}}}
+
+
 HANDLERS = {
     "font.convert.web": convert_web,
     "font.convert.desktop": convert_desktop,
+    "font.convert.outlines": convert_outlines,
     "font.convert.glyphs-to-svg": glyphs_to_svg,
     "font.edit.rename": edit_rename,
     "font.inspect.coverage": inspect_coverage,

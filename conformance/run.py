@@ -27,9 +27,15 @@ FIXTURES = {
     "Mesh": os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj"),
     "Data": os.path.join(ROOT, "conformance", "fixtures", "data", "sample.json"),
     "Palette": os.path.join(ROOT, "conformance", "fixtures", "palette", "sample.palette"),
+    "LUT": os.path.join(ROOT, "conformance", "fixtures", "color", "sample.cube"),
 }
 CAPABILITY_FIXTURES = {
     "document.convert.markup": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
+    "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
+    "document.extract.tables": os.path.join(ROOT, "conformance", "fixtures", "document", "table.pdf"),
+    "document.convert.markdown-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
+    "image.animated.optimize": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
+    "image.animated.extract-frames": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
 }
 
 

@@ -1,0 +1,11 @@
+capability: color.lut.convert
+version: 1.0.0
+summary: Convert a color lookup table (LUT) between CUBE, SPI3D, and CSP formats or resample its grid size.
+inputs:
+  lut: { type: LUT, primary: true }
+outputs:
+  lut: { type: LUT, primary: true }
+settings:
+  format: { type: string, enum: [cube, spi3d, csp], default: cube, description: "target LUT file format" }
+  size:   { type: integer, minimum: 0, maximum: 65, default: 0, description: "target cube size per axis (0 keeps the original size)" }
+deterministic: true

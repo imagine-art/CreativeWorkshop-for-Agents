@@ -1,7 +1,9 @@
-"""resvg provider: speaks provider-protocol@1 for fast, crisp SVG-to-PNG rendering."""
+"""resvg provider: speaks provider-protocol@1 for SVG rasterization, path normalization, and text outlining."""
 import json
 import os
+import shutil
 import struct
+import subprocess
 import sys
 
 import resvg_py
@@ -11,6 +13,22 @@ PROVIDER = "resvg"
 
 def _png_size(data):
     return struct.unpack(">II", data[16:24])
+
+
+def _usvg_bin():
+    name = "usvg.exe" if os.name == "nt" else "usvg"
+    bin_dir = os.environ.get("CW_BIN_DIR") or os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")
+    exe = os.path.join(bin_dir, name)
+    if not os.path.isfile(exe):
+        exe = shutil.which(name) or exe
+    return exe
+
+
+def _run_usvg(args):
+    proc = subprocess.run([_usvg_bin()] + args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        msg = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(f"usvg failed (exit {proc.returncode}): {msg[-400:]}")
 
 
 def render_raster(inp, s, out_dir):
@@ -34,17 +52,46 @@ def render_raster(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": {"width": w, "height": h, "format": "png"}}}
 
 
+def svg_normalize(inp, s, out_dir):
+    indent = int(s.get("indent", 2))
+    out = os.path.join(out_dir, "normalized.svg")
+    args = ["--indent", str(indent) if indent > 0 else "none", inp, out]
+    _run_usvg(args)
+    with open(out, encoding="utf-8") as f:
+        svg = f.read()
+    return {"vector": {"path": out, "format": "svg",
+                       "props": {"paths": svg.count("<path"), "bytes": os.path.getsize(out), "format": "svg"}}}
+
+
+def text_to_path(inp, s, out_dir):
+    default_font = str(s.get("default_font", "sans-serif")).strip() or "sans-serif"
+    out = os.path.join(out_dir, "outlined.svg")
+    _run_usvg(["--font-family", default_font, inp, out])
+    with open(out, encoding="utf-8") as f:
+        svg = f.read()
+    return {"vector": {"path": out, "format": "svg",
+                       "props": {"paths": svg.count("<path"), "remaining_text_nodes": svg.count("<text"),
+                                 "bytes": os.path.getsize(out), "format": "svg"}}}
+
+
+HANDLERS = {
+    "vector.render.raster": render_raster,
+    "vector.svg.normalize": svg_normalize,
+    "vector.text.to-path": text_to_path,
+}
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
-    if cap != "vector.render.raster":
+    if cap not in HANDLERS:
         raise LookupError(cap)
-    return {"outputs": render_raster(params["inputs"]["vector"]["path"],
+    return {"outputs": HANDLERS[cap](params["inputs"]["vector"]["path"],
                                      params.get("settings") or {}, params["output_dir"])}
 
 
 def describe(_params):
-    return {"provider": PROVIDER, "upstream_version": getattr(resvg_py, "__version__", "0.5.0"),
-            "bindings": ["vector.render.raster@1"]}
+    return {"provider": PROVIDER, "upstream_version": getattr(resvg_py, "__version__", "0.51.0"),
+            "bindings": [f"{k}@1" for k in HANDLERS]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}

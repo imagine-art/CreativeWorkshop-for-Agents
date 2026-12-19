@@ -44,16 +44,18 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - document.extract.images@1
   - document.pdf.delete-pages@1
   - document.pdf.extract-pages@1
   - document.pdf.rotate@1
+  - document.pdf.split@1
   - document.pdf.encrypt@1
   - document.pdf.decrypt@1
   - document.pdf.page-numbers@1
   - document.pdf.watermark@1
   - document.pdf.read-form@1
 
-version: 0.1.1
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -15,7 +15,7 @@ activity:
   last_push: '2026-11-21'
   latest_release: v0.11.11
   archived: false
-status: triaged
+status: integrated
 could_add:
 - document.extract.tables
 notes: 'document-media-color: Precise rule-based table/char extraction for digital PDFs; Docling covers

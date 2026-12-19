@@ -1,0 +1,12 @@
+capability: image.adjust.apply-lut
+version: 1.0.0
+summary: Apply a 3D color lookup table (.cube) or built-in color grade to an image.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  lut_path: { type: string, default: "", description: "path to a .cube/.spi3d/.csp LUT file (if empty, uses preset)" }
+  preset:   { type: string, enum: [warm, cool, film, fade, high-contrast, identity], default: warm, description: "built-in look used when lut_path is empty" }
+  strength: { type: number, minimum: 0.0, maximum: 1.0, default: 1.0, description: "blend strength from 0 (original) to 1 (full LUT)" }
+deterministic: true

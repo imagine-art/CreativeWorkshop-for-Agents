@@ -15,7 +15,7 @@ activity:
   last_push: '2023-10-07'
   latest_release: 1.1.2.post2
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - material.texture.make-tileable
 notes: '3d-animation: Simple, permissive CLI that blends edges into seamless tiles'

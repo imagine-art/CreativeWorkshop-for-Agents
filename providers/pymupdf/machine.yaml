@@ -1,0 +1,28 @@
+machine: pymupdf
+kind: provider
+implements: provider-protocol@1
+summary: Permanent PDF redaction via PyMuPDF in an isolated process boundary.
+
+upstream:
+  repo: https://github.com/pymupdf/PyMuPDF
+  package: pypi:PyMuPDF
+  version: "1.27.2.3"
+  license: AGPL-3.0-only
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.pdf.redact@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import sys
+import zipfile
 
 import PIL
 from PIL import (
@@ -640,6 +641,91 @@ def analyze_palette(image, s, output_dir):
                                                          "colors": [c["hex"] for c in swatches]}}
 
 
+def composite_grid(image, s):
+    cols = max(1, int(s.get("columns", 2)))
+    rows = max(1, int(s.get("rows", 2)))
+    gap = max(0, int(s.get("gap", 8)))
+    tile_w = max(32, int(s.get("tile_width", 240)))
+    bg = _parse_color(s.get("background", "#ffffff"))
+    extras = [p.strip() for p in str(s.get("extra_images") or "").split(",") if p.strip()]
+    sources = [image] + [_open({"path": p}) for p in extras]
+    ratio = image.height / max(1, image.width)
+    tile_h = max(16, round(tile_w * ratio))
+    canvas_w = cols * tile_w + max(0, cols - 1) * gap
+    canvas_h = rows * tile_h + max(0, rows - 1) * gap
+    use_alpha = bg[3] < 255 or any(_has_alpha(im) for im in sources)
+    canvas = Image.new("RGBA" if use_alpha else "RGB", (canvas_w, canvas_h), bg if use_alpha else bg[:3])
+    total = cols * rows
+    for idx in range(total):
+        src = sources[idx % len(sources)]
+        fitted = ImageOps.fit(src.convert("RGBA" if use_alpha else "RGB"), (tile_w, tile_h),
+                              method=Image.Resampling.LANCZOS)
+        r_i, c_i = divmod(idx, cols)
+        x = c_i * (tile_w + gap)
+        y = r_i * (tile_h + gap)
+        if use_alpha:
+            canvas.paste(fitted, (x, y), mask=fitted.getchannel("A"))
+        else:
+            canvas.paste(fitted, (x, y))
+    return canvas
+
+
+def geometry_slice(image, s, output_dir):
+    cols = max(1, int(s.get("columns", 2)))
+    rows = max(1, int(s.get("rows", 2)))
+    fmt = str(s.get("format", "png")).lower()
+    ext = "jpg" if fmt == "jpeg" else fmt
+    out = os.path.join(output_dir, "tiles.zip")
+    w, h = image.size
+    tiles = []
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for r_i in range(rows):
+            y0 = round(r_i * h / rows)
+            y1 = round((r_i + 1) * h / rows)
+            for c_i in range(cols):
+                x0 = round(c_i * w / cols)
+                x1 = round((c_i + 1) * w / cols)
+                tile = image.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
+                buf = io.BytesIO()
+                if fmt == "jpeg" and tile.mode not in ("RGB", "L"):
+                    tile = tile.convert("RGB")
+                tile.save(buf, fmt.upper())
+                name = f"tile_r{r_i + 1}_c{c_i + 1}.{ext}"
+                info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+                zf.writestr(info, buf.getvalue())
+                tiles.append({"file": name, "row": r_i + 1, "col": c_i + 1, "width": tile.width, "height": tile.height})
+        info = zipfile.ZipInfo("manifest.json", date_time=(2020, 1, 1, 0, 0, 0))
+        zf.writestr(info, json.dumps({"columns": cols, "rows": rows, "tiles": tiles}, indent=2).encode("utf-8"))
+    return {"path": out, "format": "zip",
+            "props": {"format": "zip", "count": len(tiles), "columns": cols, "rows": rows,
+                      "bytes": os.path.getsize(out)}}
+
+
+def animated_extract_frames(inp_path, s, output_dir):
+    fmt = str(s.get("format", "png")).lower()
+    max_frames = int(s.get("max_frames", 0))
+    out = os.path.join(output_dir, "frames.zip")
+    frames = []
+    with Image.open(inp_path) as im, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        total = getattr(im, "n_frames", 1)
+        limit = min(total, max_frames) if max_frames > 0 else total
+        for idx in range(limit):
+            im.seek(idx)
+            frame = im.convert("RGBA")
+            duration = int(im.info.get("duration", 100))
+            buf = io.BytesIO()
+            frame.save(buf, fmt.upper())
+            name = f"frame_{idx + 1:04d}.{fmt}"
+            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            zf.writestr(info, buf.getvalue())
+            frames.append({"file": name, "index": idx, "duration_ms": duration,
+                           "width": frame.width, "height": frame.height})
+        info = zipfile.ZipInfo("manifest.json", date_time=(2020, 1, 1, 0, 0, 0))
+        zf.writestr(info, json.dumps({"frame_count": len(frames), "frames": frames}, indent=2).encode("utf-8"))
+    return {"path": out, "format": "zip",
+            "props": {"format": "zip", "frame_count": len(frames), "bytes": os.path.getsize(out)}}
+
+
 IMAGE_TO_IMAGE = {
     "image.geometry.scale": scale,
     "image.geometry.resize": resize,
@@ -666,12 +752,15 @@ IMAGE_TO_IMAGE = {
     "image.filter.vignette": vignette,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
+    "image.composite.grid": composite_grid,
     "image.composite.text": composite_text,
     "image.composite.watermark": watermark,
 }
 
 SPECIAL = (
     "image.format.convert",
+    "image.geometry.slice",
+    "image.animated.extract-frames",
     "image.analyze.properties",
     "image.analyze.histogram",
     "image.analyze.palette",
@@ -687,6 +776,9 @@ def invoke(params):
     if capability == "design.typeset.text-image":
         return {"outputs": {"image": typeset_text_image(params["inputs"]["text"]["path"], settings, output_dir)}}
 
+    if capability == "image.animated.extract-frames":
+        return {"outputs": {"archive": animated_extract_frames(params["inputs"]["image"]["path"], settings, output_dir)}}
+
     if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)
     image = _open(params["inputs"]["image"])
@@ -698,6 +790,9 @@ def invoke(params):
 
     if capability == "image.format.convert":
         return {"outputs": {"image": _save(image, output_dir, settings["format"], settings["quality"])}}
+
+    if capability == "image.geometry.slice":
+        return {"outputs": {"archive": geometry_slice(image, settings, output_dir)}}
 
     if capability == "image.analyze.properties":
         props = _props(image, (image.format or "").lower())

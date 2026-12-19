@@ -1,0 +1,12 @@
+capability: color.lut.create
+version: 1.0.0
+summary: Generate a 3D color lookup table (.cube) from a preset look or JSON parameters.
+inputs:
+  spec: { type: Data, primary: true }
+outputs:
+  lut: { type: LUT, primary: true }
+settings:
+  preset:   { type: string, enum: [identity, warm, cool, film, fade, high-contrast], default: warm, description: "color grading look preset" }
+  size:     { type: integer, minimum: 2, maximum: 65, default: 17, description: "cube grid points per channel" }
+  strength: { type: number, minimum: 0.0, maximum: 1.0, default: 1.0, description: "blend strength of the look (0 identity, 1 full)" }
+deterministic: true

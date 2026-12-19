@@ -15,7 +15,7 @@ activity:
   last_push: '2026-12-17'
   latest_release: 15.2.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - font.render.text
 - font.shape.measure

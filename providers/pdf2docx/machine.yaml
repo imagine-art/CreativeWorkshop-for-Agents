@@ -1,0 +1,28 @@
+machine: pdf2docx
+kind: provider
+implements: provider-protocol@1
+summary: Convert text-based PDF documents into editable Word (DOCX) files preserving layout, tables, and images.
+
+upstream:
+  repo: https://github.com/ArtifexSoftware/pdf2docx
+  package: pypi:pdf2docx
+  version: "0.5.13"
+  license: MIT
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.convert.pdf-to-docx@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

@@ -1,0 +1,12 @@
+capability: font.shape.measure
+version: 1.0.0
+summary: Measure the shaped width, ascent, descent, and bounding box of a text string in a given font.
+inputs:
+  font: { type: Font, primary: true }
+outputs:
+  metrics: { type: Data, primary: true }
+settings:
+  text:      { type: string, default: "Hello world", description: "text string to shape and measure" }
+  font_size: { type: number, minimum: 1, maximum: 1000, default: 32, description: "font size in points/pixels" }
+  direction: { type: string, enum: [ltr, rtl], default: ltr, description: "text layout direction" }
+deterministic: true

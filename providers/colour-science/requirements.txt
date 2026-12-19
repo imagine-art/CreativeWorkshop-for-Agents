@@ -1,0 +1,2 @@
+colour-science==0.4.7
+pillow==13.0.0

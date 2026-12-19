@@ -1,0 +1,12 @@
+capability: image.compress.lossy
+version: 1.0.0
+summary: Shrink a JPEG, PNG, WebP, or TIFF file by setting target quality or a maximum byte size.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  quality:       { type: integer, minimum: 1, maximum: 100, default: 78, description: "compression quality (1 smallest, 100 highest)" }
+  max_size:      { type: integer, minimum: 0, maximum: 100000000, default: 0, description: "optional target maximum output size in bytes (0 disables)" }
+  keep_metadata: { type: boolean, default: false, description: "preserve EXIF and metadata tags when true" }
+deterministic: true

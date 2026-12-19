@@ -1,0 +1,8 @@
+recipe: video.preview.keyframes-zip
+version: 1.0.0
+summary: Scale down a video and extract preview frames as PNGs bundled into a ZIP archive.
+input: Video
+output: Archive
+steps:
+  - transform.scale: { width: 320 }
+  - frames.extract:  { fps: 2.0, format: png, max_frames: 16 }

@@ -1,0 +1,11 @@
+capability: audio.edit.split
+version: 1.0.0
+summary: Split an audio recording into fixed-duration segments bundled in a ZIP archive.
+inputs:
+  audio: { type: Audio, primary: true }
+outputs:
+  archive: { type: Archive, primary: true }
+settings:
+  segment_seconds: { type: number, minimum: 0.25, maximum: 3600.0, default: 1.0, description: "target duration of each audio segment in seconds" }
+  format:          { type: string, enum: [wav, mp3, flac], default: wav, description: "audio format for split segments" }
+deterministic: true

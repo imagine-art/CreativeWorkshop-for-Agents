@@ -1,0 +1,30 @@
+machine: colour-science
+kind: provider
+implements: provider-protocol@1
+summary: 3D LUT creation, format conversion (CUBE, SPI3D, CSP), and LUT color grading powered by Colour.
+
+upstream:
+  repo: https://github.com/colour-science/colour
+  package: pypi:colour-science
+  version: "0.4.7"
+  license: BSD-3-Clause
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - color.lut.create@1
+  - color.lut.convert@1
+  - image.adjust.apply-lut@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

@@ -1,0 +1,10 @@
+capability: material.texture.make-tileable
+version: 1.0.0
+summary: Blend the edges of an image so it tiles seamlessly as a repeating texture.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  overlap: { type: number, minimum: 0.05, maximum: 0.45, default: 0.2, description: "edge blend overlap fraction (0.05 to 0.45)" }
+deterministic: true

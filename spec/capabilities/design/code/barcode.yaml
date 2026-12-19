@@ -1,0 +1,13 @@
+capability: design.code.barcode
+version: 1.0.0
+summary: Generate a vector barcode (Code 128, Code 39, EAN-13, EAN-8, UPC-A) as SVG from text.
+inputs:
+  text: { type: Text, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  symbology:  { type: string, enum: [code128, code39, ean13, ean8, upca], default: code128, description: "barcode format standard" }
+  write_text: { type: boolean, default: true, description: "include human-readable text below the bars" }
+  foreground: { type: string, default: "#000000", description: "bar hex color" }
+  background: { type: string, default: "#ffffff", description: "background hex color" }
+deterministic: true

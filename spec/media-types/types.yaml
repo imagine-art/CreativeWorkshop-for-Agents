@@ -51,4 +51,8 @@ types:
   Data:
     home: null            # not media: structured results such as properties or analysis
     interchange: [json]
-    extensions: [json]
+    extensions: [json, csv]
+  Archive:
+    home: null
+    interchange: [zip]
+    extensions: [zip]

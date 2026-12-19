@@ -1,0 +1,10 @@
+capability: video.timeline.split
+version: 1.0.0
+summary: Split a video into fixed-duration segment clips bundled in a ZIP archive.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  archive: { type: Archive, primary: true }
+settings:
+  segment_seconds: { type: number, minimum: 0.5, maximum: 3600.0, default: 1.0, description: "target duration of each output segment in seconds" }
+deterministic: true

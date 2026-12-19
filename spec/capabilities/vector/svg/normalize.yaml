@@ -1,0 +1,10 @@
+capability: vector.svg.normalize
+version: 1.0.0
+summary: Flatten an SVG into standalone paths by resolving CSS, symbols, transforms, and nested groups.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  indent: { type: integer, minimum: 0, maximum: 4, default: 2, description: "indentation spaces in the output SVG (0 for compact)" }
+deterministic: true
