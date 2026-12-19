@@ -1,7 +1,7 @@
 """Pioneers: credit every project CreativeWorkshop builds on.
 
 Reads every provider's `upstream.repo`, and writes:
-  README.md      a small avatar grid (30 per row) between the pioneers markers
+  README.md      a small avatar grid (25 per row) between the pioneers markers
   PIONEERS.md    the full list: who, what, license, and which utilities they power
 
     .venv/bin/python tools/pioneers.py           # regenerate
@@ -22,8 +22,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PER_ROW = 30
-SIZE = 26                 # 30 × 26 px = 780 px: fits GitHub's README column with room to spare
+PER_ROW = 25
+SIZE = 26                 # 25 × 26 px + 24 spaces ≈ 760 px: fits GitHub's README column with room to spare
 START, END = "<!-- pioneers:start -->", "<!-- pioneers:end -->"
 
 
@@ -61,10 +61,10 @@ def grid(people):
                  if p["avatar"] else f'<sub title="{title}">{p["name"]}</sub>')
         row.append(f'<a href="{p["url"]}">{image}</a>')
         if len(row) == PER_ROW:
-            rows.append("".join(row))     # no whitespace between avatars: spaces would steal width
+            rows.append(" ".join(row))    # a single space: a small gap between avatars
             row = []
     if row:
-        rows.append("".join(row))
+        rows.append(" ".join(row))
     return "<br>\n".join(rows)
 
 
