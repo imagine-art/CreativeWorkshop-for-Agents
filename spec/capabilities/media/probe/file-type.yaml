@@ -1,0 +1,9 @@
+capability: media.probe.file-type
+version: 1.0.0
+summary: Detect the true MIME type, extension, and file format from content signatures regardless of filename.
+inputs:
+  file: { type: Any, primary: true }
+outputs:
+  info: { type: Data, primary: true }
+settings: {}
+deterministic: true

@@ -1,0 +1,11 @@
+capability: vector.svg.recolor
+version: 1.0.0
+summary: Replace one or more fill and stroke colors across an SVG graphic.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  from_color: { type: string, default: "", description: "source hex color to replace (empty replaces all non-none fills and strokes)" }
+  to_color:   { type: string, default: "#111111", description: "replacement hex color" }
+deterministic: true

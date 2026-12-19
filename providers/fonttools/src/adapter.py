@@ -230,6 +230,38 @@ def convert_outlines(inp, s, out_dir):
                                "bytes": os.path.getsize(out)}}}
 
 
+def instance_static(inp, s, out_dir):
+    axes_raw = str(s.get("axes", "wght=400")).strip()
+    coords = {}
+    for pair in axes_raw.split(","):
+        if "=" not in pair:
+            continue
+        k, v = pair.split("=", 1)
+        k = k.strip()
+        if k:
+            coords[k] = float(v.strip())
+    with TTFont(inp) as font:
+        fmt = "otf" if ("CFF " in font or "CFF2" in font) else "ttf"
+        out = os.path.join(out_dir, f"static.{fmt}")
+        instantiated = False
+        if "fvar" in font and coords:
+            from fontTools.varLib import instancer
+            valid_axes = {a.axisTag for a in font["fvar"].axes}
+            filtered = {k: v for k, v in coords.items() if k in valid_axes}
+            if filtered:
+                inst = instancer.instantiateVariableFont(font, filtered)
+                inst.flavor = None
+                inst.save(out)
+                instantiated = True
+        if not instantiated:
+            font.flavor = None
+            font.save(out)
+        glyphs = len(font.getGlyphOrder())
+    return {"font": {"path": out, "format": fmt,
+                     "props": {"format": fmt, "glyphs": glyphs, "instantiated": instantiated,
+                               "bytes": os.path.getsize(out)}}}
+
+
 HANDLERS = {
     "font.convert.web": convert_web,
     "font.convert.desktop": convert_desktop,
@@ -238,6 +270,7 @@ HANDLERS = {
     "font.edit.rename": edit_rename,
     "font.inspect.coverage": inspect_coverage,
     "font.inspect.metadata": inspect_metadata,
+    "font.instance.static": instance_static,
     "font.subset.characters": subset_characters,
 }
 

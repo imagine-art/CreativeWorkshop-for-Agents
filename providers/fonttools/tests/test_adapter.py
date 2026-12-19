@@ -71,6 +71,9 @@ class FontToolsTests(unittest.TestCase):
         with open(svg["path"], encoding="utf-8") as f:
             self.assertIn("<path", f.read())
 
+        static = self.invoke("font.instance.static@1", settings={"axes": "wght=600"})["result"]["outputs"]["font"]
+        self.assertTrue(os.path.isfile(static["path"]))
+
 
 if __name__ == "__main__":
     unittest.main()

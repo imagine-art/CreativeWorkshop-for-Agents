@@ -1,0 +1,8 @@
+recipe: document.scan.to-markdown
+version: 1.0.0
+summary: Run offline OCR on a scanned PDF and extract its text into clean Markdown.
+input: Document
+output: Document
+steps:
+  - document.ocr.searchable-pdf: { dpi: 200 }
+  - document.extract.markdown

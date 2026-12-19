@@ -15,7 +15,7 @@ activity:
   last_push: '2024-08-16'
   latest_release: v0.38.2 (tag)
   archived: false
-status: triaged
+status: integrated
 could_add:
 - vector.svg.optimize
 notes: 'vector-design-font: SVGO is more active and capable.'

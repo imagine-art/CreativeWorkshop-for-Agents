@@ -24,6 +24,7 @@ bindings:
   - audio.analyze.silence@1
   - audio.analyze.spectrogram@1
   - audio.analyze.waveform@1
+  - audio.edit.concat@1
   - audio.edit.fade@1
   - audio.edit.pitch-shift@1
   - audio.edit.remove-silence@1
@@ -41,6 +42,7 @@ bindings:
   - audio.master.eq@1
   - audio.master.limit@1
   - audio.master.normalize@1
+  - audio.mix.tracks@1
   - audio.mix.volume@1
   - audio.restore.declick@1
   - audio.restore.dehum@1
@@ -49,18 +51,24 @@ bindings:
   - video.audio.extract@1
   - video.audio.mute@1
   - video.color.adjust@1
+  - video.color.apply-lut@1
+  - video.composite.overlay@1
+  - video.composite.stack@1
   - video.composite.text-overlay@1
   - video.effects.fade@1
   - video.encode.change-frame-rate@1
   - video.encode.compress@1
   - video.format.convert@1
   - video.format.to-animation@1
+  - video.frames.assemble@1
   - video.frames.contact-sheet@1
   - video.frames.extract@1
   - video.frames.thumbnail@1
   - video.stabilize.deshake@1
+  - video.subtitle.burn-in@1
   - video.subtitle.convert@1
   - video.timeline.change-speed@1
+  - video.timeline.concat@1
   - video.timeline.cut-out@1
   - video.timeline.split@1
   - video.timeline.trim@1

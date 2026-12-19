@@ -265,6 +265,19 @@ class Cache(unittest.TestCase):
         self.assertTrue(second["cached"])
         self.assertEqual(first["output"]["hash"], second["output"]["hash"])
 
+    def test_any_media_type_chains_and_preserves_downstream_type(self):
+        s = system_with()
+        recipe = {"name": "clean-and-blur", "input": "Image", "output": "Image",
+                  "steps": ["media.metadata.strip", "filter.blur"]}
+        steps = s["pipeline"].compile(recipe)
+        self.assertEqual([st["block_id"] for st in steps], ["media.metadata.strip", "image.filter.blur"])
+        self.assertEqual(steps[0]["in_type"], "Any")
+        self.assertEqual(steps[1]["out_type"], "Image")
+
+        # Any-typed pass-through tools must not be suggested as cross-type converters.
+        converters = [b["id"] for b in s["registry"].search(input_type="Audio", output_type="Image")]
+        self.assertNotIn("media.metadata.strip", converters)
+
     def test_upgrading_a_provider_changes_the_cache_key(self):
         s = system_with()
         step = s["pipeline"].compile(s["pipeline"].load("image.adjust.invert"))[0]

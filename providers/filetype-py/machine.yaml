@@ -1,0 +1,29 @@
+machine: filetype-py
+kind: provider
+implements: provider-protocol@1
+summary: Zero-dependency magic-byte file type detector and cryptographic checksum utility.
+
+upstream:
+  repo: https://github.com/h2non/filetype.py
+  package: pypi:filetype
+  version: "1.2.0"
+  license: MIT
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - media.probe.file-type@1
+  - media.hash.checksum@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

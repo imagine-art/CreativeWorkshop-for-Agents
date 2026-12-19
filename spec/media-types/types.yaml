@@ -27,7 +27,7 @@ types:
   Document:
     home: document
     interchange: [pdf]
-    extensions: [pdf, md, markdown, html, htm, docx, epub, rst, tex, typ, rtf, odt]
+    extensions: [pdf, md, markdown, html, htm, docx, epub, rst, tex, typ, rtf, odt, xlsx, pptx, csv]
   Font:
     home: font
     interchange: [ttf, otf]
@@ -40,6 +40,10 @@ types:
     home: color
     interchange: [json]
     extensions: [palette, gpl]
+  ColorProfile:
+    home: color
+    interchange: [icc]
+    extensions: [icc, icm]
   LUT:
     home: color
     interchange: [cube]
@@ -56,3 +60,7 @@ types:
     home: null
     interchange: [zip]
     extensions: [zip]
+  Any:
+    home: media
+    interchange: []
+    extensions: []

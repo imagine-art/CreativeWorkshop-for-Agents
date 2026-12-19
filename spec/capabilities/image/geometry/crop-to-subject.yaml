@@ -1,0 +1,11 @@
+capability: image.geometry.crop-to-subject
+version: 1.0.0
+summary: Automatically locate the main subject and crop tightly around it with configurable padding.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  padding:      { type: number, minimum: 0.0, maximum: 0.5, default: 0.08, description: "extra margin around the subject as a fraction of subject size" }
+  aspect_ratio: { type: string, default: "", description: "optional target aspect ratio such as 1:1, 4:5, or 16:9" }
+deterministic: true

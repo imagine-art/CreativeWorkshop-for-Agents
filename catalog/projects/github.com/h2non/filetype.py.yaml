@@ -1,0 +1,21 @@
+source: github.com/h2non/filetype.py
+name: filetype.py
+discovered: '2026-12-19'
+via:
+- research:document-media-color
+language: Python
+license: MIT
+forms:
+- library
+integration: library
+install: pip install filetype
+activity:
+  stars: 2100
+  last_push: '2024-05-01'
+  latest_release: v1.2.0
+  archived: false
+status: integrated
+selected_for:
+- media.probe.file-type
+- media.hash.checksum
+notes: 'Zero-dependency magic-byte file type signature detector paired with streaming cryptographic checksums.'

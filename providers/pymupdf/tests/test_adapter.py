@@ -39,6 +39,23 @@ class PyMuPdfTests(unittest.TestCase):
             text = "\n".join(p.get_text() for p in doc)
         self.assertNotIn("CreativeWorkshop", text)
 
+    def test_compress_and_to_svg(self):
+        comp = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.compress@1",
+            "settings": {"dpi": 120, "jpeg_quality": 70, "deflate": True},
+            "inputs": {"document": {"path": PDF, "format": "pdf"}}, "output_dir": self.tmp,
+        }})[0]["result"]["outputs"]["document"]
+        self.assertTrue(os.path.isfile(comp["path"]))
+        self.assertGreaterEqual(comp["props"]["pages"], 1)
+
+        svg = self.call({"method": "invoke", "params": {
+            "capability": "vector.convert.to-svg@1",
+            "settings": {"page": 1, "text_as_path": True},
+            "inputs": {"document": {"path": PDF, "format": "pdf"}}, "output_dir": self.tmp,
+        }})[0]["result"]["outputs"]["vector"]
+        with open(svg["path"], encoding="utf-8") as f:
+            self.assertIn("<svg", f.read())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -196,10 +196,28 @@ def extract_images(inp, s, out_dir):
                                   "bytes": os.path.getsize(out)}}}
 
 
+def pdf_merge(inp, s, out_dir):
+    extras = [p.strip() for p in str(s.get("extra_pdfs") or "").split(",") if p.strip()]
+    sources = [inp] + (extras if extras else [inp])
+    for src in sources:
+        if not os.path.isfile(src):
+            raise FileNotFoundError(f"PDF not found: {src}")
+    out = os.path.join(out_dir, "merged.pdf")
+    args = ["merge"]
+    if not bool(s.get("bookmarks", True)):
+        args.append("--bookmarks=false")
+    if bool(s.get("divider", False)):
+        args.append("--divider")
+    args += ["--", out] + sources
+    _run(args, out_dir)
+    return _doc_out(out, out_dir, {"merged_files": len(sources)})
+
+
 HANDLERS = {
     "document.extract.images": extract_images,
     "document.pdf.delete-pages": delete_pages,
     "document.pdf.extract-pages": extract_pages,
+    "document.pdf.merge": pdf_merge,
     "document.pdf.rotate": rotate,
     "document.pdf.split": pdf_split,
     "document.pdf.encrypt": encrypt,

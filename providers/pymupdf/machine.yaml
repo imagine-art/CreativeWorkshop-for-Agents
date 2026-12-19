@@ -1,7 +1,7 @@
 machine: pymupdf
 kind: provider
 implements: provider-protocol@1
-summary: Permanent PDF redaction via PyMuPDF in an isolated process boundary.
+summary: Permanent PDF redaction, PDF compression, and PDF-to-SVG export via PyMuPDF in an isolated process boundary.
 
 upstream:
   repo: https://github.com/pymupdf/PyMuPDF
@@ -21,6 +21,8 @@ fusable: false
 
 bindings:
   - document.pdf.redact@1
+  - document.pdf.compress@1
+  - vector.convert.to-svg@1
 
 version: 0.1.0
 status: experimental

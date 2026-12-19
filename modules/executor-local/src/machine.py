@@ -50,7 +50,10 @@ class Executor:
                     path = Path(out["path"]).resolve()
                     if not path.is_relative_to(Path(workspace).resolve()) or not path.is_file():
                         raise ValueError(f"output {port!r} must be a file inside the step workspace")
-                    outputs[port] = self.store.put(str(path), step["outputs"][port]["type"], out.get("props"))
+                    out_type = step["outputs"][port]["type"]
+                    if out_type == "Any":
+                        out_type = inputs[step["in_port"]]["type"]
+                    outputs[port] = self.store.put(str(path), out_type, out.get("props"))
                 if step["deterministic"]:
                     self.store.cache_put(self.cache_key(step, inputs, impl), outputs)
                 return {"outputs": outputs, "cached": False, "seconds": time.monotonic() - started,

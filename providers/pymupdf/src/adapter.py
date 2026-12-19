@@ -51,17 +51,57 @@ def pdf_redact(inp, s, out_dir):
                                    "bytes": os.path.getsize(out)}}}
 
 
+def pdf_compress(inp, s, out_dir):
+    dpi = int(s.get("dpi", 144))
+    quality = int(s.get("jpeg_quality", 75))
+    deflate = bool(s.get("deflate", True))
+    out = os.path.join(out_dir, "compressed.pdf")
+    bytes_in = os.path.getsize(inp)
+    with fitz.open(inp) as doc:
+        page_count = len(doc)
+        if hasattr(doc, "rewrite_images"):
+            try:
+                doc.rewrite_images(dpi_threshold=max(dpi + 18, 72), dpi_target=dpi, quality=quality)
+            except Exception:
+                pass
+        doc.save(out, garbage=4, deflate=deflate, clean=True)
+    return {"document": {"path": out, "format": "pdf",
+                         "props": {"format": "pdf", "pages": page_count,
+                                   "bytes_in": bytes_in, "bytes": os.path.getsize(out)}}}
+
+
+def vector_to_svg(inp, s, out_dir):
+    page_num = max(1, int(s.get("page", 1)))
+    text_as_path = bool(s.get("text_as_path", True))
+    out = os.path.join(out_dir, "page.svg")
+    with fitz.open(inp) as doc:
+        if page_num > len(doc):
+            raise ValueError(f"PDF has only {len(doc)} page(s); requested page {page_num}")
+        svg = doc[page_num - 1].get_svg_image(text_as_path=text_as_path)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(svg)
+    return {"vector": {"path": out, "format": "svg",
+                       "props": {"format": "svg", "page": page_num, "bytes": os.path.getsize(out)}}}
+
+
+HANDLERS = {
+    "document.pdf.redact": pdf_redact,
+    "document.pdf.compress": pdf_compress,
+    "vector.convert.to-svg": vector_to_svg,
+}
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
-    if cap != "document.pdf.redact":
+    if cap not in HANDLERS:
         raise LookupError(cap)
-    return {"outputs": pdf_redact(params["inputs"]["document"]["path"],
-                                  params.get("settings") or {}, params["output_dir"])}
+    return {"outputs": HANDLERS[cap](params["inputs"]["document"]["path"],
+                                     params.get("settings") or {}, params["output_dir"])}
 
 
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": getattr(fitz, "version", ("1.27.2.3",))[0],
-            "bindings": ["document.pdf.redact@1"]}
+            "bindings": [f"{k}@1" for k in HANDLERS]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}

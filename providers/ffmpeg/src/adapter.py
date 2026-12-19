@@ -781,11 +781,256 @@ def video_composite_text_overlay(inp, s, out_dir):
     return {"video": _video_out(out, "mp4")}
 
 
+def _parse_srt_time(ts):
+    ts = ts.strip().replace(",", ".")
+    parts = ts.split(":")
+    if len(parts) == 3:
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+    if len(parts) == 2:
+        return int(parts[0]) * 60 + float(parts[1])
+    return float(ts)
+
+
+def _parse_subtitles(path):
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        raw = f.read()
+    cues = []
+    blocks = re.split(r"\r?\n\r?\n+", raw.strip())
+    for block in blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not lines or lines[0].upper().startswith("WEBVTT"):
+            continue
+        t_idx = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
+        if t_idx is None:
+            continue
+        start_s, end_s = lines[t_idx].split("-->", 1)
+        start = _parse_srt_time(start_s)
+        end = _parse_srt_time(end_s.split()[0])
+        text = " ".join(re.sub(r"<[^>]+>", "", ln) for ln in lines[t_idx + 1:]).strip()
+        if text:
+            cues.append((start, end, text))
+    return cues
+
+
+def video_timeline_concat(inp, s, out_dir):
+    extras = [p.strip() for p in str(s.get("extra_videos") or "").split(",") if p.strip()]
+    clips = [inp] + (extras if extras else [inp])
+    for c in clips:
+        if not os.path.isfile(c):
+            raise FileNotFoundError(f"video not found: {c}")
+    info0 = _probe(clips[0])
+    w = max(2, (info0["width"] or 320) // 2 * 2)
+    h = max(2, (info0["height"] or 240) // 2 * 2)
+    all_audio = all(_probe(c)["has_audio"] for c in clips)
+    args = []
+    for c in clips:
+        args += ["-i", c]
+    filters = []
+    v_labels = []
+    for idx in range(len(clips)):
+        filters.append(f"[{idx}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{idx}]")
+        v_labels.append(f"[v{idx}]")
+        if all_audio:
+            v_labels.append(f"[{idx}:a]")
+    a_flag = 1 if all_audio else 0
+    out_pads = "[vout][aout]" if all_audio else "[vout]"
+    filters.append(f"{''.join(v_labels)}concat=n={len(clips)}:v=1:a={a_flag}{out_pads}")
+    out = os.path.join(out_dir, "concat.mp4")
+    args += ["-filter_complex", ";".join(filters), "-map", "[vout]"]
+    if all_audio:
+        args += ["-map", "[aout]"]
+    else:
+        args += ["-an"]
+    args += _video_encode_args("mp4") + [out]
+    _run(args)
+    return {"video": _video_out(out, "mp4")}
+
+
+def video_composite_overlay(inp, s, out_dir):
+    ov_path = str(s.get("overlay_path") or "").strip() or inp
+    if not os.path.isfile(ov_path):
+        raise FileNotFoundError(f"overlay not found: {ov_path}")
+    pos = str(s.get("position", "bottom-right"))
+    scale_frac = float(s.get("scale", 0.25))
+    m = int(s.get("margin", 16))
+    info = _probe(inp)
+    ov_w = max(16, int(round((info["width"] or 320) * scale_frac)) // 2 * 2)
+    coords = {
+        "center": ("(W-w)/2", "(H-h)/2"),
+        "top-left": (str(m), str(m)),
+        "top-right": (f"W-w-{m}", str(m)),
+        "bottom-left": (str(m), f"H-h-{m}"),
+        "bottom-right": (f"W-w-{m}", f"H-h-{m}"),
+    }
+    ox, oy = coords[pos]
+    out = os.path.join(out_dir, "overlay.mp4")
+    fc = f"[1:v]scale={ov_w}:-2[ov];[0:v][ov]overlay={ox}:{oy}:shortest=1[v]"
+    args = ["-i", inp, "-i", ov_path, "-filter_complex", fc, "-map", "[v]"]
+    if info["has_audio"]:
+        args += ["-map", "0:a?"]
+    args += _video_encode_args("mp4") + [out]
+    _run(args)
+    return {"video": _video_out(out, "mp4")}
+
+
+def video_subtitle_burn_in(inp, s, out_dir):
+    sub_path = str(s.get("subtitles_path") or "").strip()
+    size = int(s.get("font_size", 24))
+    if sub_path:
+        cues = _parse_subtitles(sub_path)
+    else:
+        dur = max(0.5, _probe(inp)["duration"] or 2.0)
+        cues = [(0.0, dur, str(s.get("text", "Sample caption")))]
+    if not cues:
+        cues = [(0.0, 2.0, " ")]
+    font = _system_font()
+    ff_font = font.replace("\\", "/").replace(":", "\\:") if font else ""
+    draw_filters = []
+    for start, end, text in cues[:80]:
+        esc = _ff_escape(text)
+        parts = [f"text='{esc}'", f"fontsize={size}", "fontcolor=white", "box=1",
+                 "boxcolor=black@0.55", "boxborderw=6", "x=(w-text_w)/2", "y=h-text_h-18",
+                 f"enable='between(t,{start:.3f},{end:.3f})'"]
+        if ff_font:
+            parts.insert(0, f"fontfile='{ff_font}'")
+        draw_filters.append("drawtext=" + ":".join(parts))
+    out = os.path.join(out_dir, "subtitled.mp4")
+    _run(["-i", inp, "-vf", ",".join(draw_filters)] + _video_encode_args("mp4") + [out])
+    return {"video": _video_out(out, "mp4")}
+
+
+def video_color_apply_lut(inp, s, out_dir):
+    lut_path = str(s.get("lut_path") or "").strip()
+    intensity = max(0.0, min(1.0, float(s.get("intensity", 1.0))))
+    if not lut_path:
+        lut_path = os.path.join(out_dir, "default_warm.cube")
+        with open(lut_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(
+                "TITLE \"Default Warm\"\nLUT_3D_SIZE 2\n"
+                "0.0 0.0 0.0\n1.0 0.0 0.0\n0.0 0.96 0.0\n1.0 0.96 0.0\n"
+                "0.0 0.0 0.92\n1.0 0.0 0.92\n0.0 0.96 0.92\n1.0 0.96 0.92\n"
+            )
+    if not os.path.isfile(lut_path):
+        raise FileNotFoundError(f"LUT file not found: {lut_path}")
+    ff_lut = lut_path.replace("\\", "/").replace(":", "\\:")
+    out = os.path.join(out_dir, "graded.mp4")
+    if intensity >= 0.999:
+        vf = f"lut3d=file='{ff_lut}'"
+        _run(["-i", inp, "-vf", vf] + _video_encode_args("mp4") + [out])
+    else:
+        fc = f"[0:v]split[orig][grade];[grade]lut3d=file='{ff_lut}'[graded];[graded][orig]blend=all_expr='A*{intensity:.3f}+B*{1.0 - intensity:.3f}'[v]"
+        args = ["-i", inp, "-filter_complex", fc, "-map", "[v]"]
+        if _probe(inp)["has_audio"]:
+            args += ["-map", "0:a?"]
+        args += _video_encode_args("mp4") + [out]
+        _run(args)
+    return {"video": _video_out(out, "mp4")}
+
+
+def video_composite_stack(inp, s, out_dir):
+    second = str(s.get("second_video") or "").strip() or inp
+    if not os.path.isfile(second):
+        raise FileNotFoundError(f"second video not found: {second}")
+    layout = str(s.get("layout", "horizontal")).lower()
+    info = _probe(inp)
+    w = max(2, (info["width"] or 320) // 2 * 2)
+    h = max(2, (info["height"] or 240) // 2 * 2)
+    stack_op = "vstack" if layout == "vertical" else "hstack"
+    fc = (f"[0:v]scale={w}:{h},setsar=1[v0];"
+          f"[1:v]scale={w}:{h},setsar=1[v1];"
+          f"[v0][v1]{stack_op}=inputs=2:shortest=1[v]")
+    out = os.path.join(out_dir, "stacked.mp4")
+    args = ["-i", inp, "-i", second, "-filter_complex", fc, "-map", "[v]"]
+    if info["has_audio"]:
+        args += ["-map", "0:a?"]
+    args += _video_encode_args("mp4") + [out]
+    _run(args)
+    return {"video": _video_out(out, "mp4")}
+
+
+def video_frames_assemble(zip_path, s, out_dir):
+    fps = max(1.0, float(s.get("fps", 24.0)))
+    stage = tempfile.mkdtemp(dir=out_dir)
+    img_exts = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = sorted(n for n in zf.namelist() if not n.endswith("/") and n.lower().endswith(img_exts))
+            if not names:
+                raise ValueError("ZIP archive contains no image frames")
+            ext = os.path.splitext(names[0])[1].lower()
+            for idx, name in enumerate(names, start=1):
+                dst = os.path.join(stage, f"frame_{idx:06d}{ext}")
+                with open(dst, "wb") as f:
+                    f.write(zf.read(name))
+        pattern = os.path.join(stage, f"frame_%06d{ext}")
+        out = os.path.join(out_dir, "assembled.mp4")
+        _run(["-framerate", f"{fps:.3f}", "-i", pattern,
+              "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"] + _video_encode_args("mp4") + [out])
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {"video": _video_out(out, "mp4")}
+
+
+def audio_edit_concat(inp, s, out_dir):
+    extras = [p.strip() for p in str(s.get("extra_audio") or "").split(",") if p.strip()]
+    clips = [inp] + (extras if extras else [inp])
+    for c in clips:
+        if not os.path.isfile(c):
+            raise FileNotFoundError(f"audio not found: {c}")
+    xfade = max(0.0, float(s.get("crossfade", 0.0)))
+    args = []
+    for c in clips:
+        args += ["-i", c]
+    if xfade > 0.0 and len(clips) >= 2:
+        filters = []
+        cur = "[0:a]"
+        for idx in range(1, len(clips)):
+            nxt = f"[{idx}:a]"
+            lbl = "[aout]" if idx == len(clips) - 1 else f"[m{idx}]"
+            filters.append(f"{cur}{nxt}acrossfade=d={xfade:.3f}:c1=tri:c2=tri{lbl}")
+            cur = lbl
+        fc = ";".join(filters)
+    else:
+        labels = "".join(f"[{i}:a]" for i in range(len(clips)))
+        fc = f"{labels}concat=n={len(clips)}:v=0:a=1[aout]"
+    out = os.path.join(out_dir, "concat.wav")
+    args += ["-filter_complex", fc, "-map", "[aout]", "-c:a", "pcm_s16le", out]
+    _run(args)
+    return {"audio": _audio_out(out, "wav")}
+
+
+def audio_mix_tracks(inp, s, out_dir):
+    extras = [p.strip() for p in str(s.get("extra_audio") or "").split(",") if p.strip()]
+    tracks = [inp] + (extras if extras else [inp])
+    for t in tracks:
+        if not os.path.isfile(t):
+            raise FileNotFoundError(f"audio not found: {t}")
+    vol = max(0.0, float(s.get("mix_volume", 0.5)))
+    delay_ms = int(round(max(0.0, float(s.get("offset_sec", 0.0))) * 1000.0))
+    args = []
+    for t in tracks:
+        args += ["-i", t]
+    filters = ["[0:a]anull[a0]"]
+    labels = ["[a0]"]
+    for idx in range(1, len(tracks)):
+        chain = [f"volume={vol:.3f}"]
+        if delay_ms > 0:
+            chain.append(f"adelay={delay_ms}|{delay_ms}")
+        filters.append(f"[{idx}:a]{','.join(chain)}[a{idx}]")
+        labels.append(f"[a{idx}]")
+    filters.append(f"{''.join(labels)}amix=inputs={len(tracks)}:duration=longest:normalize=0[aout]")
+    out = os.path.join(out_dir, "mixed.wav")
+    args += ["-filter_complex", ";".join(filters), "-map", "[aout]", "-c:a", "pcm_s16le", out]
+    _run(args)
+    return {"audio": _audio_out(out, "wav")}
+
+
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
     "audio.analyze.spectrogram": ("audio", audio_analyze_spectrogram),
     "audio.analyze.waveform": ("audio", audio_analyze_waveform),
+    "audio.edit.concat": ("audio", audio_edit_concat),
     "audio.edit.fade": ("audio", audio_edit_fade),
     "audio.edit.pitch-shift": ("audio", audio_edit_pitch_shift),
     "audio.edit.remove-silence": ("audio", audio_edit_remove_silence),
@@ -803,6 +1048,7 @@ HANDLERS = {
     "audio.master.eq": ("audio", audio_master_eq),
     "audio.master.limit": ("audio", audio_master_limit),
     "audio.master.normalize": ("audio", audio_master_normalize),
+    "audio.mix.tracks": ("audio", audio_mix_tracks),
     "audio.mix.volume": ("audio", audio_mix_volume),
     "audio.restore.declick": ("audio", audio_restore_declick),
     "audio.restore.dehum": ("audio", audio_restore_dehum),
@@ -811,18 +1057,24 @@ HANDLERS = {
     "video.audio.extract": ("video", video_audio_extract),
     "video.audio.mute": ("video", video_audio_mute),
     "video.color.adjust": ("video", video_color_adjust),
+    "video.color.apply-lut": ("video", video_color_apply_lut),
+    "video.composite.overlay": ("video", video_composite_overlay),
+    "video.composite.stack": ("video", video_composite_stack),
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
     "video.effects.fade": ("video", video_effects_fade),
     "video.encode.change-frame-rate": ("video", video_encode_change_fps),
     "video.encode.compress": ("video", video_encode_compress),
     "video.format.convert": ("video", video_format_convert),
     "video.format.to-animation": ("video", video_format_to_animation),
+    "video.frames.assemble": ("frames", video_frames_assemble),
     "video.frames.contact-sheet": ("video", video_frames_contact_sheet),
     "video.frames.extract": ("video", video_frames_extract),
     "video.frames.thumbnail": ("video", video_frames_thumbnail),
     "video.stabilize.deshake": ("video", video_stabilize_deshake),
+    "video.subtitle.burn-in": ("video", video_subtitle_burn_in),
     "video.subtitle.convert": ("subtitle", video_subtitle_convert),
     "video.timeline.change-speed": ("video", video_timeline_change_speed),
+    "video.timeline.concat": ("video", video_timeline_concat),
     "video.timeline.cut-out": ("video", video_timeline_cut_out),
     "video.timeline.split": ("video", video_timeline_split),
     "video.timeline.trim": ("video", video_timeline_trim),

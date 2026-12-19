@@ -1,0 +1,11 @@
+capability: document.ocr.searchable-pdf
+version: 1.0.0
+summary: Add an invisible selectable OCR text layer to scanned PDF pages, producing a searchable PDF.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  dpi:            { type: integer, minimum: 72, maximum: 400, default: 200, description: "render resolution in DPI used for page OCR" }
+  min_confidence: { type: number, minimum: 0.0, maximum: 1.0, default: 0.2, description: "minimum confidence required to embed a text span" }
+deterministic: true

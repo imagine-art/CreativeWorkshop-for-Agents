@@ -1,0 +1,11 @@
+capability: image.composite.mask
+version: 1.0.0
+summary: Apply a grayscale mask as an image alpha channel to cut out or feather specific areas.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  mask_path: { type: string, default: "", description: "path to a grayscale mask image (empty applies a centered circular mask)" }
+  invert:    { type: boolean, default: false, description: "invert mask luminance before applying" }
+deterministic: true

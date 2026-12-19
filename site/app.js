@@ -20,7 +20,7 @@
     Image: "photo.png", Video: "clip.mp4", Audio: "voice.wav", Vector: "logo.svg",
     Document: "file.pdf", Font: "font.ttf", Mesh: "model.glb", Subtitle: "captions.srt",
     Text: "text.txt", Data: "data.json", Palette: "colors.palette", LUT: "look.cube",
-    Archive: "files.zip",
+    ColorProfile: "profile.icc", Archive: "files.zip", Any: "file.png",
   };
   const MODES = { first: "Mac / Linux", windows: "Windows", ai: "Give to AI", local: "Local repo" };
   const STATUS = { working: "Works now", mapped: "Coming", gap: "No tool yet" };

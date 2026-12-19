@@ -1,0 +1,10 @@
+capability: font.instance.static
+version: 1.0.0
+summary: Create a static font file from a variable font at chosen axis coordinates (such as weight or width).
+inputs:
+  font: { type: Font, primary: true }
+outputs:
+  font: { type: Font, primary: true }
+settings:
+  axes: { type: string, default: "wght=400", description: "comma-separated axis=value pairs such as wght=700,wdth=100" }
+deterministic: true

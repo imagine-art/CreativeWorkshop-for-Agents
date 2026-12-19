@@ -30,6 +30,9 @@ bindings:
   - image.geometry.pad@1
   - image.geometry.slice@1
   - image.animated.extract-frames@1
+  - image.animated.assemble@1
+  - animation.sprite.pack@1
+  - color.profile.inspect@1
   - image.adjust.invert@1
   - image.adjust.grayscale@1
   - image.adjust.posterize@1
@@ -47,7 +50,10 @@ bindings:
   - image.filter.vignette@1
   - image.color.convert-profile@1
   - image.composite.border@1
+  - image.composite.blend@1
   - image.composite.grid@1
+  - image.composite.mask@1
+  - image.composite.overlay@1
   - image.composite.text@1
   - image.composite.watermark@1
   - image.format.convert@1

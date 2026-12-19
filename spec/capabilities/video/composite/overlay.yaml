@@ -1,0 +1,13 @@
+capability: video.composite.overlay
+version: 1.0.0
+summary: Place an image or video overlay (logo, watermark, or picture-in-picture) onto a video.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  overlay_path: { type: string, default: "", description: "path to overlay image or video (empty creates a subtle corner picture-in-picture preview)" }
+  position:     { type: string, enum: [center, top-left, top-right, bottom-left, bottom-right], default: bottom-right, description: "overlay anchor position" }
+  scale:        { type: number, minimum: 0.05, maximum: 1.0, default: 0.25, description: "overlay width as a fraction of the video width" }
+  margin:       { type: integer, minimum: 0, maximum: 300, default: 16, description: "edge margin in pixels" }
+deterministic: true

@@ -1,0 +1,12 @@
+capability: animation.sprite.pack
+version: 1.0.0
+summary: Pack image frames from a ZIP archive into a clean sprite sheet image with frame layout metadata.
+inputs:
+  frames: { type: Archive, primary: true }
+outputs:
+  sprite_sheet: { type: Image, primary: true }
+settings:
+  columns: { type: integer, minimum: 0, maximum: 64, default: 0, description: "grid columns (0 picks a compact square grid automatically)" }
+  padding: { type: integer, minimum: 0, maximum: 64, default: 2, description: "spacing between packed sprites in pixels" }
+  trim:    { type: boolean, default: false, description: "trim transparent borders on each frame before packing" }
+deterministic: true

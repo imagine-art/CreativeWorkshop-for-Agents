@@ -1,0 +1,12 @@
+capability: image.animated.assemble
+version: 1.0.0
+summary: Build an animated GIF or animated WebP from a ZIP archive of numbered image frames.
+inputs:
+  frames: { type: Archive, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  fps:    { type: number, minimum: 0.5, maximum: 60.0, default: 10.0, description: "playback frame rate in frames per second" }
+  loop:   { type: integer, minimum: 0, maximum: 1000, default: 0, description: "loop count (0 loops forever)" }
+  format: { type: string, enum: [gif, webp], default: gif, description: "output animation format" }
+deterministic: true

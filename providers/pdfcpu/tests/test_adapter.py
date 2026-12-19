@@ -38,7 +38,7 @@ class PdfcpuTests(unittest.TestCase):
     def test_describe(self):
         res = self.call({"method": "describe"})[0]["result"]
         self.assertEqual(res["provider"], "pdfcpu")
-        self.assertEqual(len(res["bindings"]), 10)
+        self.assertEqual(len(res["bindings"]), 11)
 
     def test_extract_and_delete_pages(self):
         ext = self.invoke("document.pdf.extract-pages@1", settings={"pages": "1"})["result"]["outputs"]["document"]
@@ -68,6 +68,9 @@ class PdfcpuTests(unittest.TestCase):
 
         frm = self.invoke("document.pdf.read-form@1")
         self.assertEqual(frm["result"]["outputs"]["fields"]["props"]["field_count"], 0)
+
+        merged = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": SAMPLE_PDF})
+        self.assertEqual(merged["result"]["outputs"]["document"]["props"]["pages"], 4)
 
     def test_read_form_does_not_hide_pdf_errors(self):
         malformed = os.path.join(self.tmp, "broken.pdf")

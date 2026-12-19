@@ -1,0 +1,10 @@
+capability: document.extract.markdown
+version: 1.0.0
+summary: Convert PDF, DOCX, PPTX, XLSX, HTML, or CSV documents into clean structured Markdown.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  max_chars: { type: integer, minimum: 0, maximum: 10000000, default: 0, description: "optional character limit (0 keeps the full document)" }
+deterministic: true

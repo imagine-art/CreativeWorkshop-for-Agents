@@ -1,0 +1,8 @@
+recipe: vector.web.clean-svg
+version: 1.0.0
+summary: Normalize and minify an SVG so it renders consistently and loads fast on the web.
+input: Vector
+output: Vector
+steps:
+  - vector.svg.normalize
+  - vector.svg.optimize: { precision: 3, strip_comments: true }

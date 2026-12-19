@@ -1,0 +1,12 @@
+capability: audio.mix.tracks
+version: 1.0.0
+summary: Mix two or more audio tracks together with adjustable balance and start offset.
+inputs:
+  audio: { type: Audio, primary: true }
+outputs:
+  audio: { type: Audio, primary: true }
+settings:
+  extra_audio: { type: string, default: "", description: "comma-separated paths to extra audio tracks to layer on top" }
+  mix_volume:  { type: number, minimum: 0.0, maximum: 2.0, default: 0.5, description: "volume multiplier for the layered track" }
+  offset_sec:  { type: number, minimum: 0.0, maximum: 3600.0, default: 0.0, description: "delay in seconds before the layered track starts" }
+deterministic: true

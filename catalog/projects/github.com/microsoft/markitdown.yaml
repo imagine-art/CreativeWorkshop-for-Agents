@@ -15,7 +15,7 @@ activity:
   last_push: '2026-12-14'
   latest_release: v0.1.10
   archived: false
-status: triaged
+status: integrated
 could_add:
 - document.extract.markdown
 notes: 'document-media-color: Lightweight any-format→Markdown for LLMs; less layout/table fidelity than

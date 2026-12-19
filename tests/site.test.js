@@ -35,10 +35,14 @@ test("common tasks find the intended utility", () => {
     "trim video": "video.timeline.trim",
     "remove noise from audio": "audio.restore.denoise",
     "make my podcast louder": "audio.podcast.clean-and-loud",
+    "remove background": "image.background.remove",
     "reszie": "image.geometry.resize",
   })) assert.equal(CWSearch.search(index, query)[0]?.item.id, id, query);
 });
 
 test("status filtering never leaks a result from another status", () => {
-  assert.deepEqual(CWSearch.search(index, "image.background.remove", u => u.status === "working"), []);
+  const nonWorking = utilities.find(u => u.status !== "working");
+  assert.ok(nonWorking, "expected at least one non-working utility in catalog");
+  assert.deepEqual(CWSearch.search(index, nonWorking.id, u => u.status === "working"), []);
+  assert.deepEqual(CWSearch.search(index, "image.background.remove", u => u.status === "mapped"), []);
 });

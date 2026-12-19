@@ -27,13 +27,18 @@ FIXTURES = {
     "Mesh": os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj"),
     "Data": os.path.join(ROOT, "conformance", "fixtures", "data", "sample.json"),
     "Palette": os.path.join(ROOT, "conformance", "fixtures", "palette", "sample.palette"),
+    "ColorProfile": os.path.join(ROOT, "conformance", "fixtures", "color", "sample.icc"),
     "LUT": os.path.join(ROOT, "conformance", "fixtures", "color", "sample.cube"),
+    "Archive": os.path.join(ROOT, "conformance", "fixtures", "archive", "frames.zip"),
+    "Any": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"),
 }
 CAPABILITY_FIXTURES = {
     "document.convert.markup": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
+    "document.convert.office-format": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.xlsx"),
     "document.extract.tables": os.path.join(ROOT, "conformance", "fixtures", "document", "table.pdf"),
     "document.convert.markdown-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
+    "image.analyze.text": os.path.join(ROOT, "conformance", "fixtures", "image", "text-sample.png"),
     "image.animated.optimize": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
     "image.animated.extract-frames": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
 }
@@ -58,7 +63,8 @@ for block in registry.blocks():
             result = pipeline.run(block["id"], [fixture])[0]
             out = result["output"]
             want = next(p["type"] for p in block["outputs"].values() if p.get("primary"))
-            assert out["type"] == want, f"output type {out['type']}, contract says {want}"
+            if want != "Any":
+                assert out["type"] == want, f"output type {out['type']}, contract says {want}"
             assert os.path.exists(out["path"]), "output file missing"
             if out["format"] == "png":
                 size = png_size(out["path"])

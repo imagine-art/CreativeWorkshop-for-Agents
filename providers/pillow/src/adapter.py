@@ -5,6 +5,7 @@ the rest of CreativeWorkshop.
 """
 import io
 import json
+import math
 import os
 import sys
 import zipfile
@@ -726,6 +727,179 @@ def animated_extract_frames(inp_path, s, output_dir):
             "props": {"format": "zip", "frame_count": len(frames), "bytes": os.path.getsize(out)}}
 
 
+def composite_overlay(image, s):
+    ov_path = str(s.get("overlay_path") or "").strip()
+    pos = str(s.get("position", "bottom-right"))
+    scale_frac = float(s.get("scale", 0.25))
+    opacity = max(0.0, min(1.0, float(s.get("opacity", 0.85))))
+    margin = int(s.get("margin", 16))
+
+    base = image.convert("RGBA")
+    if ov_path:
+        with Image.open(ov_path) as ov_im:
+            ov = ov_im.convert("RGBA")
+    else:
+        ov = base.copy()
+    target_w = max(1, int(round(base.width * scale_frac)))
+    target_h = max(1, int(round(ov.height * (target_w / max(1, ov.width)))))
+    ov = ov.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    if opacity < 1.0:
+        alpha = ov.getchannel("A").point(lambda a: int(round(a * opacity)))
+        ov.putalpha(alpha)
+    gx, gy = GRAVITY.get(pos, (1.0, 1.0))
+    x = margin + round(max(0, base.width - ov.width - 2 * margin) * gx)
+    y = margin + round(max(0, base.height - ov.height - 2 * margin) * gy)
+    layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    layer.paste(ov, (x, y), ov)
+    out = Image.alpha_composite(base, layer)
+    return out if _has_alpha(image) else out.convert("RGB")
+
+
+def composite_blend(image, s):
+    top_path = str(s.get("top_path") or "").strip()
+    mode = str(s.get("mode", "multiply")).lower()
+    opacity = max(0.0, min(1.0, float(s.get("opacity", 0.5))))
+
+    base = image.convert("RGB")
+    if top_path:
+        with Image.open(top_path) as top_im:
+            top = top_im.convert("RGB").resize(base.size, Image.Resampling.LANCZOS)
+    else:
+        top = base.copy()
+
+    if mode == "multiply":
+        blended = ImageChops.multiply(base, top)
+    elif mode == "screen":
+        blended = ImageChops.screen(base, top)
+    elif mode == "overlay":
+        blended = ImageChops.overlay(base, top)
+    elif mode == "difference":
+        blended = ImageChops.difference(base, top)
+    elif mode == "darken":
+        blended = ImageChops.darker(base, top)
+    elif mode == "lighten":
+        blended = ImageChops.lighter(base, top)
+    elif mode == "add":
+        blended = ImageChops.add(base, top)
+    else:
+        raise ValueError(f"unsupported blend mode: {mode}")
+
+    out = Image.blend(base, blended, opacity)
+    if _has_alpha(image):
+        rgba = out.convert("RGBA")
+        rgba.putalpha(image.convert("RGBA").getchannel("A"))
+        return rgba
+    return out
+
+
+def composite_mask(image, s):
+    mask_path = str(s.get("mask_path") or "").strip()
+    invert_mask = bool(s.get("invert", False))
+    rgba = image.convert("RGBA")
+    if mask_path:
+        with Image.open(mask_path) as m_im:
+            mask = m_im.convert("L").resize(rgba.size, Image.Resampling.LANCZOS)
+    else:
+        mask = Image.new("L", rgba.size, 0)
+        pad_x = max(1, rgba.width // 10)
+        pad_y = max(1, rgba.height // 10)
+        ImageDraw.Draw(mask).ellipse([pad_x, pad_y, rgba.width - pad_x, rgba.height - pad_y], fill=255)
+    if invert_mask:
+        mask = ImageOps.invert(mask)
+    rgba.putalpha(mask)
+    return rgba
+
+
+def _load_frames_from_zip(zip_path):
+    frames = []
+    img_exts = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff")
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = sorted(n for n in zf.namelist() if not n.endswith("/") and n.lower().endswith(img_exts))
+        for name in names:
+            with Image.open(io.BytesIO(zf.read(name))) as im:
+                im.load()
+                frames.append((os.path.basename(name), im.convert("RGBA")))
+    if not frames:
+        raise ValueError("ZIP archive contains no image frames")
+    return frames
+
+
+def animated_assemble(zip_path, s, output_dir):
+    fps = max(0.5, float(s.get("fps", 10.0)))
+    loop = max(0, int(s.get("loop", 0)))
+    fmt = str(s.get("format", "gif")).lower()
+    frames = [im for _, im in _load_frames_from_zip(zip_path)]
+    w, h = frames[0].size
+    norm = [f if f.size == (w, h) else f.resize((w, h), Image.Resampling.LANCZOS) for f in frames]
+    dur_ms = max(16, int(round(1000.0 / fps)))
+    out = os.path.join(output_dir, f"animation.{fmt}")
+    if fmt == "webp":
+        norm[0].save(out, format="WEBP", save_all=True, append_images=norm[1:], duration=dur_ms, loop=loop)
+    else:
+        pal_frames = [f.convert("P", palette=Image.Palette.ADAPTIVE) for f in norm]
+        pal_frames[0].save(out, format="GIF", save_all=True, append_images=pal_frames[1:],
+                           duration=dur_ms, loop=loop, optimize=True)
+    return {"path": out, "format": fmt,
+            "props": {"width": w, "height": h, "frames": len(norm), "fps": fps, "format": fmt}}
+
+
+def sprite_pack(zip_path, s, output_dir):
+    cols = int(s.get("columns", 0))
+    padding = max(0, int(s.get("padding", 2)))
+    trim_frames = bool(s.get("trim", False))
+    loaded = _load_frames_from_zip(zip_path)
+    sprites = []
+    for name, im in loaded:
+        if trim_frames:
+            bbox = im.getbbox()
+            if bbox:
+                im = im.crop(bbox)
+        sprites.append((name, im))
+    count = len(sprites)
+    cols = cols if cols > 0 else max(1, math.ceil(math.sqrt(count)))
+    rows = math.ceil(count / cols)
+    cell_w = max(im.width for _, im in sprites)
+    cell_h = max(im.height for _, im in sprites)
+    sheet_w = cols * cell_w + max(0, cols - 1) * padding
+    sheet_h = rows * cell_h + max(0, rows - 1) * padding
+    sheet = Image.new("RGBA", (sheet_w, sheet_h), (0, 0, 0, 0))
+    atlas = []
+    for idx, (name, im) in enumerate(sprites):
+        r, c = divmod(idx, cols)
+        x = c * (cell_w + padding)
+        y = r * (cell_h + padding)
+        sheet.paste(im, (x, y), im)
+        atlas.append({"name": name, "x": x, "y": y, "w": im.width, "h": im.height})
+    saved = _save(sheet, output_dir, fmt="png", name="spritesheet")
+    saved["props"]["frames"] = count
+    saved["props"]["columns"] = cols
+    saved["props"]["rows"] = rows
+    saved["props"]["atlas"] = atlas
+    return saved
+
+
+def inspect_color_profile(icc_path, output_dir):
+    prof = ImageCms.getOpenProfile(icc_path)
+    data = {
+        "description": (ImageCms.getProfileDescription(prof) or "").strip(),
+        "name": (ImageCms.getProfileName(prof) or "").strip(),
+        "copyright": (ImageCms.getProfileCopyright(prof) or "").strip(),
+        "manufacturer": (ImageCms.getProfileManufacturer(prof) or "").strip(),
+        "model": (ImageCms.getProfileModel(prof) or "").strip(),
+        "color_space": str(prof.profile.xcolor_space).strip(),
+        "connection_space": str(prof.profile.connection_space).strip(),
+        "device_class": str(prof.profile.device_class).strip(),
+        "version": str(prof.profile.version),
+        "rendering_intent": int(prof.profile.rendering_intent),
+        "size_bytes": os.path.getsize(icc_path),
+    }
+    out = os.path.join(output_dir, "icc-profile.json")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    return {"path": out, "format": "json",
+            "props": {"color_space": data["color_space"], "description": data["description"]}}
+
+
 IMAGE_TO_IMAGE = {
     "image.geometry.scale": scale,
     "image.geometry.resize": resize,
@@ -752,7 +926,10 @@ IMAGE_TO_IMAGE = {
     "image.filter.vignette": vignette,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
+    "image.composite.blend": composite_blend,
     "image.composite.grid": composite_grid,
+    "image.composite.mask": composite_mask,
+    "image.composite.overlay": composite_overlay,
     "image.composite.text": composite_text,
     "image.composite.watermark": watermark,
 }
@@ -761,6 +938,9 @@ SPECIAL = (
     "image.format.convert",
     "image.geometry.slice",
     "image.animated.extract-frames",
+    "image.animated.assemble",
+    "animation.sprite.pack",
+    "color.profile.inspect",
     "image.analyze.properties",
     "image.analyze.histogram",
     "image.analyze.palette",
@@ -778,6 +958,15 @@ def invoke(params):
 
     if capability == "image.animated.extract-frames":
         return {"outputs": {"archive": animated_extract_frames(params["inputs"]["image"]["path"], settings, output_dir)}}
+
+    if capability == "image.animated.assemble":
+        return {"outputs": {"image": animated_assemble(params["inputs"]["frames"]["path"], settings, output_dir)}}
+
+    if capability == "animation.sprite.pack":
+        return {"outputs": {"sprite_sheet": sprite_pack(params["inputs"]["frames"]["path"], settings, output_dir)}}
+
+    if capability == "color.profile.inspect":
+        return {"outputs": {"info": inspect_color_profile(params["inputs"]["profile"]["path"], output_dir)}}
 
     if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)

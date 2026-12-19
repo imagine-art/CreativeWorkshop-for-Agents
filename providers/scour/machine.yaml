@@ -1,0 +1,30 @@
+machine: scour
+kind: provider
+implements: provider-protocol@1
+summary: Pure-Python SVG optimizer, color replacer, and viewBox cropper built on Scour.
+
+upstream:
+  repo: https://github.com/scour-project/scour
+  package: pypi:scour
+  version: "0.38.2"
+  license: Apache-2.0
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - vector.svg.optimize@1
+  - vector.svg.recolor@1
+  - vector.svg.crop-to-content@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

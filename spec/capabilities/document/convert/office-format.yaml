@@ -1,0 +1,11 @@
+capability: document.convert.office-format
+version: 1.0.0
+summary: Convert between spreadsheet and office document formats (XLSX to CSV/JSON/Markdown, CSV to XLSX, DOCX/PPTX to Markdown or plain text).
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  to:    { type: string, enum: [csv, xlsx, md, txt, json], default: csv, description: "target output format" }
+  sheet: { type: string, default: "", description: "optional worksheet name for spreadsheets (empty uses the first sheet)" }
+deterministic: true

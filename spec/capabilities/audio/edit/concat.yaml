@@ -1,0 +1,11 @@
+capability: audio.edit.concat
+version: 1.0.0
+summary: Join two or more audio clips end to end, optionally with a smooth crossfade.
+inputs:
+  audio: { type: Audio, primary: true }
+outputs:
+  audio: { type: Audio, primary: true }
+settings:
+  extra_audio: { type: string, default: "", description: "comma-separated paths to additional audio clips (empty appends a copy of the input)" }
+  crossfade:   { type: number, minimum: 0.0, maximum: 5.0, default: 0.0, description: "crossfade duration in seconds between adjacent clips" }
+deterministic: true

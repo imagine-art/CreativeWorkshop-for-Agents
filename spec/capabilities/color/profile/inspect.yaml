@@ -1,0 +1,9 @@
+capability: color.profile.inspect
+version: 1.0.0
+summary: Inspect an ICC color profile header and tags including description, color space, device class, and rendering intent.
+inputs:
+  profile: { type: ColorProfile, primary: true }
+outputs:
+  info: { type: Data, primary: true }
+settings: {}
+deterministic: true

@@ -1,0 +1,11 @@
+capability: image.segment.subject
+version: 1.0.0
+summary: Return a grayscale mask of the main foreground subject without changing the source image.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  mask: { type: Image, primary: true }
+settings:
+  threshold: { type: number, minimum: 0.0, maximum: 1.0, default: 0.0, description: "optional binary mask cutoff (0 keeps a soft grayscale mask)" }
+  invert:    { type: boolean, default: false, description: "invert the mask so the background is white and subject is black" }
+deterministic: true

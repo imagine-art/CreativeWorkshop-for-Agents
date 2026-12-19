@@ -17,7 +17,7 @@ activity:
   last_push: '2026-12-17'
   latest_release: v2.0.93
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - image.background.remove
 - image.geometry.crop-to-subject
