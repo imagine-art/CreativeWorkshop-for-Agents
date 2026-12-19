@@ -12,6 +12,7 @@ body:
     id: command
     attributes:
       label: The command you ran, and its full output with --explain
+      description: Remove passwords, private paths and other sensitive details before posting.
       render: shell
     validations:
       required: true

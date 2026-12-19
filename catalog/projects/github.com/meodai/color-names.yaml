@@ -14,7 +14,7 @@ activity:
   last_push: '2026-12-17'
   latest_release: v14.86.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - color.convert.name
 notes: 'document-media-color: Largest curated open colour-name dataset; nearest match done with ColorAide.'

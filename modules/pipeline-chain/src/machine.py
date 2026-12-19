@@ -3,6 +3,7 @@
 load → compile (resolve, type-check, validate settings, flatten nested recipes) → plan / run.
 This slice supports chains (steps as a list). Graphs (steps as a map) are the next step.
 """
+import math
 import os
 
 import yaml
@@ -19,8 +20,13 @@ class Pipeline:
         if target.endswith((".yaml", ".yml")) or os.path.isfile(target):
             if not os.path.isfile(target):
                 raise _error("recipe.not-found", f"no recipe file at {target}", "check the path")
-            with open(target, encoding="utf-8") as f:
-                recipe = yaml.safe_load(f)
+            try:
+                with open(target, encoding="utf-8") as f:
+                    recipe = yaml.safe_load(f)
+            except (OSError, UnicodeError, yaml.YAMLError) as exc:
+                raise _error("recipe.invalid", f"cannot read recipe {target}: {exc}", "check the file and its YAML")
+            if not isinstance(recipe, dict) or not isinstance(recipe.get("input"), str) or not isinstance(recipe.get("steps"), list):
+                raise _error("recipe.invalid", f"invalid chain in {target}", "provide an input type and a list of steps")
             if settings:
                 raise _error("recipe.no-settings", "recipes don't expose settings in this version",
                              "edit the settings inside the recipe file, or run a single block with flags")
@@ -31,13 +37,13 @@ class Pipeline:
             raise _error("block.unknown", f"there is no block called {target}",
                          "did you mean: " + ", ".join(candidates) if candidates else "try: cw search <words>")
         return {"name": block["id"], "input": _primary(block["inputs"])[1],
-                "output": _primary(block["outputs"])[1], "steps": [{block["id"]: settings}]}
+                "output": _primary(block["outputs"])[1], "steps": [{target: settings}]}
 
     def compile(self, recipe, stack=(), depth=0, where="", constraints=None):
         where = where or recipe["name"]
         current, steps = recipe["input"], []
         for number, item in enumerate(recipe.get("steps") or [], start=1):
-            name, settings = _parse_step(item)
+            name, settings = _parse_step(item, f"{where} › step {number}")
             name, _, major = name.partition("@")
             here = f"{where} › step {number} ({name})"
             block_id, candidates = self.registry.resolve(name, current)
@@ -67,8 +73,7 @@ class Pipeline:
                 if settings:
                     raise _error("recipe.no-settings", f"{block_id} is a recipe and exposes no settings",
                                  "remove the settings from this step", here)
-                with open(chosen["path"], encoding="utf-8") as f:
-                    inner = {**yaml.safe_load(f), "name": block_id}
+                inner = self.load(chosen["path"])
                 steps += self.compile(inner, stack + (block_id,), depth + 1, f"{where} › {block_id}", constraints)
             else:
                 steps.append({
@@ -87,13 +92,11 @@ class Pipeline:
         recipe = self.load(target, settings)
         steps = self.compile(recipe, constraints=constraints)
         refs = self._inputs(recipe, files)
-        current, still_cached, planned = refs[0], True, []
+        current, planned = refs, []
         for step in steps:
-            hit = self.executor.lookup(step, {step["in_port"]: current}) if still_cached else None
-            still_cached = hit is not None
-            if hit:
-                current = hit[step["out_port"]]
-            planned.append({**_public(step), "cached": bool(hit)})
+            hits = [self.executor.lookup(step, {step["in_port"]: ref}) for ref in current]
+            current = [hit[step["out_port"]] for hit in hits] if all(hits) else []
+            planned.append({**_public(step), "cached": bool(current)})
         return {"recipe": recipe["name"], "input": recipe["input"], "output": steps[-1]["out_type"] if steps else recipe["input"],
                 "files": len(refs), "steps": planned}
 
@@ -143,11 +146,14 @@ class Pipeline:
         return None, candidates
 
 
-def _parse_step(item):
+def _parse_step(item, where):
     if isinstance(item, str):
         return item, {}
-    (name, settings), = item.items()
-    return name, dict(settings or {})
+    if isinstance(item, dict) and len(item) == 1:
+        (name, settings), = item.items()
+        if isinstance(name, str) and (settings is None or isinstance(settings, dict) and all(isinstance(k, str) for k in settings)):
+            return name, settings or {}
+    raise _error("recipe.invalid", "invalid step", "use a block name or one block mapped to its settings", where)
 
 
 def _validate(block, given, where):
@@ -166,7 +172,9 @@ def _validate(block, given, where):
         ok = {"number": isinstance(value, (int, float)) and not isinstance(value, bool),
               "integer": isinstance(value, int) and not isinstance(value, bool),
               "boolean": isinstance(value, bool), "string": isinstance(value, str)}.get(kind, True)
-        if not ok:
+        if not ok or isinstance(value, float) and not math.isfinite(value):
+            if name.endswith("password"):
+                raise _error("setting.invalid", f"{name} must be a {kind}", "provide a password as text", where)
             raise _error("setting.invalid", f"{name} must be a {kind}, got {value!r}", f"for example {name}: {rule.get('default')}", where)
         if "enum" in rule and value not in rule["enum"]:
             raise _error("setting.invalid", f"{name} must be one of {', '.join(map(str, rule['enum']))}, got {value!r}",
@@ -179,7 +187,8 @@ def _validate(block, given, where):
 
 
 def _public(step):
-    return {k: step[k] for k in ("block_id", "version", "settings", "depth", "parent", "where", "in_type", "out_type")} | {
+    return {k: step[k] for k in ("block_id", "version", "depth", "parent", "where", "in_type", "out_type")} | {
+        "settings": {k: "***" if k.endswith("password") else v for k, v in step["settings"].items()},
         "provider": step["impl"]["machine"], "upstream_version": step["impl"].get("upstream_version")}
 
 

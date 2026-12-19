@@ -1,0 +1,59 @@
+3d.print.ready-mesh: Prepare a mesh for 3D printing
+audio.edit.pitch-shift: Shift audio pitch
+audio.edit.tempo: Change audio tempo
+audio.format.channels: Change audio channels
+audio.mix.tracks: Mix audio tracks
+audio.mix.volume: Change audio volume
+audio.podcast.clean-and-loud: Clean up podcast audio
+audio.transcribe.notes: Transcribe music to MIDI
+color.accessibility.contrast: Check colour contrast
+color.convert.name: Find the nearest colour name
+color.convert.values: Convert colour values
+color.palette.harmony: Create a colour harmony
+document.generate.typeset: Typeset a PDF
+document.pdf.page-numbers: Add PDF page numbers
+document.sign.apply: Sign a PDF
+document.sign.verify: Verify PDF signatures
+font.convert.desktop: Convert to a desktop font
+font.convert.web: Convert to a web font
+font.inspect.coverage: Check font coverage
+font.inspect.metadata: Read font metadata
+font.validate.qa: Check font quality
+font.web.optimize-latin: Optimize a Latin font for the web
+image.adjust.auto-enhance: Auto-enhance an image
+image.adjust.brightness-contrast: Adjust brightness and contrast
+image.adjust.curves: Adjust image curves
+image.adjust.hue-saturation: Adjust hue and saturation
+image.adjust.levels: Adjust image levels
+image.adjust.white-balance: Adjust white balance
+image.analyze.ask: Ask a question about an image
+image.analyze.font-identify: Identify a font in an image
+image.composite.border: Add an image border
+image.composite.text: Add text to an image
+image.enhance.low-light: Brighten a low-light photo
+image.filter.edge-detect: Detect image edges
+image.filter.vignette: Add a vignette
+image.format.convert: Convert image formats (PNG, JPEG, WebP, TIFF)
+image.generate.inpaint: Fill a masked area
+image.generate.outpaint: Extend image borders
+image.generate.relight: Change image lighting
+image.generate.restyle: Restyle an image
+image.geometry.auto-orient: Correct image orientation
+image.geometry.perspective: Correct perspective
+image.palette.from-photo-ramp: Create a colour ramp from a photo
+image.restore.face: Restore faces in a photo
+image.vectorize.trace: Trace an image to SVG
+material.texture.channel-pack: Pack texture channels
+media.probe.file-type: Detect file type
+vector.convert.dxf: Convert SVG to DXF
+vector.convert.emf: Convert SVG to EMF
+vector.convert.eps: Convert SVG to EPS
+vector.convert.pdf: Convert SVG to PDF
+vector.convert.to-svg: Convert artwork to SVG
+vector.icon.to-png-badge: Make a PNG badge from an SVG
+vector.render.raster: Convert SVG to PNG
+video.composite.text-overlay: Add text to video
+video.format.to-animation: Convert video to GIF, WebP or APNG
+video.frames.contact-sheet: Create a video contact sheet
+video.stabilize.deshake: Stabilize video
+video.transform.reframe-smart: Reframe video to follow a subject

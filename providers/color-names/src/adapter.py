@@ -3,6 +3,7 @@
 Pure Python stdlib (CIE Lab perceptual distance) + only src/colornames.csv from meodai/color-names.
 """
 import csv
+import heapq
 import json
 import math
 import os
@@ -109,7 +110,7 @@ def _dataset():
             hx = (row.get("hex") or "").strip().lower()
             name = (row.get("name") or "").strip()
             if len(hx) == 7 and hx.startswith("#") and name:
-                entries.append((name, hx, int(hx[1:3], 16), int(hx[3:5], 16), int(hx[5:7], 16)))
+                entries.append((name, hx, _srgb_to_lab(*bytes.fromhex(hx[1:]))))
     _CACHE = entries
     return entries
 
@@ -128,13 +129,9 @@ def convert_name(inp, s, out_dir):
     target_lab = _srgb_to_lab(tr, tg, tb)
     top_n = int(s.get("top", 3))
 
-    shortlist = sorted(_dataset(), key=lambda e: (e[2] - tr) ** 2 + (e[3] - tg) ** 2 + (e[4] - tb) ** 2)[:80]
-    ranked = [
-        {"name": name, "hex": hx, "delta_e": round(_ciede2000(target_lab, _srgb_to_lab(r, g, b)), 4)}
-        for name, hx, r, g, b in shortlist
-    ]
-    ranked.sort(key=lambda m: m["delta_e"])
-    matches = ranked[:top_n]
+    distances = ((_ciede2000(target_lab, lab), name, hx) for name, hx, lab in _dataset())
+    matches = [{"name": name, "hex": hx, "delta_e": round(distance, 4)}
+               for distance, name, hx in heapq.nsmallest(top_n, distances)]
 
     report = {
         "input": raw,

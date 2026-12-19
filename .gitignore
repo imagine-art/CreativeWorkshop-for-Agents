@@ -31,3 +31,4 @@ site/data/
 
 # Generated with the data on every deploy
 site/assets/stats.svg
+site/reference.html

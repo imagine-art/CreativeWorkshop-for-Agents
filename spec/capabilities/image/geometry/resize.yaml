@@ -1,6 +1,6 @@
 capability: image.geometry.resize
 version: 1.0.0
-summary: Resize an image to a width, and optionally a height; without a height the proportions are kept.
+summary: Set a target width in pixels. Leave the height blank to keep the original proportions.
 inputs:
   image: { type: Image, primary: true }
 outputs:

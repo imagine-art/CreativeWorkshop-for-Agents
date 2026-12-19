@@ -11,6 +11,8 @@ PROVIDER = "imagehash"
 
 def perceptual_hash(inp, s, out_dir):
     size = int(s.get("hash_size", 8))
+    if size not in (4, 8, 16, 32):
+        raise ValueError("hash_size must be 4, 8, 16 or 32 for wavelet hashing")
     with Image.open(inp) as im:
         im.load()
         data = {

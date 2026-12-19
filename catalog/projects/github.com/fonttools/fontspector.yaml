@@ -14,7 +14,7 @@ activity:
   last_push: '2026-12-18'
   latest_release: fontspector-v1.9.3
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - font.validate.qa
 notes: 'vector-design-font: Rust successor to Font Bakery with the same check profiles; actively released.'

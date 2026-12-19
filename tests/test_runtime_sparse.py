@@ -129,10 +129,43 @@ class SparseSourceTests(unittest.TestCase):
         finally:
             session.close()
 
+    def test_provider_timeout_stops_a_stalled_call(self):
+        path = os.path.join(self.provider_dir, "src", "adapter.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("import sys, time\nsys.stdin.readline()\ntime.sleep(10)\n")
+        provider = {"dir": self.provider_dir, "manifest": {"machine": "slow", "entry": "src/adapter.py"}}
+        rt = self.mod.VenvRuntime(self.state_dir)
+        with mock.patch.dict(os.environ, CW_PROVIDER_TIMEOUT="1"):
+            session = rt.session(provider)
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                session.call("describe")
+            self.assertEqual(ctx.exception.error["code"], "runtime.timeout")
+            self.assertIsNotNone(session.process.poll())
+        finally:
+            session.close()
+
+    def test_invalid_timeout_fails_before_installing_the_provider(self):
+        rt = self.mod.VenvRuntime(self.state_dir)
+        for value in ("-1", "nan", "2 minutes"):
+            with mock.patch.dict(os.environ, CW_PROVIDER_TIMEOUT=value), mock.patch.object(rt, "ensure") as ensure:
+                with self.assertRaises(RuntimeError) as ctx:
+                    rt.session({})
+                self.assertEqual(ctx.exception.error["code"], "runtime.invalid-timeout")
+                ensure.assert_not_called()
+
     def test_rejects_path_traversal_in_sparse_paths(self):
-        with self.assertRaises(RuntimeError) as ctx:
-            self.mod._safe_relpath("../outside")
+        for path in ("../outside", "D:/outside", "src/D:outside", "first\nsecond"):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.mod._safe_relpath(path)
+            self.assertEqual(ctx.exception.error["code"], "runtime.invalid-path")
+
+    def test_rejects_invalid_environment_name_before_provisioning(self):
+        rt = self.mod.VenvRuntime(self.state_dir)
+        with mock.patch.object(self.mod, "_run") as run, self.assertRaises(RuntimeError) as ctx:
+            rt.ensure({"dir": self.provider_dir, "manifest": {"machine": "../other"}})
         self.assertEqual(ctx.exception.error["code"], "runtime.invalid-path")
+        run.assert_not_called()
 
 
 class BinaryProvisionTests(unittest.TestCase):

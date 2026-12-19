@@ -5,7 +5,6 @@ import sys
 
 import fontTools
 from fontTools import subset as ft_subset
-from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.ttLib import TTFont
 
@@ -100,7 +99,7 @@ def edit_rename(inp, s, out_dir):
 
 
 def inspect_coverage(inp, s, out_dir):
-    sample = str(s.get("text", ""))
+    sample = str(s.get("text", "ABC"))
     with TTFont(inp) as font:
         cmap = font.getBestCmap() or {}
         codepoints = sorted(cmap.keys())
@@ -112,7 +111,7 @@ def inspect_coverage(inp, s, out_dir):
         "covered": covered,
         "missing": missing,
         "all_covered": len(missing) == 0,
-        "codepoints_hex": [f"U+{cp:04X}" for cp in codepoints[:256]],
+        "codepoints_hex": [f"U+{cp:04X}" for cp in codepoints],
     }
     out = os.path.join(out_dir, "coverage.json")
     with open(out, "w", encoding="utf-8") as f:

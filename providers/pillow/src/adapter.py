@@ -39,7 +39,7 @@ def _open(ref):
 
 
 def _has_alpha(image):
-    return image.mode in ("RGBA", "LA", "PA") or (image.mode == "P" and "transparency" in image.info)
+    return image.has_transparency_data
 
 
 def _props(image, fmt):
@@ -159,17 +159,26 @@ def flip(image, s):
     return ImageOps.mirror(image) if s.get("direction", "horizontal") == "horizontal" else ImageOps.flip(image)
 
 
+def _border_mask(image, tolerance):
+    rgb = image.convert("RGB")
+    border = Image.new("RGB", rgb.size, rgb.getpixel((0, 0)))
+    red, green, blue = ImageChops.difference(rgb, border).split()
+    return ImageChops.lighter(ImageChops.lighter(red, green), blue).point(
+        lambda d: 255 if d > tolerance else 0)
+
+
 def trim(image, s):
     tolerance = s.get("tolerance", 0)
     if _has_alpha(image):
         alpha = image.convert("RGBA").getchannel("A")
-        mask = alpha.point(lambda a: 255 if a > tolerance else 0)
+        # A fully opaque alpha channel has no margins to trim by, so fall
+        # back to the border colour. Most PNGs are opaque RGBA.
+        if alpha.getextrema()[0] > tolerance:
+            mask = _border_mask(image, tolerance)
+        else:
+            mask = alpha.point(lambda a: 255 if a > tolerance else 0)
     else:
-        rgb = image.convert("RGB")
-        border = Image.new("RGB", rgb.size, rgb.getpixel((0, 0)))
-        red, green, blue = ImageChops.difference(rgb, border).split()
-        mask = ImageChops.lighter(ImageChops.lighter(red, green), blue).point(
-            lambda d: 255 if d > tolerance else 0)
+        mask = _border_mask(image, tolerance)
     box = mask.getbbox()
     return image.crop(box) if box else image.copy()
 
@@ -210,8 +219,7 @@ def pad(image, s):
                        rgba_color if use_alpha else rgba_color[:3])
     paste_x, paste_y = (target_w - w) // 2, (target_h - h) // 2
     if use_alpha:
-        src = image.convert("RGBA")
-        canvas.paste(src, (paste_x, paste_y), mask=src.getchannel("A"))
+        canvas.alpha_composite(image.convert("RGBA"), (paste_x, paste_y))
     else:
         canvas.paste(image.convert("RGB"), (paste_x, paste_y))
     return canvas
@@ -346,7 +354,9 @@ def _otsu_threshold(gray_image):
 
 def threshold(image, s):
     gray = image.convert("L")
-    cutoff = _otsu_threshold(gray) if s.get("auto") else int(s.get("level", 128))
+    # Otsu returns the top of the darker class, so auto needs one past it;
+    # otherwise that whole class lands on the white side.
+    cutoff = _otsu_threshold(gray) + 1 if s.get("auto") else int(s.get("level", 128))
     binary = gray.point(lambda v: 255 if v >= cutoff else 0)
     if _has_alpha(image):
         out = binary.convert("LA")
@@ -458,19 +468,18 @@ def convert_profile(image, s):
     target_name = s.get("target", "srgb")
     intent = INTENTS[s.get("intent", "perceptual")]
     icc = image.info.get("icc_profile")
-    src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc)) if icc else ImageCms.createProfile("sRGB")
-    dst_profile = ImageCms.createProfile("LAB" if target_name == "lab" else "sRGB")
-    out_mode = "LAB" if target_name == "lab" else "RGB"
-
-    def _op(rgb):
-        converted = ImageCms.profileToProfile(rgb, src_profile, dst_profile, renderingIntent=intent, outputMode=out_mode)
-        if out_mode == "LAB":
-            # Convert back to sRGB for PNG interchange while honouring the requested profile transform.
-            converted = ImageCms.profileToProfile(converted, dst_profile, ImageCms.createProfile("sRGB"),
-                                                  renderingIntent=intent, outputMode="RGB")
-        return converted
-
-    return _on_rgb(image, _op)
+    src_profile = (ImageCms.ImageCmsProfile(io.BytesIO(icc)) if icc else
+                   ImageCms.createProfile("LAB" if image.mode == "LAB" else "sRGB"))
+    lab = target_name == "lab"
+    dst_profile = ImageCms.createProfile("LAB" if lab else "sRGB")
+    if _has_alpha(image):
+        image = image.convert("RGBA")
+        if lab and image.getchannel("A").getextrema()[0] < 255:
+            raise ValueError("LAB cannot store transparency. Flatten the image first or choose sRGB.")
+    elif image.mode != "LAB" and not (icc and image.mode in ("L", "CMYK")):
+        image = image.convert("RGB")
+    mode = "LAB" if lab else "RGBA" if image.mode == "RGBA" else "RGB"
+    return ImageCms.profileToProfile(image, src_profile, dst_profile, renderingIntent=intent, outputMode=mode)
 
 
 # ---------------------------------------------------------------- composite & typeset
@@ -493,8 +502,7 @@ def border(image, s):
     canvas = Image.new("RGBA" if use_alpha else "RGB", (src.width + bw * 2, src.height + bw * 2),
                        rgba_color if use_alpha else rgba_color[:3])
     if use_alpha:
-        s_rgba = src.convert("RGBA")
-        canvas.paste(s_rgba, (bw, bw), mask=s_rgba.getchannel("A"))
+        canvas.alpha_composite(src.convert("RGBA"), (bw, bw))
     else:
         canvas.paste(src.convert("RGB"), (bw, bw))
     return canvas
@@ -570,7 +578,8 @@ def typeset_text_image(text_path, s, output_dir):
 
     font = ImageFont.load_default(size=size)
     scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    bbox = scratch.multiline_textbbox((0, 0), text, font=font, align=align)
+    # Center and right alignment report float extents; the canvas needs ints.
+    bbox = tuple(round(v) for v in scratch.multiline_textbbox((0, 0), text, font=font, align=align))
     tw, th = max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1])
     w, h = tw + pad_px * 2, th + pad_px * 2
     use_alpha = bg[3] < 255
@@ -683,7 +692,9 @@ def invoke(params):
     image = _open(params["inputs"]["image"])
 
     if capability in IMAGE_TO_IMAGE:
-        return {"outputs": {"image": _save(IMAGE_TO_IMAGE[capability](image, settings), output_dir)}}
+        result = IMAGE_TO_IMAGE[capability](image, settings)
+        fmt = "tiff" if result.mode == "LAB" else "png"
+        return {"outputs": {"image": _save(result, output_dir, fmt)}}
 
     if capability == "image.format.convert":
         return {"outputs": {"image": _save(image, output_dir, settings["format"], settings["quality"])}}

@@ -3,6 +3,7 @@ import hashlib
 import json
 import shutil
 import time
+from pathlib import Path
 
 
 class Executor:
@@ -17,7 +18,7 @@ class Executor:
             "provider": f"{impl['machine']}@{impl['version']}",
             "upstream": impl.get("upstream_version"),       # upgrading a tool never returns stale results
             "settings": step["settings"],
-            "inputs": {port: ref["hash"] for port, ref in inputs.items()},
+            "inputs": {port: (ref["hash"], ref.get("format")) for port, ref in inputs.items()},
         }
         return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
@@ -42,9 +43,16 @@ class Executor:
                     "settings": step["settings"],
                     "output_dir": workspace,
                 })
-                outputs = {port: self.store.put(out["path"], step["outputs"][port]["type"], out.get("props"))
-                           for port, out in result["outputs"].items()}
-                self.store.cache_put(self.cache_key(step, inputs, impl), outputs)
+                if step["out_port"] not in result["outputs"]:
+                    raise ValueError(f"provider omitted output {step['out_port']!r}")
+                outputs = {}
+                for port, out in result["outputs"].items():
+                    path = Path(out["path"]).resolve()
+                    if not path.is_relative_to(Path(workspace).resolve()) or not path.is_file():
+                        raise ValueError(f"output {port!r} must be a file inside the step workspace")
+                    outputs[port] = self.store.put(str(path), step["outputs"][port]["type"], out.get("props"))
+                if step["deterministic"]:
+                    self.store.cache_put(self.cache_key(step, inputs, impl), outputs)
                 return {"outputs": outputs, "cached": False, "seconds": time.monotonic() - started,
                         "provider": impl["machine"], "upstream_version": impl.get("upstream_version"),
                         "failed_over": failures}

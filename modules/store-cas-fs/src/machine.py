@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import tempfile
+from contextlib import contextmanager
 
 
 class Store:
@@ -22,9 +23,8 @@ class Store:
         target = os.path.join(folder, f"{digest}.{fmt}")
         if not os.path.exists(target):
             os.makedirs(folder, exist_ok=True)
-            tmp = target + ".tmp"
-            shutil.copyfile(path, tmp)
-            os.replace(tmp, target)          # atomic: a crash never leaves half a file
+            with _staged(target) as tmp:
+                shutil.copyfile(path, tmp)
         return {"hash": f"sha256:{digest}", "type": type, "format": fmt, "path": target, "props": props or {}}
 
     def export(self, ref, dest):
@@ -38,20 +38,28 @@ class Store:
         return tempfile.mkdtemp(dir=self.work)
 
     def cache_get(self, key):
-        path = self._cache_path(key)
-        if not os.path.exists(path):
+        try:
+            with open(self._cache_path(key), encoding="utf-8") as f:
+                outputs = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
             return None
-        with open(path, encoding="utf-8") as f:
-            outputs = json.load(f)
         # a cache entry is only valid while every object it points to still exists
         return outputs if all(os.path.exists(ref["path"]) for ref in outputs.values()) else None
 
     def cache_put(self, key, outputs):
-        with open(self._cache_path(key), "w", encoding="utf-8") as f:
+        with _staged(self._cache_path(key)) as tmp, open(tmp, "w", encoding="utf-8") as f:
             json.dump(outputs, f)
 
     def _cache_path(self, key):
         return os.path.join(self.cache, f"{key}.json")
+
+
+@contextmanager
+def _staged(path):
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as folder:
+        tmp = os.path.join(folder, "data")
+        yield tmp
+        os.replace(tmp, path)
 
 
 def _sha256(path):

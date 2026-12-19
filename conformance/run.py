@@ -1,7 +1,7 @@
-"""Conformance: every binding of every provider must honour its capability contract.
+"""Conformance: check provider bindings and recipes against their contracts.
 
     .venv/bin/python conformance/run.py
-Runs each bound capability with default settings on the CC0 fixture for its input type and
+Runs each bound capability and recipe with default settings on the CC0 fixture for its input type and
 checks: outputs exist, have the declared types, and PNG sizes match what the provider reports.
 """
 import os
@@ -44,8 +44,8 @@ system = compose(os.path.join(ROOT, "assembly", "default.yaml"))
 registry, pipeline = system["registry"], system["pipeline"]
 failures, passed = [], 0
 for block in registry.blocks():
-    for impl in [i for i in block["implementations"] if i["kind"] == "provider"]:
-        label = f"{impl['machine']} · {block['id']}"
+    for impl in block["implementations"]:
+        label = f"{impl.get('machine', 'recipe')} · {block['id']}"
         in_type = next(p["type"] for p in block["inputs"].values() if p.get("primary"))
         try:
             fixture = CAPABILITY_FIXTURES.get(block["id"], FIXTURES[in_type])

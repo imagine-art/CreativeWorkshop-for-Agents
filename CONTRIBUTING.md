@@ -19,6 +19,10 @@ exactly what to touch, and what to leave alone.
 **The engine** is `modules/`, `runtimes/`, `interfaces/`, `assembly/` and `tools/`. Adding
 utilities, tools, recipes or file types never requires changing it.
 
+## Local setup
+
+Use a full checkout for development. If you followed the sparse quickstart, run `git sparse-checkout disable` first. Install [uv](https://github.com/astral-sh/uv) and run `bin/cw --help` to prepare `.venv`. On Windows, use `bin\cw.cmd` and `.venv\Scripts\python.exe`.
+
 ## Before you start: what new utility does it bring?
 
 One utility, one implementation. If something already crops, cropping is done.
@@ -59,8 +63,8 @@ bin/cw run recipes/image/logo/from-photo.yaml photo.png
 
 ## Credit the people you build on
 
-Every repository we point to is thanked on the **Pioneers** wall in the README (their avatar,
-30 to a row) and listed in [PIONEERS.md](PIONEERS.md) with what they power. You don't write it
+Every repository we point to is thanked on the **Pioneers** wall in the README
+and listed in [PIONEERS.md](PIONEERS.md) with what they power. You don't write it
 by hand. After adding a tool, run:
 
 ```bash
@@ -90,7 +94,7 @@ CI checks every commit in a pull request.
 1. Open an issue first for anything big ("Request a utility" or "Suggest a tool"), so nobody duplicates work.
 2. Make the change in the folders the map above names, nowhere else.
 3. Run the checks below, sign off, open the pull request, and fill in the template.
-4. CI runs every check on Linux (and on macOS too once merged). A maintainer reviews (see [GOVERNANCE.md](GOVERNANCE.md)).
+4. CI runs engine checks on Linux and Windows, plus macOS after merge. Site changes have a [separate build and test workflow](site/README.md). A maintainer reviews (see [GOVERNANCE.md](GOVERNANCE.md)).
 
 Contract changes (an existing utility, a media type, the engine) start with an [RFC](docs/rfcs/).
 

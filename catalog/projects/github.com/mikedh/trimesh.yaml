@@ -14,7 +14,7 @@ activity:
   last_push: '2026-12-18'
   latest_release: 5.2.5
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - 3d.analyze.inspect
 - 3d.analyze.measure

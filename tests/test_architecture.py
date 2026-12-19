@@ -2,13 +2,15 @@
 
     .venv/bin/python -m unittest discover -s tests -v
 """
+import contextlib
+import io
 import os
-import random
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -19,7 +21,7 @@ from compose import compose  # noqa: E402
 FIXTURE = os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png")
 
 
-def system_with(providers_dir=None, recipes_dir=None):
+def system_with(providers_dir=None, recipes_dir=None, state_dir=None):
     """Compose the default machines over custom folders (state is shared so environments are reused)."""
     with open(os.path.join(ROOT, "assembly", "default.yaml"), encoding="utf-8") as f:
         assembly = yaml.safe_load(f)
@@ -28,6 +30,8 @@ def system_with(providers_dir=None, recipes_dir=None):
         paths["providers_dir"] = providers_dir
     if recipes_dir:
         paths["recipes_dir"] = recipes_dir
+    if state_dir:
+        paths["state_dir"] = state_dir
     assembly["paths"] = paths
     fd, path = tempfile.mkstemp(suffix=".yaml")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -77,6 +81,27 @@ class Errors(unittest.TestCase):
     def compile(self, steps, output="Image"):
         return lambda: self.s["pipeline"].compile({"name": "t", "input": "Image", "output": output, "steps": steps})
 
+    def test_direct_target_honors_major_version(self):
+        plan = self.s["pipeline"].plan
+        self.assertEqual(error_code(lambda: plan("image.filter.blur@2", [FIXTURE])), "block.version")
+
+    def test_bad_recipes_report_structured_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "bad.yaml")
+            for content in ("[", "", "input: Image", "input: Image\nsteps: [42]",
+                            "input: Image\nsteps: [{adjust.invert: 3}]"):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(content)
+                self.assertEqual(error_code(lambda: self.s["pipeline"].plan(path, [FIXTURE])), "recipe.invalid", content)
+
+    def test_cli_handles_missing_values_and_literal_strings(self):
+        cli = self.s["interface"]
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["search", "--in"]), 1)
+            self.assertIn("cli.usage", err.getvalue())
+            self.assertEqual(cli.main(["plan", "image.adjust.tint", FIXTURE, "--black", "#223344"]), 0)
+            self.assertIn("black=#223344", out.getvalue())
+
     def test_wrong_type_is_a_wire_error(self):
         self.assertEqual(error_code(self.compile(["analyze.properties", "filter.blur"])), "wire.type-mismatch")
 
@@ -85,6 +110,40 @@ class Errors(unittest.TestCase):
 
     def test_setting_out_of_range(self):
         self.assertEqual(error_code(self.compile([{"geometry.scale": {"factor": 99}}])), "setting.invalid")
+        self.assertEqual(error_code(self.compile([{"filter.blur": {"radius": float("nan")}}])), "setting.invalid")
+
+    def test_cli_preserves_auto_named_files_across_runs(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
+            cli = self.s["interface"]
+            source = os.path.join(folder, "photo.png")
+            shutil.copyfile(FIXTURE, source)
+            first = os.path.join(folder, "photo.invert.png")
+            with open(first, "wb") as f:
+                f.write(b"previous work")
+            for n in (2, 3):
+                self.assertEqual(cli.main(["run", "image.adjust.invert", source]), 0)
+                saved = os.path.join(folder, f"photo.invert.{n}.png")
+                self.assertTrue(os.path.isfile(saved))
+                self.assertIn(saved, out.getvalue())
+            with open(first, "rb") as f:
+                self.assertEqual(f.read(), b"previous work")
+
+    def test_cli_explicit_output_still_replaces_the_named_file(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            dest = os.path.join(folder, "custom.png")
+            with open(dest, "wb") as f:
+                f.write(b"old")
+            cli = self.s["interface"]
+            self.assertEqual(cli.main(["run", "image.adjust.invert", FIXTURE, "-o", dest]), 0)
+            with open(dest, "rb") as f:
+                self.assertEqual(f.read(4), b"\x89PNG")
+            self.assertEqual(os.listdir(folder), ["custom.png"])
+
+    def test_cli_batch_preserves_duplicate_names(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            cli = self.s["interface"]
+            self.assertEqual(cli.main(["run", "image.adjust.invert", FIXTURE, FIXTURE, "-o", folder]), 0)
+            self.assertEqual(len(os.listdir(folder)), 2)
 
     def test_recipe_output_must_match_its_promise(self):
         self.assertEqual(error_code(self.compile(["analyze.properties"], output="Image")), "recipe.output-mismatch")
@@ -173,11 +232,35 @@ class Credit(unittest.TestCase):
 
 
 class Cache(unittest.TestCase):
+    def test_failed_write_preserves_cached_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = system_with(state_dir=folder)["store"]
+            outputs = {"image": store.put(FIXTURE, "Image")}
+            store.cache_put("test", outputs)
+            with self.assertRaises(TypeError):
+                store.cache_put("test", {"image": object()})
+            self.assertEqual(store.cache_get("test"), outputs)
+
+    def test_executor_rejects_missing_or_misplaced_outputs_before_caching(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s = system_with(state_dir=folder)
+            run = s["pipeline"].run
+            with mock.patch.object(s["runtime"], "session") as session:
+                for outputs in ({}, {"image": {"path": FIXTURE}}):
+                    session.return_value.call.return_value = {"outputs": outputs}
+                    self.assertEqual(error_code(lambda: run("image.adjust.invert", [FIXTURE])), "step.failed")
+                    self.assertFalse(s["pipeline"].plan("image.adjust.invert", [FIXTURE])["steps"][0]["cached"])
+
     def test_second_run_is_cached(self):
-        s = system_with()
-        radius = round(random.uniform(0.1, 9.9), 3)        # settings nobody has used before
-        first = s["pipeline"].run("image.filter.blur", [FIXTURE], {"radius": radius})[0]["steps"][0]
-        second = s["pipeline"].run("image.filter.blur", [FIXTURE], {"radius": radius})[0]["steps"][0]
+        with tempfile.TemporaryDirectory() as folder:
+            s = system_with(state_dir=folder)
+            first = s["pipeline"].run("image.filter.blur", [FIXTURE])[0]["steps"][0]
+            second = s["pipeline"].run("image.filter.blur", [FIXTURE])[0]["steps"][0]
+            other = os.path.join(folder, "other.png")
+            with open(other, "wb") as f:
+                f.write(b"uncached")
+            plan = s["pipeline"].plan("image.filter.blur", [FIXTURE, other])
+            self.assertFalse(plan["steps"][0]["cached"])
         self.assertFalse(first["cached"])
         self.assertTrue(second["cached"])
         self.assertEqual(first["output"]["hash"], second["output"]["hash"])
@@ -187,6 +270,7 @@ class Cache(unittest.TestCase):
         step = s["pipeline"].compile(s["pipeline"].load("image.adjust.invert"))[0]
         inputs = {"image": {"hash": "sha256:x"}}
         before = s["executor"].cache_key(step, inputs)
+        self.assertNotEqual(before, s["executor"].cache_key(step, {"image": {"hash": "sha256:x", "format": "png"}}))
         step["impl"] = {**step["impl"], "upstream_version": "99.0.0"}
         self.assertNotEqual(before, s["executor"].cache_key(step, inputs))
 

@@ -1,50 +1,79 @@
 name: website
 
-# The website rebuilds itself: whenever utilities, recipes, research or the site change on main,
-# its data is regenerated from the repository and published to GitHub Pages. Nobody edits it by hand.
 on:
   push:
     branches: [main]
     paths:
       - 'site/**'
       - 'spec/capabilities/**'
+      - 'providers/*/machine.yaml'
       - 'recipes/**'
       - 'docs/research/utilities.yaml'
       - 'docs/brand/**'
       - 'tools/build_site.py'
+      - 'tests/site.test.js'
+      - 'tests/site.browser.js'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'spec/capabilities/**'
+      - 'providers/*/machine.yaml'
+      - 'recipes/**'
+      - 'docs/research/utilities.yaml'
+      - 'docs/brand/**'
+      - 'tools/build_site.py'
+      - 'tests/site.test.js'
+      - 'tests/site.browser.js'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build the search data from the repository
+      - name: Build and test the catalog
         run: |
           pip install --quiet pyyaml
           python tools/build_site.py
+          node --check site/app.js
+          node --test tests/site.test.js
           cp docs/brand/mark.svg site/assets/mark.svg
           cp docs/brand/logo-on-dark.svg site/assets/logo.svg
-      - uses: actions/configure-pages@v5
+      - name: Check browsing, filtering and mobile layouts
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.60.0
+          python -m http.server 8765 --bind 127.0.0.1 --directory site &
+          trap 'kill "$!"' EXIT
+          node tests/site.browser.js
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
         with:
           path: site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

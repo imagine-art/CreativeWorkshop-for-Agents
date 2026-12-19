@@ -1,1 +1,2 @@
 scikit-image==0.26.0
+pywavelets==1.10.0

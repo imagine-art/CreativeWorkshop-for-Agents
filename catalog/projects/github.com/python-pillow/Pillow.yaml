@@ -12,11 +12,30 @@ claims:
   - image.geometry.crop
   - image.geometry.flip
   - image.geometry.trim
+  - image.geometry.auto-orient
+  - image.geometry.pad
   - image.adjust.invert
   - image.adjust.grayscale
   - image.adjust.posterize
+  - image.adjust.auto-enhance
+  - image.adjust.brightness-contrast
+  - image.adjust.curves
+  - image.adjust.hue-saturation
+  - image.adjust.levels
+  - image.adjust.threshold
+  - image.adjust.tint
+  - image.adjust.white-balance
   - image.filter.blur
+  - image.filter.sharpen
+  - image.filter.pixelate
+  - image.filter.vignette
+  - image.color.convert-profile
+  - image.composite.border
+  - image.composite.text
+  - image.composite.watermark
   - image.format.convert
   - image.analyze.properties
-status: integrated        # provider: providers/pillow · conformance: 12/12
-notes: First provider. Many more Pillow operations can be bound (sharpen, autocontrast, pad, …).
+  - image.analyze.histogram
+  - image.analyze.palette
+  - design.typeset.text-image
+status: integrated

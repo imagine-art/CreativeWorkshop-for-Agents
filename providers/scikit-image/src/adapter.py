@@ -15,18 +15,21 @@ def _load_rgb(path):
     alpha = None
     if arr.ndim == 2:
         rgb = color.gray2rgb(arr)
+    elif arr.shape[2] == 2:
+        rgb = color.gray2rgb(arr[:, :, 0])
+        alpha = arr[:, :, 1]
     elif arr.shape[2] == 4:
         alpha = arr[:, :, 3]
         rgb = arr[:, :, :3]
     else:
         rgb = arr[:, :, :3]
-    return util.img_as_float(rgb), alpha
+    return util.img_as_float(rgb), None if alpha is None else util.img_as_float(alpha)
 
 
 def _save_png(arr, alpha, out_dir, name="image"):
+    if alpha is not None:
+        arr = np.dstack([arr, alpha])
     u8 = util.img_as_ubyte(np.clip(arr, 0.0, 1.0))
-    if alpha is not None and u8.ndim == 3 and u8.shape[:2] == alpha.shape[:2]:
-        u8 = np.dstack([u8, alpha])
     out = os.path.join(out_dir, f"{name}.png")
     io.imsave(out, u8, check_contrast=False)
     h, w = u8.shape[:2]
@@ -36,7 +39,10 @@ def _save_png(arr, alpha, out_dir, name="image"):
 def analyze_sharpness(inp, s, out_dir):
     rgb, _ = _load_rgb(inp)
     gray = color.rgb2gray(rgb)
-    blur_score = float(measure.blur_effect(gray))
+    with np.errstate(invalid="ignore"):
+        blur_score = float(measure.blur_effect(gray))
+    if not np.isfinite(blur_score):
+        blur_score = 1.0
     sharpness = round(max(0.0, min(1.0, 1.0 - blur_score)), 4)
     label = "sharp" if sharpness >= 0.7 else ("moderate" if sharpness >= 0.4 else "blurry")
     report = {
@@ -107,6 +113,8 @@ def geometry_perspective(inp, s, out_dir):
     tform = transform.ProjectiveTransform()
     if not tform.estimate(dst, src):
         raise ValueError("could not estimate perspective transform from corners")
+    if alpha is not None:
+        rgb = np.dstack([rgb, alpha])
     warped = transform.warp(rgb, tform, output_shape=(out_h, out_w), preserve_range=True)
     return _save_png(warped, None, out_dir)
 

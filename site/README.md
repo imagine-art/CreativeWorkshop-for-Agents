@@ -1,20 +1,26 @@
-# Website
+# Utility catalog
 
-A one-page search over every utility, published to GitHub Pages by `.github/workflows/pages.yml`.
-
-It maintains itself: on every change to `main`, `tools/build_site.py` regenerates
-`site/data/utilities.json` from the contracts, recipes and research. Titles come from each
-utility's id (`image.background.remove` → "Remove background"); a contract, recipe or research
-decision can set its own `title:` when the automatic one reads poorly.
-
-| File | What |
-|---|---|
-| `search.js` | the search engine: stemming, synonyms, typo tolerance, BM25 ranking, no dependencies |
-| `app.js` | the page: results, filters, shareable `?q=` links |
-| `index.html`, `style.css` | layout and look |
-
-Run it locally:
+Run these commands from the repository root. The first command prepares the engine with [uv](https://github.com/astral-sh/uv).
 
 ```bash
-.venv/bin/python tools/build_site.py && python3 -m http.server 8765 --directory site
+bin/cw --help
+.venv/bin/python tools/build_site.py
+node --test tests/site.test.js
+python3 -m http.server 8765 --directory site
+```
+
+Open [the catalog](http://localhost:8765/) or the [CLI reference](http://localhost:8765/reference.html).
+On Windows use `bin\cw.cmd` and `.venv\Scripts\python.exe`.
+
+- `tools/build_site.py` combines research, provider bindings, contracts and recipes. It generates the search data, CLI reference and README statistics. Edit the sources instead of the generated files. Use `titles.yaml` for catalog labels when the generated title reads poorly.
+- `search.js` ranks queries in the browser. An exact utility ID opens one result, so you can share a link such as [resize](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?q=image.geometry.resize).
+- `app.js` handles filtering and commands. The static reference uses `reference.template` and works without JavaScript.
+
+The [website workflow](../.github/workflows/pages.yml) tests changes on pull requests and publishes from `main` to GitHub Pages.
+
+To run the browser checks locally, keep the preview server on port 8765 and run the following in a second terminal with Chrome installed.
+
+```bash
+npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.60.0
+node tests/site.browser.js
 ```

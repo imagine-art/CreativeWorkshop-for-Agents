@@ -1,0 +1,10 @@
+recipe: image.effect.warm-vintage
+version: 1.0.0
+summary: Warm vintage look with soft amber tones, gentle contrast, light blur, and subtle corner darkening.
+input: Image
+output: Image
+steps:
+  - adjust.tint:                { preset: warm }
+  - adjust.brightness-contrast: { brightness: 1.04, contrast: 0.92 }
+  - filter.blur:                { radius: 0.6 }
+  - filter.vignette:            { strength: 0.35, radius: 0.9 }

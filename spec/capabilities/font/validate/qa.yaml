@@ -1,0 +1,18 @@
+capability: font.validate.qa
+version: 1.0.0
+summary: Report OpenType font validation errors and warnings.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  report:
+    type: Data
+    primary: true
+settings:
+  profile:
+    type: string
+    enum: [opentype, googlefonts, universal]
+    default: universal
+    description: validation profile to use
+deterministic: true

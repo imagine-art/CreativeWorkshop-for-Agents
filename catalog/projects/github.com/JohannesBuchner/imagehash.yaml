@@ -14,7 +14,7 @@ activity:
   last_push: '2026-12-13'
   latest_release: 5.0.3 (PyPI; GitHub releases stop at v4.1.0)
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - image.analyze.perceptual-hash
 notes: 'image: Reference Python perceptual hashing library; works directly on Pillow images.'

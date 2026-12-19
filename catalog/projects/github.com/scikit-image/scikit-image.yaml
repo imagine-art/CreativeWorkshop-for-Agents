@@ -14,7 +14,7 @@ activity:
   last_push: '2026-12-04'
   latest_release: v0.26.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - image.analyze.compare
 - image.analyze.sharpness

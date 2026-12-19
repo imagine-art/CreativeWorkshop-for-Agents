@@ -43,7 +43,7 @@ def _to_srgb(color, mapping="oklch-chroma"):
 
 
 def _rgb8(srgb):
-    channels = [max(0.0, min(1.0, float(v))) for v in srgb.coords()[:3]]
+    channels = [max(0.0, min(1.0, float(v))) for v in srgb.coords(nans=False)[:3]]
     return [int(round(v * 255)) for v in channels]
 
 
@@ -107,9 +107,9 @@ def convert_values(params):
     text = _color_string(_read_json(params["inputs"]["color"]["path"]))
     source = Color(text)
     target = source.convert(s["space"])
-    names = [str(c) for c in Color.CS_MAP[s["space"]].channels][:len(target.coords())]
-    values = {name: float(v) for name, v in zip(names, target.coords())}
-    values["alpha"] = float(target.alpha())
+    names = Color.CS_MAP[s["space"]].channels
+    values = dict(zip(names, target.coords(nans=False)))
+    values["alpha"] = target.alpha(nans=False)
     srgb = _to_srgb(source, s["mapping"])
     rgb = _rgb8(srgb)
     report = {
@@ -133,7 +133,7 @@ def accessibility_contrast(params):
     foreground, background = payload.get("foreground"), payload.get("background")
     if not isinstance(foreground, str) or not isinstance(background, str):
         raise ValueError("contrast JSON needs string 'foreground' and 'background' fields")
-    ratio = float(Color(foreground).contrast(background))
+    ratio = Color.layer([foreground, background]).contrast(background)
     passes = {
         "aa_normal": ratio >= 4.5,
         "aa_large": ratio >= 3.0,

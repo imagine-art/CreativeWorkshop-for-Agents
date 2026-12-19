@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CreativeWorkshop · All tools and settings</title>
+  <meta name="description" content="Browse CreativeWorkshop tools, file types, settings and defaults for image, audio, video, PDF, font, vector and 3D work.">
+  <link rel="canonical" href="https://imagine-art.github.io/CreativeWorkshop-for-Agents/reference.html">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><img src="assets/mark.svg" alt="" width="28" height="28">CreativeWorkshop</a>
+    <a href="./">Search tools</a>
+  </header>
+  <main class="reference" id="reference">
+    <h1>All tools and settings</h1>
+    <p>After <a href="https://github.com/imagine-art/CreativeWorkshop-for-Agents#quickstart">setup</a>, run
+      <code>bin/cw run image.geometry.resize photo.png --width 640</code>.
+      On Windows, use <code>bin\cw.cmd</code>. Select a utility below for its run command or use
+      <code>bin/cw describe &lt;id&gt;</code> for details.</p>
+    <nav aria-label="Media types">{{ domains }}</nav>
+    {{ utilities }}
+  </main>
+</body>
+</html>

@@ -15,7 +15,7 @@ activity:
   last_push: '2026-12-18'
   latest_release: 4.69.1
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - font.convert.desktop
 - font.convert.glyphs-to-svg

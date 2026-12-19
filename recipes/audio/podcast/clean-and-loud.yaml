@@ -1,6 +1,6 @@
 recipe: audio.podcast.clean-and-loud
 version: 1.0.0
-summary: "Polish a voice recording: notch mains hum, reduce background hiss, trim dead air, normalize to -16 LUFS, and brick-wall limit peaks."
+summary: "Reduce hum and hiss, trim silence and normalize a recording to -16 LUFS with a peak limiter."
 input: Audio
 output: Audio
 steps:

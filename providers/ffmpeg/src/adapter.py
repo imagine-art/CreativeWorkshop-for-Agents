@@ -4,7 +4,6 @@ Calls the bundled FFmpeg binary strictly as a separate subprocess (process bound
 Knows only FFmpeg and the protocol; knows nothing about the rest of CreativeWorkshop.
 """
 import json
-import math
 import os
 import re
 import struct
@@ -157,7 +156,8 @@ def audio_analyze_spectrogram(inp, s, out_dir):
     w, h = int(s.get("width", 800)), int(s.get("height", 400))
     legend = 1 if s.get("legend", True) else 0
     out = os.path.join(out_dir, "spectrogram.png")
-    _run(["-i", inp, "-lavfi", f"showspectrumpic=s={w}x{h}:legend={legend}", "-frames:v", "1", out])
+    vf = f"showspectrumpic=s={w}x{h}:legend={legend},scale={w}:{h}"
+    _run(["-i", inp, "-lavfi", vf, "-frames:v", "1", out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
@@ -196,7 +196,7 @@ def audio_edit_pitch_shift(inp, s, out_dir):
 def audio_edit_remove_silence(inp, s, out_dir):
     thr = float(s.get("threshold_db", -45))
     dur = float(s.get("min_duration", 0.3))
-    af = f"silenceremove=start_periods=1:start_duration={dur}:start_threshold={thr}dB:stop_periods=-1:stop_duration={dur}:stop_threshold={thr}dB"
+    af = f"silenceremove=start_periods=1:start_threshold={thr}dB:stop_periods=-1:stop_duration={dur}:stop_threshold={thr}dB"
     return {"audio": _audio_filter(inp, af, out_dir)}
 
 
@@ -204,9 +204,16 @@ def audio_edit_tempo(inp, s, out_dir):
     return {"audio": _audio_filter(inp, _atempo_chain(float(s.get("factor", 1.25))), out_dir)}
 
 
-def audio_edit_trim(inp, s, out_dir):
+def _trim_times(s):
     start = float(s.get("start", 0.0))
     end = float(s.get("end", 1.0))
+    if end and end <= start:
+        raise ValueError("end must be greater than start or 0 to keep the remainder")
+    return start, end
+
+
+def audio_edit_trim(inp, s, out_dir):
+    start, end = _trim_times(s)
     out = os.path.join(out_dir, "audio.wav")
     args = ["-i", inp, "-vn", "-ss", str(start)]
     if end > start:
@@ -361,27 +368,29 @@ def audio_restore_denoise(inp, s, out_dir):
 
 
 def audio_synthesize_tone(spec_path, s, out_dir):
-    overrides = {}
-    try:
-        with open(spec_path, encoding="utf-8") as f:
-            raw = json.load(f)
-        if isinstance(raw, dict):
-            overrides = raw
-    except Exception:
-        pass
+    with open(spec_path, encoding="utf-8") as f:
+        overrides = json.load(f)
+    if not isinstance(overrides, dict):
+        raise ValueError("tone spec must be a JSON object")
     wf = str(overrides.get("waveform", s.get("waveform", "sine")))
     if wf not in ("sine", "white", "pink", "brown", "silence"):
-        wf = s.get("waveform", "sine")
+        raise ValueError(f"invalid waveform {wf!r}")
     freq = float(overrides.get("frequency", s.get("frequency", 440)))
     dur = float(overrides.get("duration", s.get("duration", 1.0)))
     sr = int(overrides.get("sample_rate", s.get("sample_rate", 44100)))
+    if not 0.1 <= dur <= 300:
+        raise ValueError("duration must be between 0.1 and 300 seconds")
+    if not 20 <= freq <= 20000:
+        raise ValueError("frequency must be between 20 and 20000 Hz")
+    if not 8000 <= sr <= 96000:
+        raise ValueError("sample_rate must be between 8000 and 96000 Hz")
 
     if wf == "sine":
         src = f"sine=frequency={freq}:sample_rate={sr}:duration={dur}"
     elif wf == "silence":
         src = f"anullsrc=r={sr}:cl=mono"
     else:
-        src = f"anoisesrc=color={wf}:sample_rate={sr}:duration={dur}:amplitude=0.3"
+        src = f"anoisesrc=color={wf}:sample_rate={sr}:duration={dur}:amplitude=0.3:seed=0"
     out = os.path.join(out_dir, "tone.wav")
     args = ["-f", "lavfi", "-i", src]
     if wf == "silence":
@@ -498,9 +507,8 @@ def video_frames_contact_sheet(inp, s, out_dir):
     tw = int(s.get("tile_width", 160))
     total_tiles = max(1, cols * rows)
     dur = max(0.2, _probe(inp)["duration"])
-    sample_fps = max(0.1, total_tiles / dur)
     out = os.path.join(out_dir, "contact-sheet.png")
-    vf = f"fps={sample_fps:.4f},scale={tw}:-1:flags=lanczos,tile={cols}x{rows}"
+    vf = f"fps={total_tiles}/{dur},scale={tw}:-1:flags=lanczos,tile={cols}x{rows}"
     _run(["-i", inp, "-vf", vf, "-frames:v", "1", out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
@@ -575,8 +583,7 @@ def video_timeline_cut_out(inp, s, out_dir):
 
 
 def video_timeline_trim(inp, s, out_dir):
-    start = float(s.get("start", 0.0))
-    end = float(s.get("end", 1.0))
+    start, end = _trim_times(s)
     out = os.path.join(out_dir, "video.mp4")
     args = ["-ss", str(start), "-i", inp]
     if end > start:

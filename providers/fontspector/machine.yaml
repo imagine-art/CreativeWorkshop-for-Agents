@@ -1,0 +1,45 @@
+machine: fontspector
+kind: provider
+implements: provider-protocol@1
+
+upstream:
+  repo: https://github.com/fonttools/fontspector
+  license: Apache-2.0
+  version: "1.9.3"
+  forms: [cli]
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  binary:
+    darwin-arm64:
+      url: https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.3/fontspector-1.9.3-aarch64-apple-darwin.tar.gz
+      sha256: 591189a77cf60ed364100deb7ec8bccab3701378ca975cd749b4ae6aa3dcf5c4
+      extract: fontspector
+      executable: fontspector
+    darwin-x86_64:
+      url: https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.3/fontspector-1.9.3-x86_64-apple-darwin.tar.gz
+      sha256: dcd83b9efab2d32707701590dd53331480c0e262e9c78013e233781a729fe1b4
+      extract: fontspector
+      executable: fontspector
+    linux-x86_64:
+      url: https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.3/fontspector-1.9.3-x86_64-unknown-linux-gnu.tar.gz
+      sha256: 4e2c04c91ed9961786e038dca51ce793ab730596255807eeb13e8fa55ac3ca52
+      extract: fontspector
+      executable: fontspector
+    windows-x86_64:
+      url: https://github.com/fonttools/fontspector/releases/download/fontspector-v1.9.3/fontspector-1.9.3-x86_64-pc-windows-gnu.zip
+      sha256: fed27e37f888bb49a5ecb2fc8a3ac80e36931b265a0031ba5ca549a70afddc5c
+      extract: fontspector.exe
+      executable: fontspector.exe
+
+bindings:
+  - font.validate.qa@1
+
+entry: src/adapter.py
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

@@ -42,6 +42,8 @@ class Protocol(unittest.TestCase):
         self.assertEqual([t["name"] for t in tools], ["search", "describe", "plan", "run", "inspect"])
         for tool in tools:
             self.assertEqual(tool["inputSchema"]["type"], "object")
+        run = next(tool for tool in tools if tool["name"] == "run")
+        self.assertFalse(run["annotations"]["idempotentHint"])
 
     def test_bad_json_and_unknown_method(self):
         self.assertEqual(self.mcp.handle_line("{nope")["error"]["code"], -32700)
@@ -51,6 +53,10 @@ class Protocol(unittest.TestCase):
     def test_unknown_tool_is_a_protocol_error(self):
         reply = self.mcp.handle(request(4, "tools/call", {"name": "paint", "arguments": {}}))
         self.assertEqual(reply["error"]["code"], -32602)
+
+    def test_malformed_params_do_not_stop_the_server(self):
+        for params in ([1], {"name": []}, {"name": "search", "arguments": []}):
+            self.assertEqual(self.mcp.handle(request(4, "tools/call", params))["error"]["code"], -32602)
 
 
 class Tools(unittest.TestCase):
@@ -96,6 +102,8 @@ class Tools(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual(data["steps"][0]["block_id"], "image.adjust.invert")
         self.assertNotIn("tool", data["steps"][0])
+        explained, _ = self.call("plan", target="image.adjust.invert", files=["photo.png"], explain=True)
+        self.assertTrue(explained["steps"][0]["tool"]["license"])
         self.assertFalse(os.path.exists(os.path.join(self.work, "cw-out")))
 
     def test_run_writes_inside_the_workspace_and_reports_steps(self):
@@ -123,12 +131,36 @@ class Tools(unittest.TestCase):
         data, error = self.call("run", target="image.adjust.invert", files=["photo.png"], output_dir="../elsewhere")
         self.assertTrue(error)
         self.assertEqual(data["code"], "output.outside-workspace")
+        data, error = self.call("run", target="image.adjust.invert", files=["photo.png"], output_dir="photo.png")
+        self.assertEqual((error, data["code"]), (True, "output.write-failed"))
+
+    def test_run_preserves_existing_files(self):
+        dest = os.path.join(self.work, "photo.invert.png")
+        with open(dest, "wb") as f:
+            f.write(b"original")
+        data, error = self.call("run", target="image.adjust.invert", files=["photo.png"], output_dir=".")
+        self.assertFalse(error, data)
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), b"original")
+        self.assertTrue(os.path.isfile(data["results"][0]["output"]))
 
     def test_pipeline_errors_pass_through_as_error_1(self):
         data, error = self.call("run", target="image.filter.blur", files=["photo.png"], settings={"radius": 9999})
         self.assertTrue(error)
         self.assertEqual(data["code"], "setting.invalid")
         self.assertTrue(data["fix"])
+
+    def test_plan_does_not_echo_passwords(self):
+        with open(os.path.join(self.work, "private.pdf"), "wb") as f:
+            f.write(b"%PDF")
+        data, error = self.call("plan", target="document.pdf.decrypt", files=["private.pdf"],
+                                settings={"password": "test-passphrase"})
+        self.assertFalse(error, data)
+        self.assertNotIn("test-passphrase", json.dumps(data))
+        data, error = self.call("plan", target="document.pdf.decrypt", files=["private.pdf"],
+                                settings={"password": 984067})
+        self.assertTrue(error)
+        self.assertNotIn("984067", json.dumps(data))
 
     def test_missing_file_and_bad_arguments(self):
         data, error = self.call("plan", target="image.adjust.invert", files=["nope.png"])

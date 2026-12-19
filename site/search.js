@@ -47,7 +47,7 @@
     draw: "generate image", paint: "generate image", sketch: "generate image", illustrate: "generate image",
     art: "generate image", artwork: "generate image", illustration: "generate image",
     photo: "image", photos: "image", picture: "image", pictures: "image", pic: "image", img: "image",
-    movie: "video", film: "video", footage: "video", mp4: "video", song: "audio music", sound: "audio",
+    jpg: "jpeg", movie: "video", film: "video", footage: "video", mp4: "video", song: "audio music", sound: "audio",
     podcast: "audio speech", mp3: "audio", gif: "gif animation", logo: "logo vector trace", icon: "icon vector",
     watermark: "watermark overlay", subtitle: "subtitles", translate: "transcribe", thumbnail: "thumbnail frames",
   };
@@ -140,16 +140,16 @@
     const phrases = Object.keys(SYNONYMS).filter((k) => k.includes(" ")).sort((a, b) => b.length - a.length);
     for (const p of phrases) {
       if (text.includes(" " + p + " ")) {
-        groups.push({ words: terms(SYNONYMS[p]), weight: 1 });
+        groups.push({ words: terms(SYNONYMS[p]) });
         text = text.replace(" " + p + " ", " ");
       }
     }
     const raw = text.trim().split(/\s+/).filter(Boolean);
     raw.forEach(function (w, i) {
       if (STOP.has(w)) return;
-      const key = SYNONYMS[w] ? w : Object.keys(SYNONYMS).find((k) => !k.includes(" ") && stem(k) === stem(w));
+      const key = Object.hasOwn(SYNONYMS, w) ? w : Object.keys(SYNONYMS).find((k) => !k.includes(" ") && stem(k) === stem(w));
       const syn = key ? terms(SYNONYMS[key]) : [];
-      groups.push({ words: [stem(w)].concat(syn.filter((s) => s !== stem(w))), weight: 1, last: i === raw.length - 1 });
+      groups.push({ words: [stem(w)].concat(syn.filter((s) => s !== stem(w))), last: i === raw.length - 1 });
     });
     return groups;
   }
@@ -157,6 +157,8 @@
   /* ---------------------------------------------------------------- scoring */
 
   function search(index, query, filter) {
+    const exact = index.docs.find(d => d.item.id === query.trim().toLowerCase());
+    if (exact) return !filter || filter(exact.item) ? [{ item: exact.item, score: 1 }] : [];
     const groups = queryWords(query);
     if (!groups.length) return [];
     const scores = new Map(), hits = new Map();
@@ -190,24 +192,27 @@
         }
       }
     });
-    let results = [];
+    const phrase = fold(query.trim());
+    const results = [];
     for (const [d, s] of scores) {
       if (filter && !filter(d.item)) continue;
       const coverage = hits.get(d).size / groups.length;      // matching more of the query matters
       const status = d.item.status === "working" ? 1.08 : 1;  // ties go to what works today
-      results.push({ item: d.item, score: s * (0.4 + 0.6 * coverage) * status });
+      const titleMatch = fold(d.item.title).includes(phrase) ? 1.3 : 1;
+      results.push({ item: d.item, score: s * titleMatch * (0.4 + 0.6 * coverage) * status });
     }
     results.sort((a, b) => b.score - a.score);
     const top = results.length ? results[0].score : 0;
     return results.filter((r) => r.score >= top * KEEP_RATIO);
   }
 
-  // the words worth highlighting for a query (stems, so "removing" lights up "remove")
-  function highlightTerms(query) {
-    const out = new Set();
-    for (const g of queryWords(query)) for (const w of g.words) if (w.length >= 2) out.add(w);
-    return out;
+  function matchesQuery(query) {
+    const wanted = queryWords(query).flatMap(group => group.words);
+    return word => {
+      const term = stem(fold(word));
+      return wanted.some(w => w === term || (w.length >= 3 && term.startsWith(w)));
+    };
   }
 
-  window.CWSearch = { build: build, search: search, terms: terms, stem: stem, highlightTerms: highlightTerms };
+  window.CWSearch = { build, search, matchesQuery };
 })();

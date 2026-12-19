@@ -1,4 +1,4 @@
-"""Build site/data/utilities.json for the website's search.
+"""Build the search index and static CLI reference.
 
     .venv/bin/python tools/build_site.py
 
@@ -13,8 +13,10 @@ It also writes the numbers the README shows, so they never go stale:
   site/assets/stats.svg    the numbers strip under the README hero
 """
 import glob
+from html import escape
 import json
 import os
+from pathlib import Path
 import sys
 
 import yaml
@@ -69,6 +71,9 @@ WORDS = {"3d": "3D", "2d": "2D", "svg": "SVG", "pdf": "PDF", "pdfa": "PDF/A", "o
          "uv": "UV", "ai": "AI", "docx": "DOCX", "pptx": "PPTX", "xlsx": "XLSX", "html": "HTML", "epub": "EPUB",
          "png": "PNG", "jpeg": "JPEG", "webp": "WebP", "srt": "SRT", "vtt": "VTT", "midi": "MIDI", "ico": "ICO",
          "qr": "QR", "cvd": "colour-blindness", "dpi": "DPI", "fps": "FPS", "lufs": "LUFS", "eq": "EQ"}
+
+
+TITLES = load(Path(ROOT, "site", "titles.yaml"))
 
 
 def words(slug):
@@ -130,7 +135,7 @@ def task_for(domain, group, operation):
 
 def entry(uid, summary, inp, out, priority, status, title=None, recipe=False):
     domain, group, operation = (uid.split(".") + ["", ""])[:3]
-    return {"id": uid, "title": title or title_for(domain, group, operation, recipe),
+    return {"id": uid, "title": title or TITLES.get(uid) or title_for(domain, group, operation, recipe),
             "domain": domain, "domainLabel": DOMAINS.get(domain, domain.title()),
             "task": task_for(domain, group, operation),
             "group": group, "operation": operation, "summary": (summary or "").strip(),
@@ -138,7 +143,12 @@ def entry(uid, summary, inp, out, priority, status, title=None, recipe=False):
 
 
 def main():
-    items = {}
+    def primary_type(ports):
+        return next((p["type"] for p in ports.values() if p.get("primary")), "")
+
+    items, settings = {}, {}
+    bound = {b for path in Path(ROOT, "providers").glob("*/machine.yaml")
+             for b in load(path).get("bindings") or []}
     research = load(os.path.join(ROOT, "docs", "research", "utilities.yaml")) or {}
     for u in research.get("utilities", []):
         status = "mapped" if u.get("implementation") else "gap"
@@ -146,10 +156,13 @@ def main():
                                u.get("title"))
     for path in glob.glob(os.path.join(ROOT, "spec", "capabilities", "**", "*.yaml"), recursive=True):
         c = load(path)
-        prim = lambda ports: next((p["type"] for p in ports.values() if p.get("primary")), "")
-        old = items.get(c["capability"], {})
-        items[c["capability"]] = entry(c["capability"], c["summary"], prim(c["inputs"]), prim(c["outputs"]),
-                                       old.get("priority", "P0"), "working", c.get("title"))
+        uid = c["capability"]
+        if uid + "@" + str(c["version"]).split(".")[0] not in bound:
+            continue
+        settings[uid] = c.get("settings") or {}
+        old = items.get(uid, {})
+        items[uid] = entry(uid, c["summary"], primary_type(c["inputs"]), primary_type(c["outputs"]),
+                           old.get("priority", "P0"), "working", c.get("title"))
     for path in glob.glob(os.path.join(ROOT, "recipes", "**", "*.yaml"), recursive=True):
         r = load(path)
         items[r["recipe"]] = {**entry(r["recipe"], r.get("summary"), r.get("input"), r.get("output"), "P1", "working",
@@ -162,21 +175,57 @@ def main():
     counts = {s: sum(1 for e in out if e["status"] == s) for s in ("working", "mapped", "gap")}
     projects = len({u.get("implementation") for u in research.get("utilities", [])
                     if u.get("implementation") not in (None, "recipe")})
+    write_reference(out, settings)
     write_stats(len(out), counts["working"], len({e["domain"] for e in out}), projects)
     print(f"✓ {len(out)} utilities · {counts['working']} working · {counts['mapped']} mapped · {counts['gap']} gaps")
+
+
+def write_reference(items, settings):
+    groups = {}
+    for item in items:
+        if item["status"] == "working":
+            groups.setdefault(item["domain"], []).append(item)
+    sections = []
+    for domain, entries in groups.items():
+        sections.append(f'<section id="{escape(domain)}"><h2>{escape(entries[0]["domainLabel"])}</h2>')
+        for item in entries:
+            uid = item["id"]
+            flags = []
+            for key, rule in settings.get(uid, {}).items():
+                choices = rule.get("enum") or [rule["type"]]
+                hint = " | ".join(map(str, choices))
+                if "minimum" in rule and "maximum" in rule:
+                    hint += f' from {rule["minimum"]} to {rule["maximum"]}'
+                if "default" in rule and "password" not in key:
+                    hint += f' (default {json.dumps(rule["default"], ensure_ascii=False)})'
+                flags.append(f'<li><code>--{escape(key.replace("_", "-"))}</code> {escape(hint)}</li>')
+            sections.append(
+                f'<article id="{escape(uid)}"><h3><a href="./?q={escape(uid)}">{escape(item["title"])}</a></h3>'
+                f'<code>{escape(uid)}</code> · {escape(item["input"])} → {escape(item["output"])}'
+                f'<p>{escape(item["summary"])}</p>')
+            if flags:
+                sections.append("<ul>" + "".join(flags) + "</ul>")
+            sections.append("</article>")
+        sections.append('<a class="back" href="#reference">Back to media types</a></section>')
+    links = " ".join(f'<a href="#{escape(d)}">{escape(entries[0]["domainLabel"])}</a>'
+                     for d, entries in groups.items())
+    site = Path(ROOT, "site")
+    template = (site / "reference.template").read_text(encoding="utf-8")
+    page = template.replace("{{ domains }}", links).replace("{{ utilities }}", "\n".join(sections))
+    (site / "reference.html").write_text(page, encoding="utf-8")
 
 
 def write_stats(total, working, domains, projects):
     with open(os.path.join(ROOT, "site", "data", "stats.json"), "w", encoding="utf-8") as f:
         json.dump({"utilities": total, "working": working, "domains": domains, "projects": projects,
-                   "badge": f"{working} working \u00b7 {total} mapped"}, f)
+                   "badge": f"{working} working \u00b7 {total} listed"}, f)
     cells = [(f"{total}", "utilities"), (f"{working}", "work today"), (f"{domains}", "creative domains"),
-             (f"{projects}", "open-source projects")]
+             (f"{projects}", "projects mapped")]
     w, h = 1600, 240
     col = w / len(cells)
     font = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" '
-             f'aria-label="{total} utilities, {working} work today, {domains} creative domains, {projects} open-source projects">',
+             f'aria-label="{total} utilities, {working} work today, {domains} creative domains, {projects} projects mapped">',
              '<defs><linearGradient id="n" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#C9A6FF"/>'
              '<stop offset="0.55" stop-color="#7C5CFF"/><stop offset="1" stop-color="#FF7AA2"/></linearGradient>'
              '<radialGradient id="g" cx="0.5" cy="0" r="0.9"><stop offset="0" stop-color="#7C5CFF" stop-opacity="0.22"/>'
