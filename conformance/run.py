@@ -63,8 +63,9 @@ for block in registry.blocks():
             result = pipeline.run(block["id"], [fixture])[0]
             out = result["output"]
             want = next(p["type"] for p in block["outputs"].values() if p.get("primary"))
-            if want != "Any":
-                assert out["type"] == want, f"output type {out['type']}, contract says {want}"
+            if want == "Any":
+                want = registry.type_for_file(fixture) or "Any"
+            assert out["type"] == want, f"output type {out['type']}, contract says {want}"
             assert os.path.exists(out["path"]), "output file missing"
             if out["format"] == "png":
                 size = png_size(out["path"])

@@ -26,6 +26,13 @@ class PdfplumberTests(unittest.TestCase):
                              text=True, encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
+    def test_rejects_empty_page_in_nonempty_selection(self):
+        response = self.call({"method": "invoke", "params": {
+            "capability": "document.extract.tables@1", "settings": {"pages": "1,,1"},
+            "inputs": {"document": {"path": TABLE_PDF}}, "output_dir": self.tmp,
+        }})[0]
+        self.assertIn("empty page", response["error"]["message"])
+
     def test_extracts_tables_as_json_and_csv(self):
         res_json = self.call({"method": "invoke", "params": {
             "capability": "document.extract.tables@1", "settings": {"format": "json", "pages": ""},

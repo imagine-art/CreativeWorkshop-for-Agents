@@ -38,25 +38,27 @@ def _build_preset_lut(preset, size=17, strength=1.0):
         graded = np.clip(0.08 + 0.84 * t, 0.0, 1.0)
     elif preset == "high-contrast":
         graded = np.clip((t - 0.5) * 1.32 + 0.5, 0.0, 1.0)
-    else:
+    elif preset == "identity":
         graded = t
+    else:
+        raise ValueError(f"invalid LUT preset {preset!r}")
     alpha = max(0.0, min(1.0, float(strength)))
     lut.table = np.clip((1.0 - alpha) * t + alpha * graded, 0.0, 1.0)
     return lut
 
 
 def lut_create(inp, s, out_dir):
-    overrides = {}
-    try:
-        with open(inp, encoding="utf-8") as f:
-            raw = json.load(f)
-        if isinstance(raw, dict):
-            overrides = raw
-    except Exception:
-        pass
-    preset = str(overrides.get("preset", s.get("preset", "warm")))
-    size = max(2, min(65, int(overrides.get("size", s.get("size", 17)))))
-    strength = float(overrides.get("strength", s.get("strength", 1.0)))
+    with open(inp, encoding="utf-8") as f:
+        overrides = json.load(f)
+    if not isinstance(overrides, dict):
+        raise ValueError("LUT spec must be a JSON object")
+    preset = overrides.get("preset", s.get("preset", "warm"))
+    size = overrides.get("size", s.get("size", 17))
+    strength = overrides.get("strength", s.get("strength", 1.0))
+    if type(size) is not int or not 2 <= size <= 65:
+        raise ValueError("size must be an integer between 2 and 65")
+    if type(strength) not in (int, float) or not 0 <= strength <= 1:
+        raise ValueError("strength must be a number between 0 and 1")
     lut = _build_preset_lut(preset, size=size, strength=strength)
     out = os.path.join(out_dir, f"{preset}.cube")
     colour.write_LUT(lut, out)

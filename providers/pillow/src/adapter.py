@@ -665,7 +665,7 @@ def composite_grid(image, s):
         x = c_i * (tile_w + gap)
         y = r_i * (tile_h + gap)
         if use_alpha:
-            canvas.paste(fitted, (x, y), mask=fitted.getchannel("A"))
+            canvas.alpha_composite(fitted, (x, y))
         else:
             canvas.paste(fitted, (x, y))
     return canvas
@@ -749,10 +749,8 @@ def composite_overlay(image, s):
     gx, gy = GRAVITY.get(pos, (1.0, 1.0))
     x = margin + round(max(0, base.width - ov.width - 2 * margin) * gx)
     y = margin + round(max(0, base.height - ov.height - 2 * margin) * gy)
-    layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    layer.paste(ov, (x, y), ov)
-    out = Image.alpha_composite(base, layer)
-    return out if _has_alpha(image) else out.convert("RGB")
+    base.alpha_composite(ov, (x, y))
+    return base if _has_alpha(image) else base.convert("RGB")
 
 
 def composite_blend(image, s):
@@ -763,7 +761,8 @@ def composite_blend(image, s):
     base = image.convert("RGB")
     if top_path:
         with Image.open(top_path) as top_im:
-            top = top_im.convert("RGB").resize(base.size, Image.Resampling.LANCZOS)
+            layer = top_im.convert("RGBA").resize(base.size, Image.Resampling.LANCZOS)
+            top = layer.convert("RGB")
     else:
         top = base.copy()
 
@@ -785,6 +784,8 @@ def composite_blend(image, s):
         raise ValueError(f"unsupported blend mode: {mode}")
 
     out = Image.blend(base, blended, opacity)
+    if top_path:
+        out = Image.composite(out, base, layer.getchannel("A"))
     if _has_alpha(image):
         rgba = out.convert("RGBA")
         rgba.putalpha(image.convert("RGBA").getchannel("A"))
@@ -868,7 +869,7 @@ def sprite_pack(zip_path, s, output_dir):
         r, c = divmod(idx, cols)
         x = c * (cell_w + padding)
         y = r * (cell_h + padding)
-        sheet.paste(im, (x, y), im)
+        sheet.paste(im, (x, y))
         atlas.append({"name": name, "x": x, "y": y, "w": im.width, "h": im.height})
     saved = _save(sheet, output_dir, fmt="png", name="spritesheet")
     saved["props"]["frames"] = count

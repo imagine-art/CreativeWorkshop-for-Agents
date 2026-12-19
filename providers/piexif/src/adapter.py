@@ -7,7 +7,12 @@ import sys
 import fitz
 import mutagen
 import piexif
+from mutagen.easyid3 import EasyID3
+from mutagen.id3 import COMM, TCOP, TIT2, TPE1
+from mutagen.wave import RiffFile
 from PIL import ExifTags, Image, ImageOps, PngImagePlugin
+
+EasyID3.RegisterTXXXKey("description", "Description")
 
 _IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"}
 _AUDIO_EXTS = {"mp3", "flac", "ogg", "m4a", "mp4", "opus", "wav", "aiff"}
@@ -88,16 +93,21 @@ def _read_metadata(src):
     return info
 
 
+def _require_single_frame(im):
+    if getattr(im, "n_frames", 1) > 1:
+        raise ValueError("metadata edits require a single-frame image to avoid losing frames")
+
+
 def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     ext = os.path.splitext(src)[1].lower().lstrip(".") or "bin"
     out = os.path.join(out_dir, f"stripped.{ext}")
 
     if ext in _IMAGE_EXTS:
         with Image.open(src) as im:
-            im.load()
+            _require_single_frame(im)
             icc = im.info.get("icc_profile") if keep_icc else None
-            work = ImageOps.exif_transpose(im) if keep_orientation else im
-            clean = Image.frombytes(work.mode, work.size, work.tobytes())
+            clean = ImageOps.exif_transpose(im) if keep_orientation else im.copy()
+            clean.info = {k: v for k, v in clean.info.items() if k == "transparency"}
             save_kwargs = {}
             if icc:
                 save_kwargs["icc_profile"] = icc
@@ -111,10 +121,7 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
         doc = fitz.open(src)
         try:
             doc.set_metadata({})
-            try:
-                doc.del_xml_metadata()
-            except Exception:
-                pass
+            doc.del_xml_metadata()
             pages = len(doc)
             doc.save(out, garbage=3, deflate=True)
         finally:
@@ -124,16 +131,17 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     if ext in _AUDIO_EXTS:
         shutil.copyfile(src, out)
         audio = mutagen.File(out)
-        if audio is not None:
-            try:
-                audio.delete()
-                audio.save()
-            except Exception:
-                pass
+        if audio is None:
+            raise ValueError("unrecognized audio file")
+        audio.delete()
+        if ext == "wav":
+            with open(out, "r+b") as f:
+                for chunk in reversed(RiffFile(f).root.subchunks()):
+                    if chunk.id == "LIST" and chunk.name == "INFO":
+                        chunk.delete()
         return out, ext, {"bytes": os.path.getsize(out)}
 
-    shutil.copyfile(src, out)
-    return out, ext, {"bytes": os.path.getsize(out)}
+    raise ValueError(f"cannot strip metadata from .{ext} files")
 
 
 def _write_metadata(src, out_dir, s):
@@ -165,6 +173,7 @@ def _write_metadata(src, out_dir, s):
 
     if ext in ("jpg", "jpeg", "webp", "tif", "tiff"):
         with Image.open(src) as im:
+            _require_single_frame(im)
             im.load()
             try:
                 exif_dict = piexif.load(im.info.get("exif", b"")) if im.info.get("exif") else {"0th": {}, "Exif": {}, "GPS": {}, "1st": {}}
@@ -186,34 +195,34 @@ def _write_metadata(src, out_dir, s):
 
     if ext == "png":
         with Image.open(src) as im:
+            _require_single_frame(im)
             im.load()
             pnginfo = PngImagePlugin.PngInfo()
-            if title:
-                pnginfo.add_text("Title", title)
-            if author:
-                pnginfo.add_text("Author", author)
-            if copyright_str:
-                pnginfo.add_text("Copyright", copyright_str)
-            if description:
-                pnginfo.add_text("Description", description)
+            tags = {"Title": title, "Author": author, "Copyright": copyright_str, "Description": description}
+            for key, value in (im.text | {k: v for k, v in tags.items() if v}).items():
+                pnginfo.add_text(key, value)
             im.save(out, format="PNG", pnginfo=pnginfo)
             return out, "png", {"width": im.width, "height": im.height, "mode": im.mode}
 
     if ext in _AUDIO_EXTS:
         shutil.copyfile(src, out)
         audio = mutagen.File(out, easy=True)
-        if audio is not None:
-            if title:
-                audio["title"] = [title]
-            if author:
-                audio["artist"] = [author]
-            if copyright_str:
-                audio["copyright"] = [copyright_str]
-            audio.save()
+        if audio is None:
+            raise ValueError("unrecognized audio file")
+        if ext in ("wav", "aiff"):
+            if audio.tags is None:
+                audio.add_tags()
+            for frame, value in ((TIT2, title), (TPE1, author), (TCOP, copyright_str), (COMM, description)):
+                if value:
+                    audio.tags.add(frame(encoding=3, text=value))
+        else:
+            for key, value in (("title", title), ("artist", author), ("copyright", copyright_str), ("description", description)):
+                if value:
+                    audio[key] = [value]
+        audio.save()
         return out, ext, {"bytes": os.path.getsize(out)}
 
-    shutil.copyfile(src, out)
-    return out, ext, {"bytes": os.path.getsize(out)}
+    raise ValueError(f"cannot write metadata to .{ext} files")
 
 
 def invoke(params):

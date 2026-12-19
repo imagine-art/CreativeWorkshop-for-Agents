@@ -68,10 +68,10 @@ class Registry:
         words = [w for w in text.lower().replace(".", " ").split() if w]
         found = []
         for b in self.blocks():
-            if input_type and _primary(b["inputs"])[1] != input_type:
-                if not (output_type is None and _primary(b["inputs"])[1] == "Any"):
-                    continue
-            if output_type and _primary(b["outputs"])[1] != output_type:
+            if input_type and _primary(b["inputs"])[1] not in (input_type, "Any"):
+                continue
+            result = _primary(b["outputs"])[1]
+            if output_type and result != output_type and not (result == "Any" and input_type == output_type):
                 continue
             haystack = f"{b['id']} {b['summary']}".lower()
             score = sum(w in haystack for w in words)
@@ -148,7 +148,9 @@ class Registry:
                 if inner is None:
                     break
                 level = max(level, self._level(inner, stack + (block_id,)))
-                current = _primary(self._blocks[inner]["outputs"])[1]
+                out_type = _primary(self._blocks[inner]["outputs"])[1]
+                if out_type != "Any":
+                    current = out_type
             level += 1
         self._levels[block_id] = level
         return level

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib import TTFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -41,6 +42,18 @@ class FontToolsTests(unittest.TestCase):
         self.assertEqual(web["format"], "woff2")
         desk = self.invoke("font.convert.desktop@1", font_path=web["path"])["result"]["outputs"]["font"]
         self.assertEqual(desk["format"], "ttf")
+
+    def test_static_instance_pins_unspecified_axes_at_defaults(self):
+        path = os.path.join(self.tmp, "variable.ttf")
+        with TTFont(FONT) as font:
+            builder = FontBuilder(font=font)
+            builder.setupFvar([("wght", 100, 400, 900, "Weight"), ("wdth", 50, 100, 150, "Width")], [])
+            builder.setupGvar({})
+            builder.save(path)
+        result = self.invoke("font.instance.static@1", path, {"axes": "wght=700"})["result"]["outputs"]["font"]
+        with TTFont(result["path"]) as static:
+            self.assertNotIn("fvar", static)
+            self.assertEqual(static["OS/2"].usWeightClass, 700)
 
     def test_coverage_lists_every_codepoint(self):
         path = os.path.join(self.tmp, "many.ttf")

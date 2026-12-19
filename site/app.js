@@ -22,6 +22,14 @@
     Text: "text.txt", Data: "data.json", Palette: "colors.palette", LUT: "look.cube",
     ColorProfile: "profile.icc", Archive: "files.zip", Any: "file.png",
   };
+  const EXAMPLE_FILES = {
+    "document.convert.markup": "article.md",
+    "document.convert.markdown-to-pdf": "article.md",
+    "document.convert.html-to-pdf": "page.html",
+    "document.convert.office-format": "sheet.xlsx",
+    "image.animated.optimize": "animation.gif",
+    "image.animated.extract-frames": "animation.gif",
+  };
   const MODES = { first: "Mac / Linux", windows: "Windows", ai: "Give to AI", local: "Local repo" };
   const STATUS = { working: "Works now", mapped: "Coming", gap: "No tool yet" };
   const $ = id => document.getElementById(id);
@@ -37,7 +45,7 @@
 
   function runSpec(item) {
     const id = item.id;
-    const file = id === "document.convert.markup" ? "article.md" : FILES[item.input];
+    const file = EXAMPLE_FILES[id] || FILES[item.input];
     const password = id === "document.pdf.encrypt" || id === "document.pdf.decrypt";
     const command = password ? "describe " + id : "run " + id + " " + file;
     const note = password

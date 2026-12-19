@@ -14,6 +14,8 @@ def _shape(inp, text, font_size, direction):
         data = f.read()
     blob = hb.Blob(data)
     face = hb.Face(blob)
+    if not face.glyph_count:
+        raise ValueError("font contains no readable glyphs")
     font = hb.Font(face)
     upm = face.upem or 1000
     scale = float(font_size) / float(upm)
@@ -24,7 +26,7 @@ def _shape(inp, text, font_size, direction):
         buf.direction = direction
     hb.shape(font, buf)
     infos = buf.glyph_infos
-    positions = buf.glyph_positions
+    positions = buf.glyph_positions or ()
     extents = font.get_font_extents(buf.direction)
     glyphs = []
     pen_x = 0.0

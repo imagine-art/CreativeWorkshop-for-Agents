@@ -69,8 +69,12 @@ class PdfcpuTests(unittest.TestCase):
         frm = self.invoke("document.pdf.read-form@1")
         self.assertEqual(frm["result"]["outputs"]["fields"]["props"]["field_count"], 0)
 
-        merged = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": SAMPLE_PDF})
-        self.assertEqual(merged["result"]["outputs"]["document"]["props"]["pages"], 4)
+    def test_merge_includes_only_requested_files(self):
+        for extras, count in (("", 1), (SAMPLE_PDF, 2)):
+            merged = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": extras})
+            props = merged["result"]["outputs"]["document"]["props"]
+            self.assertEqual(props["pages"], 2 * count)
+            self.assertEqual(props["merged_files"], count)
 
     def test_read_form_does_not_hide_pdf_errors(self):
         malformed = os.path.join(self.tmp, "broken.pdf")

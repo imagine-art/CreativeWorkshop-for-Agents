@@ -89,30 +89,31 @@ class Pipeline:
         return steps
 
     def plan(self, target, files, settings=None, constraints=None):
-        recipe = self.load(target, settings)
-        steps = self.compile(recipe, constraints=constraints)
-        refs = self._inputs(recipe, files)
+        recipe, steps, refs = self._prepare(target, files, settings, constraints)
+        kinds = {ref["type"] for ref in refs}
+        in_type = out_type = kinds.pop() if len(kinds) == 1 else "Any"
         current, planned = refs, []
         for step in steps:
             hits = [self.executor.lookup(step, {step["in_port"]: ref}) for ref in current]
             current = [hit[step["out_port"]] for hit in hits] if all(hits) else []
-            planned.append({**_public(step), "cached": bool(current)})
-        return {"recipe": recipe["name"], "input": recipe["input"], "output": steps[-1]["out_type"] if steps else recipe["input"],
+            record = _public(step, out_type)
+            out_type = record["out_type"]
+            planned.append({**record, "cached": bool(current)})
+        return {"recipe": recipe["name"], "input": in_type, "output": out_type,
                 "files": len(refs), "steps": planned}
 
     def run(self, target, files, settings=None, on_step=None, constraints=None):
-        recipe = self.load(target, settings)
-        steps = self.compile(recipe, constraints=constraints)
+        _, steps, refs = self._prepare(target, files, settings, constraints)
         results = []
         try:
-            for source, ref in zip(files, self._inputs(recipe, files)):
+            for source, ref in zip(files, refs):
                 current, trail = ref, []
                 for index, step in enumerate(steps, start=1):
                     done = self.executor.execute(step, {step["in_port"]: current})
+                    record = _public(step, current["type"])
                     current = done["outputs"][step["out_port"]]
-                    record = {**_public(step), "index": index, "cached": done["cached"],
-                              "seconds": done["seconds"], "provider": done["provider"],
-                              "upstream_version": done["upstream_version"], "output": current}
+                    record.update(index=index, cached=done["cached"], seconds=done["seconds"],
+                                  provider=done["provider"], upstream_version=done["upstream_version"], output=current)
                     trail.append(record)
                     if on_step:
                         on_step(source, record)
@@ -122,6 +123,35 @@ class Pipeline:
         return results
 
     # ------------------------------------------------------------ helpers
+
+    def _prepare(self, target, files, settings, constraints):
+        recipe = self.load(target, settings)
+        steps = self.compile(recipe, constraints=constraints)
+        refs = self._inputs(recipe, files)
+        workspace = (constraints or {}).get("workspace", "")
+        for step in steps:
+            step["display_settings"] = step["settings"].copy()
+            for name, value in step["settings"].items():
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                if name in ("extra_audio", "extra_images", "extra_pdfs", "extra_videos"):
+                    paths = value.split(",")
+                elif name.endswith("_path") or name in ("reference", "second_video"):
+                    paths = [value]
+                else:
+                    continue
+                resolved = []
+                for item in paths:
+                    if not item.strip():
+                        continue
+                    path = os.path.abspath(os.path.join(workspace, os.path.expanduser(item.strip())))
+                    if not os.path.isfile(path):
+                        raise _error("input.not-found", f"no file at {path}", f"check {name}", step["where"])
+                    if step["deterministic"]:
+                        path = self.store.put(path, self.registry.type_for_file(path) or "Any")["path"]
+                    resolved.append(path)
+                step["settings"][name] = ",".join(resolved)
+        return recipe, steps, refs
 
     def _inputs(self, recipe, files):
         if not files:
@@ -186,9 +216,10 @@ def _validate(block, given, where):
     return result
 
 
-def _public(step):
-    return {k: step[k] for k in ("block_id", "version", "depth", "parent", "where", "in_type", "out_type")} | {
-        "settings": {k: "***" if k.endswith("password") else v for k, v in step["settings"].items()},
+def _public(step, in_type):
+    return {k: step[k] for k in ("block_id", "version", "depth", "parent", "where")} | {
+        "in_type": in_type, "out_type": in_type if step["out_type"] == "Any" else step["out_type"],
+        "settings": {k: "***" if k.endswith("password") else v for k, v in step["display_settings"].items()},
         "provider": step["impl"]["machine"], "upstream_version": step["impl"].get("upstream_version")}
 
 

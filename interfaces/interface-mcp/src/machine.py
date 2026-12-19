@@ -202,7 +202,7 @@ class MCP:
 
     def plan(self, target, files, settings=None, explain=False):
         target, files = self._target(target), self._files(files)
-        plan = self.pipeline.plan(target, files, settings or None, {})
+        plan = self.pipeline.plan(target, files, settings or None, {"workspace": self.workspace})
         plan["steps"] = [_step(s, explain, self.registry) for s in plan["steps"]]
         plan["will_run"] = sum(not s["cached"] for s in plan["steps"])
         return plan
@@ -210,7 +210,7 @@ class MCP:
     def run(self, target, files, settings=None, explain=False, output_dir="cw-out"):
         target, files = self._target(target), self._files(files)
         out_dir = self._inside_workspace(output_dir)
-        results = self.pipeline.run(target, files, settings or None, None, {})
+        results = self.pipeline.run(target, files, settings or None, None, {"workspace": self.workspace})
         outputs = []
         for result in results:
             ref = result["output"]

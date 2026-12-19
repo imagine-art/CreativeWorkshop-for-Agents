@@ -114,6 +114,27 @@ class Tools(unittest.TestCase):
         self.assertTrue(os.path.normcase(output).startswith(os.path.normcase(os.path.realpath(self.work))))
         self.assertEqual(data["results"][0]["steps"][0]["block_id"], "image.adjust.invert")
 
+    def test_secondary_inputs_follow_workspace_and_file_contents(self):
+        layer = os.path.join(self.work, "layer.png")
+        for target, setting, value in (("image.composite.overlay", "overlay_path", "layer.png"),
+                                       ("image.composite.grid", "extra_images", "photo.png, layer.png")):
+            args = {"target": target, "files": ["photo.png"], "settings": {setting: value}}
+            shutil.copy(FIXTURE, layer)
+            first, error = self.call("run", **args)
+            self.assertFalse(error, first)
+            self.assertEqual(first["results"][0]["steps"][0]["settings"][setting], value)
+            self.assertEqual(self.call("plan", **args)[0]["will_run"], 0)
+            shutil.copy(os.path.join(os.path.dirname(FIXTURE), "text-sample.png"), layer)
+            planned, error = self.call("plan", **args)
+            self.assertFalse(error, planned)
+            second, error = self.call("run", **args)
+            self.assertFalse(error, second)
+            self.assertEqual(planned["will_run"] + second["steps_cached"], 1)
+            with open(first["results"][0]["output"], "rb") as a, open(second["results"][0]["output"], "rb") as b:
+                self.assertNotEqual(a.read(), b.read())
+            os.remove(layer)
+            self.assertEqual(self.call("plan", **args)[0]["code"], "input.not-found")
+
     def test_run_a_recipe_file(self):
         recipe = os.path.join(ROOT, "recipes", "image", "social", "retro-avatar.yaml")
         data, error = self.call("run", target=recipe, files=["photo.png"], output_dir="avatars")

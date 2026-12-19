@@ -18,7 +18,7 @@ def _parse_pages(spec, total):
     for part in raw.split(","):
         part = part.strip()
         if not part:
-            continue
+            raise ValueError("empty page in selection")
         if "-" in part:
             a, b = part.split("-", 1)
             lo, hi = int(a), int(b)

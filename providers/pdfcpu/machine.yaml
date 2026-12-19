@@ -56,7 +56,7 @@ bindings:
   - document.pdf.watermark@1
   - document.pdf.read-form@1
 
-version: 0.2.0
+version: 0.2.1
 status: experimental
 license: Apache-2.0
 maintainers: []

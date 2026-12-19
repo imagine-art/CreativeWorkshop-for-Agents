@@ -44,6 +44,16 @@ class HarfBuzzTests(unittest.TestCase):
             data = json.load(f)
         self.assertEqual(len(data["glyphs"]), 2)
 
+    def test_empty_text_and_unreadable_font(self):
+        empty, invalid = self.call(*({"method": "invoke", "params": {
+            "capability": "font.shape.measure@1", "settings": {"text": text},
+            "inputs": {"font": {"path": path}}, "output_dir": self.tmp,
+        }} for path, text in [(FONT, ""), (__file__, "ABC")]))
+        props = empty["result"]["outputs"]["metrics"]["props"]
+        self.assertEqual(props["width"], 0)
+        self.assertEqual(props["glyph_count"], 0)
+        self.assertIn("no readable glyphs", invalid["error"]["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

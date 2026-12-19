@@ -29,15 +29,18 @@ def _rows_to_markdown(rows):
     return "\n".join(lines)
 
 
+def _sheet_markdown(name, rows):
+    rows = [r for r in rows if any(c is not None and c != "" for c in r)]
+    return f"## {name}\n\n{_rows_to_markdown(rows)}"
+
+
 def _xlsx_to_markdown(path):
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     try:
         sections = []
         for name in wb.sheetnames:
             ws = wb[name]
-            rows = [list(r) for r in ws.iter_rows(values_only=True)]
-            rows = [r for r in rows if any(c is not None and str(c) != "" for c in r)]
-            sections.append(f"## {name}\n\n{_rows_to_markdown(rows)}")
+            sections.append(_sheet_markdown(name, ws.iter_rows(values_only=True)))
         return "\n\n".join(sections).strip() + "\n"
     finally:
         wb.close()
@@ -48,7 +51,7 @@ def _load_tabular(path, sheet=""):
     if ext == "xlsx":
         wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
         try:
-            target = sheet if sheet and sheet in wb.sheetnames else wb.sheetnames[0]
+            target = sheet or wb.sheetnames[0]
             ws = wb[target]
             return target, [list(r) for r in ws.iter_rows(values_only=True)]
         finally:
@@ -92,8 +95,7 @@ def invoke(params):
 
     if cap == "document.convert.office-format@1":
         to = str(s.get("to", "csv")).lower()
-        sheet = str(s.get("sheet", "")).strip()
-        sheet_name, rows = _load_tabular(src, sheet)
+        sheet_name, rows = _load_tabular(src, s.get("sheet", ""))
 
         if to == "csv":
             out = os.path.join(out_dir, "converted.csv")
@@ -114,8 +116,14 @@ def invoke(params):
             if rows is None:
                 text = _extract_markdown(src)
                 rows = [[line] for line in text.splitlines() if line.strip()]
-            for row in rows:
-                ws.append(["" if v is None else v for v in row])
+            for i, row in enumerate(rows, 1):
+                for j, value in enumerate(row, 1):
+                    cell = ws.cell(i, j)
+                    if isinstance(value, str) and len(value) > 32767:
+                        raise ValueError(f"Cell {cell.coordinate} exceeds the XLSX limit of 32767 characters")
+                    cell.value = value
+                    if isinstance(value, str):
+                        cell.data_type = "s"
             wb.save(out)
             return {"outputs": {"document": {"path": out, "format": "xlsx", "props": {"rows": len(rows)}}}}
 
@@ -123,6 +131,8 @@ def invoke(params):
             out = os.path.join(out_dir, "converted.json")
             if rows is not None and len(rows) >= 2:
                 headers = [str(h) if h is not None else f"col_{i}" for i, h in enumerate(rows[0])]
+                if len(set(headers)) != len(headers) or any(len(r) > len(headers) for r in rows[1:]):
+                    raise ValueError("JSON export requires a unique column name for every column")
                 records = [dict(zip(headers, r)) for r in rows[1:]]
                 payload = {"sheet": sheet_name, "rows": records}
             elif rows is not None:
@@ -134,7 +144,12 @@ def invoke(params):
             return {"outputs": {"document": {"path": out, "format": "json", "props": {"bytes": os.path.getsize(out)}}}}
 
         if to == "md":
-            text = _extract_markdown(src)
+            if os.path.splitext(src)[1].lower() == ".xlsx":
+                text = _sheet_markdown(sheet_name, rows).strip() + "\n"
+            elif rows is not None:
+                text = _rows_to_markdown(rows) + "\n"
+            else:
+                text = _extract_markdown(src)
             out = os.path.join(out_dir, "converted.md")
             with open(out, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)

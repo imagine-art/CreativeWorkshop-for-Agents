@@ -29,6 +29,24 @@ class TestC2paAdapter(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_partial_credentials_never_select_a_test_signer(self):
+        for key in ("cert_path", "key_path"):
+            with self.assertRaisesRegex(ValueError, "cert_path and key_path"):
+                adapter.invoke({
+                    "capability": "media.provenance.sign@1",
+                    "inputs": {"file": {"path": self.png}},
+                    "settings": {key: "provided.pem"},
+                    "output_dir": self.tmp.name,
+                })
+
+    def test_unreadable_input_is_not_an_unsigned_asset(self):
+        with self.assertRaises(FileNotFoundError):
+            adapter.invoke({
+                "capability": "media.provenance.verify@1",
+                "inputs": {"file": {"path": self.png + ".missing"}},
+                "output_dir": self.tmp.name,
+            })
+
     def test_verify_unsigned_then_sign_and_verify(self):
         out_dir = os.path.join(self.tmp.name, "out")
         os.makedirs(out_dir)

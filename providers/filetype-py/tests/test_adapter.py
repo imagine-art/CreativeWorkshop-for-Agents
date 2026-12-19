@@ -19,6 +19,17 @@ class TestFiletypePyAdapter(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_text_signatures_follow_the_outer_document(self):
+        for sample, expected in (
+            ("<html><body><svg/></body></html>", "html"),
+            ('\ufeff{"icon":"<svg/>"}', "json"),
+            ('<?xml version="1.0"?><svg/>', "svg"),
+            ("x" * 4095 + "☃", "txt"),
+        ):
+            with open(self.png, "w", encoding="utf-8") as f:
+                f.write(sample)
+            self.assertEqual(adapter._probe_file_type(self.png)["extension"], expected)
+
     def test_probe_and_checksum(self):
         out_dir = os.path.join(self.tmp.name, "out")
         os.makedirs(out_dir)

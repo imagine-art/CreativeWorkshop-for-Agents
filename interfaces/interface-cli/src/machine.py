@@ -94,7 +94,7 @@ class CLI:
             print(f"\n  {c['b']}made of{c['r']}")
             for item in recipe["steps"]:
                 name, settings = (item, {}) if isinstance(item, str) else next(iter(item.items()))
-                extra = f": {_flow(settings)}" if settings else ""
+                extra = f": {json.dumps(settings)}" if settings else ""
                 print(f"    {c['d']}-{c['r']} {name}{c['d']}{extra}{c['r']}")
         if not options.get("explain"):
             ready = f"{c['g']}● ready{c['r']}" if b["implementations"] else f"{c['y']}○ not available yet{c['r']}"
@@ -113,7 +113,7 @@ class CLI:
                     print(f"        {c['d']}-{c['r']} {name}{c['d']}{extra}{c['r']}")
         short = b["id"].split(".", 1)[1]
         example = {n: r["default"] for n, r in b["settings"].items() if "default" in r}
-        print(f"\n  {c['d']}in a chain:{c['r']}  - {short}{': ' + _flow(example) if example else ''}")
+        print(f"\n  {c['d']}in a chain:{c['r']}  - {short}{': ' + json.dumps(example) if example else ''}")
 
     def cmd_plan(self, words, options):
         target, files = self._target(words)
@@ -289,10 +289,6 @@ def _settings(settings):
 
 def _plural(count, word):
     return f"{count} {word}{'' if count == 1 else 's'}"
-
-
-def _flow(settings):
-    return "{ " + ", ".join(f"{k}: {v}" for k, v in settings.items()) + " }"
 
 
 def _error(code, message, fix):

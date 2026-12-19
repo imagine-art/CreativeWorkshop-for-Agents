@@ -243,19 +243,14 @@ def instance_static(inp, s, out_dir):
     with TTFont(inp) as font:
         fmt = "otf" if ("CFF " in font or "CFF2" in font) else "ttf"
         out = os.path.join(out_dir, f"static.{fmt}")
-        instantiated = False
-        if "fvar" in font and coords:
+        instantiated = "fvar" in font
+        if instantiated:
             from fontTools.varLib import instancer
             valid_axes = {a.axisTag for a in font["fvar"].axes}
             filtered = {k: v for k, v in coords.items() if k in valid_axes}
-            if filtered:
-                inst = instancer.instantiateVariableFont(font, filtered)
-                inst.flavor = None
-                inst.save(out)
-                instantiated = True
-        if not instantiated:
-            font.flavor = None
-            font.save(out)
+            instancer.instantiateVariableFont(font, filtered, inplace=True, static=True)
+        font.flavor = None
+        font.save(out)
         glyphs = len(font.getGlyphOrder())
     return {"font": {"path": out, "format": fmt,
                      "props": {"format": fmt, "glyphs": glyphs, "instantiated": instantiated,

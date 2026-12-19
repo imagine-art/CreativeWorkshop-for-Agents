@@ -140,10 +140,8 @@ def invoke(params):
                 "assertions": [a.get("label") for a in (active.get("assertions") or [])] if active else [],
                 "validation_status": raw.get("validation_status") or [],
             }
-        except Exception as exc:
-            msg = str(exc)
-            if "ManifestNotFound" not in msg and "no JUMBF data found" not in msg and "NotFound" not in msg:
-                payload["error"] = msg
+        except c2pa.C2paError.ManifestNotFound:
+            pass
         out = os.path.join(out_dir, "provenance.json")
         with open(out, "w", encoding="utf-8", newline="\n") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
@@ -153,6 +151,8 @@ def invoke(params):
     if cap == "media.provenance.sign@1":
         cert_path = str(s.get("cert_path", "")).strip()
         key_path = str(s.get("key_path", "")).strip()
+        if bool(cert_path) != bool(key_path):
+            raise ValueError("provide cert_path and key_path together or leave both empty")
         if cert_path and key_path:
             with open(cert_path, "rb") as f:
                 cert_chain = f.read()

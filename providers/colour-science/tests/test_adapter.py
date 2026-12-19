@@ -49,6 +49,22 @@ class ColourScienceTests(unittest.TestCase):
         }})[0]["result"]["outputs"]["image"]
         self.assertEqual((img["props"]["width"], img["props"]["height"]), (480, 320))
 
+    def test_invalid_spec_cannot_silently_produce_a_lut(self):
+        requests = []
+        for i, sample in enumerate(("{", "[]", '{"preset":"wram"}', '{"size":66}', '{"strength":-1}')):
+            spec = os.path.join(self.tmp, f"look-{i}.json")
+            with open(spec, "w", encoding="utf-8") as f:
+                f.write(sample)
+            requests.append({"method": "invoke", "params": {
+                "capability": "color.lut.create@1", "inputs": {"spec": {"path": spec, "format": "json"}},
+                "output_dir": self.tmp,
+            }})
+        responses = self.call(*requests)
+        self.assertEqual(len(responses), len(requests))
+        for response in responses:
+            self.assertIn("error", response)
+        self.assertFalse(any(name.endswith(".cube") for name in os.listdir(self.tmp)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,17 @@ async function check() {
       await page.setViewportSize({ width, height: 850 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     }
+    for (const [id, file] of Object.entries({
+      "document.convert.markdown-to-pdf": "article.md",
+      "document.convert.html-to-pdf": "page.html",
+      "document.convert.office-format": "sheet.xlsx",
+      "image.animated.optimize": "animation.gif",
+      "image.animated.extract-frames": "animation.gif",
+    })) {
+      await page.fill("#q", id);
+      const code = await page.textContent(`details[data-id="${id}"][open] pre`);
+      assert.ok(code.endsWith(`run ${id} ${file}`), code);
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

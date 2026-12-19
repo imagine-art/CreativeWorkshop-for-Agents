@@ -1,7 +1,9 @@
 """filetype-py provider: true file-type signature detection and streaming checksums."""
+import codecs
 import hashlib
 import json
 import os
+import re
 import sys
 import zlib
 
@@ -14,19 +16,21 @@ def _detect_text_kind(src):
     if b"\x00" in sample:
         return None
     try:
-        text = sample.decode("utf-8").lstrip()
+        decoder = codecs.getincrementaldecoder("utf-8-sig")()
+        text = decoder.decode(sample, final=len(sample) < 4096).lstrip()
     except UnicodeDecodeError:
         return None
     low = text.lower()
-    if "<svg" in low:
-        return {"extension": "svg", "mime": "image/svg+xml", "category": "vector"}
-    if low.startswith("<!doctype html") or "<html" in low:
+    root = re.search(r"<([a-z][\w:.-]*)", low) if low.startswith("<") else None
+    if low.startswith("<!doctype html") or (root and root[1] == "html"):
         return {"extension": "html", "mime": "text/html", "category": "document"}
+    if root and root[1] == "svg":
+        return {"extension": "svg", "mime": "image/svg+xml", "category": "vector"}
     if low.startswith("<?xml"):
         return {"extension": "xml", "mime": "application/xml", "category": "data"}
     if text.startswith("{") or text.startswith("["):
         try:
-            with open(src, encoding="utf-8") as f:
+            with open(src, encoding="utf-8-sig") as f:
                 json.load(f)
             return {"extension": "json", "mime": "application/json", "category": "data"}
         except Exception:

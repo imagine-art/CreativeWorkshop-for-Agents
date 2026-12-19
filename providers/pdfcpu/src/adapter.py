@@ -198,7 +198,7 @@ def extract_images(inp, s, out_dir):
 
 def pdf_merge(inp, s, out_dir):
     extras = [p.strip() for p in str(s.get("extra_pdfs") or "").split(",") if p.strip()]
-    sources = [inp] + (extras if extras else [inp])
+    sources = [inp] + extras
     for src in sources:
         if not os.path.isfile(src):
             raise FileNotFoundError(f"PDF not found: {src}")

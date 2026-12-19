@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 from PIL import Image
 
@@ -59,6 +60,28 @@ class Adapter(unittest.TestCase):
         image = _open_copy(out["path"])
         self.assertEqual(image.getpixel((0, 0))[3], 0)
         self.assertEqual(image.getpixel((1, 1)), (245, 235, 225, 255))
+
+    def test_layers_and_sprites_apply_alpha_once(self):
+        pixel = (255, 0, 0, 128)
+        red = self.png("red.png", Image.new("RGBA", (40, 20), pixel))
+        clear = self.png("clear.png", Image.new("RGBA", (40, 20)))
+        for op, path, settings in (
+            ("grid", red, {"tile_width": 40, "background": "transparent"}),
+            ("overlay", clear, {"overlay_path": red, "opacity": 1, "scale": 1, "margin": 0}),
+            ("blend", red, {"top_path": clear, "opacity": 1}),
+        ):
+            with self.subTest(op=op):
+                out = self.invoke(f"image.composite.{op}@1", settings, path)["result"]["outputs"]["image"]
+                self.assertEqual(_open_copy(out["path"]).getpixel((0, 0)), pixel)
+
+        frames = os.path.join(self.dir, "sprites.zip")
+        with zipfile.ZipFile(frames, "w") as archive:
+            archive.write(red, "red.png")
+        result = self.call({"method": "invoke", "params": {
+            "capability": "animation.sprite.pack@1", "inputs": {"frames": {"path": frames}},
+            "output_dir": self.dir,
+        }})[0]["result"]["outputs"]["sprite_sheet"]
+        self.assertEqual(_open_copy(result["path"]).getpixel((0, 0)), pixel)
 
     def test_invert_keeps_a_png_transparent_color(self):
         image = Image.new("RGB", (2, 1), (10, 20, 30))

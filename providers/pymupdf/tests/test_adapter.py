@@ -39,6 +39,17 @@ class PyMuPdfTests(unittest.TestCase):
             text = "\n".join(p.get_text() for p in doc)
         self.assertNotIn("CreativeWorkshop", text)
 
+    def test_box_must_intersect_the_selected_page(self):
+        valid, *invalid = self.call(*({"method": "invoke", "params": {
+            "capability": "document.pdf.redact@1",
+            "settings": {"terms": "", "box": box, "page": page},
+            "inputs": {"document": {"path": PDF}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }} for page, box in [(2, "0,0,20,20"), (3, "0,0,20,20"), (1, "20,0,10,20"),
+                            (1, "3000,3000,3050,3050"), (1, "0,0,inf,10")]))
+        self.assertEqual(valid["result"]["outputs"]["document"]["props"]["redactions"], 1)
+        for response in invalid:
+            self.assertIn("error", response)
+
     def test_compress_and_to_svg(self):
         comp = self.call({"method": "invoke", "params": {
             "capability": "document.pdf.compress@1",

@@ -1,5 +1,6 @@
 """PyMuPDF provider: speaks provider-protocol@1 for permanent PDF redaction."""
 import json
+import math
 import os
 import sys
 
@@ -24,14 +25,16 @@ def pdf_redact(inp, s, out_dir):
     rect = None
     if box_str:
         parts = [float(x.strip()) for x in box_str.split(",")]
-        if len(parts) != 4:
-            raise ValueError("box must be four comma-separated numbers: x0,y0,x1,y1")
+        if len(parts) != 4 or not all(math.isfinite(v) for v in parts):
+            raise ValueError("box must contain four finite coordinates (x0,y0,x1,y1)")
         rect = fitz.Rect(parts)
 
     out = os.path.join(out_dir, "redacted.pdf")
     redactions = 0
     with fitz.open(inp) as doc:
         page_count = len(doc)
+        if rect is not None and not 0 <= page_num <= page_count:
+            raise ValueError(f"box page {page_num} out of bounds for {page_count}-page PDF")
         for idx, page in enumerate(doc, start=1):
             changed = False
             for term in terms:
@@ -40,6 +43,8 @@ def pdf_redact(inp, s, out_dir):
                     redactions += 1
                     changed = True
             if rect is not None and (page_num == 0 or page_num == idx):
+                if not rect.intersects(page.rect * page.derotation_matrix):
+                    raise ValueError(f"box must cover a nonempty area on page {idx}")
                 page.add_redact_annot(rect, fill=fill)
                 redactions += 1
                 changed = True

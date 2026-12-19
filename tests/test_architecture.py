@@ -50,6 +50,22 @@ def error_code(callable_):
     return None
 
 
+@contextlib.contextmanager
+def validation_checkout():
+    with tempfile.TemporaryDirectory() as root:
+        for folder in ("assembly", "modules", "runtimes", "interfaces", "spec", "recipes", "providers", "tools"):
+            shutil.copytree(os.path.join(ROOT, folder), os.path.join(root, folder),
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("README.md", "PIONEERS.md"):
+            shutil.copy(os.path.join(ROOT, name), root)
+        yield root
+
+
+def validate(root):
+    return subprocess.run([sys.executable, "tools/validate.py"], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+
+
 class Pyramid(unittest.TestCase):
     def setUp(self):
         self.s = system_with()
@@ -60,6 +76,17 @@ class Pyramid(unittest.TestCase):
         self.assertEqual(level("image.effect.vintage-print"), 2)
         self.assertEqual(level("image.social.retro-avatar"), 3)
 
+    def test_short_recipe_names_after_a_pass_through(self):
+        with tempfile.TemporaryDirectory() as folder:
+            recipes = os.path.join(folder, "image", "photo")
+            os.makedirs(recipes)
+            for name, steps in (("invert", ["adjust.invert"]), ("clean", ["metadata.strip", "photo.invert"])):
+                with open(os.path.join(recipes, f"{name}.yaml"), "w", encoding="utf-8") as f:
+                    yaml.safe_dump({"recipe": f"image.photo.{name}", "input": "Image", "output": "Image",
+                                    "steps": steps}, f)
+            registry = system_with(recipes_dir=folder)["registry"]
+            self.assertEqual(registry.block("image.photo.clean")["level"], 3)
+
     def test_short_names_follow_the_type_flowing_through(self):
         recipe = {"name": "t", "input": "Image", "output": "Data",
                   "steps": ["adjust.invert", "image.filter.blur@1", "analyze.properties"]}
@@ -67,6 +94,15 @@ class Pyramid(unittest.TestCase):
         self.assertEqual([s["block_id"] for s in steps],
                          ["image.adjust.invert", "image.filter.blur", "image.analyze.properties"])
         self.assertEqual(steps[-1]["out_type"], "Data")
+
+    def test_cli_chain_examples_compile(self):
+        for block in self.s["registry"].blocks():
+            with self.subTest(block=block["id"]), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(self.s["interface"].main(["describe", block["id"]]), 0)
+                example = out.getvalue().splitlines()[-1]
+                recipe = self.s["pipeline"].load(block["id"])
+                recipe["steps"] = yaml.safe_load(example[example.index("- "):])
+                self.s["pipeline"].compile(recipe)
 
     def test_nested_recipes_flatten_into_one_plan(self):
         steps = self.s["pipeline"].compile(self.s["pipeline"].load(os.path.join(ROOT, "recipes/image/social/retro-avatar.yaml")))
@@ -175,15 +211,11 @@ class Decoupling(unittest.TestCase):
             shutil.rmtree(empty)
 
     def test_the_dependency_checker_catches_coupling(self):
-        violation = os.path.join(ROOT, "modules", "router-simple", "src", "_violation.py")
-        with open(violation, "w", encoding="utf-8") as f:
-            f.write("import store_cas_fs\n")
-        try:
-            env = {**os.environ, "PYTHONUTF8": "1"}
-            result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "validate.py")],
-                                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
-        finally:
-            os.remove(violation)
+        with validation_checkout() as root:
+            violation = os.path.join(root, "modules", "router-simple", "src", "_violation.py")
+            with open(violation, "w", encoding="utf-8") as f:
+                f.write("import store_cas_fs\n")
+            result = validate(root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("imports 'store_cas_fs'", result.stdout)
 
@@ -213,20 +245,16 @@ class Coverage(unittest.TestCase):
 
 class Credit(unittest.TestCase):
     def test_adding_a_tool_without_credit_fails_validation(self):
-        folder = os.path.join(ROOT, "providers", "zz-uncredited")
-        shutil.copytree(os.path.join(ROOT, "providers", "vtracer"), folder)
-        manifest = os.path.join(folder, "machine.yaml")
-        with open(manifest, encoding="utf-8") as f:
-            text = f.read().replace("machine: vtracer", "machine: zz-uncredited") \
-                .replace("visioncortex/vtracer", "someone-new/their-tool").replace("- image.vectorize.trace@1", "")
-        with open(manifest, "w", encoding="utf-8") as f:
-            f.write(text)
-        try:
-            env = {**os.environ, "PYTHONUTF8": "1"}
-            result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "validate.py")],
-                                    capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
-        finally:
-            shutil.rmtree(folder)
+        with validation_checkout() as root:
+            folder = os.path.join(root, "providers", "zz-uncredited")
+            shutil.copytree(os.path.join(root, "providers", "vtracer"), folder)
+            manifest = os.path.join(folder, "machine.yaml")
+            with open(manifest, encoding="utf-8") as f:
+                text = f.read().replace("machine: vtracer", "machine: zz-uncredited") \
+                    .replace("visioncortex/vtracer", "someone-new/their-tool").replace("- image.vectorize.trace@1", "")
+            with open(manifest, "w", encoding="utf-8") as f:
+                f.write(text)
+            result = validate(root)
         self.assertEqual(result.returncode, 1)
         self.assertIn("isn't credited yet", result.stdout)
 
@@ -277,6 +305,25 @@ class Cache(unittest.TestCase):
         # Any-typed pass-through tools must not be suggested as cross-type converters.
         converters = [b["id"] for b in s["registry"].search(input_type="Audio", output_type="Image")]
         self.assertNotIn("media.metadata.strip", converters)
+        self.assertIn("media.metadata.strip", [b["id"] for b in s["registry"].search("", "Audio", "Audio")])
+        self.assertIn("media.hash.checksum", [b["id"] for b in s["registry"].search("", "Audio", "Data")])
+
+        audio = os.path.join(ROOT, "conformance", "fixtures", "audio", "tone.wav")
+        for files, kind in (([FIXTURE], "Image"), ([audio, FIXTURE], "Any")):
+            plan = s["pipeline"].plan("media.metadata.strip", files)
+            self.assertEqual((plan["input"], plan["output"]), (kind, kind))
+            step = plan["steps"][0]
+            self.assertEqual((step["in_type"], step["out_type"]), (kind, kind))
+
+    def test_signing_credentials_stay_out_of_the_store(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "private.pem")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("private key")
+            s = system_with(state_dir=folder)
+            with mock.patch.object(s["store"], "put", wraps=s["store"].put) as put:
+                s["pipeline"].plan("media.provenance.sign", [FIXTURE], {"key_path": path, "cert_path": path})
+                put.assert_called_once_with(FIXTURE, "Image")
 
     def test_upgrading_a_provider_changes_the_cache_key(self):
         s = system_with()

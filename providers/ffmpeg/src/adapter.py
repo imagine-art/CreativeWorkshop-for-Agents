@@ -698,7 +698,7 @@ def _system_font():
 
 
 def _ff_escape(text):
-    return str(text).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
+    return str(text).replace("\\", "\\\\").replace(":", "\\:").replace("'", r"\'\''")
 
 
 def audio_edit_split(inp, s, out_dir):
@@ -728,7 +728,7 @@ def video_frames_extract(inp, s, out_dir):
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
         pattern = os.path.join(stage, f"frame_%04d.{fmt}")
-        _run(["-i", inp, "-vf", f"fps={fps}", "-frames:v", str(max_frames), pattern])
+        _run(["-i", inp, "-vf", f"fps={fps}:eof_action=pass", "-frames:v", str(max_frames), pattern])
         out = os.path.join(out_dir, "frames.zip")
         files = _pack_zip(stage, out, {"fps": fps, "format": fmt})
     finally:
@@ -769,7 +769,7 @@ def video_composite_text_overlay(inp, s, out_dir):
         "bottom-right": (f"w-text_w-{m}", f"h-text_h-{m}"),
     }
     x_expr, y_expr = coords[pos]
-    parts = [f"text='{text}'", f"fontsize={size}", f"fontcolor={color}", f"x={x_expr}", f"y={y_expr}"]
+    parts = [f"text='{text}'", "expansion=none", f"fontsize={size}", f"fontcolor={color}", f"x={x_expr}", f"y={y_expr}"]
     font = _system_font()
     if font:
         ff_font = font.replace("\\", "/").replace(":", "\\:")
@@ -818,26 +818,30 @@ def video_timeline_concat(inp, s, out_dir):
     for c in clips:
         if not os.path.isfile(c):
             raise FileNotFoundError(f"video not found: {c}")
-    info0 = _probe(clips[0])
+    streams = [_probe(c) for c in clips]
+    info0 = streams[0]
     w = max(2, (info0["width"] or 320) // 2 * 2)
     h = max(2, (info0["height"] or 240) // 2 * 2)
-    all_audio = all(_probe(c)["has_audio"] for c in clips)
+    has_audio = any(info["has_audio"] for info in streams)
     args = []
     for c in clips:
         args += ["-i", c]
     filters = []
     v_labels = []
-    for idx in range(len(clips)):
+    for idx, info in enumerate(streams):
         filters.append(f"[{idx}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{idx}]")
         v_labels.append(f"[v{idx}]")
-        if all_audio:
+        if info["has_audio"]:
             v_labels.append(f"[{idx}:a]")
-    a_flag = 1 if all_audio else 0
-    out_pads = "[vout][aout]" if all_audio else "[vout]"
+        elif has_audio:
+            filters.append(f"anullsrc=d={info['duration']}[silence{idx}]")
+            v_labels.append(f"[silence{idx}]")
+    a_flag = int(has_audio)
+    out_pads = "[vout][aout]" if has_audio else "[vout]"
     filters.append(f"{''.join(v_labels)}concat=n={len(clips)}:v=1:a={a_flag}{out_pads}")
     out = os.path.join(out_dir, "concat.mp4")
     args += ["-filter_complex", ";".join(filters), "-map", "[vout]"]
-    if all_audio:
+    if has_audio:
         args += ["-map", "[aout]"]
     else:
         args += ["-an"]
@@ -864,7 +868,7 @@ def video_composite_overlay(inp, s, out_dir):
     }
     ox, oy = coords[pos]
     out = os.path.join(out_dir, "overlay.mp4")
-    fc = f"[1:v]scale={ov_w}:-2[ov];[0:v][ov]overlay={ox}:{oy}:shortest=1[v]"
+    fc = f"[1:v]scale={ov_w}:-2[ov];[0:v][ov]overlay={ox}:{oy}[v]"
     args = ["-i", inp, "-i", ov_path, "-filter_complex", fc, "-map", "[v]"]
     if info["has_audio"]:
         args += ["-map", "0:a?"]
@@ -882,20 +886,24 @@ def video_subtitle_burn_in(inp, s, out_dir):
         dur = max(0.5, _probe(inp)["duration"] or 2.0)
         cues = [(0.0, dur, str(s.get("text", "Sample caption")))]
     if not cues:
-        cues = [(0.0, 2.0, " ")]
+        raise ValueError("subtitle file contains no SRT or VTT cues")
     font = _system_font()
     ff_font = font.replace("\\", "/").replace(":", "\\:") if font else ""
     draw_filters = []
-    for start, end, text in cues[:80]:
+    for start, end, text in cues:
         esc = _ff_escape(text)
-        parts = [f"text='{esc}'", f"fontsize={size}", "fontcolor=white", "box=1",
+        parts = [f"text='{esc}'", "expansion=none", f"fontsize={size}", "fontcolor=white", "box=1",
                  "boxcolor=black@0.55", "boxborderw=6", "x=(w-text_w)/2", "y=h-text_h-18",
-                 f"enable='between(t,{start:.3f},{end:.3f})'"]
+                 f"enable='gte(t,{start:.3f})*lt(t,{end:.3f})'"]
         if ff_font:
             parts.insert(0, f"fontfile='{ff_font}'")
         draw_filters.append("drawtext=" + ":".join(parts))
     out = os.path.join(out_dir, "subtitled.mp4")
-    _run(["-i", inp, "-vf", ",".join(draw_filters)] + _video_encode_args("mp4") + [out])
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        script = os.path.join(stage, "subtitles.ffscript")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(",".join(draw_filters))
+        _run(["-i", inp, "-/filter:v", script] + _video_encode_args("mp4") + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -982,12 +990,19 @@ def audio_edit_concat(inp, s, out_dir):
     for c in clips:
         args += ["-i", c]
     if xfade > 0.0 and len(clips) >= 2:
+        rate = _probe(inp)["sample_rate"]
+        samples = max(1, round(xfade * rate))
+        last_sample = f"aresample={rate},atrim=start_sample={samples - 1}:end_sample={samples}"
+        for path in dict.fromkeys(clips):
+            if not subprocess.check_output([FFMPEG, "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0",
+                                            "-af", last_sample, "-f", "u8", "-"], stderr=subprocess.PIPE):
+                raise ValueError("crossfade must not exceed the duration of any clip")
         filters = []
         cur = "[0:a]"
         for idx in range(1, len(clips)):
             nxt = f"[{idx}:a]"
             lbl = "[aout]" if idx == len(clips) - 1 else f"[m{idx}]"
-            filters.append(f"{cur}{nxt}acrossfade=d={xfade:.3f}:c1=tri:c2=tri{lbl}")
+            filters.append(f"{cur}{nxt}acrossfade=ns={samples}:c1=tri:c2=tri{lbl}")
             cur = lbl
         fc = ";".join(filters)
     else:
