@@ -130,6 +130,42 @@ async function check() {
     assert.equal(await page.locator("details").count(), 1);
     await page.unroute("**/data/utilities.json");
 
+    const copyBtn = page.locator("details[open] .copy");
+    const command = await page.locator("details[open] pre").textContent();
+    const hasFocus = () => copyBtn.evaluate(button => document.activeElement === button);
+    await page.evaluate(() => {
+      window.copied = [];
+      navigator.clipboard.writeText = text => new Promise((resolve, reject) => {
+        window.copied.push(text);
+        window.finishCopy = resolve;
+        window.denyCopy = reject;
+      });
+    });
+    await copyBtn.focus();
+    await page.keyboard.press("Enter");
+    assert.ok(await hasFocus());
+    await page.keyboard.press("Space");
+    await page.evaluate(() => window.finishCopy());
+    assert.equal(await copyBtn.textContent(), "Copied");
+    assert.ok(await hasFocus());
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await page.evaluate(() => window.copied), [command]);
+    await page.locator("details[open] .copy:not([aria-disabled])").waitFor();
+    assert.equal(await copyBtn.textContent(), "Copy");
+    assert.ok(await hasFocus());
+
+    await page.keyboard.press("Space");
+    await page.evaluate(() => window.denyCopy());
+    assert.equal(await copyBtn.textContent(), "Copy manually");
+    assert.equal(await page.evaluate(() => getSelection().toString()), command);
+    assert.ok(await hasFocus());
+    await page.keyboard.press("Shift+Tab");
+    const movedTo = await page.evaluateHandle(() => document.activeElement);
+    assert.ok(!await hasFocus());
+    await page.locator("details[open] .copy:not([aria-disabled])").waitFor();
+    assert.ok(await movedTo.evaluate(el => el !== document.body && el === document.activeElement));
+    assert.deepEqual(await page.evaluate(() => window.copied), [command, command]);
+
     assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
     await page.emulateMedia({ forcedColors: "active" });
     await page.click('[data-mode="windows"]');
@@ -150,42 +186,7 @@ async function check() {
       for (const [el, size] of sizes) el.style.fontSize = size * 2 + "px";
     });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
-    
-await page.fill("#q", "image.geometry.resize");
-    const copyBtn = page
-      .locator('details[data-id="image.geometry.resize"][open] button')
-      .filter({ hasText: /^Copy$/ })
-      .first();
-    await page.evaluate(() => {
-      window.__copiedCalls = [];
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: {
-          writeText: async (text) => {
-            window.__copiedCalls.push(text);
-          },
-        },
-      });
-    });
 
-    await copyBtn.focus();
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Enter");
-    assert.equal(await page.evaluate(() => window.__copiedCalls.length), 1);
-
-    await page.waitForTimeout(1900);
-    assert.equal(await copyBtn.evaluate(el => document.activeElement === el), true);
-    await page.keyboard.press("Enter");
-    assert.equal(await page.evaluate(() => window.__copiedCalls.length), 2);
-
-    await page.keyboard.press("Tab");
-    const activeAfterTab = await page.evaluate(() => document.activeElement && document.activeElement.tagName);
-    assert.notEqual(activeAfterTab, "BODY");
-    await page.waitForTimeout(1900);
-    assert.equal(
-      await page.evaluate(() => document.activeElement && document.activeElement.tagName),
-      activeAfterTab
-    );
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -247,31 +247,24 @@
     run();
   }
 
- async function copy(button) {
-  if (button.disabled) return;
-  const target = button.previousElementSibling;
-  const text = target ? target.textContent : "";
-  const label = button.textContent;
-  const hadFocus = document.activeElement === button;
-  button.disabled = true;
-  try {
-    await navigator.clipboard.writeText(text);
-    button.textContent = "Copied";
-  } catch {
-    const selection = getSelection();
-    if (selection && target) {
-      selection.selectAllChildren(target);
+  async function copy(button) {
+    const target = button.previousElementSibling;
+    if (!target || button.ariaDisabled === "true") return;
+    const label = button.textContent;
+    // A native disabled button loses keyboard focus during the clipboard write.
+    button.ariaDisabled = "true";
+    try {
+      await navigator.clipboard.writeText(target.textContent);
+      button.textContent = "Copied";
+    } catch {
+      if (target.isConnected) getSelection()?.selectAllChildren(target);
+      button.textContent = "Copy manually";
     }
-    button.textContent = "Copy manually";
+    setTimeout(() => {
+      button.textContent = label;
+      button.removeAttribute("aria-disabled");
+    }, 1800);
   }
-  setTimeout(() => {
-    button.textContent = label;
-    button.disabled = false;
-    if (hadFocus && button.isConnected && document.activeElement === document.body) {
-      button.focus();
-    }
-  }, 1800);
-}
 
   function setup(data) {
     const params = new URLSearchParams(location.search);
