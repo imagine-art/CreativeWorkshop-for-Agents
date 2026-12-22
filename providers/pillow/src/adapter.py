@@ -1034,6 +1034,8 @@ def compress_web_budget(image_ref, s, output_dir):
     strict_lossless = bool(s.get("strict_lossless", False))
 
     with Image.open(file_path) as source:
+        if getattr(source, "n_frames", 1) > 1:
+            raise ValueError("WebP budget compression requires a single-frame image to avoid losing frames")
         img = ImageOps.exif_transpose(source)
     original_dimensions = img.size
     img = _optimize_color_mode_losslessly(_to_8bit(img))
