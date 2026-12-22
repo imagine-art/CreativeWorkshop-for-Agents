@@ -247,20 +247,31 @@
     run();
   }
 
-  async function copy(button) {
-    const text = button.previousElementSibling.textContent;
-    const label = button.textContent;
-    button.disabled = true;
-    try {
-      await navigator.clipboard.writeText(text);
-      button.textContent = "Copied";
-    } catch {
-      const selection = getSelection();
-      selection.selectAllChildren(button.previousElementSibling);
-      button.textContent = "Copy manually";
+ async function copy(button) {
+  if (button.disabled) return;
+  const target = button.previousElementSibling;
+  const text = target ? target.textContent : "";
+  const label = button.textContent;
+  const hadFocus = document.activeElement === button;
+  button.disabled = true;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "Copied";
+  } catch {
+    const selection = getSelection();
+    if (selection && target) {
+      selection.selectAllChildren(target);
     }
-    setTimeout(() => { button.textContent = label; button.disabled = false; }, 1800);
+    button.textContent = "Copy manually";
   }
+  setTimeout(() => {
+    button.textContent = label;
+    button.disabled = false;
+    if (hadFocus && button.isConnected && document.activeElement === document.body) {
+      button.focus();
+    }
+  }, 1800);
+}
 
   function setup(data) {
     const params = new URLSearchParams(location.search);
