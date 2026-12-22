@@ -150,7 +150,42 @@ async function check() {
       for (const [el, size] of sizes) el.style.fontSize = size * 2 + "px";
     });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    
+await page.fill("#q", "image.geometry.resize");
+    const copyBtn = page
+      .locator('details[data-id="image.geometry.resize"][open] button')
+      .filter({ hasText: /^Copy$/ })
+      .first();
+    await page.evaluate(() => {
+      window.__copiedCalls = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text) => {
+            window.__copiedCalls.push(text);
+          },
+        },
+      });
+    });
 
+    await copyBtn.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => window.__copiedCalls.length), 1);
+
+    await page.waitForTimeout(1900);
+    assert.equal(await copyBtn.evaluate(el => document.activeElement === el), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => window.__copiedCalls.length), 2);
+
+    await page.keyboard.press("Tab");
+    const activeAfterTab = await page.evaluate(() => document.activeElement && document.activeElement.tagName);
+    assert.notEqual(activeAfterTab, "BODY");
+    await page.waitForTimeout(1900);
+    assert.equal(
+      await page.evaluate(() => document.activeElement && document.activeElement.tagName),
+      activeAfterTab
+    );
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
