@@ -52,6 +52,26 @@ class Adapter(unittest.TestCase):
                           "inputs": {"image": {"path": path or self.rgba, "format": "png"}},
                           "output_dir": self.dir}})[0]
 
+    def test_jpeg_slice_tiles_flatten_transparency_onto_white(self):
+        image = Image.new("RGBA", (32, 32), (255, 0, 0, 0))
+        for x in range(16, 32):
+            for y in range(32):
+                image.putpixel((x, y), (255, 0, 0, 128))
+        path = self.png("clear.png", image)
+        result = self.invoke("image.geometry.slice", {"columns": 1, "rows": 1, "format": "jpeg"}, path)["result"]["outputs"]["archive"]
+        with zipfile.ZipFile(result["path"]) as zf:
+            tile = Image.open(io.BytesIO(zf.read("tile_r1_c1.jpg"))).convert("RGB")
+        for pixel, expected in (((4, 16), (255, 255, 255)), ((27, 16), (255, 127, 127))):
+            for got, want in zip(tile.getpixel(pixel), expected):
+                self.assertLessEqual(abs(got - want), 6, (pixel, tile.getpixel(pixel)))
+
+    def test_png_slice_tiles_keep_transparency(self):
+        path = self.png("clear.png", Image.new("RGBA", (8, 8), (255, 0, 0, 0)))
+        result = self.invoke("image.geometry.slice", {"columns": 1, "rows": 1, "format": "png"}, path)["result"]["outputs"]["archive"]
+        with zipfile.ZipFile(result["path"]) as zf:
+            tile = Image.open(io.BytesIO(zf.read("tile_r1_c1.png")))
+            self.assertEqual(tile.convert("RGBA").getpixel((4, 4))[3], 0)
+
     def test_exif_orientation_is_applied_before_editing(self):
         exif = Image.Exif()
         exif[274] = 6  # stored 40x20, shown 20x40
