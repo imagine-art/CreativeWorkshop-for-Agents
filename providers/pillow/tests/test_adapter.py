@@ -423,6 +423,20 @@ class Adapter(unittest.TestCase):
                 self.assertEqual(result.getpixel((1, 0)), image.convert("RGBA").getpixel((1, 0)))
                 self.assertTrue(out["props"]["has_alpha"])
 
+    def test_compress_web_budget_rejects_animation_before_writing(self):
+        path = os.path.join(self.dir, "animation.webp")
+        frames = [Image.new("RGB", (72, 48), color) for color in ("red", "green", "blue")]
+        frames[0].save(path, save_all=True, append_images=frames[1:], duration=200, loop=0, lossless=True)
+        with Image.open(path) as source:
+            self.assertEqual(source.n_frames, 3)
+
+        for strict in (True, False):
+            with self.subTest(strict_lossless=strict):
+                response = self.invoke("image.compress.web-budget@1", {"strict_lossless": strict}, path)
+                self.assertNotIn("result", response)
+                self.assertIn("single-frame", response["error"]["data"]["message"])
+                self.assertFalse(os.path.exists(os.path.join(self.dir, "compressed.webp")))
+
     def test_compress_web_budget_rejects_impossible_target(self):
         image = Image.new("RGB", (48, 48), "blue")
         image.putalpha(Image.frombytes("L", image.size, random.Random(42).randbytes(48 * 48)))
