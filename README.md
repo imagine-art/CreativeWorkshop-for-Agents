@@ -26,9 +26,7 @@
 
 <br />
 
-<a href="docs/assets/demo.mp4"><img src="docs/assets/demo.webp" alt="CreativeWorkshop runs one local recipe on the Artemis I launch and exports a captioned reel, a square video, a waveform video and a cover." width="100%" /></a>
-
-<a href="docs/assets/demo.mp4">Watch with sound (21 seconds)</a> · <a href="docs/demo/README.md">Run the demo with the same clip</a>
+<img src="docs/assets/demo.webp" alt="CreativeWorkshop runs one local recipe on the Artemis I launch and exports a captioned reel, a square video, a waveform video and a cover." width="100%" />
 
 <br />
 <br />

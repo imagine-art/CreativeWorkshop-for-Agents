@@ -1,6 +1,6 @@
 # Make three social clips and a cover
 
-[Watch the 21-second demo with sound](../assets/demo.mp4). It shows one CreativeWorkshop run, then plays the results with the original countdown. The recording skips processing time. The exports play at their original speed.
+The README animation shows a real CreativeWorkshop run. It skips the processing time and plays the results at their original speed. Run the recipe below to hear the countdown in all three clips.
 
 From the root of this checkout, run
 
@@ -24,5 +24,3 @@ To transcribe your own recording, use the [video post kit](../../recipes/video/s
 ## Credits
 
 [Artemis I Launch Collage](https://images.nasa.gov/details/A1Launch) and [Artemis I Launch Imagery](https://images.nasa.gov/details/KSC-20221116-MH-WEL01-0001-Artemis_I_Launch_Imagery-3319254) courtesy of NASA. The [13.6-second input](launch.mp4) combines edited launch views and the countdown from the first recording. NASA does not endorse this project.
-
-The demo introduction uses excerpts from [One Cool Minute](https://loyaltyfreakmusic.com/music/minimal-ambient-bounce/) and [After Party](https://loyaltyfreakmusic.com/music/robot-dance/) by Loyalty Freak Music, released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
