@@ -132,7 +132,7 @@ class FFmpegAdapterTests(unittest.TestCase):
     def test_describe_reports_bindings(self):
         res = self.call({"method": "describe"})[0]["result"]
         self.assertEqual(res["provider"], "ffmpeg")
-        self.assertEqual(len(res["bindings"]), 63)
+        self.assertEqual(len(res["bindings"]), 64)
         self.assertIn("video.analyze.detect-scenes@1", res["bindings"])
 
     def test_frames_in_different_formats_all_reach_the_video(self):
@@ -940,6 +940,61 @@ class FFmpegAdapterTests(unittest.TestCase):
         samples = self.duck(voice, music, reduction=1)[0][0]
         clipped = sum(abs(a) >= 32767 and a == b == c for a, b, c in zip(samples, samples[1:], samples[2:]))
         self.assertEqual(clipped, 0)
+
+    def video_with_narration(self):
+        clip = os.path.join(self.tmp, "voiceover.mp4")
+        if not os.path.isfile(clip):
+            voice = self.sound("video-narration.wav", self.VOICE, 4)
+            subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=size=160x120:rate=15:duration=4",
+                            "-i", voice, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-shortest", clip], check=True, capture_output=True)
+        return clip
+
+    def video_samples(self, path):
+        raw = subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-vn",
+                                       "-ac", "1", "-ar", "16000", "-f", "s16le", "-"])
+        return [array.array("h", raw)], 16000
+
+    def test_video_mix_in_ducks_music_and_keeps_the_original_picture(self):
+        clip = self.video_with_narration()
+        music = self.sound("video-music-long.wav", self.MUSIC, 6)
+        for reduction in (0, 12):
+            with self.subTest(reduction=reduction):
+                res = self.run_with("video.audio.mix-in@1", {"video": clip, "audio": music},
+                                    {"normalize": False, "mix_volume": 0.5, "reduction": reduction})
+                self.assertNotIn("error", res)
+                out = res["result"]["outputs"]["video"]
+                self.assertAlmostEqual(out["props"]["duration"], 4, delta=0.12)
+                self.assertTrue(out["props"]["has_audio"])
+                self.assertEqual(self.frame(clip, 1), self.frame(out["path"], 1))
+                mix = self.video_samples(out["path"])
+                before = self.level(mix, 1000, 0.5, 0.9)
+                during = self.level(mix, 1000, 1.3, 1.9)
+                after = self.level(mix, 1000, 3.3, 3.8)
+                self.assertAlmostEqual(before - during, reduction, delta=1.5)
+                self.assertAlmostEqual(before, after, delta=1)
+                self.assertGreater(self.level(mix, 300, 1.3, 1.9), -20)
+
+    def test_video_mix_in_keeps_the_original_sound_when_music_ends(self):
+        clip = self.video_with_narration()
+        music = self.sound("video-music-short.wav", self.MUSIC, 0.6)
+        res = self.run_with("video.audio.mix-in@1", {"video": clip, "audio": music})
+        self.assertNotIn("error", res)
+        out = res["result"]["outputs"]["video"]
+        self.assertAlmostEqual(out["props"]["duration"], 4, delta=0.12)
+        mix = self.video_samples(out["path"])
+        self.assertGreater(self.level(mix, 1000, 0.1, 0.4), -45)
+        self.assertLess(self.level(mix, 1000, 1.3, 1.9), -45)
+        self.assertGreater(self.level(mix, 300, 1.3, 1.9), -30)
+
+    def test_video_mix_in_requires_an_original_soundtrack(self):
+        silent = os.path.join(self.tmp, "no-sound-for-mix.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-i", self.video, "-c:v", "copy", "-an", silent],
+                       check=True, capture_output=True)
+        res = self.run_with("video.audio.mix-in@1", {"video": silent, "audio": self.audio})
+        self.assertEqual(res["error"]["data"]["code"], "video.no-sound")
+        self.assertIn("video.audio.replace", res["error"]["data"]["fix"])
 
     def test_ogg_from_low_sample_rate_audio(self):
         for cap, port, path in (("audio.format.convert@1", "audio", self.audio),

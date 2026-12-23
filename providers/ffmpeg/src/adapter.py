@@ -1664,6 +1664,43 @@ def audio_mix_duck(inp, s, out_dir, music):
     return {"audio": _audio_out(out, "wav")}
 
 
+def video_audio_mix_in(inp, s, out_dir, audio):
+    info = _probe(inp)
+    if not info["has_audio"]:
+        raise Stop("video.no-sound", "this video has no original soundtrack to mix with",
+                   "use video.audio.replace to add sound to a silent video")
+    if not _probe(audio)["has_audio"]:
+        raise Stop("audio.no-sound", "the added audio file has no sound", "choose a valid audio track")
+
+    # Keep intermediate files private to this invocation; the picture decides the final length.
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        def step_dir(name):
+            path = os.path.join(work, name)
+            os.mkdir(path)
+            return path
+
+        voice = video_audio_extract(inp, {"format": "wav"}, step_dir("voice"))["audio"]["path"]
+        # Do not normalize minutes of unused music for a short clip.
+        music = audio_edit_trim(audio, {"start": 0, "end": info["duration"]},
+                                step_dir("music"))["audio"]["path"]
+        normalize = s.get("normalize", True)
+        if normalize:
+            level = {"target_lufs": -16, "true_peak_db": -1.5}
+            voice = audio_master_normalize(voice, level, step_dir("voice-level"))["audio"]["path"]
+            music = audio_master_normalize(music, level, step_dir("music-level"))["audio"]["path"]
+        mix = audio_mix_duck(voice, {"music_volume": s.get("mix_volume", 0.35),
+                                    "reduction": s.get("reduction", 12),
+                                    "fade_back": s.get("fade_back", 1),
+                                    "length": "longest"}, step_dir("mix"), music)["audio"]["path"]
+        if normalize:
+            mix = audio_edit_trim(mix, {"start": 0, "end": info["duration"]},
+                                  step_dir("trim"))["audio"]["path"]
+            mix = audio_master_normalize(mix, {"target_lufs": s.get("target_lufs", -14),
+                                               "true_peak_db": -1.5},
+                                         step_dir("master"))["audio"]["path"]
+        return video_audio_replace(inp, {}, out_dir, mix)
+
+
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
@@ -1697,6 +1734,7 @@ HANDLERS = {
     "video.analyze.detect-scenes": ("video", video_analyze_detect_scenes),
     "video.analyze.social-ready": ("video", video_analyze_social_ready),
     "video.audio.extract": ("video", video_audio_extract),
+    "video.audio.mix-in": ("video", video_audio_mix_in),
     "video.audio.mute": ("video", video_audio_mute),
     "video.audio.replace": ("video", video_audio_replace),
     "video.color.adjust": ("video", video_color_adjust),

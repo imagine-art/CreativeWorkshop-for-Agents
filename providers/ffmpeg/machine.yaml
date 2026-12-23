@@ -60,6 +60,7 @@ bindings:
   - video.analyze.detect-scenes@1
   - video.analyze.social-ready@1
   - video.audio.extract@1
+  - video.audio.mix-in@1
   - video.audio.mute@1
   - video.audio.replace@1
   - video.color.adjust@1
