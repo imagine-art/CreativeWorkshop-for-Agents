@@ -109,6 +109,8 @@ def _save(image, output_dir, fmt="png", quality=90, name="image"):
     options = _profile_options(image, fmt)
     if fmt == "jpeg":
         image = _for_jpeg(image)
+    elif fmt == "webp" and image.mode == "RGB" and _has_alpha(image):
+        image = image.convert("RGBA")
     if fmt in ("jpeg", "webp"):
         options["quality"] = quality
     image.save(path, fmt.upper(), **options)
