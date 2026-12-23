@@ -4,6 +4,7 @@
 """
 import array
 import cmath
+import filecmp
 import json
 import math
 import os
@@ -988,6 +989,68 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertLess(self.level(mix, 1000, 1.3, 1.9), -45)
         self.assertGreater(self.level(mix, 300, 1.3, 1.9), -30)
 
+    def picture_hash(self, path):
+        return subprocess.check_output([
+            FFMPEG, "-v", "error", "-i", path, "-map", "0:v:0", "-c:v", "copy", "-f", "hash", "-",
+        ])
+
+    def test_video_mix_in_keeps_the_delay_before_the_first_word(self):
+        clip = os.path.join(self.tmp, "delayed.mp4")
+        voice = self.sound("late-word.wav", "0.3*sin(2*PI*300*t)", 0.8, rate=48000)
+        subprocess.run([FFMPEG, "-v", "error", "-i", self.video, "-itsoffset", "1", "-i", voice,
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", clip],
+                       check=True, capture_output=True)
+        res = self.run_with("video.audio.mix-in@1", {"video": clip, "audio": self.audio},
+                            {"normalize": False, "mix_volume": 0})
+        mix = self.video_samples(res["result"]["outputs"]["video"]["path"])
+        self.assertLess(self.level(mix, 300, 0.2, 0.6), -50)
+        self.assertGreater(self.level(mix, 300, 1.2, 1.6), -20)
+
+    def test_video_mix_in_normalizes_only_the_sound_under_the_picture(self):
+        clip = os.path.join(self.tmp, "long-soundtrack.mp4")
+        # The picture lasts two seconds. A much louder tail must not turn down the audible mix.
+        voice = self.sound("loud-tail.wav", "(0.002+0.7*gt(t,2))*sin(2*PI*700*t)", 9, rate=48000)
+        subprocess.run([FFMPEG, "-v", "error", "-i", self.video, "-i", voice, "-map", "0:v:0",
+                        "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", clip], check=True, capture_output=True)
+        res = self.run_with("video.audio.mix-in@1", {"video": clip, "audio": self.audio},
+                            {"target_lufs": -19, "mix_volume": 0})
+        video = res["result"]["outputs"]["video"]
+        self.assertAlmostEqual(video["props"]["duration"], 2, delta=0.1)
+        measured = self.invoke("audio.analyze.loudness@1", "audio", video["path"])
+        loudness = measured["result"]["outputs"]["loudness"]["props"]
+        self.assertAlmostEqual(loudness["integrated_lufs"], -19, delta=1)
+
+    def test_video_mix_in_keeps_the_rear_channel(self):
+        clip = os.path.join(self.tmp, "surround.mp4")
+        source = "aevalsrc=0|0|0|0|0|0.3*sin(2*PI*480*t):s=48000:d=2:c=5.1"
+        subprocess.run([FFMPEG, "-v", "error", "-i", self.video, "-f", "lavfi", "-i", source,
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", clip],
+                       check=True, capture_output=True)
+        res = self.run_with("video.audio.mix-in@1", {"video": clip, "audio": self.audio})
+        out = res["result"]["outputs"]["video"]["path"]
+        self.assertIn("48000 Hz, 5.1,", subprocess.run([FFMPEG, "-i", out], capture_output=True, text=True).stderr)
+        rear = subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-vn", "-af", "pan=mono|c0=c5",
+                                        "-ar", "16000", "-f", "s16le", "-"])
+        self.assertGreater(self.level(([array.array("h", rear)], 16000), 480, 0.2, 0.6), -30)
+
+    def test_video_mix_in_copies_webm_and_prores_pictures(self):
+        for fmt, video, audio in (("webm", "libvpx-vp9", "libopus"), ("mov", "prores_ks", "pcm_s16le")):
+            with self.subTest(fmt=fmt):
+                clip = os.path.join(self.tmp, "mix-source." + fmt)
+                subprocess.run([FFMPEG, "-v", "error", "-i", self.video, "-c:v", video, "-c:a", audio, clip],
+                               check=True, capture_output=True)
+                inputs = {"video": clip, "audio": self.audio}
+                res = self.run_with("video.audio.mix-in@1", inputs)
+                output = res["result"]["outputs"]["video"]
+                self.assertEqual(output["format"], fmt)
+                self.assertEqual(self.picture_hash(output["path"]), self.picture_hash(clip))
+                again = self.run_with("video.audio.mix-in@1", inputs)["result"]["outputs"]["video"]
+                self.assertTrue(filecmp.cmp(output["path"], again["path"], shallow=False))
+
+    def test_video_mix_in_needs_a_picture(self):
+        res = self.run_with("video.audio.mix-in@1", {"video": self.audio, "audio": self.audio})
+        self.assertEqual(res["error"]["data"]["code"], "video.no-picture")
+
     def test_video_mix_in_requires_an_original_soundtrack(self):
         silent = os.path.join(self.tmp, "no-sound-for-mix.mp4")
         subprocess.run([FFMPEG, "-v", "error", "-i", self.video, "-c:v", "copy", "-an", silent],
@@ -995,6 +1058,8 @@ class FFmpegAdapterTests(unittest.TestCase):
         res = self.run_with("video.audio.mix-in@1", {"video": silent, "audio": self.audio})
         self.assertEqual(res["error"]["data"]["code"], "video.no-sound")
         self.assertIn("video.audio.replace", res["error"]["data"]["fix"])
+        res = self.run_with("video.audio.mix-in@1", {"video": self.video, "audio": silent})
+        self.assertEqual(res["error"]["data"]["code"], "audio.no-sound")
 
     def test_ogg_from_low_sample_rate_audio(self):
         for cap, port, path in (("audio.format.convert@1", "audio", self.audio),
@@ -1133,12 +1198,7 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertTrue(video["path"].endswith(".webm"))
         self.assertFalse(video["props"]["has_audio"])
 
-        def picture_hash(path):
-            return subprocess.check_output([
-                FFMPEG, "-v", "error", "-i", path, "-map", "0:v:0", "-c:v", "copy", "-f", "hash", "-",
-            ])
-
-        self.assertEqual(picture_hash(video["path"]), picture_hash(clip))
+        self.assertEqual(self.picture_hash(video["path"]), self.picture_hash(clip))
 
     def test_odd_sized_video_re_encodes_to_h264(self):
         clip = os.path.join(self.tmp, "odd.webm")

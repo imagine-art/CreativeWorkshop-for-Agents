@@ -1655,8 +1655,10 @@ def audio_mix_duck(inp, s, out_dir, music):
     # measured: from this key level the music is fully back after about 3.6 times the release
     release = float(s.get("fade_back", 1.0)) * 280
     ends = "first" if s.get("length", "longest") == "voice" else "longest"
-    graph = (f"[0:a:0]{even_out(voice_info)},asplit[voice][words];[words]{key}[key];"
-             f"[1:a:0]{even_out(music_info)},volume={float(s.get('music_volume', 1.0)):.4f}[bed];"
+    # Match the compressor's input blocks so its last music samples cannot be dropped at EOF.
+    block = "asetnsamples=n=1024:p=0"
+    graph = (f"[0:a:0]{even_out(voice_info)},asplit[voice][words];[words]{key},{block}[key];"
+             f"[1:a:0]{even_out(music_info)},volume={float(s.get('music_volume', 1.0)):.4f},{block}[bed];"
              f"[bed][key]sidechaincompress=threshold=0.001:ratio=20:attack=20:release={release:.1f}:mix={1 - keep:.5f}[under];"
              f"[voice][under]amix=inputs=2:duration={ends}:normalize=0,alimiter=limit=0.98:level=0:latency=1[aout]")
     out = os.path.join(out_dir, "ducked.wav")
@@ -1666,10 +1668,13 @@ def audio_mix_duck(inp, s, out_dir, music):
 
 def video_audio_mix_in(inp, s, out_dir, audio):
     info = _probe(inp)
+    if not info["has_video"]:
+        raise Stop("video.no-picture", "this file has no picture", "choose a video with a soundtrack")
     if not info["has_audio"]:
         raise Stop("video.no-sound", "this video has no original soundtrack to mix with",
                    "use video.audio.replace to add sound to a silent video")
-    if not _probe(audio)["has_audio"]:
+    music_info = _probe(audio)
+    if not music_info["has_audio"]:
         raise Stop("audio.no-sound", "the added audio file has no sound", "choose a valid audio track")
 
     # Keep intermediate files private to this invocation; the picture decides the final length.
@@ -1679,9 +1684,14 @@ def video_audio_mix_in(inp, s, out_dir, audio):
             os.mkdir(path)
             return path
 
-        voice = video_audio_extract(inp, {"format": "wav"}, step_dir("voice"))["audio"]["path"]
+        # Cut or pad to the picture, even when the container reports a longer audio track.
+        # Let the picture set the end time without writing a second copy of it.
+        voice = os.path.join(work, "voice.wav")
+        _run(["-i", os.path.abspath(inp), "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+              "-af", "aresample=async=1:first_pts=0,apad,asetnsamples=n=128", "-c:a", "pcm_s16le",
+              "-shortest", "-f", "tee", "[select=v:f=null]-|[select=a:f=wav]voice.wav"], cwd=work)
         # Do not normalize minutes of unused music for a short clip.
-        music = audio_edit_trim(audio, {"start": 0, "end": info["duration"]},
+        music = audio_edit_trim(audio, {"start": 0, "end": _probe(voice)["duration"]},
                                 step_dir("music"))["audio"]["path"]
         normalize = s.get("normalize", True)
         if normalize:
@@ -1691,14 +1701,26 @@ def video_audio_mix_in(inp, s, out_dir, audio):
         mix = audio_mix_duck(voice, {"music_volume": s.get("mix_volume", 0.35),
                                     "reduction": s.get("reduction", 12),
                                     "fade_back": s.get("fade_back", 1),
-                                    "length": "longest"}, step_dir("mix"), music)["audio"]["path"]
+                                    "length": "voice"}, step_dir("mix"), music)["audio"]["path"]
+        filters = ["aresample=48000"]
         if normalize:
-            mix = audio_edit_trim(mix, {"start": 0, "end": info["duration"]},
-                                  step_dir("trim"))["audio"]["path"]
-            mix = audio_master_normalize(mix, {"target_lufs": s.get("target_lufs", -14),
-                                               "true_peak_db": -1.5},
-                                         step_dir("master"))["audio"]["path"]
-        return video_audio_replace(inp, {}, out_dir, mix)
+            # Measure the complete mix before setting a fixed gain, preserving the ducking curve.
+            measured = audio_analyze_loudness(mix, {}, step_dir("level"))["loudness"]["props"]
+            if measured["integrated_lufs"] is not None:
+                gain = float(s.get("target_lufs", -14)) - measured["integrated_lufs"]
+                filters += [f"volume={gain:.2f}dB", "alimiter=limit=0.84:level=0:latency=1"]
+
+        # Copy the picture into a compatible container. Keep the mix's speaker layout.
+        fmt = {"vp8": "webm", "vp9": "webm", "prores": "mov", "qtrle": "mov",
+               "h264": "mp4", "hevc": "mp4", "av1": "mp4", "mpeg4": "mp4"}.get(info["video_codec"], "mkv")
+        out = os.path.join(out_dir, f"video.{fmt}")
+        rate = "384k" if max(info["channels"], music_info["channels"]) > 2 else "192k"
+        sound = ["-c:a", "libvorbis", "-q:a", "6"] if fmt == "webm" else ["-c:a", "aac", "-b:a", rate]
+        # WebM and Matroska otherwise assign random track IDs on each run.
+        flags = ["-movflags", "+faststart"] if fmt in ("mp4", "mov") else ["-fflags", "+bitexact"]
+        _run(["-i", inp, "-i", mix, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+              "-af", ",".join(filters)] + sound + flags + [out])
+        return {"video": _video_out(out, fmt)}
 
 
 HANDLERS = {
