@@ -262,6 +262,19 @@ class Adapter(unittest.TestCase):
         out = self.invoke("image.format.convert@1", {"format": "jpeg", "quality": 90})["result"]["outputs"]["image"]
         self.assertEqual(_open_copy(out["path"]).mode, "RGB")
 
+    def test_overlay_margin_only_offsets_corner_positions(self):
+        base = self.png("base.png", Image.new("RGB", (100, 100), "red"))
+        logo = self.png("logo.png", Image.new("RGB", (100, 100), "blue"))
+        for position, scale, box in (
+            ("center", 1, (0, 0, 100, 100)),
+            ("center", 0.9, (5, 5, 95, 95)),
+            ("bottom-right", 0.5, (34, 34, 84, 84)),
+        ):
+            with self.subTest(position=position, scale=scale):
+                settings = {"overlay_path": logo, "position": position, "scale": scale, "opacity": 1}
+                out = self.invoke("image.composite.overlay@1", settings, base)["result"]["outputs"]["image"]
+                self.assertEqual(_open_copy(out["path"]).getchannel("B").getbbox(), box)
+
     def test_transparent_padding_and_border_keep_partial_alpha(self):
         pixel = (220, 80, 40, 128)
         path = self.png("translucent.png", Image.new("RGBA", (1, 1), pixel))
