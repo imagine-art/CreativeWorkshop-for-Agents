@@ -1,5 +1,6 @@
 """scour provider: SVG minification, recoloring, and tight viewBox cropping."""
 import codecs
+import functools
 import itertools
 import json
 import math
@@ -129,14 +130,14 @@ def _f(val, default=0.0):
     return float(m.group(0)) if m else default
 
 
-def _arc_points(x1, y1, rx, ry, angle, large, sweep, x2, y2):
-    """Endpoint of an arc, plus the leftmost/rightmost/top/bottom points it passes through."""
+def _arc(x1, y1, rx, ry, angle, large, sweep, x2, y2):
+    """An arc as centre + across * cos(t) + down * sin(t), with t from start to start + span. None where it is a straight line."""
     rx, ry, phi = abs(rx), abs(ry), math.radians(angle)
     cos, sin = math.cos(phi), math.sin(phi)
     u = (cos * (x1 - x2) + sin * (y1 - y2)) / 2
     v = (cos * (y1 - y2) - sin * (x1 - x2)) / 2
     if not rx or not ry or not (u or v):
-        return [(x2, y2)]
+        return None
     grow = max(1.0, math.hypot(u / rx, v / ry))  # radii too small to reach are scaled up, as renderers do
     rx, ry = rx * grow, ry * grow
     num = (rx * ry) ** 2 - (rx * v) ** 2 - (ry * u) ** 2
@@ -150,33 +151,46 @@ def _arc_points(x1, y1, rx, ry, angle, large, sweep, x2, y2):
     span = (math.atan2((-v - cv) / ry, (-u - cu) / rx) - start) % math.tau
     if not sweep:
         span -= math.tau
+    return [(cx, cy), (rx * cos, rx * sin), (-ry * sin, ry * cos)], (start, span)
+
+
+def _arc_points(arc):
+    """The leftmost, rightmost, top and bottom points an arc passes through."""
+    ((cx, cy), (ax, ay), (bx, by)), (start, span) = arc
     pts = []
-    for t in (math.atan2(-ry * sin, rx * cos), math.atan2(ry * cos, rx * sin)):
+    for t in (math.atan2(bx, ax), math.atan2(by, ay)):
         for t in (t, t + math.pi):
-            if (t - start if sweep else start - t) % math.tau <= abs(span):
-                pts.append((cx + rx * cos * math.cos(t) - ry * sin * math.sin(t),
-                            cy + rx * sin * math.cos(t) + ry * cos * math.sin(t)))
-    return pts + [(x2, y2)]
+            if (t - start if span > 0 else start - t) % math.tau <= abs(span):
+                pts.append((cx + ax * math.cos(t) + bx * math.sin(t), cy + ay * math.cos(t) + by * math.sin(t)))
+    return pts
 
 
 def _path_points(d):
+    """Points around the path, and its outline: [pieces, closed] per subpath, each piece an _arc or (Bezier points, None)."""
     tokens = re.findall(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d or "")
     pts = []
     i = 0
     cmd = ""
     cx, cy = 0.0, 0.0
     sx, sy = 0.0, 0.0
+    outline = [[[], False]]
+    before, handle = "Z", (0.0, 0.0)  # the last command and control point, which S and T continue from
     while i < len(tokens):
         if tokens[i].isalpha():
             cmd = tokens[i]
             i += 1
             if cmd in ("Z", "z"):
+                outline[-1][0].append(([(cx, cy), (sx, sy)], None))
+                outline[-1][1] = True
+                outline.append([[], False])
                 cx, cy = sx, sy
+                before = "Z"
                 continue
         if not cmd:
             break
         u = cmd.upper()
         rel = cmd.islower()
+        x0, y0, seen, arc = cx, cy, len(pts), None
         try:
             if u in ("M", "L", "T"):
                 x, y = float(tokens[i]), float(tokens[i + 1])
@@ -185,6 +199,7 @@ def _path_points(d):
                 if u == "M":
                     sx, sy = cx, cy
                     cmd = "l" if rel else "L"
+                    outline.append([[], False])
                 pts.append((cx, cy))
             elif u == "H":
                 x = float(tokens[i])
@@ -219,13 +234,24 @@ def _path_points(d):
                 i += 7
                 if rel:
                     x, y = cx + x, cy + y
-                pts.extend(_arc_points(cx, cy, rx, ry, angle, large, sweep, x, y))
+                arc = _arc(cx, cy, rx, ry, angle, large, sweep, x, y)
+                pts.extend(_arc_points(arc) if arc else [])
+                pts.append((x, y))
                 cx, cy = x, y
             else:
                 i += 1
         except (IndexError, ValueError):
             break
-    return pts
+        if arc:
+            outline[-1][0].append(arc)
+        elif u != "M" and len(pts) > seen:
+            curve = [(x0, y0)] + pts[seen:]
+            if u in ("S", "T"):
+                curve.insert(1, (2 * x0 - handle[0], 2 * y0 - handle[1]) if before in ("CS" if u == "S" else "QT") else (x0, y0))
+            handle = curve[-2]
+            outline[-1][0].append((curve, None))
+        before = u
+    return pts, outline
 
 
 def _transform(value):
@@ -260,6 +286,107 @@ def _compose(outer, inner):
     return (a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f)
 
 
+# The settings that decide how far a stroke reaches, with their values where nothing sets them.
+_STROKE = {"font-size": 16.0, "stroke": "none", "stroke-width": 1.0, "stroke-linejoin": "miter", "stroke-linecap": "butt",
+           "stroke-miterlimit": 4.0, "stroke-dasharray": "none", "vector-effect": "none"}
+_LEAST = {"stroke-width": 0, "stroke-miterlimit": 1}
+_UNITS = {"": 1.0, "px": 1.0, "pt": 96 / 72, "pc": 16.0, "in": 96.0, "cm": 96 / 2.54, "mm": 96 / 25.4, "q": 96 / 101.6}
+
+
+def _length(value, em=16.0, full=100.0):
+    """A length in user units, or None if it is not one. ex and ch count as a whole em, which is never too thin."""
+    found = re.fullmatch(rf"({_NUM_RE.pattern})(%|[a-z]*)", value.strip().lower())
+    unit = {**_UNITS, "em": em, "rem": em, "ex": em, "ch": em, "%": full / 100}.get(found[2]) if found else None
+    return None if unit is None else float(found[1]) * unit
+
+
+def _declared(css):
+    """The stroke settings in a list of CSS declarations: the plain ones and the !important ones."""
+    plain, important = {}, {}
+    for item in re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL).lower().split(";"):
+        name, _, value = item.partition(":")
+        value, bang, _ = value.partition("!")
+        name, value = name.strip(), value.strip()
+        if name in _LEAST and value not in ("initial", "inherit", "unset", "revert", "revert-layer"):
+            size = _length(value)
+            if size is None or size < _LEAST[name]:  # renderers skip these, so a setting underneath still counts
+                continue
+        if name in _STROKE and value:
+            (important if bang else plain)[name] = value
+    return plain, important
+
+
+def _stroke_rules(root, media):
+    """The CSS rules about strokes as (strength, selector, settings), listed under the last #id, .class or tag they ask for."""
+    rules, order = {}, itertools.count()
+    for elem in filter(_is_style, root.iter()):
+        css = re.sub(r"/\*.*?\*/|<!--|-->", "", elem.text or "", flags=re.DOTALL)
+        if not media:
+            css = re.sub(r"@media[^{}]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+        for rule in css.split("}"):
+            head, _, body = rule.rpartition("{")
+            settings = _declared(body)
+            for selector in re.split("[{;]", head)[-1].split(",") if any(settings) else ():
+                parts = re.findall(r">|[^\s>]+", selector)
+                strength = selector.count("#"), selector.count("."), sum(part[0] not in ".#*>" for part in parts), next(order)
+                if parts:
+                    rules.setdefault(re.split("(?=[.#])", parts[-1])[-1], []).append((strength, parts, settings))
+    return rules
+
+
+def _matches(elem, selector, parents):
+    """Whether a selector of tags, .classes, #ids, spaces and > picks this element. Any other kind picks nothing."""
+    if not selector:
+        return False
+    *above, last = selector
+    tag, *marks = re.split(r"(?=[.#])", last)
+    classes = (elem.get("class") or "").split()
+    if tag not in ("", "*", elem.tag.split("}")[-1]) or not all(
+            mark[1:] == elem.get("id") if mark[0] == "#" else mark[1:] in classes for mark in marks):
+        return False
+    if not above:
+        return True
+    elem = parents.get(elem)
+    if above[-1] == ">":
+        return elem is not None and _matches(elem, above[:-1], parents)
+    while elem is not None and not _matches(elem, above, parents):
+        elem = parents.get(elem)
+    return elem is not None
+
+
+def _own_stroke(elem, rules, parents):
+    """The stroke settings on this element itself. Attributes give way to CSS rules, those to inline style, and all to !important."""
+    keys = {"*", elem.tag.split("}")[-1], f"#{elem.get('id')}", *(f".{name}" for name in (elem.get("class") or "").split())}
+    matching = sorted(rule for key in keys for rule in rules.get(key, ()) if _matches(elem, rule[1], parents))
+    layers = [_declared(";".join(f"{name}:{elem.get(name)}" for name in _STROKE if elem.get(name))),
+              *(settings for _, _, settings in matching), _declared(elem.get("style") or "")]
+    own = {}
+    for layer in (*(plain for plain, _ in layers), *(important for _, important in layers)):
+        own.update(layer)
+    if own.get("stroke-width", "").endswith("%"):  # a share of the canvas, which the crop changes: write down today's size
+        view = elem
+        while view in parents and not view.get("viewBox"):
+            view = parents[view]
+        own["stroke-width"] = f"{_length(own['stroke-width'], full=math.hypot(*_canvas(view)) / math.sqrt(2)):g}"
+        elem.set("style", f"{elem.get('style') or ''};stroke-width:{own['stroke-width']}".lstrip(";"))
+    return own
+
+
+def _inherit(parent, own):
+    """The settings an element is drawn with, given those of the element around it."""
+    if not own and parent["vector-effect"] == "none":
+        return parent
+    style = {**parent, "vector-effect": "none"}  # the only one that is not passed down
+    for name, value in sorted(own.items()):  # font-size comes first: widths in em need it
+        if value == "initial":
+            style[name] = _STROKE[name]
+        elif value not in ("inherit", "unset", "revert", "revert-layer"):
+            if name == "font-size":
+                value = _length(value, style[name], style[name]) or style[name]
+            style[name] = _length(value, style["font-size"]) if name in _LEAST else value
+    return style
+
+
 _NON_RENDERED = {"defs", "symbol", "clippath", "mask", "pattern", "marker", "lineargradient",
                  "radialgradient", "filter"}
 _MAX_USES = 50_000
@@ -288,19 +415,22 @@ def _canvas(root):
     return box[2:] if len(box) == 4 else (_f(root.get("width"), 100.0), _f(root.get("height"), 100.0))
 
 
-def _walk(root):
-    """Every element that is drawn, with its matrix. Shapes in <defs> or a <symbol> only show where a <use> draws them."""
+def _walk(root, media=False):
+    """Every element that is drawn, with its matrix and stroke settings. Shapes in <defs> or a <symbol> only show where a <use> draws them."""
     ids, canvas, uses = {e.get("id"): e for e in root.iter() if e.get("id")}, _canvas(root), itertools.count(1)
+    rules, parents = _stroke_rules(root, media), {child: parent for parent in root.iter() for child in parent}
+    own = functools.cache(lambda elem: _own_stroke(elem, rules, parents))
 
-    def walk(elem, matrix, drawing):
+    def walk(elem, matrix, style, drawing):
         tag = elem.tag.split("}")[-1].lower()
         if tag in _NON_RENDERED:
             return
         drawing = drawing | {f"#{elem.get('id')}"}
         matrix = _compose(matrix, _transform(elem.get("transform")))
-        yield elem, matrix
+        style = _inherit(style, own(elem))
+        yield elem, matrix, style
         for child in elem:
-            yield from walk(child, matrix, drawing)
+            yield from walk(child, matrix, style, drawing)
         if tag != "use":
             return
         link = (elem.get("href") or elem.get("{http://www.w3.org/1999/xlink}href") or "").strip()
@@ -311,53 +441,213 @@ def _walk(root):
             raise ValueError(f"this SVG repeats its artwork through <use> more than {_MAX_USES} times, too many to measure")
         matrix = _compose(matrix, (1.0, 0.0, 0.0, 1.0, _f(elem.get("x")), _f(elem.get("y"))))
         if target.tag.split("}")[-1].lower() != "symbol":
-            yield from walk(target, matrix, drawing)
+            yield from walk(target, matrix, style, drawing)
             return
         matrix = _compose(matrix, _compose(_transform(target.get("transform")), _symbol_fit(target, elem, canvas)))
         for child in target:
-            yield from walk(child, matrix, drawing | {link})
+            yield from walk(child, matrix, _inherit(style, own(target)), drawing | {link})
 
-    return walk(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), frozenset())
+    return walk(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), _STROKE, frozenset())
+
+
+def _trace(points, sweep, axes):
+    """(x, y, direction x, direction y) along a piece of outline: its ends, wherever it turns back in x or y, and steps between."""
+    if not sweep and max(math.dist(points[0], p) for p in points) < 1e-9:  # no length, or what rounding leaves of none
+        return []
+    if len(points) == 2:
+        (x0, y0), (x1, y1) = points
+        size = math.dist(*points)
+        return [(x, y, (x1 - x0) / size, (y1 - y0) / size) for x, y in points]
+    stops = [n / 32 for n in range(33)]
+    if sweep:
+        (centre, across, down), (start, span) = points, sweep
+
+        def at(t):
+            cos, sin = math.cos(start + span * t), math.sin(start + span * t)
+            return [(c + a * cos + d * sin, span * (d * cos - a * sin)) for c, a, d in zip(centre, across, down)]
+
+        for g, h in axes:
+            turn = math.atan2(g * down[0] + h * down[1], g * across[0] + h * across[1]) - start
+            stops += [(turn + n * math.pi) / span for n in range(-4, 5)]
+    else:
+        if len(points) == 3:  # the same curve with two control points
+            a, b, c = points
+            points = [a, *([(p + 2 * q) / 3 for p, q in zip(end, b)] for end in (a, c)), c]
+        cubic = [(a, 3 * (b - a), 3 * (a - 2 * b + c), d - a + 3 * (b - c)) for a, b, c, d in zip(*points)]
+
+        def at(t):
+            return [(((k3 * t + k2) * t + k1) * t + k0, (3 * k3 * t + 2 * k2) * t + k1) for k0, k1, k2, k3 in cubic]
+
+        for g, h in axes:
+            k1, k2, k3 = (g * x + h * y for x, y in zip(cubic[0][1:], cubic[1][1:]))
+            if k2 * k2 >= 3 * k3 * k1:
+                q = -k2 - math.copysign(math.sqrt(k2 * k2 - 3 * k3 * k1), k2)
+                stops += [over / under for over, under in ((q, 3 * k3), (k1, q)) if under]
+    traced = []
+    for t in sorted(t for t in stops if 0 <= t <= 1):
+        (x, dx), (y, dy) = at(t)
+        sides = [(dx, dy)]
+        if math.hypot(dx, dy) < 1e-9:  # it stops here to turn round, or starts on its own control point: look just beside
+            sides = [[slope for _, slope in at(near)] for near in (t - 1e-6, t + 1e-6) if 0 <= near <= 1]
+        for dx, dy in sides:
+            size = math.hypot(dx, dy)
+            if size:
+                traced.append((x, y, dx / size, dy / size))
+    return traced
+
+
+def _stroke_points(outline, matrix, style, covered):
+    """Points around everything the stroke paints beyond the covered area, before the matrix: exact, or slightly outside it where
+    a comment says so."""
+    half, join, cap = style["stroke-width"] / 2, style["stroke-linejoin"], style["stroke-linecap"]
+    limit, dashed = style["stroke-miterlimit"], style["stroke-dasharray"] != "none" and cap != "butt"
+    axes = (matrix[0], matrix[2]), (matrix[1], matrix[3])
+    margin = half * (limit + 1)  # no join or cap reaches further
+    # The points of a round pen that end up furthest left, right, up and down
+    rim = [(sign * g / size, sign * h / size) for g, h in axes if (size := math.hypot(g, h)) for sign in (1, -1)]
+    pts = []
+
+    def put(x, y, offsets, reach=1.0):
+        pts.extend((x + dx * reach * half, y + dy * reach * half) for dx, dy in offsets)
+
+    def turn(x, y, ax, ay, bx, by):
+        """The round corner between arriving in direction a and leaving in direction b."""
+        put(x, y, [(dx, dy) for dx, dy in rim if dx * ax + dy * ay >= 0 >= dx * bx + dy * by])
+
+    def inside(points, sweep):
+        for (g, h), shift, low, high in zip(axes, matrix[4:], covered[:2], covered[2:]):
+            at, reach = [g * x + h * y for x, y in points], margin * math.hypot(g, h)
+            if sweep:  # centre and radii
+                at = [at[0] - abs(at[1]) - abs(at[2]), at[0] + abs(at[1]) + abs(at[2])]
+            if min(at) + shift - reach < low or max(at) + shift + reach > high:
+                return False
+        return True
+
+    for pieces, closed in outline:
+        runs = []
+        for points, sweep in pieces:
+            if inside(points, sweep):  # neither the piece nor its corners need measuring, which spares large drawings minutes
+                runs.append(None)
+                continue
+            run = _trace(points, sweep, axes)
+            if run:
+                runs.append(run)
+            for (x0, y0, ax, ay), (x1, y1, bx, by) in zip(run, run[1:]):
+                a, b = [(-ay, ax), (ay, -ax)], [(-by, bx), (by, -bx)]
+                put(x0, y0, a)
+                put(x1, y1, b)
+                bend, step = abs(math.atan2(ax * by - ay * bx, ax * bx + ay * by)), math.dist((x0, y0), (x1, y1))
+                if bend * half * 2 > step:  # bends tighter than the pen, so an edge can swing out between these two
+                    # Slightly outside it. On the tightest Bezier bends renderers, Chrome too, paint up to 4% too wide
+                    loose = 1.04 if bend * half > step * 4 and not sweep else 1.0
+                    put(x0, y0, a + b, loose)
+                    put(x1, y1, a + b, loose)
+                    if bend > 1.5:
+                        put(x0, y0, rim, loose)
+                if dashed:  # a dash can end anywhere, so there is a cap everywhere
+                    square = [(u * ax - v * ay, u * ay + v * ax) for u, v in _box(-1, -1, 1, 1)]
+                    for x, y in (x0, y0), (x1, y1):
+                        if cap == "round" or len(points) > 2:  # square caps on a curve point anywhere: a circle around them
+                            put(x, y, rim, 1 if cap == "round" else math.sqrt(2))
+                        else:
+                            put(x, y, square)
+        if pieces and not runs and cap != "butt":  # a dot: it has no length, but its caps show
+            put(*pieces[0][0][0], rim if cap == "round" else _box(-1, -1, 1, 1))
+        for run, following in zip(runs, runs[1:] + runs[:1] if closed else runs[1:]):
+            if not run or not following:
+                continue
+            (x, y, ax, ay), (_, _, bx, by) = run[-1], following[0]
+            if join == "round":
+                turn(x, y, ax, ay, bx, by)
+            elif join != "bevel":
+                dot, side = ax * bx + ay * by, -1 if ax * by - ay * bx > 0 else 1
+                cos, sin = math.sqrt(max(0.0, 1 + dot) / 2), math.sqrt(max(0.0, 1 - dot) / 2)  # of half the turn
+                # How far both edges run on past the corner. 1 / cos is the miter length that the limit applies to
+                past = sin / cos if limit * cos >= 1 else (limit - cos) / sin if join == "miter-clip" else 0.0
+                put(x, y, [(past * ax - side * ay, past * ay + side * ax), (-past * bx - side * by, -past * by + side * bx)])
+        if runs and not closed:
+            for run, end, way in (runs[0], 0, -1), (runs[-1], -1, 1):
+                if not run:
+                    continue
+                x, y, dx, dy = run[end]
+                dx, dy = way * dx, way * dy
+                if cap == "round":
+                    turn(x, y, dx, dy, -dx, -dy)
+                elif cap == "square":
+                    put(x, y, [(dx - dy, dy + dx), (dx + dy, dy - dx)])
+    return pts
 
 
 def _box(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
 
 
+def _shape_points(elem):
+    """Points around a shape, and its outline as path data if it can have a stroke."""
+    tag = elem.tag.split("}")[-1].lower()
+    if tag in ("rect", "image"):
+        x, y, w, h = (_f(elem.get(name)) for name in ("x", "y", "width", "height"))
+        if w > 0 and h > 0:
+            # full=0: percentages and "auto" count as square corners, slightly outside round ones
+            rx, ry = (max(0.0, _length(elem.get(name) or elem.get(other) or "", full=0) or 0.0)
+                      for name, other in (("rx", "ry"), ("ry", "rx")))
+            rx, ry = min(rx, w / 2), min(ry, h / 2)
+            corner = f"A{rx} {ry} 0 0 1 "
+            return _box(x, y, x + w, y + h), "" if tag == "image" else (
+                f"M{x + rx} {y}H{x + w - rx}{corner}{x + w} {y + ry}V{y + h - ry}{corner}{x + w - rx} {y + h}"
+                f"H{x + rx}{corner}{x} {y + h - ry}V{y + ry}{corner}{x + rx} {y}z")
+    elif tag in ("circle", "ellipse"):
+        cx, cy = _f(elem.get("cx")), _f(elem.get("cy"))
+        rx, ry = (_f(elem.get(name)) for name in (("r", "r") if tag == "circle" else ("rx", "ry")))
+        if rx > 0 and ry > 0:
+            return (_box(cx - rx, cy - ry, cx + rx, cy + ry),
+                    f"M{cx - rx} {cy}A{rx} {ry} 0 0 1 {cx + rx} {cy}A{rx} {ry} 0 0 1 {cx - rx} {cy}z")
+    elif tag == "line":
+        x1, y1, x2, y2 = (_f(elem.get(name)) for name in ("x1", "y1", "x2", "y2"))
+        return [(x1, y1), (x2, y2)], f"M{x1} {y1}L{x2} {y2}"
+    elif tag in ("polygon", "polyline"):
+        nums = [float(n) for n in _NUM_RE.findall(elem.get("points", ""))]
+        pts = list(zip(nums[0::2], nums[1::2]))
+        return pts, "M" + " ".join(f"{x} {y}" for x, y in pts) + ("z" if tag == "polygon" else "")
+    elif tag == "path":
+        return _path_points(elem.get("d", ""))[0], elem.get("d", "")
+    return [], ""
+
+
 def _crop_svg(svg_text, padding):
     root = ET.fromstring(svg_text)
-    xs, ys = [], []
-    for elem, (a, b, c, d, e, f) in _walk(root):
-        tag = elem.tag.split("}")[-1].lower()
-        pts = []
-        if tag in ("rect", "image"):
-            x, y = _f(elem.attrib.get("x")), _f(elem.attrib.get("y"))
-            w, h = _f(elem.attrib.get("width")), _f(elem.attrib.get("height"))
-            if w > 0 and h > 0:
-                pts = _box(x, y, x + w, y + h)
-        elif tag == "circle":
-            cx, cy, r = _f(elem.attrib.get("cx")), _f(elem.attrib.get("cy")), _f(elem.attrib.get("r"))
-            if r > 0:
-                pts = _box(cx - r, cy - r, cx + r, cy + r)
-        elif tag == "ellipse":
-            cx, cy = _f(elem.attrib.get("cx")), _f(elem.attrib.get("cy"))
-            rx, ry = _f(elem.attrib.get("rx")), _f(elem.attrib.get("ry"))
-            if rx > 0 and ry > 0:
-                pts = _box(cx - rx, cy - ry, cx + rx, cy + ry)
-        elif tag == "line":
-            pts = [(_f(elem.attrib.get("x1")), _f(elem.attrib.get("y1"))),
-                   (_f(elem.attrib.get("x2")), _f(elem.attrib.get("y2")))]
-        elif tag in ("polygon", "polyline"):
-            nums = [float(n) for n in _NUM_RE.findall(elem.attrib.get("points", ""))]
-            pts = list(zip(nums[0::2], nums[1::2]))
-        elif tag == "path":
-            pts = _path_points(elem.attrib.get("d", ""))
+    x0 = y0 = math.inf
+    x1 = y1 = -math.inf
+    strokes = []
+
+    def cover(pts, matrix):
+        nonlocal x0, y0, x1, y1
+        a, b, c, d, e, f = matrix
         for px, py in pts:
-            xs.append(round(a * px + c * py + e, 9) + 0.0)  # no "-3e-16" after a rotate
-            ys.append(round(b * px + d * py + f, 9) + 0.0)
-    if xs and ys:
-        min_x, max_x = min(xs) - padding, max(xs) + padding
-        min_y, max_y = min(ys) - padding, max(ys) + padding
+            x, y = round(a * px + c * py + e, 9) + 0.0, round(b * px + d * py + f, 9) + 0.0  # no "-3e-16" after a rotate
+            x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+
+    for media in {False, "@media" in svg_text}:  # such rules depend on the viewer, so fit the artwork with and without them
+        for elem, matrix, style in _walk(root, media):
+            pts, outline = _shape_points(elem)
+            if not outline or style["stroke"] in ("none", "transparent") or not style["stroke-width"]:
+                cover(pts, matrix)
+                continue
+            outline = _path_points(outline)[1]
+            strokes.append((outline, matrix, style))
+            if style["vector-effect"] == "non-scaling-stroke":
+                # Drawn at full width after the matrix, but some renderers scale it like any other: fit both
+                a, b, c, d, e, f = matrix
+                outline = [([([(a * x + c * y, b * x + d * y) for x, y in points], sweep) for points, sweep in pieces], closed)
+                           for pieces, closed in outline]
+                strokes.append((outline, (1.0, 0.0, 0.0, 1.0, e, f), style))
+    for outline, matrix, style in strokes:  # first where each line starts, which leaves most of a large drawing well inside
+        cover([points[0] for pieces, _ in outline for points, sweep in pieces if not sweep], matrix)
+    for outline, matrix, style in strokes:
+        cover(_stroke_points(outline, matrix, style, (x0, y0, x1, y1)), matrix)
+    if x0 <= x1:
+        min_x, max_x = x0 - padding, x1 + padding
+        min_y, max_y = y0 - padding, y1 + padding
         w = max(1.0, max_x - min_x)
         h = max(1.0, max_y - min_y)
         root.attrib["viewBox"] = f"{min_x:g} {min_y:g} {w:g} {h:g}"

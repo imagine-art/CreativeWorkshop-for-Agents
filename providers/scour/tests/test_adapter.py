@@ -93,6 +93,163 @@ class TestScourAdapter(unittest.TestCase):
             adapter.invoke({"capability": "vector.svg.crop-to-content@1", "settings": {}, "output_dir": self.tmp.name,
                             "inputs": {"vector": {"path": self.svg, "format": "svg"}}})
 
+    def assertCrops(self, body, expected, root='viewBox="0 0 100 100"'):
+        with self.subTest(body=body):
+            with open(self.svg, "w", encoding="utf-8") as f:
+                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" {root}>{body}</svg>')
+            vector = adapter.invoke({"capability": "vector.svg.crop-to-content@1", "settings": {}, "output_dir": self.tmp.name,
+                                     "inputs": {"vector": {"path": self.svg, "format": "svg"}}})["outputs"]["vector"]
+            self.assertEqual(vector["props"]["viewBox"], expected)
+            with open(vector["path"], encoding="utf-8") as f:
+                return f.read()
+
+    def test_crop_keeps_the_whole_stroke(self):
+        rect = '<rect x="40" y="50" width="60" height="40" {}/>'
+        for body, expected in (
+                ('<circle cx="50" cy="50" r="20" fill="none" stroke="#000" stroke-width="10"/>', "25 25 50 50"),
+                (rect.format('stroke="#000" stroke-width="10"'), "35 45 70 50"),
+                (rect.format('rx="8" stroke="#000" stroke-width="10"'), "35 45 70 50"),
+                (rect.format('stroke="currentColor"'), "39.5 49.5 61 41"),
+                (rect.format(""), "40 50 60 40"),
+                (rect.format('stroke-width="10"'), "40 50 60 40"),
+                (rect.format('stroke="none" stroke-width="10"'), "40 50 60 40"),
+                (rect.format('stroke="transparent" stroke-width="10"'), "40 50 60 40"),
+                (rect.format('stroke="#000" stroke-width="0"'), "40 50 60 40"),
+                ('<ellipse cx="50" cy="50" rx="30" ry="10" stroke="#000" stroke-width="4"/>', "18 38 64 24")):
+            self.assertCrops(body, expected)
+
+    def test_crop_finds_the_stroke_where_it_is_set(self):
+        rect = '<rect class="a b" id="r" x="40" y="50" width="60" height="40" {}/>'
+        group = '<g stroke="#000" stroke-width="10">{}</g>'
+        plain, by4, by10 = "40 50 60 40", "38 48 64 44", "35 45 70 50"
+        for body, expected in (
+                (rect.format('style="stroke: #000; stroke-width: 10px"'), by10),
+                (group.format("<g>" + rect.format("") + "</g>"), by10),
+                (group.format(rect.format('stroke-width="4"')), by4),
+                (group.format(rect.format('stroke="none"')), plain),
+                (group.format(rect.format('stroke-width="inherit"')), by10),
+                ('<style>rect{stroke:#000}.b{stroke-width:10}</style>' + rect.format(""), by10),
+                ('<style>/* .a{stroke-width:2} */ .x, #r { STROKE: #000; stroke-width: 10 }</style>' + rect.format(""), by10),
+                ('<style>g > rect.a{stroke:#000}svg .b{stroke-width:10}</style><g>' + rect.format("") + "</g>", by10),
+                ('<style>g rect{stroke:#000}</style>' + rect.format(""), plain),
+                ('<style>.a{stroke:#000;stroke-width:10}</style>' + rect.format('stroke-width="2"'), by10),
+                ('<style>.a{stroke:#000;stroke-width:2}</style>' + rect.format('style="stroke-width:10"'), by10),
+                ('<style>.a{stroke:#000;stroke-width:10!important}</style>' + rect.format('style="stroke-width:2"'), by10),
+                ('<style>#r{stroke:#000;stroke-width:10}.a{stroke-width:2}rect{stroke-width:4}</style>' + rect.format(""), by10),
+                ('<style>.a{stroke:#000;stroke-width:2}.b{stroke-width:10}</style>' + rect.format(""), by10),
+                ('<style>.a{stroke:none}</style>' + rect.format('stroke="#000"'), plain),
+                # Whether a media query applies depends on the viewer, so the crop fits both.
+                ('<style>.a{stroke:#000;stroke-width:10}@media print{.a{stroke:none}}</style>' + rect.format(""), by10),
+                ('<style>.a{stroke:#000}@media (min-width:9px){.a{stroke-width:10}}</style>' + rect.format(""), by10)):
+            self.assertCrops(body, expected)
+        self.assertCrops(rect.format(""), by10, 'stroke="#000" stroke-width="10"')
+
+    def test_crop_reads_stroke_width_units(self):
+        rect = '<rect x="40" y="50" width="60" height="40" stroke="#000" {}/>'
+        for width, expected in (
+                ("7.5pt", "35 45 70 50"), ("10PX", "35 45 70 50"), ("1e1", "35 45 70 50"), ("2.5mm", "35.2756 45.2756 69.4488 49.4488"),
+                ("wide", "39.5 49.5 61 41"), ("", "39.5 49.5 61 41"), ("-4", "39.5 49.5 61 41"), ("4 px 3", "39.5 49.5 61 41")):
+            self.assertCrops(rect.format(f'stroke-width="{width}"'), expected)
+        self.assertCrops('<g font-size="20">' + rect.format('font-size="50%" stroke-width="1em"') + "</g>", "35 45 70 50")
+
+    def test_crop_keeps_a_percentage_stroke_as_thick_as_it_was(self):
+        rect = '<rect x="40" y="50" width="60" height="40" stroke="#000" {}/>'
+        for body in (rect.format('stroke-width="10%"'), rect.format('style="fill:red; stroke-width:10%;"'),
+                     "<style>rect{stroke-width:10%}</style>" + rect.format("")):
+            self.assertIn('stroke-width:10"', self.assertCrops(body, "35 45 70 50"))
+
+    def test_crop_scales_the_stroke_with_the_shape(self):
+        rect = '<g transform="{}"><rect x="10" y="10" width="20" height="10" stroke="#000" stroke-width="2" {}/></g>'
+        for body, expected in (
+                (rect.format("scale(2 3)", ""), "18 27 44 36"),
+                (f'<g transform="scale(2)">{rect.format("translate(5) scale(2)", "")}</g>', "46 36 88 48"),
+                ('<rect x="-10" y="-10" width="20" height="20" stroke="#000" stroke-width="4" '
+                 'transform="translate(50 50) rotate(45)"/>', "33.0294 33.0294 33.9411 33.9411"),
+                ('<circle r="10" stroke="#000" stroke-width="4" transform="translate(50 50) rotate(45)"/>', "38 38 24 24"),
+                ('<path d="M-10 0a10 10 0 0 0 20 0a10 10 0 0 0-20 0z" stroke="#000" stroke-width="4" '
+                 'transform="translate(50 50) rotate(45)"/>', "38 38 24 24"),
+                ('<circle r="10" stroke="#000" stroke-width="4" transform="translate(50 50) scale(1 2) rotate(45)"/>', "38 26 24 48"),
+                # Some viewers scale a non-scaling stroke all the same, so the crop fits both.
+                (rect.format("scale(2)", 'vector-effect="non-scaling-stroke"'), "18 18 44 24"),
+                (rect.format("scale(.5)", 'style="vector-effect:non-scaling-stroke"'), "4 4 12 7")):
+            self.assertCrops(body, expected)
+
+    def test_crop_passes_the_stroke_through_use(self):
+        dot = '<circle id="c" cx="50" cy="50" r="20"/>'
+        icon = '<symbol id="s" viewBox="0 0 24 24" stroke-width="2"><rect x="2" y="2" width="20" height="20"/></symbol>'
+        for body, expected in (
+                (f'<defs>{dot}</defs><use href="#c" stroke="#000" stroke-width="10"/>', "25 25 50 50"),
+                (f'<defs><g stroke="#000" stroke-width="10">{dot}</g></defs><use href="#c"/>', "30 30 40 40"),
+                (f'<style>defs circle{{stroke:#000}}</style><defs>{dot}</defs><use href="#c" stroke-width="10"/>', "25 25 50 50"),
+                (f'{icon}<use href="#s" stroke="#000" width="48" height="48"/>', "2 2 44 44")):
+            self.assertCrops(body, expected)
+
+    def test_crop_follows_joins_and_caps(self):
+        right, sharp = 'd="M10 10L50 50L90 10"', 'd="M30 10L50 90L70 10"'
+        line, dot = 'd="M20 50H80"', 'd="M50 50h0"'
+        square = '<rect x="20" y="20" width="60" height="60" stroke="#000" stroke-width="10" stroke-linejoin="{}"/>'
+        for attrs, expected in (
+                (right, "6.46447 6.46447 87.0711 50.6066"),
+                (f'{right} stroke-linejoin="bevel"', "6.46447 6.46447 87.0711 47.0711"),
+                (f'{right} stroke-linejoin="round"', "6.46447 6.46447 87.0711 48.5355"),
+                (f'{right} stroke-miterlimit="1"', "6.46447 6.46447 87.0711 47.0711"),
+                (f'{right} stroke-miterlimit="0"', "6.46447 6.46447 87.0711 50.6066"),
+                (sharp, "25.1493 8.78732 49.7014 82.4254"),
+                (f'{sharp} stroke-miterlimit="10"', "25.1493 8.78732 49.7014 101.828"),
+                (f'{sharp} stroke-linejoin="miter-clip"', "25.1493 8.78732 49.7014 101.213"),
+                (line, "20 45 60 10"),
+                (f'{line} stroke-linecap="square"', "15 45 70 10"),
+                (f'{line} stroke-linecap="round"', "15 45 70 10"),
+                ('d="M20 20L80 80" stroke-linecap="round"', "15 15 70 70"),
+                ('d="M20 20L80 80" stroke-linecap="square"', "12.9289 12.9289 74.1421 74.1421"),
+                (f'{dot} stroke-linecap="round"', "45 45 10 10"),
+                (f'{dot} stroke-linecap="square"', "45 45 10 10"),
+                ('d="M50 20 20 80H80z"', "11.9098 8.81966 76.1803 76.1803")):
+            self.assertCrops(f'<path {attrs} fill="none" stroke="#000" stroke-width="10"/>', expected)
+        for join in ("miter", "round", "bevel"):
+            self.assertCrops(square.format(join), "15 15 70 70")
+        self.assertCrops('<polygon points="50,20 20,80 80,80" stroke="#000" stroke-width="10"/>', "11.9098 8.81966 76.1803 76.1803")
+        self.assertCrops('<line x1="20" y1="50" x2="80" y2="50" stroke="#000" stroke-width="10"/>', "20 45 60 10")
+        self.assertCrops('<rect width="80" height="80"/><path d="M20 20H60V77" fill="none" stroke="#000" stroke-width="10" '
+                         'stroke-linecap="square"/>', "0 0 80 82")
+
+    def test_crop_follows_stroked_curves(self):
+        for d, expected in (
+                ("M10 50C10 20 90 20 90 50", "5 22.5 90 27.5"),
+                ("M10 50Q50 10 90 50", "6.46447 25 87.0711 28.5355"),
+                ("M10 50Q20 30 30 50T50 50", "5.52786 35 48.9443 30"),
+                ("M10 50C10 40 30 40 30 50S50 60 50 50", "5 37.5 50 25"),
+                ("M50 50L50 50L80 50", "50 45 30 10"),
+                ("M10 50Q10 20 30 50zT50 50", "5 30 45 25"),  # nothing to mirror after a z, so the last piece is straight
+                ("M50 50l-5.7 25.7-16.7 7.8 18.5 29.4 3.9-62.9z", "20.3506 48.9174 34.6398 79.7759")):  # no spike where the sums miss the start by 1e-15
+            self.assertCrops(f'<path d="{d}" fill="none" stroke="#000" stroke-width="10"/>', expected)
+
+    def test_crop_keeps_thick_strokes_on_tight_curves(self):
+        # Inside a bend tighter than the line, the edge swings out past both ends and every turning point, here to x = 35.987.
+        with open(self.svg, "w", encoding="utf-8") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg"><path d="M10 10C30 30 30 30 31 30" fill="none" stroke="#000" '
+                    'stroke-width="20"/></svg>')
+        result = adapter.invoke({
+            "capability": "vector.svg.crop-to-content@1",
+            "inputs": {"vector": {"path": self.svg, "format": "svg"}},
+            "settings": {},
+            "output_dir": self.tmp.name,
+        })
+        x, y, width, height = map(float, result["outputs"]["vector"]["props"]["viewBox"].split())
+        self.assertAlmostEqual(x, 2.92893, 4)
+        for edge, painted in ((x + width, 35.98669), (y + height, 40)):
+            self.assertGreaterEqual(edge, painted)
+            self.assertLess(edge, painted + 0.5)
+
+    def test_crop_fits_every_dash(self):
+        for attrs, expected in (
+                ('d="M20 50H80"', "20 45 60 10"),
+                ('d="M20 50H80" stroke-linecap="square"', "15 45 70 10"),
+                ('d="M20 50H80" stroke-linecap="round"', "15 45 70 10"),
+                # A round cap can end at the corner and reach further than the flat join.
+                ('d="M10 10L50 50L90 10" stroke-linejoin="bevel" stroke-linecap="round"', "5 5 90 50")):
+            self.assertCrops(f'<path {attrs} stroke-dasharray="5 8" fill="none" stroke="#000" stroke-width="10"/>', expected)
+
     def test_colors_in_a_style_block(self):
         with open(self.svg, "w", encoding="utf-8") as f:
             f.write('<svg xmlns="http://www.w3.org/2000/svg"><style>.a{fill:#f00}'
@@ -174,7 +331,7 @@ class TestScourAdapter(unittest.TestCase):
             "settings": {"padding": 5},
             "output_dir": out_dir,
         })
-        self.assertEqual(r3["outputs"]["vector"]["props"]["viewBox"], "35 45 70 50")
+        self.assertEqual(r3["outputs"]["vector"]["props"]["viewBox"], "34.5 44.5 71 51")
 
     def test_declared_encoding_is_honoured(self):
         body = ('<svg xmlns="http://www.w3.org/2000/svg"><title>Caf\u00e9\\new</title>'
