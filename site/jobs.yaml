@@ -1,0 +1,426 @@
+# One page per common job, grouped by media type. tools/build_site.py writes them to site/jobs/.
+#
+#   title        what someone would search for
+#   description  the line search engines show, 165 characters at most
+#   text         what it does, what it is good for and an honest limit. `Backticks` become code.
+#   say          things to say to an AI assistant
+#   tools        utility or recipe id: the example file and settings for its run command
+#   related      slugs of other jobs
+#
+# File types, settings, limits and defaults come from the contracts. The build stops when a job names
+# something that does not work today, or when an example no longer fits its contract.
+
+Image:
+  - slug: remove-image-background
+    title: Remove an image background offline
+    description: Cut the subject out of a photo on your own computer. Get a transparent PNG or a plain color behind it, without uploading the picture.
+    text: >-
+      This finds the main subject of a photo and makes everything behind it transparent, or fills it with a color you
+      pick. It suits product shots, profile pictures and slides. It looks for one clear subject, so expect rough edges
+      around loose hair, glass and busy backgrounds.
+    say:
+      - Remove the background from this photo and keep it transparent.
+      - Cut out these product photos and put them on white.
+    tools:
+      image.background.remove: photo.jpg
+      image.product.clean-cutout: product.jpg
+    related: [compress-image-to-target-size, convert-image-to-svg, convert-png-to-webp-or-jpg]
+
+  - slug: compress-image-to-target-size
+    title: Compress an image to a target file size
+    description: Shrink a photo or graphic to fit an upload limit such as 100 KB, without changing its width and height. Keep JPG or PNG, or switch to WebP.
+    text: >-
+      Name the largest file size you can accept and the picture is compressed until it fits, at the same width and
+      height. Use it for upload forms, email and web pages with a size limit, and pick the WebP tool for TIFF
+      files, which the other one cannot read yet. If the limit is too small for the picture, it stops and tells
+      you, and resizing the picture first will help.
+    say:
+      - Get this photo under 100 KB for an upload form.
+      - Turn these banners into WebP files of 150 KB or less.
+    tools:
+      image.compress.web-budget: photo.jpg --max-size-kb 100
+      image.compress.lossy: photo.jpg --max-size 100000
+    related: [convert-png-to-webp-or-jpg, remove-photo-metadata, compress-pdf]
+
+  - slug: convert-png-to-webp-or-jpg
+    title: Convert PNG to WebP or JPG
+    description: Convert images between PNG, JPG, WebP and TIFF without an upload. Choose the format and quality for one picture or a whole folder.
+    text: >-
+      This saves a picture as PNG, JPG, WebP or TIFF at the quality you choose. WebP keeps transparency and suits web
+      pages, while JPG opens almost anywhere. JPG cannot store transparency, so clear areas turn white, and iPhone HEIC
+      photos are not supported.
+    say:
+      - Convert this PNG to WebP.
+      - Save all the pictures in this folder as JPG at quality 85.
+    tools:
+      image.format.convert: picture.png --format webp
+    related: [compress-image-to-target-size, remove-image-background, convert-svg-to-png]
+
+  - slug: extract-text-from-image
+    title: Extract text from an image or screenshot
+    description: Copy the words out of a screenshot, sign or photographed page with OCR that runs on your computer. Get plain text or positions as JSON.
+    text: >-
+      This reads the printed text in a picture and saves it as plain text, or as JSON with the position and
+      confidence of each line. It saves retyping screenshots, labels and photographed pages. It is meant for clear
+      printed English and Chinese, so accents are dropped, and handwriting or other alphabets often come out
+      wrong.
+    say:
+      - Read the text in this screenshot.
+      - Copy the words from this photo of a label into a text file.
+    tools:
+      image.analyze.text: screenshot.png --format txt
+    related: [make-scanned-pdf-searchable, convert-pdf-to-word, convert-image-to-svg]
+
+Video:
+  - slug: compress-video
+    title: Compress a video to a smaller file
+    description: Make a video smaller for email, chat or the web without uploading it. Set the quality and an optional maximum width, and get an MP4.
+    text: >-
+      This re-encodes a video as an MP4 with a quality you control, and can reduce the width at the same time. Use it
+      for screen recordings and phone clips that are too big to send. You choose a quality level and not an exact
+      size, and a clip that is already heavily compressed may not get smaller.
+    say:
+      - Make this screen recording small enough to email.
+      - Compress this video and limit it to 1280 pixels wide.
+    tools:
+      video.encode.compress: clip.mov --crf 28 --max-width 1280
+    related: [make-video-vertical, convert-video-to-gif, extract-audio-from-video]
+
+  - slug: convert-video-to-gif
+    title: Convert a video to a GIF
+    description: Turn a few seconds of video into a looping GIF, WebP or APNG. Choose the start, the end, the width and the frames per second.
+    text: >-
+      This turns a clip into a looping GIF, animated WebP or APNG for chats, documents and issue reports. Trim the clip
+      first, because a few seconds is usually enough. GIFs have no sound and few colors, and long or wide ones get
+      large, so try WebP when the file is too big.
+    say:
+      - Turn seconds 5 to 8 of this video into a GIF.
+      - Make a looping WebP of this clip, 480 pixels wide.
+    tools:
+      video.format.to-animation: clip.mp4 --format gif --width 480
+      video.timeline.trim: clip.mp4 --start 5 --end 8
+      video.social.clip-to-gif: clip.mp4
+    related: [compress-video, make-video-vertical, add-subtitles-to-video]
+
+  - slug: make-video-vertical
+    title: Make a horizontal video vertical (9:16)
+    description: Reframe a landscape video to 9:16 for Reels, Shorts and TikTok. Follow faces, crop the center or keep the whole picture over a blur.
+    text: >-
+      This turns a wide video into a tall one in one of three ways. It can move the crop to follow people's faces, crop
+      the center, or show the whole picture over a blurred copy of itself. The tracking looks for faces only, so for
+      pets, products or gameplay choose the crop or the blur.
+    say:
+      - Make this interview vertical and keep the speaker in the frame.
+      - Turn this clip into a 9:16 reel without cutting anything off.
+    tools:
+      video.transform.reframe-smart: interview.mp4
+      video.social.vertical-reel: clip.mp4
+      video.transform.reframe: "clip.mp4 --aspect 9:16 --mode crop --width 1080"
+    related: [add-subtitles-to-video, compress-video, convert-video-to-gif]
+
+  - slug: add-subtitles-to-video
+    title: Add subtitles to a video from an SRT file
+    description: Burn captions into the picture or attach them as a track viewers can switch off. Takes SRT and WebVTT files.
+    text: >-
+      Start with a video and an SRT or WebVTT caption file. Burn the captions in when they must show everywhere, or add
+      them as a track when viewers should be able to turn them off. Burned-in captions cannot be edited or removed
+      later, and some players and social apps ignore a separate track.
+    say:
+      - Burn these captions into the video with a thick outline.
+      - Add this SRT as English subtitles that people can turn off.
+    tools:
+      video.subtitle.burn-in: clip.mp4 --subtitle captions.srt --style bold --font-size 0
+      video.subtitle.add-track: clip.mp4 --subtitle captions.srt --language eng
+    related: [transcribe-audio-to-subtitles, make-video-vertical, compress-video]
+
+  - slug: extract-audio-from-video
+    title: Extract the audio from a video as MP3
+    description: Save the sound of a video as MP3, WAV, FLAC, M4A or OGG. A ready-made recipe can also clean it up for a podcast.
+    text: >-
+      This saves the soundtrack of a video as its own audio file. It is handy for turning a recorded talk into a podcast
+      or for transcribing an interview. It takes the sound as a whole, so it cannot separate a voice from the music
+      behind it.
+    say:
+      - Save the audio from this video as an MP3.
+      - Turn this recorded talk into a clean podcast file.
+    tools:
+      video.audio.extract: talk.mp4 --format mp3
+      video.podcast.audio-from-video: talk.mp4
+    related: [transcribe-audio-to-subtitles, normalize-podcast-loudness, convert-audio-to-mp3]
+
+Audio:
+  - slug: remove-background-noise-from-audio
+    title: Remove background noise from audio
+    description: Reduce hiss, fan noise and mains hum in a voice recording. Set how strong the cleanup is and get a WAV file.
+    text: >-
+      This turns down steady noise such as hiss, fans and room tone, and a second tool removes the electrical hum from
+      mains power. It works well on voice notes, interviews and lectures. It does not remove changing sounds such as
+      traffic, music or other people talking, and a strong setting can make voices sound hollow.
+    say:
+      - Clean up the hiss in this voice recording.
+      - Remove the 50 Hz hum from this interview.
+    tools:
+      audio.restore.denoise: interview.wav --reduction-db 12
+      audio.restore.dehum: interview.wav --frequency 50
+    related: [normalize-podcast-loudness, transcribe-audio-to-subtitles, convert-audio-to-mp3]
+
+  - slug: transcribe-audio-to-subtitles
+    title: Transcribe audio to subtitles offline
+    description: Turn speech into timed captions with a speech model that runs on your computer. Get WebVTT with word timing, then convert it to SRT.
+    text: >-
+      This listens to a recording, detects the language and writes timed captions as a WebVTT file. Use it for video
+      captions, interview notes and making old recordings searchable. The first run downloads a speech model of about
+      800 MB, it does not label who is speaking, and names and jargon need a quick check.
+    say:
+      - Write captions for this recording.
+      - Transcribe this Spanish interview and give me an SRT file.
+    tools:
+      audio.transcribe.subtitles: interview.mp3 --language es
+      video.subtitle.convert: captions.vtt --format srt
+    related: [add-subtitles-to-video, extract-audio-from-video, remove-background-noise-from-audio]
+
+  - slug: normalize-podcast-loudness
+    title: Normalize podcast loudness to -16 LUFS
+    description: Bring a podcast or voice recording to a standard loudness. Measure it first, then use -16 LUFS or set your own target.
+    text: >-
+      This measures how loud a recording is and brings it to a target such as -16 LUFS, a common level for podcasts.
+      The podcast recipe also reduces hum and hiss and shortens silent pauses. Use the plain loudness tool when the
+      timing has to stay the same, for example when the sound belongs to a video.
+    say:
+      - Make this podcast episode an even loudness and clean it up.
+      - Bring this voice-over to -14 LUFS without changing its length.
+    tools:
+      audio.podcast.clean-and-loud: episode.wav
+      audio.master.normalize: episode.wav --target-lufs -16
+      audio.analyze.loudness: episode.wav
+    related: [remove-background-noise-from-audio, convert-audio-to-mp3, transcribe-audio-to-subtitles]
+
+  - slug: convert-audio-to-mp3
+    title: Convert M4A, WAV or FLAC audio to MP3
+    description: Convert audio between MP3, WAV, FLAC, OGG, Opus and M4A without an upload. Pick the format and the bitrate, for one file or many.
+    text: >-
+      This converts a recording or song to MP3, WAV, FLAC, OGG, Opus or M4A. MP3 plays almost anywhere, FLAC keeps full
+      quality in a smaller file than WAV, and Opus suits speech at low bitrates. Turning an MP3 into WAV or FLAC makes
+      the file bigger but does not bring back lost detail.
+    say:
+      - Convert this voice memo from M4A to MP3.
+      - Turn these WAV files into FLAC.
+    tools:
+      audio.format.convert: recording.m4a --format mp3 --bitrate 192k
+    related: [extract-audio-from-video, normalize-podcast-loudness, remove-background-noise-from-audio]
+
+PDF:
+  - slug: compress-pdf
+    title: Compress a PDF offline
+    description: Make a PDF smaller for email or upload without sending it to a website. Lower the picture resolution and keep the text sharp and selectable.
+    text: >-
+      This shrinks a PDF by lowering the resolution of large pictures and removing unused data. Text stays sharp and
+      selectable, so it suits reports, portfolios and scans that are too big to send. A PDF that is mostly text has
+      little to remove and may stay about the same size.
+    say:
+      - Make this PDF small enough to email.
+      - Compress this portfolio and remove the author name from its properties.
+    tools:
+      document.pdf.compress: report.pdf --dpi 120
+      document.pdf.web-ready: report.pdf
+    related: [merge-pdf-files, redact-pdf, make-scanned-pdf-searchable]
+
+  - slug: merge-pdf-files
+    title: Merge PDF files into one
+    description: Join several PDFs in the order you choose, without sending them to a website. Add a blank page between them if you like.
+    text: >-
+      This joins PDFs into one document in the order you list them. It helps with contracts, applications and invoices
+      that have to be sent as one file. It takes PDFs only, so convert Word files first, and unlock any file that has a
+      password.
+    say:
+      - Merge these three PDFs in this order.
+      - Combine these invoices with a blank page between them.
+    tools:
+      document.pdf.merge: 'first.pdf --extra-pdfs "second.pdf,third.pdf" --bookmarks false'
+    related: [compress-pdf, redact-pdf, convert-pdf-to-word]
+
+  - slug: convert-pdf-to-word
+    title: Convert a PDF to Word (DOCX)
+    description: Turn a PDF into a Word document you can edit, without an upload. Convert the whole file or only the pages you need.
+    text: >-
+      This rebuilds the text, pictures and tables of a PDF as a Word document you can edit. It works well for letters,
+      reports and forms with a simple layout. Complex pages may need tidying afterwards, and a scanned page arrives as a
+      picture because there is no text in it to edit.
+    say:
+      - Turn this PDF into a Word document I can edit.
+      - Convert only the first three pages to DOCX.
+    tools:
+      document.convert.pdf-to-docx: letter.pdf
+    related: [make-scanned-pdf-searchable, merge-pdf-files, compress-pdf]
+
+  - slug: redact-pdf
+    title: Redact a PDF permanently
+    description: Remove names, numbers or whole areas from a PDF. The text is deleted from the file, not just covered with a black box.
+    text: >-
+      This deletes the words or areas you name from a PDF, so the hidden text cannot be copied back out. It also checks
+      form fields, comments, bookmarks and document properties for the same words. It cannot find words inside a scanned
+      picture, and it does not warn you when a word is not found, so open the result and check it before you share it.
+    say:
+      - Permanently remove this name and account number from the contract.
+      - Black out this area on page 2.
+    tools:
+      document.pdf.redact: 'contract.pdf --terms "Jane Doe,555-0199"'
+    related: [remove-photo-metadata, make-scanned-pdf-searchable, merge-pdf-files]
+
+  - slug: make-scanned-pdf-searchable
+    title: Make a scanned PDF searchable with OCR
+    description: Add a hidden text layer to a scanned PDF so you can search and copy from it. The OCR runs on your computer and the pages look the same.
+    text: >-
+      This reads the printed text on each scanned page and places it invisibly over the picture, so you can
+      search, select and copy while the pages look the same. It is meant for clear English and Chinese print and
+      drops accents. Use it on scans only, because a page that already has text would end up with a second copy.
+    say:
+      - Make this scanned contract searchable.
+      - Turn this scan into text I can edit.
+    tools:
+      document.ocr.searchable-pdf: scan.pdf --dpi 300
+      document.scan.to-markdown: scan.pdf
+    related: [extract-text-from-image, convert-pdf-to-word, compress-pdf]
+
+SVG:
+  - slug: convert-image-to-svg
+    title: Convert an image to SVG
+    description: Trace a PNG or JPG logo, icon or drawing into vector shapes that scale to any size. Choose full color or black and white.
+    text: >-
+      This traces the shapes in a picture and saves them as an SVG that stays sharp at any size. It works well for
+      logos, icons and flat drawings. Photos become a mosaic of color patches in a large file, and any words in the
+      picture become shapes that you cannot edit as text.
+    say:
+      - Turn this PNG logo into an SVG.
+      - Trace this ink drawing in black and white.
+    tools:
+      image.vectorize.trace: logo.png --palette black-and-white
+      image.logo.from-photo: photo.jpg
+    related: [convert-svg-to-png, create-favicon-from-logo, remove-image-background]
+
+  - slug: convert-svg-to-png
+    title: Convert SVG to PNG
+    description: Render an SVG as a sharp PNG at the width you need, up to 8192 pixels. Transparent backgrounds stay transparent.
+    text: >-
+      This draws an SVG as a PNG at the width, height or scale you choose. Use it for apps, slides and social posts that
+      do not accept SVG. Text is drawn with the fonts on your computer, so a logo with an uninstalled font can look
+      different unless its text is turned into outlines first.
+    say:
+      - Export this SVG logo as a PNG, 1024 pixels wide.
+      - Make a PNG badge from this icon.
+    tools:
+      vector.render.raster: logo.svg --width 1024
+      vector.icon.to-png-badge: icon.svg
+      vector.text.to-path: logo.svg
+    related: [create-favicon-from-logo, convert-image-to-svg, convert-png-to-webp-or-jpg]
+
+  - slug: create-favicon-from-logo
+    title: Create a favicon from a logo
+    description: Turn an SVG or PNG logo into favicon.ico, browser PNGs, an Apple touch icon and Android icons, packed in one ZIP.
+    text: >-
+      This makes the icon files a website needs from one logo and packs them in a ZIP. Start from a square logo or
+      symbol, because a long wordmark is hard to read at 16 pixels. It makes the pictures only, so you still add the
+      link tags to your page.
+    say:
+      - Make a favicon set from this SVG logo.
+      - Create website icons from this PNG with a white background.
+    tools:
+      vector.web.favicon-pack: logo.svg
+      image.web.icon-set: 'logo.png --background "#ffffff" --padding 10'
+    related: [convert-svg-to-png, convert-image-to-svg, get-color-palette-from-image]
+
+3D:
+  - slug: convert-3d-models
+    title: Convert 3D models between GLB, OBJ and STL
+    description: Convert 3D models between GLB, glTF, OBJ, STL, PLY, OFF and 3MF without opening a 3D editor or uploading the model.
+    text: >-
+      This changes a 3D model from one file format to another, for example GLB to STL for a slicer. It reads and writes
+      GLB, glTF, OBJ, STL, PLY, OFF and 3MF, but not FBX, STEP or Blender files. The parts are joined into one mesh,
+      animation is dropped, and STL holds the shape without colors.
+    say:
+      - Convert this GLB model to STL for my slicer.
+      - Turn this OBJ into a GLB for the web.
+    tools:
+      3d.format.convert: model.glb --format stl
+    related: [repair-stl-for-3d-printing, convert-svg-to-png, compress-image-to-target-size]
+
+  - slug: repair-stl-for-3d-printing
+    title: Repair an STL file for 3D printing
+    description: Fix flipped faces and small holes in a 3D model, check whether it is watertight, and export a centered STL for your slicer.
+    text: >-
+      This fixes face directions, merges duplicate points and fills small holes, then centers the model and saves an
+      STL. The inspection tool tells you whether the result is watertight. It cannot rebuild large missing areas or
+      thicken thin walls, and it treats Y as up, so you may need to turn the model in your slicer.
+    say:
+      - Fix this STL so it prints cleanly.
+      - Check whether this model is watertight.
+    tools:
+      3d.print.ready-mesh: model.stl
+      3d.mesh.repair: model.stl --format stl
+      3d.analyze.inspect: model.stl
+    related: [convert-3d-models, convert-image-to-svg, convert-svg-to-png]
+
+Fonts:
+  - slug: convert-font-to-woff2
+    title: Convert a TTF or OTF font to WOFF2
+    description: Compress a desktop font to WOFF2 or WOFF for your website. Drop the characters you do not need to make it smaller still.
+    text: >-
+      This packs a TTF or OTF font as WOFF2, which modern browsers load. The Latin recipe makes it smaller still by
+      keeping only basic English letters, digits and punctuation, so do not use it when you need accents or other
+      alphabets. Check that the font license allows use on websites.
+    say:
+      - Convert this TTF to WOFF2 for my website.
+      - Make this font smaller by keeping only English characters.
+    tools:
+      font.convert.web: font.ttf --format woff2
+      font.web.optimize-latin: font.ttf
+      font.subset.characters: 'font.ttf --unicodes "U+0020-007E,U+00A0-00FF"'
+    related: [compress-image-to-target-size, create-favicon-from-logo, check-color-contrast]
+
+Color:
+  - slug: check-color-contrast
+    title: Check color contrast for WCAG
+    description: Get the WCAG 2.1 contrast ratio of a text and background color, and see whether the pair passes AA and AAA for normal and large text.
+    text: >-
+      This measures the contrast between a text color and its background and reports whether the pair passes WCAG 2.1 AA
+      and AAA. Put the two colors in a small JSON file such as `{"foreground": "#767676", "background": "#ffffff"}`. It
+      checks one pair at a time and does not scan a page or a screenshot.
+    say:
+      - "Does #767676 on white pass WCAG AA?"
+      - Check the contrast of our button text and background.
+    tools:
+      color.accessibility.contrast: colors.json
+    related: [get-color-palette-from-image, create-favicon-from-logo, convert-font-to-woff2]
+
+  - slug: get-color-palette-from-image
+    title: Get a color palette from an image
+    description: Pull the main colors out of a photo or design with hex codes and how much of the picture each one covers.
+    text: >-
+      This picks out the main colors of a picture and lists their hex codes and share of the image. Save them as a
+      palette, an SVG card of swatches or design tokens for a website or brand board. A small but important accent color
+      can be missed, so ask for more colors when one is absent.
+    say:
+      - Give me the hex codes of the main colors in this photo.
+      - Make a swatch card from this poster.
+    tools:
+      image.analyze.palette: photo.jpg --colors 8
+      image.palette.swatch-card: photo.jpg
+      image.palette.photo-to-tokens: photo.jpg
+    related: [check-color-contrast, convert-image-to-svg, create-favicon-from-logo]
+
+Metadata:
+  - slug: remove-photo-metadata
+    title: Remove location and EXIF data from a photo
+    description: See what a photo reveals about where and when it was taken, then remove the GPS, camera and author data on your own computer.
+    text: >-
+      Photos can carry the place, time and camera they were taken with. This shows you that data and saves a copy
+      without it, and it also works on PDFs and audio files. It does not change what the picture shows, so blur faces,
+      street signs or number plates separately.
+    say:
+      - What does this photo say about where it was taken?
+      - Remove the location and camera data from these photos before I post them.
+    tools:
+      media.metadata.read: photo.jpg
+      media.metadata.strip: photo.jpg
+      image.privacy.clean-share: photo.jpg
+    related: [redact-pdf, compress-image-to-target-size, compress-pdf]

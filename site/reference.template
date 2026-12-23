@@ -22,7 +22,8 @@
     <p>After <a href="https://github.com/imagine-art/CreativeWorkshop-for-Agents#for-developers-and-ai-agent-power-users">setup</a>, run
       <code>bin/cw run image.geometry.resize photo.png --width 640</code>.
       On Windows, use <code>bin\cw.cmd</code>. Select a utility below for its run command or use
-      <code>bin/cw describe &lt;id&gt;</code> for details.</p>
+      <code>bin/cw describe &lt;id&gt;</code> for details. Not sure which tool you need? Start with the
+      <a href="jobs/">common jobs</a>.</p>
     <nav aria-label="Media types">{{ domains }}</nav>
     {{ utilities }}
   </main>

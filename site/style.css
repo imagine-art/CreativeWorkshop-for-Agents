@@ -43,7 +43,7 @@ a:hover, p a, .detail a, .empty a { text-decoration: underline; text-underline-o
 .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
 .brand:hover { text-decoration: none; }
 .brand img { border-radius: 7px; }
-.top nav { display: flex; flex-wrap: wrap; align-items: center; gap: 22px; font-size: 14px; }
+.top nav { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; font-size: 14px; }
 .top nav a { color: var(--muted); }
 .top nav a:hover { color: var(--text); text-decoration: none; }
 .top .gh svg { width: 16px; height: 16px; fill: currentColor; }
@@ -234,6 +234,17 @@ select:hover { border-color: var(--muted); }
 .reference h3 { margin-bottom: 6px; }
 .reference ul { margin-top: 12px; padding-left: 24px; font-size: 14px; }
 .reference li + li { margin-top: 6px; }
+
+/* job pages */
+.job h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.12; margin-top: 0; text-wrap: balance; overflow-wrap: break-word; }
+.job h2 { padding-top: 32px; font-size: 24px; }
+.job article { padding: 20px 0; }
+.job article:last-of-type { border-bottom: 0; }
+.job .code-box { margin: 14px 0; }
+.job .say, .job .job-list { padding: 0; list-style: none; font-size: 16px; }
+.job .say li { color: var(--text); padding-left: 14px; border-left: 2px solid var(--purple); }
+.job-list a { display: block; font-weight: 500; }
+.job .job-list li + li { margin-top: 14px; }
 
 @media (max-width: 740px) {
   .top { padding: 14px 16px; }

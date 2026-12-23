@@ -32,6 +32,8 @@ site/data/
 # Generated with the data on every deploy
 site/assets/stats.svg
 site/reference.html
+site/jobs/
+site/sitemap.xml
 
 # Built by tools/build_bundle.py for each release
 dist/

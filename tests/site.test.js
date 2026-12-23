@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { utilities } = require("../site/data/utilities.json");
 const stats = require("../site/data/stats.json");
 global.window = global;
@@ -62,4 +64,115 @@ test("status filtering never leaks a result from another status", () => {
   assert.ok(nonWorking, "expected at least one non-working utility in catalog");
   assert.deepEqual(CWSearch.search(index, nonWorking.id, u => u.status === "working"), []);
   assert.deepEqual(CWSearch.search(index, "image.background.remove", u => u.status === "mapped"), []);
+});
+
+const SITE = "https://imagine-art.github.io/CreativeWorkshop-for-Agents/";
+const read = file => fs.readFileSync(path.join("site", file), "utf8");
+const jobFiles = () => fs.readdirSync("site/jobs").map(name => "jobs/" + name);
+const pageFiles = () => ["index.html", "reference.html", ...jobFiles()];
+const articles = html => new Map([...html.matchAll(/<article id="([^"]+)">([^]*?)<\/article>/g)].map(m => [m[1], m[2]]));
+const flags = article => [...article.matchAll(/<li><code>(--[\w-]+)<\/code> ([^<]*)/g)].map(m => [m[1], m[2]]);
+
+test("every job in jobs.yaml has a page made of working utilities", () => {
+  const slugs = [...read("jobs.yaml").matchAll(/^ *- slug: (\S+)$/gm)].map(m => m[1]);
+  assert.ok(slugs.length >= 20, `only ${slugs.length} jobs`);
+  assert.deepEqual(jobFiles().sort(), ["index", ...slugs].map(slug => `jobs/${slug}.html`).sort());
+  const runnable = new Set(working.map(u => u.id));
+  for (const slug of slugs) {
+    const html = read(`jobs/${slug}.html`), ids = [...articles(html).keys()];
+    assert.ok(ids.length, `${slug} has no utility`);
+    for (const id of ids) {
+      assert.ok(runnable.has(id), `${slug} names ${id}`);
+      assert.ok(html.includes(`bin/cw run ${id} `), `${slug} has no command for ${id}`);
+    }
+    assert.ok(read("jobs/index.html").includes(`href="${slug}.html"`), `${slug} is not listed`);
+    const lines = [...html.match(/<ul class="say">(.*?)<\/ul>/)[1].matchAll(/<li>(.*?)<\/li>/g)].map(m => m[1]);
+    assert.ok(lines.length);
+    for (const line of lines) assert.match(line, /^“.+[.?]”$/, `${slug} has a line that is cut short`);
+  }
+});
+
+test("job pages show the same settings, limits and defaults as the reference", () => {
+  const reference = articles(read("reference.html"));
+  for (const file of jobFiles()) {
+    for (const [id, article] of articles(read(file))) {
+      const shown = new Map(flags(article));
+      for (const [flag, limits] of flags(reference.get(id))) {
+        assert.ok(shown.get(flag)?.startsWith(limits), `${file} ${id} ${flag}`);
+      }
+      assert.equal(shown.size, flags(reference.get(id)).length, `${file} ${id}`);
+    }
+  }
+  assert.match(read("jobs/remove-image-background.html"), /<code>--feather<\/code> number from 0\.0 to 10\.0 \(default 0\.5\)/);
+});
+
+test("the build stops and says why when a job cannot be done today", () => {
+  const unfinished = utilities.find(u => u.status !== "working").id;
+  const cases = [
+    ["image.background.vanish", "photo.png", "does not exist"],
+    [unfinished, "photo.png", "does not work yet"],
+    ["image.background.remove", "photo.mp3", "takes Image files, not photo.mp3"],
+    ["image.background.remove", "photo.png --fether 2", "has no --fether setting"],
+    ["image.background.remove", "photo.png --feather 11", "does not accept --feather 11"],
+    ["image.format.convert", "photo.png --format bmp", "does not accept --format bmp"],
+    ["video.audio.replace", "clip.mp4", "also needs --audio"],
+  ];
+  const jobs = cases.map(([id, example], i) => ({ slug: "job-" + i, related: [], tools: { [id]: example } }));
+  const venv = [".venv/bin/python", ".venv/Scripts/python.exe"].find(file => fs.existsSync(file));
+  const before = read("sitemap.xml");
+  const { status, stderr } = spawnSync(venv || "python", ["-c",
+    "import json, sys; sys.path.insert(0, 'tools'); import build_site; build_site.main(json.loads(sys.argv[1]))",
+    JSON.stringify({ Image: jobs })], { encoding: "utf8" });
+  assert.equal(status, 1);
+  assert.deepEqual(stderr.trim().split(/\r?\n/),
+    cases.map(([id, , problem], i) => `site/jobs.yaml: job-${i}: ${id} ${problem}`));
+  assert.equal(read("sitemap.xml"), before);
+});
+
+test("every page can be told apart in search results and link previews", () => {
+  const seen = new Map();
+  for (const file of pageFiles()) {
+    const html = read(file);
+    const [title] = html.match(/(?<=<title>)[^<]+/);
+    const [description] = html.match(/(?<=<meta name="description" content=")[^"]+/);
+    const [canonical] = html.match(/(?<=<link rel="canonical" href=")[^"]+/);
+    assert.equal(canonical, SITE + file.replace(/(^|\/)index\.html$/, "$1"));
+    for (const value of [title, description, canonical]) {
+      assert.equal(seen.get(value), undefined, `${file} repeats ${seen.get(value)}: ${value}`);
+      seen.set(value, file);
+    }
+    assert.equal(html.match(/<h1[ >]/g).length, 1, file);
+    if (!file.startsWith("jobs/")) continue;
+    for (const [property, content] of Object.entries({ title, description, url: canonical })) {
+      assert.ok(html.includes(`<meta property="og:${property}" content="${content}">`), `${file} og:${property}`);
+    }
+    assert.match(html, /<meta property="og:image" content="https:/);
+    assert.ok(title.length <= 70 && description.length <= 165, `${file} is cut short in results`);
+    assert.doesNotMatch(html, /<script|\u2014|\{\{/, file);
+  }
+});
+
+test("the sitemap lists exactly the pages that exist", () => {
+  const listed = [...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
+  assert.deepEqual(listed.sort(), pageFiles().map(file => SITE + file.replace(/(^|\/)index\.html$/, "$1")).sort());
+});
+
+test("internal links lead to real files and sections", () => {
+  for (const file of pageFiles()) {
+    for (const [, url] of read(file).matchAll(/ (?:href|src)="([^"]+)"/g)) {
+      if (/^https?:/.test(url)) continue;
+      const [, target, , anchor] = url.match(/^([^?#]*)(\?[^#]*)?(?:#(.*))?$/);
+      let found = target ? path.posix.join(path.posix.dirname(file), target) : file;
+      if (found.endsWith("/") || found === ".") found = path.posix.join(found, "index.html");
+      assert.ok(fs.existsSync(path.join("site", found)), `${file} links to ${url}`);
+      if (anchor) assert.ok(read(found).includes(`id="${anchor}"`), `${file} links to ${url}`);
+    }
+  }
+});
+
+test("the home page and reference link to the jobs without JavaScript", () => {
+  const home = read("index.html");
+  for (const part of [home.match(/<header[^]*<\/header>/)[0], home.match(/<footer[^]*<\/footer>/)[0], read("reference.html")]) {
+    assert.match(part, /<a href="jobs\/">/);
+  }
 });

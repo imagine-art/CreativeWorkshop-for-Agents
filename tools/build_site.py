@@ -1,4 +1,4 @@
-"""Build the search index and static CLI reference.
+"""Build the search index, static CLI reference, job pages and sitemap.
 
     .venv/bin/python tools/build_site.py
 
@@ -6,6 +6,7 @@ Sources, all in this repository:
   docs/research/utilities.yaml   every researched utility (working, mapped or gap)
   spec/capabilities/**.yaml      utilities that work today
   recipes/**.yaml                blocks made of blocks, which also work today
+  site/jobs.yaml                 common jobs, each with its own page in site/jobs/
 Which tool implements a utility is deliberately left out: people search for what to do.
 
 It also writes the numbers the README shows, so they never go stale:
@@ -17,6 +18,8 @@ from html import escape
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import sys
 
 import yaml
@@ -25,6 +28,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SITE = "https://imagine-art.github.io/CreativeWorkshop-for-Agents/"
+REPO = "https://github.com/imagine-art/CreativeWorkshop-for-Agents"
 DOMAINS = {"image": "Image", "video": "Video", "audio": "Audio", "vector": "Vector", "design": "Design",
            "font": "Fonts", "3d": "3D", "animation": "Animation", "material": "Materials",
            "document": "Documents", "media": "Any file", "color": "Colour"}
@@ -142,11 +147,11 @@ def entry(uid, summary, inp, out, priority, status, title=None, recipe=False):
             "input": inp or "", "output": out or "", "priority": priority or "P1", "status": status}
 
 
-def main():
+def main(jobs=None):
     def primary_type(ports):
         return next((p["type"] for p in ports.values() if p.get("primary")), "")
 
-    items, settings = {}, {}
+    items, contracts = {}, {}
     bound = {b for path in Path(ROOT, "providers").glob("*/machine.yaml")
              for b in load(path).get("bindings") or []}
     research = load(os.path.join(ROOT, "docs", "research", "utilities.yaml")) or {}
@@ -159,7 +164,7 @@ def main():
         uid = c["capability"]
         if uid + "@" + str(c["version"]).split(".")[0] not in bound:
             continue
-        settings[uid] = c.get("settings") or {}
+        contracts[uid] = c
         old = items.get(uid, {})
         items[uid] = entry(uid, c["summary"], primary_type(c["inputs"]), primary_type(c["outputs"]),
                            old.get("priority", "P0"), "working", c.get("title"))
@@ -172,9 +177,14 @@ def main():
         # a graph names its ports; the first input and output are the main ones
         takes = r.get("input") or next(iter(r["inputs"].values()))
         makes = r.get("output") or next(iter(r["outputs"].values()))["type"]
+        name = next(iter(r["inputs"])) if "inputs" in r else takes.lower()
+        contracts[r["recipe"]] = {"inputs": {name: {"type": takes, "primary": True}},
+                                  "source": Path(path).relative_to(ROOT).as_posix()}
         items[r["recipe"]] = {**entry(r["recipe"], r.get("summary"), takes, makes, "P1", "working",
                                       r.get("title"), recipe=True),
                               "recipe": True}
+    jobs = jobs or load(Path(ROOT, "site", "jobs.yaml"))
+    check_jobs(jobs, items, contracts)
     out = sorted(items.values(), key=lambda e: ({"working": 0, "mapped": 1, "gap": 2}[e["status"]], e["id"]))
     os.makedirs(os.path.join(ROOT, "site", "data"), exist_ok=True)
     with open(os.path.join(ROOT, "site", "data", "utilities.json"), "w", encoding="utf-8") as f:
@@ -182,12 +192,43 @@ def main():
     counts = {s: sum(1 for e in out if e["status"] == s) for s in ("working", "mapped", "gap")}
     projects = len({u.get("implementation") for u in research.get("utilities", [])
                     if u.get("implementation") not in (None, "recipe")})
-    write_reference(out, settings)
+    write_reference(out, contracts)
+    write_jobs(jobs, items, contracts)
     write_stats(len(out), counts["working"], len({e["domain"] for e in out}), projects)
     print(f"✓ {len(out)} utilities · {counts['working']} working · {counts['mapped']} mapped · {counts['gap']} gaps")
 
 
-def write_reference(items, settings):
+def utility(item, contract, command=None):
+    """One utility as HTML: names, file types, summary and settings. Job pages add a command and explain each setting."""
+    uid = item["id"]
+    flags = [f'<li><code>--{escape(name.replace("_", "-"))}</code> {escape(port["type"])} file '
+             f'({"optional" if port.get("optional") else "required"})</li>'
+             for name, port in contract["inputs"].items() if not port.get("primary")]
+    for key, rule in (contract.get("settings") or {}).items():
+        choices = rule.get("enum") or [rule["type"]]
+        hint = " | ".join(map(str, choices))
+        if "minimum" in rule and "maximum" in rule:
+            hint += f' from {rule["minimum"]} to {rule["maximum"]}'
+        if "default" in rule and "password" not in key:
+            hint += f' (default {json.dumps(rule["default"], ensure_ascii=False)})'
+        if command and rule.get("description"):
+            hint += f': {rule["description"]}'
+        flags.append(f'<li><code>--{escape(key.replace("_", "-"))}</code> {escape(hint)}</li>')
+    html = [f'<article id="{escape(uid)}"><h3><a href="{"../" if command else "./"}?q={escape(uid)}">'
+            f'{escape(item["title"])}</a></h3>'
+            f'<code>{escape(uid)}</code> · {escape(item["input"])} → {escape(item["output"])}'
+            f'<p>{escape(item["summary"])}</p>']
+    if command:
+        html.append(f'<div class="code-box"><pre><code>{escape(command)}</code></pre></div>')
+        if item.get("recipe"):
+            html.append(f'<p>A recipe with fixed settings. <a href="{REPO}/blob/main/{escape(contract["source"])}">'
+                        'See its steps</a>.</p>')
+    if flags:
+        html.append("<ul>" + "".join(flags) + "</ul>")
+    return "\n".join([*html, "</article>"])
+
+
+def write_reference(items, contracts):
     groups = {}
     for item in items:
         if item["status"] == "working":
@@ -196,24 +237,7 @@ def write_reference(items, settings):
     for domain, entries in groups.items():
         sections.append(f'<section id="{escape(domain)}"><h2>{escape(entries[0]["domainLabel"])}</h2>')
         for item in entries:
-            uid = item["id"]
-            flags = [f'<li><code>--{escape(name.replace("_", "-"))}</code> {escape(kind)} file (required)</li>'
-                     for name, kind in item.get("extraInputs", {}).items()]
-            for key, rule in settings.get(uid, {}).items():
-                choices = rule.get("enum") or [rule["type"]]
-                hint = " | ".join(map(str, choices))
-                if "minimum" in rule and "maximum" in rule:
-                    hint += f' from {rule["minimum"]} to {rule["maximum"]}'
-                if "default" in rule and "password" not in key:
-                    hint += f' (default {json.dumps(rule["default"], ensure_ascii=False)})'
-                flags.append(f'<li><code>--{escape(key.replace("_", "-"))}</code> {escape(hint)}</li>')
-            sections.append(
-                f'<article id="{escape(uid)}"><h3><a href="./?q={escape(uid)}">{escape(item["title"])}</a></h3>'
-                f'<code>{escape(uid)}</code> · {escape(item["input"])} → {escape(item["output"])}'
-                f'<p>{escape(item["summary"])}</p>')
-            if flags:
-                sections.append("<ul>" + "".join(flags) + "</ul>")
-            sections.append("</article>")
+            sections.append(utility(item, contracts[item["id"]]))
         sections.append('<a class="back" href="#reference">Back to media types</a></section>')
     links = " ".join(f'<a href="#{escape(d)}">{escape(entries[0]["domainLabel"])}</a>'
                      for d, entries in groups.items())
@@ -221,6 +245,109 @@ def write_reference(items, settings):
     template = (site / "reference.template").read_text(encoding="utf-8")
     page = template.replace("{{ domains }}", links).replace("{{ utilities }}", "\n".join(sections))
     (site / "reference.html").write_text(page, encoding="utf-8")
+
+
+def example_problem(example, contract, types):
+    """Why an example command would not run as its contract stands today, or None."""
+    source, *options = shlex.split(example)
+    inputs, settings = contract["inputs"], contract.get("settings") or {}
+    files = {name: source for name, port in inputs.items() if port.get("primary")}
+    kinds = {"string": (str,), "boolean": (bool,), "integer": (int,), "number": (int, float)}
+    for flag, text in zip(options[::2], options[1::2] + [""]):
+        name = flag.removeprefix("--").replace("-", "_")
+        rule = settings.get(name)
+        if name in inputs:
+            files[name] = text
+        elif rule is None:
+            return f"has no {flag} setting"
+        else:
+            value = text if rule["type"] == "string" else yaml.safe_load(text)
+            if type(value) not in kinds[rule["type"]] or value not in rule.get("enum", [value]) \
+                    or "minimum" in rule and value < rule["minimum"] or "maximum" in rule and value > rule["maximum"]:
+                return f"does not accept {flag} {text}"
+    for name, port in inputs.items():
+        if name not in files:
+            if not port.get("optional"):
+                return f"also needs --{name.replace('_', '-')}"
+        elif port["type"] != "Any" and Path(files[name]).suffix[1:] not in types[port["type"]]["extensions"]:
+            return f"takes {port['type']} files, not {files[name]}"
+
+
+def check_jobs(jobs, items, contracts):
+    """Stop the build before a page promises something that does not work."""
+    types = load(Path(ROOT, "spec", "media-types", "types.yaml"))["types"]
+    pages = [job for group in jobs.values() for job in group]
+    slugs = [job["slug"] for job in pages]
+    problems = [f"{slug} is listed twice" for slug in sorted(set(slugs)) if slugs.count(slug) > 1]
+    for job in pages:
+        problems += [f"{job['slug']}: there is no related job called {slug}" for slug in job["related"] if slug not in slugs]
+        for uid, example in job["tools"].items():
+            if uid not in items:
+                problem = "does not exist"
+            elif items[uid]["status"] != "working":
+                problem = "does not work yet"
+            else:
+                problem = example_problem(example, contracts[uid], types)
+            if problem:
+                problems.append(f"{job['slug']}: {uid} {problem}")
+    if problems:
+        raise SystemExit("\n".join("site/jobs.yaml: " + problem for problem in problems))
+
+
+def write_jobs(jobs, items, contracts):
+    """One static page per job, a page that lists them, and the sitemap of the whole site."""
+    site = Path(ROOT, "site")
+    folder = site / "jobs"
+    folder.mkdir(exist_ok=True)
+    for old in folder.glob("*.html"):
+        old.unlink()
+    home = (site / "index.html").read_text(encoding="utf-8")
+    template = (site / "job.template").read_text(encoding="utf-8")
+    for part in ("header", "footer"):       # the home page's own, with its links pointing one folder up
+        html = re.search(rf"<{part}[ >].*?</{part}>", home, re.S)[0]
+        template = template.replace("{{ %s }}" % part, re.sub(r'(href|src)="(?!https?:)(\./)?', r'\1="../', html))
+
+    def write(name, title, description, body):
+        values = {"title": escape(f"{title} · CreativeWorkshop"), "description": escape(description),
+                  "url": SITE + "jobs/" + name.replace("index.html", ""), "heading": escape(title), "body": body}
+        page = re.sub(r"\{\{ (\w+) \}\}", lambda match: values[match[1]], template)
+        (folder / name).write_text(page, encoding="utf-8")
+
+    def links(entries):
+        return '<ul class="job-list">' + "".join(
+            f'<li><a href="{job["slug"]}.html">{escape(job["title"])}</a> {escape(job["description"])}</li>'
+            for job in entries) + "</ul>"
+
+    by_slug = {job["slug"]: job for group in jobs.values() for job in group}
+    for kind, group in jobs.items():
+        for job in group:
+            text = re.sub(r"`([^`]+)`", r"<code>\1</code>", escape(job["text"]))
+            write(job["slug"] + ".html", job["title"], job["description"], f"""
+<p>{text}</p>
+<p>Tools download the first time you use them, then run on your computer. They do not upload your file.</p>
+<h2>Ask your AI assistant</h2>
+<ul class="say">{"".join(f"<li>“{escape(line)}”</li>" for line in job["say"])}</ul>
+<p>This works with an assistant that can run commands on your computer, such as Claude Code or Cursor. The first time, give it this:</p>
+<div class="code-box"><pre><code>From now on, use {REPO} as my creative toolbox. Set it up and follow its AGENTS.md, so it is always ready.</code></pre></div>
+<h2>Or run it yourself</h2>
+<p>After <a href="{REPO}#for-developers-and-ai-agent-power-users">setup</a>, put your own file in place of the example. On Windows, use <code>bin\\cw.cmd</code>. The result is saved next to your file, which stays as it was.</p>
+{"".join(utility(items[uid], contracts[uid], f"bin/cw run {uid} {example}") for uid, example in job["tools"].items())}
+<h2>Related jobs</h2>
+{links(by_slug[slug] for slug in job["related"])}
+<p><a href="./">All common jobs</a> · <a href="../">Search all tools</a></p>""")
+
+    nav = " ".join(f'<a href="#{kind.lower()}">{escape(kind)}</a>' for kind in jobs)
+    write("index.html", "Common jobs for images, video, audio and PDF",
+          "Pick a job to see what it does, its limits, what to ask an AI assistant and the command to run. "
+          "The tools run on your own computer.", f"""
+<p>Pick a job to see what it does, its limits and how to run it. Looking for something else? <a href="../">Search all tools</a>.</p>
+<nav aria-label="Media types">{nav}</nav>
+""" + "\n".join(f'<section id="{kind.lower()}"><h2>{escape(kind)}</h2>{links(group)}</section>' for kind, group in jobs.items()))
+
+    urls = [SITE, SITE + "reference.html", SITE + "jobs/", *(f"{SITE}jobs/{slug}.html" for slug in by_slug)]
+    (site / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "".join(f"<url><loc>{url}</loc></url>\n" for url in urls) + "</urlset>\n", encoding="utf-8")
 
 
 def write_stats(total, working, domains, projects):

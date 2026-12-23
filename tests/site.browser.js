@@ -187,6 +187,17 @@ async function check() {
     });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
 
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto("http://127.0.0.1:8765/jobs/add-subtitles-to-video.html");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(11, 11, 12)");
+    assert.ok(await page.locator(".brand img").evaluate(image => image.naturalWidth > 0));
+    await page.locator("main").getByRole("link", { name: "All common jobs" }).click();
+    await page.getByRole("heading", { level: 1, name: "Common jobs" }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+    await page.locator("main").getByRole("link", { name: "Search all tools" }).click();
+    await page.waitForSelector("#browse");
+
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -6,6 +6,7 @@ on:
     paths:
       - 'site/**'
       - 'spec/capabilities/**'
+      - 'spec/media-types/**'
       - 'providers/*/machine.yaml'
       - 'recipes/**'
       - 'docs/research/utilities.yaml'
@@ -18,6 +19,7 @@ on:
     paths:
       - 'site/**'
       - 'spec/capabilities/**'
+      - 'spec/media-types/**'
       - 'providers/*/machine.yaml'
       - 'recipes/**'
       - 'docs/research/utilities.yaml'
