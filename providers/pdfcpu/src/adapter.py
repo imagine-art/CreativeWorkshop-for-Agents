@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 import pikepdf
-
+from pathlib import Path
 PROVIDER = "pdfcpu"
 
 
@@ -223,6 +223,15 @@ def extract_images(inp, s, out_dir):
                         "props": {"format": "zip", "count": len(files),
                                   "bytes": os.path.getsize(out)}}}
 
+def _relabel_merged_bookmarks(pdf_path, source_paths):
+    labels = []
+    seen = {}
+    for src in source_paths:
+        base = Path(src).stem or "document"
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        labels.append(base if count == 1 else f"{base} ({count})")
+
 
 def _split_paths(value):
     """Prefer the shortest existing name that leaves a valid list, including empty slots."""
@@ -263,6 +272,20 @@ def _split_paths(value):
     return paths
 
 
+    temp_out = f"{pdf_path}.tmp"
+    try:
+        with pikepdf.open(pdf_path) as pdf:
+            with pdf.open_outline() as outline:
+                if not outline.root or len(outline.root) != len(labels):
+                    return
+                for item, label in zip(outline.root, labels):
+                    item.title = label
+            pdf.save(temp_out)
+        os.replace(temp_out, pdf_path)
+    except Exception:
+        if os.path.exists(temp_out):
+            os.remove(temp_out)
+
 def pdf_merge(inp, s, out_dir):
     extras = _split_paths(str(s.get("extra_pdfs") or ""))
     sources = [inp] + extras
@@ -277,10 +300,15 @@ def pdf_merge(inp, s, out_dir):
         args.append("--bookmarks=false")
     if bool(s.get("divider", False)):
         args.append("--divider")
-    args += ["--", out] + sources
-    _run(args, out_dir)
-    return _doc_out(out, out_dir, {"merged_files": len(sources)})
 
+
+
+bookmarks_enabled = bool(s.get("bookmarks", True))
+      args += ["--", out] + sources
+      _run(args, out_dir)
+      if bookmarks_enabled:
+          _relabel_merged_bookmarks(out, sources)
+      return _doc_out(out, out_dir, {"merged_files": len(sources)})
 
 HANDLERS = {
     "document.extract.images": extract_images,
