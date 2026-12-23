@@ -26,7 +26,9 @@
 
 <br />
 
-<img src="docs/assets/demo.gif" alt="CreativeWorkshop removes the background from a camera photo, extracts five colors and turns a 2.13 MB PNG into a 151 KB WebP." width="100%" />
+<a href="docs/assets/demo.mp4"><img src="docs/assets/demo.webp" alt="CreativeWorkshop runs one local recipe on the Artemis I launch and exports a captioned reel, a square video, a waveform video and a cover." width="100%" /></a>
+
+<a href="docs/assets/demo.mp4">Watch with sound (21 seconds)</a> · <a href="docs/demo/README.md">Run the demo with the same clip</a>
 
 <br />
 <br />
@@ -77,10 +79,10 @@ Every legendary graphics and media engine on Earth already exists in open source
 <p align="center">
   <picture>
     <source media="(max-width: 680px)" srcset="docs/assets/post-kit-mobile.webp">
-    <img src="docs/assets/post-kit.webp" alt="A photographer in a vertical reel, a surfer in a square cut and a podcast waveform, each with a highlighted caption." width="100%">
+    <img src="docs/assets/post-kit.webp" alt="Three moments from NASA’s Artemis I launch with highlighted captions. The reel shows the countdown, the square cut shows liftoff and the third clip shows the audio waveform." width="100%">
   </picture>
   <br>
-  <sub>Make captioned clips from <a href="recipes/video/social/post-kit.yaml">video</a> or <a href="recipes/audio/social/post-kit.yaml">podcast audio</a>.</sub>
+  <sub><a href="docs/demo/README.md">This NASA clip uses supplied captions.</a> To generate captions from speech, start with <a href="recipes/video/social/post-kit.yaml">video</a> or <a href="recipes/audio/social/post-kit.yaml">podcast audio</a>.</sub>
 </p>
 
 | What you tell Claude (or any AI) | What CreativeWorkshop executes locally in seconds |
