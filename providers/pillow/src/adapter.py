@@ -1069,11 +1069,14 @@ def animated_assemble(zip_path, s, output_dir):
     ends = [round(i * 1000.0 / fps / unit) * unit for i in range(len(norm) + 1)]
     durations = [end - start for start, end in zip(ends, ends[1:])]
     out = os.path.join(output_dir, f"animation.{fmt}")
+    transparent = any(f.getchannel("A").getextrema()[0] < 255 for f in norm)
     if fmt == "webp":
-        norm[0].save(out, format="WEBP", save_all=True, append_images=norm[1:], duration=durations, loop=loop)
+        # Cropping frames to opaque rectangles can make WebP lose the canvas alpha flag.
+        norm[0].save(out, format="WEBP", save_all=True, append_images=norm[1:],
+                     duration=durations, loop=loop, kmax=1 if transparent else None)
     else:
         options = {"optimize": True}
-        if any(f.getchannel("A").getextrema()[0] < 255 for f in norm):
+        if transparent:
             norm = [_gif_frame(f) for f in norm]
             options = {"disposal": 2, "optimize": False}  # keep the reserved palette entry
         else:
