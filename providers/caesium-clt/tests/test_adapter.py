@@ -134,6 +134,19 @@ class CaesiumTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "colour profile"):
             adapter._restore_profile(target, profile)
 
+    def test_a_tiff_is_sent_to_a_tool_that_reads_it(self):
+        for name, header in (("a.tif", b"II*\0"), ("b.tiff", b"MM\0*"), ("no-extension", b"II*\0")):
+            path = os.path.join(self.tmp, name)
+            with open(path, "wb") as f:
+                f.write(header + bytes(64))
+            for op in ("lossy", "optimize"):
+                with self.subTest(name=name, op=op):
+                    error = self.call({"method": "invoke", "params": {
+                        "capability": f"image.compress.{op}@1", "settings": {},
+                        "inputs": {"image": {"path": path, "format": "tiff"}}, "output_dir": self.tmp}})[0]["error"]
+                    self.assertIn("TIFF", error["message"])
+                    self.assertIn("image.compress.web-budget", error["data"]["fix"])
+
     def test_unreadable_input_is_named(self):
         with open(IMG, "rb") as f:
             truncated_png = f.read(100)

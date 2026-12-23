@@ -1,6 +1,6 @@
 capability: image.compress.optimize
 version: 1.0.0
-summary: Losslessly shrink a JPEG, PNG, WebP, or TIFF file without changing visible pixels.
+summary: Losslessly shrink a JPEG, PNG, or WebP file without changing visible pixels.
 inputs:
   image: { type: Image, primary: true }
 outputs:

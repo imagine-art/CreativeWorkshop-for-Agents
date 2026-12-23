@@ -1,6 +1,6 @@
 capability: image.compress.lossy
 version: 1.0.0
-summary: Shrink a JPEG, PNG, WebP, or TIFF file by setting target quality or a maximum byte size.
+summary: Shrink a JPEG, PNG, or WebP file by setting target quality or a maximum byte size.
 inputs:
   image: { type: Image, primary: true }
 outputs:

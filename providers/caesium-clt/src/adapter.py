@@ -11,6 +11,10 @@ import zlib
 PROVIDER = "caesium-clt"
 
 
+class Unsupported(Exception):
+    """A healthy file of a kind this tool cannot read."""
+
+
 def _bin():
     name = "caesiumclt.exe" if os.name == "nt" else "caesiumclt"
     bin_dir = os.environ.get("CW_BIN_DIR") or os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")
@@ -126,6 +130,9 @@ def _restore_profile(path, profile):
 
 
 def _run_compress(inp, args, out_dir, max_size=0):
+    with open(inp, "rb") as f:
+        if f.read(4) in (b"II*\0", b"MM\0*"):
+            raise Unsupported("TIFF pictures cannot be compressed here")
     stage = os.path.join(out_dir, "_stage")
     os.makedirs(stage, exist_ok=True)
     proc = subprocess.run([_bin(), "--json"] + args + ["-o", stage, inp],
@@ -242,6 +249,9 @@ def main():
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"caesium-clt does not implement {exc}", "check machine.yaml bindings")
+        except Unsupported as exc:
+            resp = _error(rid, "image.unsupported", str(exc),
+                          "use image.compress.web-budget for a small WebP, or image.format.convert first")
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a supported image")
         sys.stdout.write(json.dumps(resp) + "\n")
