@@ -130,6 +130,9 @@ class TestScourAdapter(unittest.TestCase):
                 (group.format(rect.format('stroke-width="inherit"')), by10),
                 ('<style>rect{stroke:#000}.b{stroke-width:10}</style>' + rect.format(""), by10),
                 ('<style>/* .a{stroke-width:2} */ .x, #r { STROKE: #000; stroke-width: 10 }</style>' + rect.format(""), by10),
+                ('<style>&lt;!-- rect{stroke:#000;stroke-width:10} --></style>' + rect.format(""), by10),
+                # A comment that is never closed runs to the end.
+                ('<style>rect{stroke:#000;stroke-width:4}/* x, rect{stroke-width:10}</style>' + rect.format(""), by4),
                 ('<style>g > rect.a{stroke:#000}svg .b{stroke-width:10}</style><g>' + rect.format("") + "</g>", by10),
                 ('<style>g rect{stroke:#000}</style>' + rect.format(""), plain),
                 ('<style>.a{stroke:#000;stroke-width:10}</style>' + rect.format('stroke-width="2"'), by10),

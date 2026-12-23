@@ -300,10 +300,15 @@ def _length(value, em=16.0, full=100.0):
     return None if unit is None else float(found[1]) * unit
 
 
+def _uncomment(css):
+    """CSS without its comments. One that is never closed runs to the end."""
+    return re.sub(r"/\*.*?(?:\*/|\Z)", "", css, flags=re.DOTALL)
+
+
 def _declared(css):
     """The stroke settings in a list of CSS declarations: the plain ones and the !important ones."""
     plain, important = {}, {}
-    for item in re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL).lower().split(";"):
+    for item in _uncomment(css).lower().split(";"):
         name, _, value = item.partition(":")
         value, bang, _ = value.partition("!")
         name, value = name.strip(), value.strip()
@@ -320,9 +325,9 @@ def _stroke_rules(root, media):
     """The CSS rules about strokes as (strength, selector, settings), listed under the last #id, .class or tag they ask for."""
     rules, order = {}, itertools.count()
     for elem in filter(_is_style, root.iter()):
-        css = re.sub(r"/\*.*?\*/|<!--|-->", "", elem.text or "", flags=re.DOTALL)
+        css = _uncomment(elem.text or "").replace("<!--", "").replace("-->", "")
         if not media:
-            css = re.sub(r"@media[^{}]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+            css = re.sub(r"@media[^{}@]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
         for rule in css.split("}"):
             head, _, body = rule.rpartition("{")
             settings = _declared(body)
