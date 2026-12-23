@@ -241,6 +241,15 @@ class Adapter(unittest.TestCase):
         alpha = _open_copy(out["path"]).convert("RGBA").getchannel("A")
         self.assertEqual(alpha.tobytes(), bytes([0, 255]))
 
+    def test_webp_conversion_preserves_png_transparent_color(self):
+        image = Image.new("RGB", (2, 1), (10, 20, 30))
+        image.putpixel((1, 0), (40, 50, 60))
+        image.save(self.rgba, transparency=(10, 20, 30))
+        settings = {"format": "webp", "quality": 90}
+        out = self.invoke("image.format.convert@1", settings)["result"]["outputs"]["image"]
+        alpha = _open_copy(out["path"]).convert("RGBA").getchannel("A")
+        self.assertEqual(alpha.tobytes(), bytes([0, 255]))
+
     def test_jpeg_flattens_transparency_onto_white(self):
         out = self.invoke("image.format.convert@1", {"format": "jpeg", "quality": 90})["result"]["outputs"]["image"]
         self.assertEqual(_open_copy(out["path"]).mode, "RGB")
