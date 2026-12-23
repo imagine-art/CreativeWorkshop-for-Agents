@@ -1051,6 +1051,14 @@ class FFmpegAdapterTests(unittest.TestCase):
         res = self.run_with("video.audio.mix-in@1", {"video": self.audio, "audio": self.audio})
         self.assertEqual(res["error"]["data"]["code"], "video.no-picture")
 
+    def test_video_mix_in_does_not_treat_album_art_as_a_video(self):
+        cover = os.path.join(self.tmp, "album.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-i", self.audio, "-i", self.video, "-map", "0:a", "-map", "1:v",
+                        "-c:a", "aac", "-c:v", "png", "-frames:v", "1", "-disposition:v:0", "attached_pic", cover],
+                       check=True, capture_output=True)
+        res = self.run_with("video.audio.mix-in@1", {"video": cover, "audio": self.audio})
+        self.assertEqual(res["error"]["data"]["code"], "video.no-picture")
+
     def test_video_mix_in_requires_an_original_soundtrack(self):
         silent = os.path.join(self.tmp, "no-sound-for-mix.mp4")
         subprocess.run([FFMPEG, "-v", "error", "-i", self.video, "-c:v", "copy", "-an", silent],

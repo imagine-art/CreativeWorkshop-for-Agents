@@ -98,11 +98,13 @@ def _channel_layout(label):
     return 0, None
 
 
-def _probe(path):
+def _probe(path, *, exclude_cover_art=False):
     """Extract duration, resolution, sample rate, and stream presence via `ffmpeg -i`."""
     proc = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True,
                           encoding="utf-8", errors="replace")
     text = proc.stderr or ""
+    if exclude_cover_art:
+        text = "\n".join(line for line in text.splitlines() if "(attached pic)" not in line)
     info = {"duration": 0.0, "width": 0, "height": 0, "sample_rate": 44100, "has_video": False, "has_audio": False,
             "fps": 0.0, "tick_rate": 0.0, "video_codec": None, "pixels": None, "audio_codec": None, "channels": 0, "hdr": False,
             "alpha": False}
@@ -1667,7 +1669,7 @@ def audio_mix_duck(inp, s, out_dir, music):
 
 
 def video_audio_mix_in(inp, s, out_dir, audio):
-    info = _probe(inp)
+    info = _probe(inp, exclude_cover_art=True)
     if not info["has_video"]:
         raise Stop("video.no-picture", "this file has no picture", "choose a video with a soundtrack")
     if not info["has_audio"]:
@@ -1676,6 +1678,9 @@ def video_audio_mix_in(inp, s, out_dir, audio):
     music_info = _probe(audio)
     if not music_info["has_audio"]:
         raise Stop("audio.no-sound", "the added audio file has no sound", "choose a valid audio track")
+    duration = info["duration"] or _measure(inp)
+    if duration <= 0:
+        raise Stop("video.unknown-length", "the video has no measurable duration", "choose a video with a valid timeline")
 
     # Keep intermediate files private to this invocation; the picture decides the final length.
     with tempfile.TemporaryDirectory(dir=out_dir) as work:
@@ -1687,8 +1692,9 @@ def video_audio_mix_in(inp, s, out_dir, audio):
         # Cut or pad to the picture, even when the container reports a longer audio track.
         # Let the picture set the end time without writing a second copy of it.
         voice = os.path.join(work, "voice.wav")
-        _run(["-i", os.path.abspath(inp), "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
-              "-af", "aresample=async=1:first_pts=0,apad,asetnsamples=n=128", "-c:a", "pcm_s16le",
+        # Bound silence even when a malformed track has no final video timestamp.
+        _run(["-i", os.path.abspath(inp), "-map", "0:V:0", "-map", "0:a:0", "-c:v", "copy",
+              "-af", f"aresample=async=1:first_pts=0,apad=whole_dur={duration + 1:.3f},asetnsamples=n=128", "-c:a", "pcm_s16le",
               "-shortest", "-f", "tee", "[select=v:f=null]-|[select=a:f=wav]voice.wav"], cwd=work)
         # Do not normalize minutes of unused music for a short clip.
         music = audio_edit_trim(audio, {"start": 0, "end": _probe(voice)["duration"]},
@@ -1718,7 +1724,7 @@ def video_audio_mix_in(inp, s, out_dir, audio):
         sound = ["-c:a", "libvorbis", "-q:a", "6"] if fmt == "webm" else ["-c:a", "aac", "-b:a", rate]
         # WebM and Matroska otherwise assign random track IDs on each run.
         flags = ["-movflags", "+faststart"] if fmt in ("mp4", "mov") else ["-fflags", "+bitexact"]
-        _run(["-i", inp, "-i", mix, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+        _run(["-i", inp, "-i", mix, "-map", "0:V:0", "-map", "1:a:0", "-c:v", "copy",
               "-af", ",".join(filters)] + sound + flags + [out])
         return {"video": _video_out(out, fmt)}
 
