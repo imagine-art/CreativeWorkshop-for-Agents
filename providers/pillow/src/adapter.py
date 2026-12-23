@@ -31,8 +31,10 @@ PROVIDER = "pillow"
 
 # ---------------------------------------------------------------- helpers
 
-def _open(ref):
+def _open(ref, *, require_single_frame=False):
     with Image.open(ref["path"]) as im:
+        if require_single_frame and getattr(im, "n_frames", 1) > 1:
+            raise ValueError("Format conversion requires a single-frame image to avoid losing pages or frames")
         fmt = im.format
         info = dict(im.info)
         im.load()
@@ -109,6 +111,8 @@ def _save(image, output_dir, fmt="png", quality=90, name="image"):
     options = _profile_options(image, fmt)
     if fmt == "jpeg":
         image = _for_jpeg(image)
+    elif fmt == "webp" and image.mode == "RGB" and _has_alpha(image):
+        image = image.convert("RGBA")
     if fmt in ("jpeg", "webp"):
         options["quality"] = quality
     image.save(path, fmt.upper(), **options)
@@ -770,13 +774,52 @@ def analyze_palette(image, s, output_dir):
                                                          "colors": [c["hex"] for c in swatches]}}
 
 
+def _split_paths(value):
+    """Prefer the shortest existing name that leaves a valid list, including empty slots."""
+    pieces = value.split(",")
+    count = len(pieces)
+
+    def name(start, end):
+        return ",".join(pieces[start:end]).strip()
+
+    def file_end(start, ends):
+        for end in ends:
+            path = name(start, end)
+            if not path or os.path.isfile(path):
+                return end
+
+    # Build valid suffixes backwards. Try the nearest boundary first, as in the original list.
+    whole = {count: count}
+    for start in reversed(range(count)):
+        end = file_end(start, reversed(whole))
+        if end:
+            whole[start] = end
+
+    paths, start = [], 0
+    while start < count:
+        end = whole.get(start) or file_end(start, range(start + 1, count + 1))
+        if not end:
+            # Report the first missing name, without splitting an existing folder at a dot.
+            limit = next(e for e in reversed(whole) if e > start)
+            folder = os.path.dirname(name(start, limit))
+            first = start + (folder.count(",") if folder and os.path.isdir(folder) else 0)
+            end = next((e for e in range(first + 1, limit)
+                        if os.path.splitext(pieces[e - 1].strip())[1][1:].isalnum()), limit)
+            paths.append(name(start, end))
+            break
+        if path := name(start, end):
+            paths.append(path)
+        start = end
+    return paths
+
+
 def composite_grid(image, s):
     cols = max(1, int(s.get("columns", 2)))
     rows = max(1, int(s.get("rows", 2)))
     gap = max(0, int(s.get("gap", 8)))
     tile_w = max(32, int(s.get("tile_width", 240)))
     bg = _parse_color(s.get("background", "#ffffff"))
-    extras = [p.strip() for p in str(s.get("extra_images") or "").split(",") if p.strip()]
+    extras = _split_paths(str(s.get("extra_images") or ""))
     sources = [image] + [_to_8bit(ImageOps.exif_transpose(_open({"path": p}))) for p in extras]
     ratio = image.height / max(1, image.width)
     tile_h = max(16, round(tile_w * ratio))
@@ -1314,7 +1357,7 @@ def invoke(params):
 
     if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)
-    image = _open(params["inputs"]["image"])
+    image = _open(params["inputs"]["image"], require_single_frame=capability == "image.format.convert")
     source_format = (image.format or "").lower()
     # The outputs carry no orientation tag, so turn the pixels the way viewers show them.
     image = ImageOps.exif_transpose(image)
