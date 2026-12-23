@@ -31,8 +31,10 @@ PROVIDER = "pillow"
 
 # ---------------------------------------------------------------- helpers
 
-def _open(ref):
+def _open(ref, *, require_single_frame=False):
     with Image.open(ref["path"]) as im:
+        if require_single_frame and getattr(im, "n_frames", 1) > 1:
+            raise ValueError("Format conversion requires a single-frame image to avoid losing pages or frames")
         fmt = im.format
         info = dict(im.info)
         im.load()
@@ -1314,7 +1316,7 @@ def invoke(params):
 
     if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)
-    image = _open(params["inputs"]["image"])
+    image = _open(params["inputs"]["image"], require_single_frame=capability == "image.format.convert")
     source_format = (image.format or "").lower()
     # The outputs carry no orientation tag, so turn the pixels the way viewers show them.
     image = ImageOps.exif_transpose(image)
