@@ -954,9 +954,13 @@ def composite_overlay(image, s):
     if opacity < 1.0:
         alpha = ov.getchannel("A").point(lambda a: int(round(a * opacity)))
         ov.putalpha(alpha)
-    gx, gy = GRAVITY.get(pos, (1.0, 1.0))
-    x = margin + round(max(0, base.width - ov.width - 2 * margin) * gx)
-    y = margin + round(max(0, base.height - ov.height - 2 * margin) * gy)
+    if pos == "center":
+        x = round((base.width - ov.width) / 2)
+        y = round((base.height - ov.height) / 2)
+    else:
+        gx, gy = GRAVITY.get(pos, (1.0, 1.0))
+        x = margin + round(max(0, base.width - ov.width - 2 * margin) * gx)
+        y = margin + round(max(0, base.height - ov.height - 2 * margin) * gy)
     base.alpha_composite(ov, (x, y))
     return base if _has_alpha(image) else base.convert("RGB")
 
