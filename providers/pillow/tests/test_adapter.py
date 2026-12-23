@@ -539,6 +539,16 @@ class Adapter(unittest.TestCase):
                 self.assertEqual(result.getpixel((1, 0)), image.convert("RGBA").getpixel((1, 0)))
                 self.assertTrue(out["props"]["has_alpha"])
 
+    def test_format_conversion_rejects_multipage_tiff_before_writing(self):
+        path = os.path.join(self.dir, "pages.tiff")
+        pages = [Image.new("RGB", (8, 8), color) for color in ("red", "green", "blue")]
+        pages[0].save(path, save_all=True, append_images=pages[1:])
+        settings = {"format": "tiff", "quality": 90}
+        response = self.invoke("image.format.convert@1", settings, path)
+        self.assertNotIn("result", response)
+        self.assertIn("single-frame", response["error"]["data"]["message"])
+        self.assertCountEqual(os.listdir(self.dir), ["in.png", "pages.tiff"])
+
     def test_compress_web_budget_rejects_animation_before_writing(self):
         path = os.path.join(self.dir, "animation.webp")
         frames = [Image.new("RGB", (72, 48), color) for color in ("red", "green", "blue")]
