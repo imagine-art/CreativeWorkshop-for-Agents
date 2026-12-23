@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+import pikepdf
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 SAMPLE_PDF = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf")
@@ -109,6 +111,57 @@ class PdfcpuTests(unittest.TestCase):
             props = merged["result"]["outputs"]["document"]["props"]
             self.assertEqual(props["pages"], 2 * count)
             self.assertEqual(props["merged_files"], count)
+
+    def test_merge_titles_keep_each_files_bookmarks_and_destinations(self):
+        paths = [shutil.copy(SAMPLE_PDF, os.path.join(self.tmp, name)) for name in ("Café au lait.pdf", "Q1, Q2.pdf")]
+        for divider in (False, True):
+            with self.subTest(divider=divider):
+                res = self.invoke("document.pdf.merge@1", paths[0], {"extra_pdfs": paths[1], "divider": divider})
+                with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as doc:
+                    destinations = pikepdf.NameTree(doc.Root.Names.Dests)
+                    with doc.open_outline() as outline:
+                        self.assertEqual([item.title for item in outline.root], ["Café au lait", "Q1, Q2"])
+                        for page, item in zip((0, 2 + int(divider)), outline.root):
+                            self.assertEqual([child.title for child in item.children], ["CreativeWorkshop", "Page Two"])
+                            self.assertEqual(destinations[str(item.destination)][0].objgen, doc.pages[page].objgen)
+
+    def test_merge_uses_original_titles_when_paths_are_snapshots(self):
+        settings = {"extra_pdfs": SAMPLE_PDF, "_bookmark_titles": ["Résumé", "Appendix A"]}
+        res = self.invoke("document.pdf.merge@1", settings=settings)
+        with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertEqual(str(doc.Root.Outlines.First.Title), "Résumé")
+            self.assertEqual(str(doc.Root.Outlines.Last.Title), "Appendix A")
+        res = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": SAMPLE_PDF, "bookmarks": False})
+        self.assertEqual(res["result"]["outputs"]["document"]["props"]["pages"], 4)
+
+    def test_duplicate_titles_do_not_take_another_files_name(self):
+        settings = {"extra_pdfs": f"{SAMPLE_PDF},{SAMPLE_PDF}", "_bookmark_titles": ["A", "A", "A (2)"]}
+        res = self.invoke("document.pdf.merge@1", settings=settings)
+        with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as doc:
+            with doc.open_outline() as outline:
+                self.assertEqual([item.title for item in outline.root], ["A", "A (3)", "A (2)"])
+
+    def test_merge_accepts_commas_in_file_and_folder_names(self):
+        folder = os.path.join(self.tmp, "Smith, Jones, Ltd")
+        os.mkdir(folder)
+        paths = [shutil.copy(SAMPLE_PDF, os.path.join(folder, name)) for name in ("plain.pdf", "a, b.pdf")]
+        merged = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": ", ".join(paths)})
+        self.assertEqual(merged["result"]["outputs"]["document"]["props"]["merged_files"], 3)
+        gone = os.path.join(self.tmp, "gone.pdf")
+        res = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": f"{gone},{paths[0]}"})
+        self.assertTrue(res["error"]["message"].endswith("gone.pdf"), res)
+        res = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": f"{gone},{gone[:-4]}2.pdf"})
+        self.assertTrue(res["error"]["message"].endswith("gone.pdf"), res)
+        both = shutil.copy(SAMPLE_PDF, paths[0] + ", b.pdf")     # "plain.pdf" exists as well, "b.pdf" does not
+        merged = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": both})
+        self.assertEqual(merged["result"]["outputs"]["document"]["props"]["merged_files"], 2)
+
+    def test_missing_pdf_in_folder_with_a_dot_and_a_comma(self):
+        folder = os.path.join(self.tmp, "Smith.Ltd, Jones, Inc")
+        os.mkdir(folder)
+        gone = os.path.join(folder, "gone.pdf")
+        res = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": f"{gone},{SAMPLE_PDF}"})
+        self.assertTrue(res["error"]["message"].endswith(gone), res)
 
     def test_rotate_outside_document_fails(self):
         res = self.invoke("document.pdf.rotate@1", settings={"pages": "5"})

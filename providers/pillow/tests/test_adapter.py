@@ -90,6 +90,14 @@ class Adapter(unittest.TestCase):
         out = self.invoke("image.composite.grid@1", {"extra_images": other}, path)["result"]["outputs"]["image"]
         self.assertNotIn("icc_profile", _open_copy(out["path"]).info)
 
+    def test_grid_accepts_commas_in_file_names(self):
+        paths = [self.png(name, Image.new("RGB", (40, 20), colour))
+                 for name, colour in (("a, b.png", (0, 0, 255)), ("c,d,e.png", (0, 255, 0)))]
+        out = self.invoke("image.composite.grid@1", {"extra_images": ",".join(paths), "columns": 3, "rows": 1,
+                                                     "gap": 0, "tile_width": 40})["result"]["outputs"]["image"]
+        grid = _open_copy(out["path"]).convert("RGB")
+        self.assertEqual([grid.getpixel((x, 10)) for x in (60, 100)], [(0, 0, 255), (0, 255, 0)])
+
     def test_png_slice_tiles_keep_transparency(self):
         path = self.png("clear.png", Image.new("RGBA", (8, 8), (255, 0, 0, 0)))
         result = self.invoke("image.geometry.slice", {"columns": 1, "rows": 1, "format": "png"}, path)["result"]["outputs"]["archive"]
@@ -238,6 +246,15 @@ class Adapter(unittest.TestCase):
         image.putpixel((1, 0), (40, 50, 60))
         image.save(self.rgba, transparency=(10, 20, 30))
         out = self.invoke("image.adjust.invert@1")["result"]["outputs"]["image"]
+        alpha = _open_copy(out["path"]).convert("RGBA").getchannel("A")
+        self.assertEqual(alpha.tobytes(), bytes([0, 255]))
+
+    def test_webp_conversion_preserves_png_transparent_color(self):
+        image = Image.new("RGB", (2, 1), (10, 20, 30))
+        image.putpixel((1, 0), (40, 50, 60))
+        image.save(self.rgba, transparency=(10, 20, 30))
+        settings = {"format": "webp", "quality": 90}
+        out = self.invoke("image.format.convert@1", settings)["result"]["outputs"]["image"]
         alpha = _open_copy(out["path"]).convert("RGBA").getchannel("A")
         self.assertEqual(alpha.tobytes(), bytes([0, 255]))
 
@@ -538,6 +555,16 @@ class Adapter(unittest.TestCase):
                 self.assertEqual(result.getchannel("A").tobytes(), bytes([0, 255]))
                 self.assertEqual(result.getpixel((1, 0)), image.convert("RGBA").getpixel((1, 0)))
                 self.assertTrue(out["props"]["has_alpha"])
+
+    def test_format_conversion_rejects_multipage_tiff_before_writing(self):
+        path = os.path.join(self.dir, "pages.tiff")
+        pages = [Image.new("RGB", (8, 8), color) for color in ("red", "green", "blue")]
+        pages[0].save(path, save_all=True, append_images=pages[1:])
+        settings = {"format": "tiff", "quality": 90}
+        response = self.invoke("image.format.convert@1", settings, path)
+        self.assertNotIn("result", response)
+        self.assertIn("single-frame", response["error"]["data"]["message"])
+        self.assertCountEqual(os.listdir(self.dir), ["in.png", "pages.tiff"])
 
     def test_compress_web_budget_rejects_animation_before_writing(self):
         path = os.path.join(self.dir, "animation.webp")

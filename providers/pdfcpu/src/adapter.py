@@ -224,8 +224,66 @@ def extract_images(inp, s, out_dir):
                                   "bytes": os.path.getsize(out)}}}
 
 
+def _split_paths(value):
+    """Prefer the shortest existing name that leaves a valid list, including empty slots."""
+    pieces = value.split(",")
+    count = len(pieces)
+
+    def name(start, end):
+        return ",".join(pieces[start:end]).strip()
+
+    def file_end(start, ends):
+        for end in ends:
+            path = name(start, end)
+            if not path or os.path.isfile(path):
+                return end
+
+    # Build valid suffixes backwards. Try the nearest boundary first, as in the original list.
+    whole = {count: count}
+    for start in reversed(range(count)):
+        end = file_end(start, reversed(whole))
+        if end:
+            whole[start] = end
+
+    paths, start = [], 0
+    while start < count:
+        end = whole.get(start) or file_end(start, range(start + 1, count + 1))
+        if not end:
+            # Report the first missing name, without splitting an existing folder at a dot.
+            limit = next(e for e in reversed(whole) if e > start)
+            folder = os.path.dirname(name(start, limit))
+            first = start + (folder.count(",") if folder and os.path.isdir(folder) else 0)
+            end = next((e for e in range(first + 1, limit)
+                        if os.path.splitext(pieces[e - 1].strip())[1][1:].isalnum()), limit)
+            paths.append(name(start, end))
+            break
+        if path := name(start, end):
+            paths.append(path)
+        start = end
+    return paths
+
+
+def _relabel_merged_bookmarks(path, titles):
+    """Change just the top-level titles. Keep every nested outline and destination as created by the merger."""
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        item = pdf.Root.get("/Outlines", {}).get("/First")
+        reserved, counts = set(titles), {}
+        for title in titles:
+            if item is None:
+                raise ValueError("the merged document has fewer bookmarks than input files")
+            count = counts.get(title, 0) + 1
+            while count > 1 and f"{title} ({count})" in reserved:
+                count += 1
+            counts[title] = count
+            item.Title = title if count == 1 else f"{title} ({count})"
+            item = item.get("/Next")
+        if item is not None:
+            raise ValueError("the merged document has more bookmarks than input files")
+        pdf.save(deterministic_id=True)
+
+
 def pdf_merge(inp, s, out_dir):
-    extras = [p.strip() for p in str(s.get("extra_pdfs") or "").split(",") if p.strip()]
+    extras = _split_paths(str(s.get("extra_pdfs") or ""))
     sources = [inp] + extras
     for src in sources:
         if not os.path.isfile(src):
@@ -240,6 +298,9 @@ def pdf_merge(inp, s, out_dir):
         args.append("--divider")
     args += ["--", out] + sources
     _run(args, out_dir)
+    if s.get("bookmarks", True):
+        titles = s.get("_bookmark_titles") or [os.path.splitext(os.path.basename(p))[0] for p in sources]
+        _relabel_merged_bookmarks(out, titles)
     return _doc_out(out, out_dir, {"merged_files": len(sources)})
 
 
