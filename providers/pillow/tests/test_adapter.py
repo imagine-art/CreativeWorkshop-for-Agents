@@ -496,6 +496,19 @@ class Adapter(unittest.TestCase):
         self.assertGreater(im.width, 32)
         self.assertGreater(im.height, 32)
 
+    def test_webp_keeps_transparency_around_moving_opaque_frames(self):
+        frames = []
+        for i in range(3):
+            image = Image.new("RGBA", (48, 16))
+            image.paste("orange", (16 * i, 0, 16 * i + 16, 16))
+            frames.append((f"{i}.png", image))
+        out = self.from_frames("image.animated.assemble", self.frames_zip(frames), {"format": "webp"})
+        with Image.open(out["image"]["path"]) as animation:
+            self.assertEqual(animation.n_frames, len(frames))
+            for i, (_, frame) in enumerate(frames):
+                animation.seek(i)
+                self.assertEqual(animation.convert("RGBA").getchannel("A").tobytes(), frame.getchannel("A").tobytes())
+
     def test_gif_from_transparent_frames_stays_transparent(self):
         frames = os.path.join(self.dir, "frames.zip")
         with zipfile.ZipFile(frames, "w") as zf:
