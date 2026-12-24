@@ -105,6 +105,27 @@ class Adapter(unittest.TestCase):
             tile = Image.open(io.BytesIO(zf.read("tile_r1_c1.png")))
             self.assertEqual(tile.convert("RGBA").getpixel((4, 4))[3], 0)
 
+    def test_apng_extraction_counts_only_playback_frames(self):
+        poster, red, blue = [Image.new("RGB", (8, 8), color) for color in ("black", "red", "blue")]
+        for separate in (True, False):
+            frames = [poster, red, blue] if separate else [red, blue]
+            frames[0].save(self.rgba, save_all=True, append_images=frames[1:],
+                           default_image=separate, duration=[120, 300])
+            for limit in (0, 1):
+                with self.subTest(default_image=separate, max_frames=limit):
+                    response = self.invoke("image.animated.extract-frames", {"max_frames": limit})
+                    archive = response["result"]["outputs"]["archive"]
+                    with zipfile.ZipFile(archive["path"]) as zf:
+                        manifest = json.loads(zf.read("manifest.json"))
+                        expected = [(red, 120), (blue, 300)][:limit or 2]
+                        self.assertEqual(manifest["frame_count"], len(expected))
+                        for i, (image, duration) in enumerate(expected):
+                            entry = manifest["frames"][i]
+                            self.assertEqual((entry["index"], entry["duration_ms"]), (i, duration))
+                            self.assertEqual(entry["file"], f"frame_{i + 1:04d}.png")
+                            actual = Image.open(io.BytesIO(zf.read(entry["file"])))
+                            self.assertEqual(actual.convert("RGB").tobytes(), image.tobytes())
+
     def test_exif_orientation_is_applied_before_editing(self):
         exif = Image.Exif()
         exif[274] = 6  # stored 40x20, shown 20x40
