@@ -31,6 +31,68 @@ def ask(path, **settings):
             return json.load(f)
 
 
+class Blocking(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = tmp.name
+
+    def preview(self, plan, **settings):
+        path = os.path.join(self.out, "plan.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(plan, f)
+        params = {"capability": "3d.preview.blocking@1", "inputs": {"plan": {"path": path}},
+                  "settings": settings, "output_dir": self.out}
+        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": params})
+        return json.loads(subprocess.run([sys.executable, "-I", ADAPTER], input=request + "\n",
+                                         text=True, capture_output=True, check=True).stdout)
+
+    def test_decoded_portrait_crossing(self):
+        import cv2
+        import numpy as np
+        result = self.preview({"duration": 1, "actors": [[[-0.5, 0, 0], [0.5, 0, 0]]]}, fps=10, portrait=True)
+        video = result["result"]["outputs"]["video"]
+        self.assertEqual(video["props"]["duration"], 1)
+        capture = cv2.VideoCapture(video["path"])
+        try:
+            self.assertEqual(capture.get(cv2.CAP_PROP_FPS), 10)
+            centres = []
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                self.assertEqual(frame.shape[:2], (640, 360))
+                centres.append(np.where(frame[:, :, 2] > 200)[1].mean())
+            self.assertEqual(len(centres), 10)
+            self.assertLess(centres[0], 150)
+            self.assertGreater(centres[-1], 210)
+        finally:
+            capture.release()
+
+    def test_bad_camera_never_publishes_a_partial_clip(self):
+        plan = {"duration": 1, "camera": [[0, 1, 2], [0, 1, -2]]}
+        self.assertEqual(self.preview(plan, fps=9)["error"]["data"]["code"], "input.invalid")
+        self.assertEqual(os.listdir(self.out), ["plan.json"])
+
+    def test_bad_settings_and_coordinates(self):
+        for plan, settings in [({"duration": 3600}, {}), ({"duration": 1, "actors": []}, {}),
+                               ({"duration": 1, "camera": [[0, 1], [0, 0, 0]]}, {}),
+                               ({"duration": 1}, {"fps": True}), ({"duration": 1}, {"vertical_fov": 0})]:
+            with self.subTest(plan=plan, settings=settings):
+                self.assertEqual(self.preview(plan, **settings)["error"]["data"]["code"], "input.invalid")
+
+    def test_front_marker_occludes_rear(self):
+        import blocking
+        import numpy as np
+        eye = np.array([[0, 1, 6]] * 2)
+        target = np.array([[0, 1, 0]] * 2)
+        near = np.array([[0, 0, 1]] * 2)
+        far = np.array([[0, 0, 0]] * 2)
+        front = blocking.frame((640, 360), 400, eye, target, [near, far], 0)
+        reverse = blocking.frame((640, 360), 400, eye, target, [far, near], 0)
+        self.assertGreater(front[165, 320, 2], reverse[165, 320, 2])
+
+
 class Faces(unittest.TestCase):
     def test_one_moving_face_is_one_track_that_follows_it(self):
         found = ask(os.path.join(FIXTURES, "video", "face.mp4"))

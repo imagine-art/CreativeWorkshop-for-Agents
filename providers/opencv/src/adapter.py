@@ -105,7 +105,20 @@ def track_faces(path, settings, out_dir):
     return {"faces": {"path": out, "format": "json", "props": {"count": len(faces)}}}
 
 
-HANDLERS = {"video.analyze.track-faces": ("video", track_faces)}
+def preview(path, settings, out_dir):
+    # The isolated protocol process does not include the adapter's directory on sys.path.
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import blocking
+    try:
+        return {"video": blocking.render(path, settings, out_dir)}
+    except (ValueError, RecursionError) as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            'Start with {"duration": 2} and supply two XYZ points per path.') from exc
+
+
+HANDLERS = {"video.analyze.track-faces": ("video", track_faces),
+            "3d.preview.blocking": ("plan", preview)}
 
 
 def describe(_params):
