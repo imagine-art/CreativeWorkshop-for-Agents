@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADAPTER = os.path.join(os.path.dirname(HERE), "src", "adapter.py")
@@ -41,7 +42,8 @@ class Blocking(unittest.TestCase):
         path = os.path.join(self.out, "plan.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(plan, f)
-        params = {"capability": "3d.preview.blocking@1", "inputs": {"plan": {"path": path}},
+        settings = {"fps": 24, "portrait": False, "vertical_fov": 42, **settings}
+        params = {"capability": "video.generate.blocking@1", "inputs": {"plan": {"path": path}},
                   "settings": settings, "output_dir": self.out}
         request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": params})
         return json.loads(subprocess.run([sys.executable, "-I", ADAPTER], input=request + "\n",
@@ -69,17 +71,53 @@ class Blocking(unittest.TestCase):
         finally:
             capture.release()
 
-    def test_bad_camera_never_publishes_a_partial_clip(self):
-        plan = {"duration": 1, "camera": [[0, 1, 2], [0, 1, -2]]}
-        self.assertEqual(self.preview(plan, fps=9)["error"]["data"]["code"], "input.invalid")
-        self.assertEqual(os.listdir(self.out), ["plan.json"])
+    def test_tilt_keeps_feet_on_target(self):
+        import blocking
+        import numpy as np
+        camera = np.array([[0, 1, 6], [0, 6, 2]])
+        origin = np.zeros((2, 3))
+        for t in (0, 0.5, 1):
+            with self.subTest(t=t):
+                frame = blocking.frame((640, 360), 469, camera, origin, [origin], t)
+                # The camera aims at the feet, so they stay at the frame centre.
+                self.assertEqual(np.flatnonzero(frame[:, 320, 2] > 200)[-1], 180)
 
-    def test_bad_settings_and_coordinates(self):
-        for plan, settings in [({"duration": 3600}, {}), ({"duration": 1, "actors": []}, {}),
-                               ({"duration": 1, "camera": [[0, 1], [0, 0, 0]]}, {}),
-                               ({"duration": 1}, {"fps": True}), ({"duration": 1}, {"vertical_fov": 0})]:
-            with self.subTest(plan=plan, settings=settings):
-                self.assertEqual(self.preview(plan, **settings)["error"]["data"]["code"], "input.invalid")
+    def test_bad_camera_never_publishes_a_partial_clip(self):
+        for fps in (9, 24):
+            for move in ({"camera": [[0, 1, 2], [0, 1, -2]]},
+                         {"camera": [[0, 6, 0]] * 2, "target": [[-1, 0, 0], [2, 0, 0]]}):
+                with self.subTest(fps=fps, move=move):
+                    reply = self.preview({"duration": 1, **move}, fps=fps)
+                    self.assertEqual(reply["error"]["data"]["code"], "input.invalid")
+                    self.assertEqual(os.listdir(self.out), ["plan.json"])
+
+    def test_camera_can_pass_beside_target(self):
+        reply = self.preview({"duration": 1, "camera": [[0.5, 1, 2], [0.5, 1, -2]]})
+        self.assertIn("video", reply["result"]["outputs"])
+
+    def test_bad_shot_plans(self):
+        for plan in [{"duration": 3600}, {"duration": 1, "actors": []},
+                     {"duration": 1, "camera": [[0, 1], [0, 0, 0]]},
+                     {"duration": 1, "camera": [[0, 6, 0]] * 2},
+                     {"duration": 1, "target": [[101, 0, 0]] * 2},
+                     {"duration": 1, "padding": " " * 65536}]:
+            with self.subTest(keys=list(plan)):
+                self.assertEqual(self.preview(plan)["error"]["data"]["code"], "input.invalid")
+
+    def test_encoder_failure_preserves_previous_output(self):
+        path = os.path.join(self.out, "plan.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"duration": 1}, f)
+        output = os.path.join(self.out, "blocking.mp4")
+        with open(output, "wb") as f:
+            f.write(b"previous")
+        with patch("cv2.VideoWriter") as writer, self.assertRaises(adapter.ProviderError) as raised:
+            writer.return_value.isOpened.return_value = False
+            adapter.preview(path, {"fps": 24, "portrait": False, "vertical_fov": 42}, self.out)
+        self.assertIn("MP4", raised.exception.fix)
+        with open(output, "rb") as f:
+            self.assertEqual(f.read(), b"previous")
+        self.assertEqual(sorted(os.listdir(self.out)), ["blocking.mp4", "plan.json"])
 
     def test_front_marker_occludes_rear(self):
         import blocking

@@ -29,7 +29,7 @@ fusable: false
 
 bindings:
   - video.analyze.track-faces@1
-  - 3d.preview.blocking@1
+  - video.generate.blocking@1
 
 version: 0.1.0
 status: experimental

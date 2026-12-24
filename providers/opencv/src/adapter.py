@@ -110,15 +110,23 @@ def preview(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
     import blocking
+    import cv2
     try:
-        return {"video": blocking.render(path, settings, out_dir)}
+        plan = blocking.shot(path)
+    except OSError as exc:
+        raise ProviderError("input.unreadable", str(exc), "Check the path to the JSON shot plan.") from exc
     except (ValueError, RecursionError) as exc:
         raise ProviderError("input.invalid", str(exc),
                             'Start with {"duration": 2} and supply two XYZ points per path.') from exc
+    try:
+        return {"video": blocking.render(plan, settings, out_dir)}
+    except (OSError, RuntimeError, cv2.error) as exc:
+        raise ProviderError("provider.failed", str(exc),
+                            "Check available disk space, output permissions and MP4 encoder support.") from exc
 
 
 HANDLERS = {"video.analyze.track-faces": ("video", track_faces),
-            "3d.preview.blocking": ("plan", preview)}
+            "video.generate.blocking": ("plan", preview)}
 
 
 def describe(_params):

@@ -32,17 +32,22 @@ def shot(path):
     seconds = number(plan.get("duration"), 0.25, 15)
     camera = endpoints(plan.get("camera", [[0, 1.5, 6], [0, 1.5, 4]]))
     target = endpoints(plan.get("target", [[0, 1, 0], [0, 1, 0]]))
+    check_view(camera, target)
     actors = plan.get("actors", [[[-0.65, 0, 1], [0.65, 0, 1]], [[0, 0, 0], [0, 0, 0]]])
     if not isinstance(actors, list) or not 1 <= len(actors) <= 12:
         raise ValueError("Expected 1 to 12 actor paths")
     return seconds, camera, target, [endpoints(p) for p in actors]
 
 
-def unit(v):
-    length = np.linalg.norm(v)
-    if length < 1e-6:
-        raise ValueError("Camera needs a distinct target away from the vertical axis")
-    return v / length
+def check_view(camera, target):
+    # Both paths share the same easing. Their relative XZ position traces a
+    # segment, so its nearest point to the origin checks even between frames.
+    start, end = (target - camera)[:, [0, 2]]
+    delta = end - start
+    length_squared = delta @ delta
+    t = np.clip(-(start @ delta) / length_squared, 0, 1) if length_squared else 0
+    if np.linalg.norm(start + t * delta) < 1e-6:
+        raise ValueError("Keep camera and target apart in X or Z throughout the shot")
 
 
 def frame(size, focal, camera, target, actors, t):
@@ -50,8 +55,10 @@ def frame(size, focal, camera, target, actors, t):
     image = np.full((height, width, 3), (44, 32, 27), np.uint8)
     mix = np.array([1 - t, t])
     eye = mix @ camera
-    forward = unit(mix @ target - eye)
-    right = unit(np.cross(forward, [0, 1, 0]))
+    direction = mix @ target - eye
+    forward = direction / np.linalg.norm(direction)
+    right = np.cross(direction, [0, 1, 0])
+    right = right / np.linalg.norm(right)
     up = np.cross(right, forward)
     basis = np.array([right, -up, forward])
 
@@ -68,29 +75,28 @@ def frame(size, focal, camera, target, actors, t):
                 a += (b - a) * ((0.1 - a[2]) / (b[2] - a[2]))
             cv2.line(image, project(a), project(b), (77, 60, 51), 1, cv2.LINE_AA)
 
-    centres = [basis @ (mix @ path + [0, 0.9, 0] - eye) for path in actors]
-    for index, p in sorted(enumerate(centres, 1), key=lambda item: -item[1][2]):
+    # Keep each camera-facing marker anchored to its projected foot path.
+    feet = [basis @ (mix @ path - eye) for path in actors]
+    for index, p in sorted(enumerate(feet, 1), key=lambda item: -item[1][2]):
         if p[2] <= 0.1:
             continue
-        x, y = project(p)
+        x, bottom = project(p)
         r = max(1, round(0.2 * focal / p[2]))
+        y = bottom - round(4.5 * r)
         colour = (102, 184, 255) if index % 2 else (221, 218, 106)
         cv2.circle(image, (x, y - round(3.5*r)), r, colour, -1, cv2.LINE_AA)
-        cv2.rectangle(image, (x-r, y-2*r), (x+r, y+round(4.5*r)), colour, -1)
+        cv2.rectangle(image, (x-r, y-2*r), (x+r, bottom), colour, -1)
         scale = min(1, r / 25)
         cv2.putText(image, str(index), (x-round(10*scale), y+round(10*scale)),
                     cv2.FONT_HERSHEY_SIMPLEX, scale, (25, 25, 25), 1, cv2.LINE_AA)
     return image
 
 
-def render(path, settings, out_dir):
-    seconds, camera, target, actors = shot(path)
-    fps = number(settings.get("fps", 24), 8, 30)
-    portrait = settings.get("portrait", False)
-    if type(fps) is not int or type(portrait) is not bool:
-        raise ValueError("Use an integer frame rate and a boolean portrait setting")
-    size = (360, 640) if portrait else (640, 360)
-    fov = number(settings.get("vertical_fov", 42), 15, 100)
+def render(plan, settings, out_dir):
+    seconds, camera, target, actors = plan
+    fps = settings["fps"]
+    size = (360, 640) if settings["portrait"] else (640, 360)
+    fov = settings["vertical_fov"]
     focal = size[1] / (2 * math.tan(math.radians(fov / 2)))
     count = round(fps * seconds)
     output = os.path.join(out_dir, "blocking.mp4")
