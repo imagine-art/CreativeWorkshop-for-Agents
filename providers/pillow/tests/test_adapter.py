@@ -98,6 +98,19 @@ class Adapter(unittest.TestCase):
         grid = _open_copy(out["path"]).convert("RGB")
         self.assertEqual([grid.getpixel((x, 10)) for x in (60, 100)], [(0, 0, 255), (0, 255, 0)])
 
+    def test_webp_tiles_preserve_png_transparent_color(self):
+        image = Image.new("RGB", (64, 48), "blue")
+        image.paste("orange", (16, 12, 48, 36))
+        image.save(self.rgba, transparency=(0, 0, 255))
+        alpha = _open_copy(self.rgba).convert("RGBA").getchannel("A")
+        settings = {"columns": 2, "rows": 1, "format": "webp"}
+        archive = self.invoke("image.geometry.slice", settings)["result"]["outputs"]["archive"]
+        with zipfile.ZipFile(archive["path"]) as zf:
+            for col in (1, 2):
+                tile = Image.open(io.BytesIO(zf.read(f"tile_r1_c{col}.webp")))
+                expected = alpha.crop(((col - 1) * 32, 0, col * 32, 48))
+                self.assertEqual(tile.convert("RGBA").getchannel("A").tobytes(), expected.tobytes())
+
     def test_png_slice_tiles_keep_transparency(self):
         path = self.png("clear.png", Image.new("RGBA", (8, 8), (255, 0, 0, 0)))
         result = self.invoke("image.geometry.slice", {"columns": 1, "rows": 1, "format": "png"}, path)["result"]["outputs"]["archive"]
