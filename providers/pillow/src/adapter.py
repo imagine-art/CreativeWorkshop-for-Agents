@@ -82,8 +82,12 @@ def _props(image, fmt):
             "has_alpha": _has_alpha(image), "format": fmt}
 
 
-def _for_jpeg(image):
-    """JPEG has no transparency: lay transparent pixels on white, as a viewer would show them."""
+def _for_export(image, fmt):
+    if fmt == "webp" and image.mode == "RGB" and _has_alpha(image):
+        return image.convert("RGBA")
+    if fmt != "jpeg":
+        return image
+    # JPEG has no transparency, so lay transparent pixels on white.
     if _has_alpha(image):
         background = Image.new("RGB", image.size, (255, 255, 255))
         rgba = image.convert("RGBA")
@@ -109,10 +113,7 @@ def _profile_options(image, fmt):
 def _save(image, output_dir, fmt="png", quality=90, name="image"):
     path = os.path.join(output_dir, f"{name}.{'jpg' if fmt == 'jpeg' else fmt}")
     options = _profile_options(image, fmt)
-    if fmt == "jpeg":
-        image = _for_jpeg(image)
-    elif fmt == "webp" and image.mode == "RGB" and _has_alpha(image):
-        image = image.convert("RGBA")
+    image = _for_export(image, fmt)
     if fmt in ("jpeg", "webp"):
         options["quality"] = quality
     image.save(path, fmt.upper(), **options)
@@ -913,8 +914,7 @@ def geometry_slice(image, s, output_dir):
                 tile = image.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
                 buf = io.BytesIO()
                 options = _profile_options(tile, fmt)
-                if fmt == "jpeg":
-                    tile = _for_jpeg(tile)
+                tile = _for_export(tile, fmt)
                 tile.save(buf, fmt.upper(), **options)
                 name = f"tile_r{r_i + 1}_c{c_i + 1}.{ext}"
                 info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
