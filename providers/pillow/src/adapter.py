@@ -966,10 +966,12 @@ def animated_extract_frames(inp_path, s, output_dir):
     out = os.path.join(output_dir, "frames.zip")
     frames = []
     with Image.open(inp_path) as im, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        total = getattr(im, "n_frames", 1)
+        # Pillow counts a separate APNG poster as frame zero, outside playback.
+        first = 1 if getattr(im, "default_image", False) else 0
+        total = getattr(im, "n_frames", 1) - first
         limit = min(total, max_frames) if max_frames > 0 else total
         for idx in range(limit):
-            im.seek(idx)
+            im.seek(first + idx)
             frame = _to_8bit(ImageOps.exif_transpose(im)).convert("RGBA")
             duration = int(im.info.get("duration", 100))
             buf = io.BytesIO()
