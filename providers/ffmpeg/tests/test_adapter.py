@@ -133,7 +133,11 @@ class FFmpegAdapterTests(unittest.TestCase):
     def test_describe_reports_bindings(self):
         res = self.call({"method": "describe"})[0]["result"]
         self.assertEqual(res["provider"], "ffmpeg")
-        self.assertEqual(len(res["bindings"]), 64)
+        # Compare actual names so that adding another binding cannot mask a missing one.
+        manifest = os.path.join(os.path.dirname(os.path.dirname(ADAPTER)), "machine.yaml")
+        with open(manifest, encoding="utf-8") as f:
+            bindings = [line[4:].strip() for line in f if line.startswith("  - ") and "@" in line]
+        self.assertCountEqual(res["bindings"], bindings)
         self.assertIn("video.analyze.detect-scenes@1", res["bindings"])
 
     def test_frames_in_different_formats_all_reach_the_video(self):
