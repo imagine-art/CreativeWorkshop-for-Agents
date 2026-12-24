@@ -113,7 +113,7 @@ def _probe(path, *, exclude_cover_art=False):
         info["duration"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
     elif "Duration: N/A" in text:  # browser and live recordings never go back to write it
         info["duration"] = _measure(path)
-    vm = re.search(r"Stream #\d+:\d+[^:]*: Video:.*?,\s*(\d{2,5})x(\d{2,5})", text)
+    vm = re.search(r"Stream #\d+:\d+[^:]*: Video:.*?,\s*([1-9]\d{0,4})x([1-9]\d{0,4})\b", text)
     if vm:
         info["has_video"] = True
         info["width"], info["height"] = int(vm.group(1)), int(vm.group(2))
@@ -1002,6 +1002,7 @@ def video_timeline_split(inp, s, out_dir):
     try:
         pattern = os.path.join(stage, "clip_%04d.mp4")
         args = ["-i", inp, "-f", "segment", "-segment_time", f"{seg:.3f}", "-reset_timestamps", "1",
+                "-segment_time_delta", "0.001",  # rounding can put a cut just after its frame, which skips it
                 "-force_key_frames", f"expr:gte(t,n_forced*{seg:.3f})"]
         args += _video_encode_args("mp4") + [pattern]
         _run(args)
@@ -1079,21 +1080,40 @@ def _utf8_subtitles(path, folder):
     return copy
 
 
+CUE_CLOCK = r"((?:\d+:){0,2}\d+(?:[.,]\d+)?)"
+CUE_TIMES = re.compile(CUE_CLOCK + r"\s*-->\s*" + CUE_CLOCK + r"(?=\s|$)")
+CUE_TAG = re.compile(r"</?[a-zA-Z][^>]*>")      # <i> and <v Bob>, but not "I <3 you"
+CUE_STYLE = re.compile(r"\{\\[^}]*\}")          # {\an8}, which players obey and never show
+
+
 def _parse_subtitles(path, keep_tags=False):
-    raw = _read_subtitles(path)
+    """Cues as (start, end, text). A cue starts at its times, however the file separates it from the one before."""
+    lines = [line.strip() for line in _read_subtitles(path).split("\n")]
+    starts = []
+    in_note = False
+    for i, line in enumerate(lines):
+        if not line:
+            in_note = False
+            continue
+        if (i == 0 or not lines[i - 1]) and re.match(r"NOTE(?:\s|$)", line):
+            in_note = True
+        if in_note:
+            continue
+        if CUE_TIMES.match(line):
+            starts.append(i)
+        elif "-->" in line and line[0].isdigit():
+            raise ValueError(f"could not read the caption times {line!r}: write them as 00:00:01,000 --> 00:00:02,000")
     cues = []
-    blocks = re.split(r"\r?\n\r?\n+", raw.strip())
-    for block in blocks:
-        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
-        if not lines or lines[0].upper().startswith("WEBVTT"):
-            continue
-        t_idx = next((i for i, ln in enumerate(lines) if "-->" in ln), None)
-        if t_idx is None:
-            continue
-        start_s, end_s = lines[t_idx].split("-->", 1)
-        start = _parse_srt_time(start_s)
-        end = _parse_srt_time(end_s.split()[0])
-        text = " ".join(ln if keep_tags else re.sub(r"<[^>]+>", "", ln) for ln in lines[t_idx + 1:]).strip()
+    for i, following in zip(starts, starts[1:] + [None]):
+        start, end = (_parse_srt_time(clock) for clock in CUE_TIMES.match(lines[i]).groups())
+        body = lines[i + 1:following]
+        if "" in body:
+            body = body[:body.index("")]
+        elif following and len(body) > 1 and body[-1].isdigit() and i and lines[i - 1].isdigit():
+            # Only discard a number between numbered cues. A number can itself be a caption.
+            body.pop()
+        body = [CUE_STYLE.sub("", line) for line in body]
+        text = " ".join(line if keep_tags else CUE_TAG.sub("", line) for line in body).strip()
         if text:
             cues.append((start, end, text))
     return cues
@@ -1297,7 +1317,7 @@ def _ass_text(text):
 def _timed_words(start, end, raw):
     """A caption's words with their times: from inline <00:00:01.000> stamps, or spread by length."""
     pieces = re.split(r"<((?:\d+:)?\d+:\d+[.,]\d+)>", raw)
-    clean = [re.sub(r"<[^>]+>", "", p) for p in pieces[0::2]]
+    clean = [CUE_TAG.sub("", p) for p in pieces[0::2]]
     if len(pieces) > 1:
         times = [start] + [_parse_srt_time(t) for t in pieces[1::2]]
         words = [(w.strip(), t) for w, t in zip(clean, times) if w.strip()]
@@ -1362,14 +1382,22 @@ def video_subtitle_burn_in(inp, s, out_dir, subtitle=None):
     sound = ["-c:a", "copy"] if info["audio_codec"] == "aac" else ["-c:a", "aac", "-b:a", "192k"]
     if sub_path:
         empty = _read_subtitles(sub_path).strip() in ("", "WEBVTT")
-        cues = _parse_subtitles(sub_path, keep_tags=True)
+        with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+            if sub_path.lower().endswith((".ass", ".ssa")) and not empty:     # take its words; the look comes from the settings
+                plain, styled = os.path.join(stage, "plain.srt"), os.path.join(stage, "words.ass")
+                with open(styled, "w", encoding="utf-8", newline="\n") as f:      # without its drawings, which are not words
+                    f.writelines(line + "\n" for line in _read_subtitles(sub_path).split("\n")
+                                 if not re.search(r"\\p[1-9]", line))
+                _run(["-i", styled, plain])
+                sub_path = plain
+            cues = _parse_subtitles(sub_path, keep_tags=True)
         if empty and subtitle:      # nobody speaks: the video is already right
             _run(["-i", inp, "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"] + sound + ["-movflags", "+faststart", out])
             return {"video": _video_out(out, "mp4")}
     else:
         cues = [(0.0, max(0.5, info["duration"] or 2.0), html.escape(str(s.get("text", "Sample caption"))))]
     if not cues:
-        raise ValueError("subtitle file contains no SRT or VTT cues")
+        raise ValueError("subtitle file contains no captions")
     with tempfile.TemporaryDirectory(dir=out_dir) as stage:
         with open(os.path.join(stage, "captions.ass"), "w", encoding="utf-8") as f:
             f.write(_ass_script(cues, s, info["width"], info["height"]))
@@ -1586,7 +1614,8 @@ def video_frames_assemble(zip_path, s, out_dir):
     img_exts = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            names = sorted((n for n in zf.namelist() if not n.endswith("/") and n.lower().endswith(img_exts)),
+            names = sorted((n for n in zf.namelist() if not n.endswith("/") and n.lower().endswith(img_exts)
+                            and zf.open(n).read(4) != b"\0\5\x16\7"),  # Finder data that macOS zips beside each picture
                            key=_natural_name_key)
             if not names:
                 raise ValueError("ZIP archive contains no image frames")
@@ -1602,8 +1631,14 @@ def video_frames_assemble(zip_path, s, out_dir):
                     _run(["-i", src, "-frames:v", "1", dst])
         pattern = os.path.join(stage, f"frame_%06d{ext}")
         out = os.path.join(out_dir, "assembled.mp4")
+        # The first frame sets the size. Frames of another shape are fitted inside it, not stretched.
+        first = _probe(pattern % 1)
+        w, h = _even(first["width"]), _even(first["height"])
+        same = f"eq(iw,{first['width']})*eq(ih,{first['height']})"
+        fit = (f"scale=w='if({same},{w},max(1,min({w},round(iw*{h}/ih))))':"
+               f"h='if({same},{h},max(1,min({h},round(ih*{w}/iw))))',pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
         _run(["-framerate", f"{fps:.3f}", "-i", pattern,
-              "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"] + _video_encode_args("mp4") + [out])
+              "-vf", fit] + _video_encode_args("mp4") + [out])
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {"video": _video_out(out, "mp4")}
@@ -1670,7 +1705,7 @@ def audio_mix_tracks(inp, s, out_dir):
     return {"audio": _audio_out(out, "wav")}
 
 
-def audio_mix_duck(inp, s, out_dir, music):
+def audio_mix_duck(inp, s, out_dir, music, *, original_volume=1.0):
     voice_info, music_info = _probe(inp), _probe(music)
     if not voice_info["has_audio"] or not music_info["has_audio"]:
         raise Stop("audio.no-sound", "both tracks need sound", "choose a voice and music file with audio")
@@ -1698,7 +1733,9 @@ def audio_mix_duck(inp, s, out_dir, music):
     ends = "first" if s.get("length", "longest") == "voice" else "longest"
     # Match the compressor's input blocks so its last music samples cannot be dropped at EOF.
     block = "asetnsamples=n=1024:p=0"
-    graph = (f"[0:a:0]{even_out(voice_info)},asplit[voice][words];[words]{key},{block}[key];"
+    # Adjust the original independently of the signal that triggers ducking.
+    voice = "[voice]" if original_volume == 1 else f"[dry];[dry]volume={original_volume:.5f}[voice]"
+    graph = (f"[0:a:0]{even_out(voice_info)},asplit[words]{voice};[words]{key},{block}[key];"
              f"[1:a:0]{even_out(music_info)},volume={float(s.get('music_volume', 1.0)):.4f},{block}[bed];"
              f"[bed][key]sidechaincompress=threshold=0.001:ratio=20:attack=20:release={release:.1f}:mix={1 - keep:.5f}[under];"
              f"[voice][under]amix=inputs=2:duration={ends}:normalize=0,alimiter=limit=0.98:level=0:latency=1[aout]")
@@ -1743,10 +1780,11 @@ def video_audio_mix_in(inp, s, out_dir, audio):
             level = {"target_lufs": -16, "true_peak_db": -1.5}
             voice = audio_master_normalize(voice, level, step_dir("voice-level"))["audio"]["path"]
             music = audio_master_normalize(music, level, step_dir("music-level"))["audio"]["path"]
+        original = float(s.get("original_volume", 1.0))
         mix = audio_mix_duck(voice, {"music_volume": s.get("mix_volume", 0.35),
-                                    "reduction": s.get("reduction", 12),
+                                    "reduction": s.get("reduction", 12) if original else 0,
                                     "fade_back": s.get("fade_back", 1),
-                                    "length": "voice"}, step_dir("mix"), music)["audio"]["path"]
+                                    "length": "voice"}, step_dir("mix"), music, original_volume=original)["audio"]["path"]
         filters = ["aresample=48000"]
         if normalize:
             # Measure the complete mix before setting a fixed gain, preserving the ducking curve.
