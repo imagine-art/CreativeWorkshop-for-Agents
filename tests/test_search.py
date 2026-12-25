@@ -42,7 +42,7 @@ FIRST = {
     "black and white photo": ("image.adjust.grayscale", "image.adjust.threshold"),
     "image.filter.blur": "image.filter.blur",
 }
-NOT_BUILT = ("upscale image", "separate vocals", "translate a pdf")
+NOT_BUILT = ("upscale image", "separate vocals", "translate a pdf", "convert docx to pdf")
 
 
 class Search(unittest.TestCase):
@@ -62,6 +62,10 @@ class Search(unittest.TestCase):
         for query in NOT_BUILT:
             with self.subTest(query=query):
                 self.assertEqual(self.ids(query), [])
+
+    def test_a_reverse_conversion_is_not_disguised_as_a_converter(self):
+        self.assertEqual(self.ids("convert docx to pdf"), [])
+        self.assertEqual(self.ids("pdf to word")[0], "document.convert.pdf-to-docx")
 
     def test_a_small_typo_is_forgiven_but_another_word_is_not(self):
         self.assertEqual(self.ids("reszie image")[0], "image.geometry.resize")
