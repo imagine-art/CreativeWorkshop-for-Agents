@@ -60,7 +60,7 @@
         const ext = dot > 0 ? source.slice(dot) : "";
         const stem = name.replaceAll("_", "-");
         source = stem + ext;
-        if (used.has(source)) source = stem + "-2" + ext;
+        for (let n = 2; used.has(source); n++) source = stem + "-" + n + ext;
       }
       if (source) used.add(source);
       return [name, source];

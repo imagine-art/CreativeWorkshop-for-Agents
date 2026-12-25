@@ -209,6 +209,14 @@ async function check() {
     await page.locator("main").getByRole("link", { name: "Search all tools" }).click();
     await page.waitForSelector("#browse");
 
+    // An extra input can already use the first numbered fallback for a later input.
+    const audio = utilities.find(item => item.id === "audio.mix.duck");
+    const multi = { ...audio, extraInputs: { voice_2: "Audio", voice: "Audio" } };
+    await page.route("**/data/utilities.json", route => route.fulfill({ json: { utilities: [multi] } }), { times: 1 });
+    await page.goto("http://127.0.0.1:8765/?q=audio.mix.duck");
+    await duckAudio.locator('[data-mode="local"]').click();
+    assert.match(await duckAudio.locator("pre").textContent(), /voice\.wav --voice-2 voice-2\.wav --voice voice-3\.wav$/);
+
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
