@@ -126,6 +126,38 @@ class Adapter(unittest.TestCase):
                             actual = Image.open(io.BytesIO(zf.read(entry["file"])))
                             self.assertEqual(actual.convert("RGB").tobytes(), image.tobytes())
 
+    def test_apng_poster_cannot_color_translucent_playback(self):
+        red = Image.new("RGBA", (4, 4), (255, 0, 0, 128))
+        green = Image.new("RGBA", (4, 4), (0, 255, 0, 128))
+        for color in ("black", "blue"):
+            poster = Image.new("RGBA", red.size, color)
+            poster.save(self.rgba, save_all=True, default_image=True, append_images=[red, green],
+                        duration=[120, 300], blend=[1, 1])
+            for limit in (0, 1):
+                with self.subTest(poster=color, max_frames=limit):
+                    result = self.invoke("image.animated.extract-frames", {"max_frames": limit})
+                    with zipfile.ZipFile(result["result"]["outputs"]["archive"]["path"]) as zf:
+                        frames = json.loads(zf.read("manifest.json"))["frames"]
+                        self.assertEqual([f["duration_ms"] for f in frames], [120] if limit else [120, 300])
+                        expected = [red, Image.alpha_composite(red, green)]
+                        for frame, wanted in zip(frames, expected):
+                            image = _open_copy(io.BytesIO(zf.read(frame["file"])))
+                            self.assertEqual(image.convert("RGBA").tobytes(), wanted.tobytes())
+
+    def test_apng_disposal_uses_the_playback_canvas(self):
+        poster, red, green = [Image.new("RGBA", (5, 5), color) for color in ("blue", "red", "green")]
+        dot = Image.new("RGBA", red.size)
+        dot.putpixel((2, 2), (255, 255, 255, 255))
+        for disposal, background in ((1, (0, 0, 0, 0)), (2, (255, 0, 0, 255))):
+            with self.subTest(disposal=disposal):
+                poster.save(self.rgba, save_all=True, default_image=True, append_images=[red, green, dot],
+                            duration=[100] * 3, blend=[0, 0, 1], disposal=[0, disposal, 0])
+                result = self.invoke("image.animated.extract-frames", {})
+                with zipfile.ZipFile(result["result"]["outputs"]["archive"]["path"]) as zf:
+                    frame = _open_copy(io.BytesIO(zf.read("frame_0003.png"))).convert("RGBA")
+                    self.assertEqual(frame.getpixel((0, 0)), background)
+                    self.assertEqual(frame.getpixel((2, 2)), (255, 255, 255, 255))
+
     def test_exif_orientation_is_applied_before_editing(self):
         exif = Image.Exif()
         exif[274] = 6  # stored 40x20, shown 20x40

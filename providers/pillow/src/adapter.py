@@ -960,19 +960,49 @@ def web_icon_set(image, s, output_dir):
             "props": {"format": "zip", "count": len(pngs) + 1, "bytes": os.path.getsize(out)}}
 
 
+def _playback_frames(im, max_frames):
+    """Keep a separate APNG poster out of both playback timing and pixel compositing."""
+    from PIL.PngImagePlugin import Blend, Disposal
+
+    first = 1 if getattr(im, "default_image", False) else 0
+    total = getattr(im, "n_frames", 1)
+    stop = min(total, first + max_frames) if max_frames > 0 else total
+    if not first:
+        for index in range(stop):
+            im.seek(index)
+            yield im
+        return
+
+    # Pillow would blend the first frame over the poster. Decode each patch as
+    # source pixels and apply it to a transparent canvas in playback order.
+    canvas = Image.new("RGBA", im.size)
+    for index in range(first, stop):
+        im.seek(index)
+        box, blend = im.dispose_extent, im.blend_op
+        im.blend_op = Blend.OP_SOURCE
+        patch = _to_8bit(im.crop(box)).convert("RGBA")
+        previous = canvas.crop(box) if im.dispose_op == Disposal.OP_PREVIOUS else None
+        if blend == Blend.OP_OVER:
+            canvas.alpha_composite(patch, dest=box[:2])
+        else:
+            canvas.paste(patch, box)
+        if "exif" in im.info:
+            canvas.info["exif"] = im.info["exif"]
+        yield canvas
+        if previous is not None:
+            canvas.paste(previous, box)
+        elif im.dispose_op == Disposal.OP_BACKGROUND:
+            canvas.paste((0, 0, 0, 0), box)
+
+
 def animated_extract_frames(inp_path, s, output_dir):
     fmt = str(s.get("format", "png")).lower()
     max_frames = int(s.get("max_frames", 0))
     out = os.path.join(output_dir, "frames.zip")
     frames = []
     with Image.open(inp_path) as im, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        # Pillow counts a separate APNG poster as frame zero, outside playback.
-        first = 1 if getattr(im, "default_image", False) else 0
-        total = getattr(im, "n_frames", 1) - first
-        limit = min(total, max_frames) if max_frames > 0 else total
-        for idx in range(limit):
-            im.seek(first + idx)
-            frame = _to_8bit(ImageOps.exif_transpose(im)).convert("RGBA")
+        for idx, source in enumerate(_playback_frames(im, max_frames)):
+            frame = _to_8bit(ImageOps.exif_transpose(source)).convert("RGBA")
             duration = int(im.info.get("duration", 100))
             buf = io.BytesIO()
             frame.save(buf, fmt.upper())
