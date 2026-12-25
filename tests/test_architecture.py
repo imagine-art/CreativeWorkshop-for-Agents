@@ -322,10 +322,13 @@ class Errors(unittest.TestCase):
 
     def test_cli_setting_does_not_take_the_next_flag_as_its_value(self):
         cli = self.s["interface"]
-        for flag in ("--explain", "-o", "--output"):
+        for flag in ("--explain", "-o", "--output", "--white", "--in", "--out", "--unknown"):
             with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(cli.main(["plan", "image.adjust.tint", FIXTURE, "--black", flag]), 1)
                 self.assertIn("--black needs a value", err.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["plan", "image.adjust.tint", FIXTURE, "--black=--white"]), 0)
+            self.assertIn("black=--white", out.getvalue())
 
     def test_cli_accepts_explicit_paths_to_flag_like_filenames(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), contextlib.redirect_stdout(io.StringIO()):

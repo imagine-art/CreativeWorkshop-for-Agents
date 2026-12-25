@@ -336,23 +336,26 @@ def _parse(args, registry):
     words, options, settings, i = [], {}, {}, 0
     while i < len(args):
         arg = args[i]
+        inline = None
         if arg.startswith("--") and "=" in arg:
-            arg, value = arg.split("=", 1)
-            args = args[:i] + [arg, value] + args[i + 1:]
+            arg, inline = arg.split("=", 1)
         if arg == "--explain":
             options["explain"], i = True, i + 1
         elif arg in ("-o", "--output"):
-            path = args[i + 1] if i + 1 < len(args) else ""
+            path = inline if inline is not None else (args[i + 1] if i + 1 < len(args) else "")
             if not path or path in ("-o", "-h") or path.startswith("--"):
                 raise _error("cli.usage", f"{arg} needs a path",
                              f"add a path after {arg}. Use ./ for a literal filename like ./--explain")
-            options["output"], i = path, i + 2
-        elif arg.startswith("--") and (i + 1 == len(args) or args[i + 1] in ("--explain", "-o", "--output", "--in", "--out")):
-            raise _error("cli.usage", f"{arg} needs a value", f"add a value after {arg}")
-        elif arg in ("--in", "--out"):
-            options[arg[2:]], i = args[i + 1], i + 2
+            options["output"], i = path, i + (2 if inline is None else 1)
         elif arg.startswith("--"):
-            settings[arg[2:].replace("-", "_")], i = args[i + 1], i + 2
+            value = inline if inline is not None else (args[i + 1] if i + 1 < len(args) else "")
+            if inline is None and (i + 1 == len(args) or value in ("-o", "-h") or value.startswith("--")):
+                raise _error("cli.usage", f"{arg} needs a value", f"add a value after {arg}")
+            if arg in ("--in", "--out"):
+                options[arg[2:]] = value
+            else:
+                settings[arg[2:].replace("-", "_")] = value
+            i += 2 if inline is None else 1
         else:
             words.append(arg)
             i += 1
