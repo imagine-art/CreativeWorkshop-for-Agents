@@ -29,6 +29,7 @@ FIRST = {
     "trim video": "video.timeline.trim",
     "remove noise from audio": "audio.restore.denoise",
     "transcribe audio": "audio.transcribe.subtitles",
+    "generate subtitles from a video": "video.subtitle.generate",
     "pdf to word": "document.convert.pdf-to-docx",
     "unlock pdf": "document.pdf.decrypt",
     "sign a pdf": "document.sign.apply",
