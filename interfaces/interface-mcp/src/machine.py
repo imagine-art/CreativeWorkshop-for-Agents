@@ -357,7 +357,8 @@ def _rpc_error(ident, code, message):
     return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
 
-_TYPES = {"string": str, "boolean": bool, "object": dict, "array": list}
+_TYPES = {"string": str, "integer": int, "number": (int, float),
+          "boolean": bool, "object": dict, "array": list}
 
 
 def _check(args, schema):
@@ -371,8 +372,8 @@ def _check(args, schema):
             raise ToolError("argument.unknown", f"there is no argument called {name}", "available: " + ", ".join(props))
         rule = props[name]
         kind = rule.get("type")
-        ok = (isinstance(value, int) and not isinstance(value, bool)) if kind == "integer" else isinstance(value, _TYPES[kind])
-        if kind == "integer" and ok and not rule.get("minimum", value) <= value <= rule.get("maximum", value):
+        ok = isinstance(value, _TYPES[kind]) and not (isinstance(value, bool) and kind != "boolean")
+        if kind in ("integer", "number") and ok and not rule.get("minimum", value) <= value <= rule.get("maximum", value):
             ok = False
         if kind == "array" and ok:
             ok = len(value) >= rule.get("minItems", 0) and all(isinstance(v, str) for v in value)
@@ -382,14 +383,15 @@ def _check(args, schema):
 
 def _describe(rule):
     kind = rule["type"]
-    return {"array": "a non-empty list of strings", "object": "an object", "integer": "an integer"
-            + (f" from {rule['minimum']} to {rule['maximum']}" if "minimum" in rule else ""),
+    return {"array": "a non-empty list of strings", "object": "an object",
+            "integer": "an integer" + (f" from {rule['minimum']} to {rule['maximum']}" if "minimum" in rule else ""),
+            "number": "a number" + (f" from {rule['minimum']} to {rule['maximum']}" if "minimum" in rule else ""),
             "boolean": "true or false", "string": "a string"}[kind]
 
 
 def _example(rule):
     return {"array": '["photo.png"]', "object": "{}", "integer": str(rule.get("default", 1)),
-            "boolean": "true", "string": '"image.filter.blur"'}[rule["type"]]
+            "number": str(rule.get("default", 1.0)), "boolean": "true", "string": '"image.filter.blur"'}[rule["type"]]
 
 
 def create(config, deps):

@@ -15,6 +15,7 @@ import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "assembly"))
+import compose as compose_mod  # noqa: E402
 from compose import compose  # noqa: E402
 
 ASSEMBLY = os.path.join(ROOT, "assembly", "mcp.yaml")
@@ -29,6 +30,16 @@ class Protocol(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mcp = compose(ASSEMBLY)["interface"]
+
+    def test_argument_checker_accepts_numbers_and_rejects_booleans(self):
+        mod = compose_mod._load(os.path.join(ROOT, "interfaces", "interface-mcp"),
+                                {"machine": "interface-mcp", "entry": "src/machine.py"})
+        schema = mod._obj({"ratio": {"type": "number", "minimum": 0, "maximum": 10}})
+        mod._check({"ratio": 2.5}, schema)
+        mod._check({"ratio": 2}, mod._obj({"ratio": {"type": "integer", "minimum": 0}}))
+        for bad in (True, -1, 11, "2.5"):
+            with self.subTest(bad=bad), self.assertRaises(mod.ToolError):
+                mod._check({"ratio": bad}, schema)
 
     def test_registration_does_not_wait_for_the_catalog(self):
         catalog = os.path.join(ROOT, "spec", "media-types", "types.yaml")
