@@ -55,6 +55,20 @@ class TestPiexifAdapter(unittest.TestCase):
                 self.assertEqual("width" in meta, kind == "video")
                 self.assertEqual("sample_rate" in meta, kind == "audio")
 
+    def test_flv_with_mp3_audio_reports_the_codec(self):
+        # FLV discovers its streams during probing. The decoder may be named mp3float.
+        path = os.path.join(self.tmp.name, "audio.flv")
+        with av.open(path, "w") as dst:
+            stream = dst.add_stream("mp3", rate=44100)
+            frame = av.AudioFrame(format="s16", layout="mono", samples=4608)
+            frame.sample_rate = 44100
+            for plane in frame.planes:
+                plane.update(bytes(plane.buffer_size))
+            dst.mux(stream.encode(frame))
+            dst.mux(stream.encode(None))
+        meta = adapter._read_metadata(path)
+        self.assertEqual((meta["kind"], meta["audio_codec"], meta["sample_rate"]), ("audio", "mp3", 44100))
+
     def test_title_edits_preserve_jpeg_and_webp_pixels_and_profile(self):
         image = Image.frombytes("RGB", (16, 16), bytes(range(256)) * 3)
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()

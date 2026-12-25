@@ -45,7 +45,9 @@ def _json_safe(val):
 
 def _container_properties(src):
     # Read local stream headers only. A cover image is not a video track.
-    with open(src, "rb") as f, av.open(f, options={"protocol_whitelist": ""}) as media:
+    # Keep protocol restrictions on the container. Passing them to codecs too
+    # can crash PyAV when the demuxer discovers streams during probing (FLV).
+    with open(src, "rb") as f, av.open(f, container_options={"protocol_whitelist": ""}) as media:
         video = next((s for s in media.streams.video if not s.disposition & av.stream.Disposition.attached_pic), None)
         audio = next(iter(media.streams.audio), None)
         if video is None and audio is None:
@@ -54,11 +56,11 @@ def _container_properties(src):
         if media.duration is not None:
             props["duration_sec"] = round(media.duration / av.time_base, 3)
         if video is not None:
-            props.update(width=video.width, height=video.height, video_codec=video.name)
+            props.update(width=video.width, height=video.height, video_codec=video.codec_context.codec.canonical_name)
             if video.average_rate:
                 props["fps"] = float(video.average_rate)
         if audio is not None:
-            props.update(sample_rate=audio.sample_rate, audio_codec=audio.name)
+            props.update(sample_rate=audio.sample_rate, audio_codec=audio.codec_context.codec.canonical_name)
         return props
 
 
