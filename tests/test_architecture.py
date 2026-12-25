@@ -216,6 +216,18 @@ class Graphs(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(out)), ["landscape.facts.json", "landscape.soft.png"])
             self.assertIn("output.needs-folder", err.getvalue())
 
+    def test_subtitle_generation_transcribes_and_attaches_a_track(self):
+        pipeline = self.s["pipeline"]
+        plan = pipeline.plan("video.subtitle.generate", [self.CLIP])
+        self.assertEqual(plan["input"], "Video")
+        self.assertEqual(plan["outputs"], {"video": "Video", "subtitles": "Subtitle"})
+        steps = pipeline.compile(pipeline.load("video.subtitle.generate"))
+        self.assertEqual([s["block_id"] for s in steps],
+                         ["video.audio.extract", "audio.transcribe.subtitles",
+                          "video.subtitle.convert", "video.subtitle.add-track"])
+        self.assertEqual(steps[2]["settings"]["format"], "srt")
+        self.assertEqual(steps[3]["wires"], {"video": ("input",), "subtitle": ("step", 2, "subtitle")})
+
     def test_a_named_recipe_keeps_all_its_outputs_and_nests(self):
         kit = self.s["registry"].block("video.social.post-kit")
         self.assertEqual(list(kit["outputs"]), ["reel", "square", "captions", "cover", "check"])
