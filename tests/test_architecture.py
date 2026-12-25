@@ -118,6 +118,21 @@ class Pyramid(unittest.TestCase):
                 self.assertEqual(self.s["interface"].main(["search", "blur", flag, "notatype"]), 1)
                 self.assertIn("no blocks match", out.getvalue())
 
+    def test_cli_search_rejects_unknown_filter_flags(self):
+        for argv, bad_flag in ((["search", "blur", "--inn", "Video"], "--inn"),
+                               (["search", "blur", "--inn=Video"], "--inn"),
+                               (["search", "blur", "--ouut", "Image"], "--ouut")):
+            with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertNotEqual(self.s["interface"].main(argv), 0)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn(bad_flag, err.getvalue())
+                self.assertIn("--in", err.getvalue())
+                self.assertIn("--out", err.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.s["interface"].main(["search", "blur", "--in", "video"]), 0)
+            self.assertIn("video", out.getvalue().lower())
+
     def test_cli_chain_examples_compile(self):
         for block in self.s["registry"].blocks():
             with self.subTest(block=block["id"]), contextlib.redirect_stdout(io.StringIO()) as out:
