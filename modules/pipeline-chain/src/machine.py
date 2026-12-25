@@ -117,7 +117,7 @@ class Pipeline:
         context = (constraints, stack, depth, where, steps)
         if isinstance(recipe["steps"], dict):
             return steps, self._link_graph(recipe, source or ("input",), context)
-        current, wire = recipe["input"], source or ("input",)
+        current, wire, made = recipe["input"], source or ("input",), {}
         for number, item in enumerate(recipe.get("steps") or [], start=1):
             name, settings = _parse_step(item, f"{where} › step {number}")
             here = f"{where} › step {number} ({name.partition('@')[0]})"

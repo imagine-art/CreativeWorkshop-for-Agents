@@ -353,6 +353,10 @@ class Errors(unittest.TestCase):
             steps = self.s["pipeline"].plan(path, [FIXTURE])["steps"]
             self.assertEqual([step["settings"]["degrees"] for step in steps], [180, 180])
 
+    def test_empty_chain_with_all_outputs_reports_no_outputs(self):
+        recipe = {"name": "empty", "input": "Image", "output": "Image", "steps": [], "all_outputs": True}
+        self.assertEqual(self.s["pipeline"].compile(recipe), [])
+
     def test_bad_recipes_report_structured_errors(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "bad.yaml")
