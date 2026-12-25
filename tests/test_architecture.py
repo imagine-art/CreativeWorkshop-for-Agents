@@ -718,6 +718,25 @@ class Cache(unittest.TestCase):
                                                "format": "png", "type": "Image"}})
             self.assertIsNone(store.cache_get("test"))
 
+    def test_crashed_provider_session_is_closed_and_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s = system_with(state_dir=folder)
+            closed = []
+
+            class Session:
+                def call(self, method, params):
+                    exc = RuntimeError("gone")
+                    exc.error = {"code": "runtime.crashed", "message": "gone"}
+                    raise exc
+
+                def close(self):
+                    closed.append(True)
+
+            with mock.patch.object(s["runtime"], "session", return_value=Session()):
+                self.assertEqual(error_code(lambda: s["pipeline"].run("image.adjust.invert", [FIXTURE])), "runtime.crashed")
+            self.assertEqual(closed, [True])
+            self.assertEqual(s["executor"].sessions, {})
+
     def test_executor_rejects_missing_or_misplaced_outputs_before_caching(self):
         with tempfile.TemporaryDirectory() as folder:
             s = system_with(state_dir=folder)
