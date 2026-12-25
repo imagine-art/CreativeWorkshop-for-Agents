@@ -564,6 +564,13 @@ class Decoupling(unittest.TestCase):
         finally:
             shutil.rmtree(empty)
 
+    def test_choosing_an_implementation_does_not_reorder_registrations(self):
+        impls = [{"kind": "recipe", "status": "experimental"},
+                 {"kind": "provider", "machine": "pillow", "status": "stable"}]
+        chosen = system_with()["router"].choose({"id": "test.block", "implementations": impls})
+        self.assertEqual(chosen[0]["kind"], "provider")
+        self.assertEqual([i["kind"] for i in impls], ["recipe", "provider"])
+
     def test_the_dependency_checker_catches_coupling(self):
         with validation_checkout() as root:
             violation = os.path.join(root, "modules", "router-simple", "src", "_violation.py")
