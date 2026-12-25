@@ -34,6 +34,8 @@ FIRST = {
     "unlock pdf": "document.pdf.decrypt",
     "sign a pdf": "document.sign.apply",
     "remove gps from photo": ("media.metadata.strip", "image.privacy.clean-share"),
+    "remove exif from photo": "media.metadata.strip",
+    "strip location from video": "media.metadata.strip",
     "rig a character": ("animation.character.rig-after-effects", "animation.rig-2d.from-layers"),
     "fix stl for printing": ("3d.print.ready-mesh", "3d.mesh.repair"),
     "crop image": "image.geometry.crop",

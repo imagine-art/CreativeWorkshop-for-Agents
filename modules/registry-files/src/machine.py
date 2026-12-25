@@ -28,6 +28,7 @@ KINDS = set("image photo picture video movie footage clip audio sound pdf docume
 # Everyday words -> the words contracts use. Phrases first.
 MEANS = {
     "black and white": "grayscale", "cut out": "background remove", "remove bg": "background remove",
+    "remove exif": "metadata strip", "remove location": "metadata strip", "strip location": "metadata strip",
     "remove noise": "denoise", "speed up": "speed", "slow down": "speed", "file size": "compress shrink", "color blind": "simulate cvd",
     "smaller": "resize compress shrink", "shrink": "compress", "reduce": "compress", "bigger": "scale resize",
     "vertical": "reframe vertical", "portrait": "reframe vertical", "caption": "subtitle", "subs": "subtitle",
