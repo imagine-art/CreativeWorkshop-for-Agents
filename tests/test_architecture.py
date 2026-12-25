@@ -179,6 +179,13 @@ class Pyramid(unittest.TestCase):
                          [{"box": "", "aspect": 1.91, "gravity": "center"},
                           {"width": 1200}, {"max_size_kb": 200, "strict_lossless": False}])
 
+    def test_audio_preview_recipe_trims_normalizes_and_exports(self):
+        steps = self.s["pipeline"].compile(self.s["pipeline"].load("audio.social.clip-preview"))
+        self.assertEqual([s["block_id"] for s in steps],
+                         ["audio.edit.trim", "audio.master.normalize", "audio.format.convert"])
+        self.assertEqual((steps[0]["settings"]["end"], steps[1]["settings"]["target_lufs"],
+                          steps[2]["settings"]["bitrate"]), (30, -14.0, "128k"))
+
     def test_nested_recipes_flatten_into_one_plan(self):
         steps = self.s["pipeline"].compile(self.s["pipeline"].load(os.path.join(ROOT, "recipes/image/social/retro-avatar.yaml")))
         self.assertEqual(len(steps), 6)
