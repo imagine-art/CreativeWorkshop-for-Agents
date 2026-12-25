@@ -701,6 +701,16 @@ class Cache(unittest.TestCase):
                 store.cache_put("test", {"image": object()})
             self.assertEqual(store.cache_get("test"), outputs)
 
+    def test_cache_entry_outside_the_store_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = system_with(state_dir=folder)["store"]
+            outsider = os.path.join(folder, "outside.png")
+            with open(outsider, "wb") as f:
+                f.write(b"external")
+            store.cache_put("test", {"image": {"path": outsider, "hash": "sha256:fake",
+                                               "format": "png", "type": "Image"}})
+            self.assertIsNone(store.cache_get("test"))
+
     def test_executor_rejects_missing_or_misplaced_outputs_before_caching(self):
         with tempfile.TemporaryDirectory() as folder:
             s = system_with(state_dir=folder)
