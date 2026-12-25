@@ -210,12 +210,17 @@ class CLI:
         kind = self.registry.type_for_file(words[0])
         home = (self.registry.media_type(kind) or {}).get("home")
         block = self.registry.block(f"{home}.analyze.properties") if home else None
+        if block is None and (kind in ("Audio", "Video") or words[0].lower().endswith(".pdf")):
+            block = self.registry.block("media.metadata.read")
         if block is None:
             return self._fail({"code": "inspect.unsupported", "message": f"no way to inspect {kind or 'this file type'} yet",
                                "fix": "add a provider with an <domain>.analyze.properties binding"})
         result = self.pipeline.run(block["id"], words)[0]   # inspect is just a block
         with open(result["output"]["path"], encoding="utf-8") as f:
             props = json.load(f)
+        if block["id"] == "media.metadata.read":
+            kind = props.pop("kind").capitalize()
+            props.pop("tags", None)
         c = self.c
         print(f"{c['b']}{os.path.basename(words[0])}{c['r']}  {c['cy']}{kind}{c['r']}")
         for key, value in props.items():

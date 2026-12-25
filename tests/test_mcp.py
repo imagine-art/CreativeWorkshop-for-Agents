@@ -268,6 +268,26 @@ class Tools(unittest.TestCase):
         self.assertEqual(data["type"], "Image")
         self.assertTrue(data["properties"])
 
+    def test_inspect_audio_video_and_pdf(self):
+        for folder, name, kind, expected in (
+            ("audio", "tone.wav", "Audio", {"sample_rate": 16000, "duration_sec": 2.0}),
+            ("video", "clip.mp4", "Video", {"width": 160, "height": 120}),
+            ("document", "sample.pdf", "Document", {"pages": 2}),
+        ):
+            with self.subTest(name=name):
+                shutil.copy(os.path.join(ROOT, "conformance", "fixtures", folder, name), self.work)
+                data, error = self.call("inspect", file=name)
+                self.assertFalse(error, data)
+                self.assertEqual(data["type"], kind)
+                self.assertNotIn("tags", data["properties"])
+                for key, value in expected.items():
+                    self.assertEqual(data["properties"][key], value)
+
+    def test_inspect_still_reports_unsupported_files(self):
+        path = os.path.join(ROOT, "conformance", "fixtures", "text", "sample.txt")
+        data, error = self.call("inspect", file=path)
+        self.assertEqual((error, data["code"]), (True, "inspect.unsupported"))
+
 
 class RealStdio(unittest.TestCase):
     """A scripted client talks to the server the way Claude Desktop or Cursor would."""

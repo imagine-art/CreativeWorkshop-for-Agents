@@ -13,7 +13,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-6A3FE0.svg?style=flat-square)](LICENSE)
 [![M8ven Score](https://m8ven.ai/badge/mcp/imagine-art/creativeworkshop-for-agents)](https://m8ven.ai/mcp/imagine-art/creativeworkshop-for-agents?s=readme)<br>
 [![Open Source Graphics & Creative Tools](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fimagine-art.github.io%2FCreativeWorkshop-for-Agents%2Fdata%2Fstats.json&query=%24.badge&label=Live%20Tools&color=8B6BFF&style=flat-square)](https://imagine-art.github.io/CreativeWorkshop-for-Agents/)
-[![skills.sh](https://img.shields.io/badge/skills.sh-npx%20skills%20add-10B981.svg?style=flat-square)](#for-developers-and-ai-agent-power-users)
+[![skills.sh](https://img.shields.io/badge/skills.sh-npx%20skills%20add-10B981.svg?style=flat-square)](https://skills.sh/imagine-art/creativeworkshop-for-agents/creative-workshop)
 [![Discord Community](https://img.shields.io/badge/Discord-Join%20Community-5865F2.svg?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/ETFn9MzWvG)
 
 </div>
@@ -49,8 +49,9 @@ If your agent can read local files and run terminal commands, paste this into yo
 
 ```text
 Set up https://github.com/imagine-art/CreativeWorkshop-for-Agents
-using its AGENTS.md. Turn the sample image at examples/landscape.png
-into a square, vintage-style profile picture and show me the result.
+using its AGENTS.md. Use the landscape.png example in that installation
+to make a square, vintage-style profile picture. Save it in this project
+and show me the result.
 ```
 
 ### Claude Desktop and other MCP clients
@@ -59,19 +60,23 @@ For Claude Desktop, download `creative-workshop.mcpb` from the
 [latest release](https://github.com/imagine-art/CreativeWorkshop-for-Agents/releases/latest)
 and open it. Then give Claude a local file path and try a request from the [examples](#example-recipes).
 
-To connect Claude Code or another Model Context Protocol (MCP) client, follow the
+To connect Claude Code, Codex or another Model Context Protocol (MCP) client, follow the
 [local MCP server setup guide](interfaces/interface-mcp/README.md).
 
 <a name="for-developers-and-ai-agent-power-users"></a>
 
 ### Install the agent skill with skills.sh
 
-If your agent supports skills, install the [CreativeWorkshop skill](skills/creative-workshop/SKILL.md)
-so it can find the right tools for your files.
+From your project folder, install the [CreativeWorkshop skill](skills/creative-workshop/SKILL.md)
+for both Claude Code and Codex. If you use only one, keep just its name after `--agent`.
 
 ```bash
-npx skills add imagine-art/CreativeWorkshop-for-Agents
+npx skills add imagine-art/CreativeWorkshop-for-Agents --skill creative-workshop --agent claude-code codex --yes
 ```
+
+The skill gives your agent instructions. Use the [setup prompt](#claude-code-codex-and-other-ai-agents)
+above to install the local tools, or follow the [MCP guide](interfaces/interface-mcp/README.md)
+to connect them directly. Run `npx skills list` in your project to check which agents have the skill.
 
 ### From the command line
 

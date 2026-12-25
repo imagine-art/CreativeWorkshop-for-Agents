@@ -144,6 +144,19 @@ class Pyramid(unittest.TestCase):
                 self.assertIn("video.", out.getvalue())
                 self.assertNotIn("image.filter.blur", out.getvalue())
 
+    def test_cli_inspect_media_without_printing_embedded_tags(self):
+        for folder, name, kind, prop in (
+            ("audio", "tone.wav", "Audio", "sample_rate"),
+            ("video", "clip.mp4", "Video", "width"),
+            ("document", "sample.pdf", "Document", "pages"),
+        ):
+            path = os.path.join(ROOT, "conformance", "fixtures", folder, name)
+            with self.subTest(name=name), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(self.s["interface"].main(["inspect", path]), 0)
+                self.assertIn(kind, out.getvalue().splitlines()[0])
+                self.assertIn(prop, out.getvalue())
+                self.assertNotIn("tags", out.getvalue())
+
     def test_cli_chain_examples_compile(self):
         for block in self.s["registry"].blocks():
             with self.subTest(block=block["id"]), contextlib.redirect_stdout(io.StringIO()) as out:
