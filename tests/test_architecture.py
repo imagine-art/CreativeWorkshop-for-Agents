@@ -4,6 +4,7 @@
 """
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -143,6 +144,18 @@ class Pyramid(unittest.TestCase):
                 self.assertEqual(self.s["interface"].main(["search", "blur", *args]), 0)
                 self.assertIn("video.", out.getvalue())
                 self.assertNotIn("image.filter.blur", out.getvalue())
+
+    def test_cli_inspect_tolerates_properties_without_a_kind(self):
+        cli = self.s["interface"]
+        with tempfile.TemporaryDirectory() as folder:
+            props = os.path.join(folder, "props.json")
+            with open(props, "w", encoding="utf-8") as f:
+                json.dump({"width": 640, "height": 480}, f)
+            with mock.patch.object(cli.pipeline, "run", return_value=[{"output": {"path": props}}]), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["inspect", FIXTURE]), 0)
+            self.assertIn("Image", out.getvalue().splitlines()[0])
+            self.assertIn("width", out.getvalue())
 
     def test_cli_inspect_media_without_printing_embedded_tags(self):
         for folder, name, kind, prop in (

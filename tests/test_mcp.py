@@ -122,6 +122,17 @@ class Tools(unittest.TestCase):
                 os.remove(path)
             self.assertIn("my-extra.bin", data["in_a_chain"])
 
+    def test_inspect_tolerates_properties_without_a_kind(self):
+        with tempfile.TemporaryDirectory() as folder:
+            props = os.path.join(folder, "props.json")
+            with open(props, "w", encoding="utf-8") as f:
+                json.dump({"width": 640, "height": 480}, f)
+            with mock.patch.object(self.mcp.pipeline, "run", return_value=[{"output": {"path": props}}]):
+                data, error = self.call("inspect", file="photo.png")
+            self.assertFalse(error)
+            self.assertEqual(data["type"], "Image")
+            self.assertEqual(data["properties"], {"width": 640, "height": 480})
+
     def test_search_by_words_and_by_type(self):
         data, error = self.call("search", query="blur")
         self.assertFalse(error)

@@ -220,7 +220,7 @@ class CLI:
         with open(result["output"]["path"], encoding="utf-8") as f:
             props = json.load(f)
         if block["id"] == "media.metadata.read":
-            kind = props.pop("kind").capitalize()
+            kind = str(props.pop("kind", kind)).capitalize()
             props.pop("tags", None)
         c = self.c
         print(f"{c['b']}{os.path.basename(words[0])}{c['r']}  {c['cy']}{kind}{c['r']}")
