@@ -171,6 +171,14 @@ class Pyramid(unittest.TestCase):
         pipeline.compile(pipeline.load("3d.format.convert", {"format": "off"}))
         self.assertEqual(self.s["registry"].type_for_file("cube.off"), "Mesh")
 
+    def test_share_card_recipe_crops_resizes_and_budgets(self):
+        steps = self.s["pipeline"].compile(self.s["pipeline"].load("image.web.og-card"))
+        self.assertEqual([s["block_id"] for s in steps],
+                         ["image.geometry.crop", "image.geometry.resize", "image.compress.web-budget"])
+        self.assertEqual([s["settings"] for s in steps],
+                         [{"box": "", "aspect": 1.91, "gravity": "center"},
+                          {"width": 1200}, {"max_size_kb": 200, "strict_lossless": False}])
+
     def test_nested_recipes_flatten_into_one_plan(self):
         steps = self.s["pipeline"].compile(self.s["pipeline"].load(os.path.join(ROOT, "recipes/image/social/retro-avatar.yaml")))
         self.assertEqual(len(steps), 6)
