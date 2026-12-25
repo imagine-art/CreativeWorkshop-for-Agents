@@ -141,7 +141,8 @@ class CLI:
                 for line in _recipe_lines(impl["steps"], c):
                     print(f"        {line}")
         short = b["id"].split(".", 1)[1]
-        example = {n: f"my-{n}.{self.registry.media_type(p['type'])['extensions'][0]}" for n, p in b["inputs"].items()
+        extension = lambda kind: (self.registry.media_type(kind) or {}).get("extensions") or ["bin"]
+        example = {n: f"my-{n}.{extension(p['type'])[0]}" for n, p in b["inputs"].items()
                    if not p.get("primary") and not p.get("optional")}
         example.update({n: r["default"] for n, r in b["settings"].items() if "default" in r})
         print(f"\n  {c['d']}in a chain:{c['r']}  - {short}{': ' + json.dumps(example) if example else ''}")

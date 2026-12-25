@@ -190,7 +190,8 @@ class MCP:
                "deterministic": b["deterministic"]}
         if recipe:
             out["made_of"] = recipe["steps"]
-        defaults = {n: f"my-{n}.{self.registry.media_type(p['type'])['extensions'][0]}" for n, p in b["inputs"].items()
+        extension = lambda kind: (self.registry.media_type(kind) or {}).get("extensions") or ["bin"]
+        defaults = {n: f"my-{n}.{extension(p['type'])[0]}" for n, p in b["inputs"].items()
                     if not p.get("primary") and not p.get("optional")}
         defaults.update({n: r["default"] for n, r in b["settings"].items() if "default" in r})
         out["in_a_chain"] = f"- {b['id'].split('.', 1)[1]}" + (f": {json.dumps(defaults)}" if defaults else "")

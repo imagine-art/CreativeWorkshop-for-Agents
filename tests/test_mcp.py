@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import yaml
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "assembly"))
 from compose import compose  # noqa: E402
@@ -99,6 +101,26 @@ class Tools(unittest.TestCase):
     def call(self, name, **arguments):
         reply = self.mcp.handle(request(1, "tools/call", {"name": name, "arguments": arguments}))["result"]
         return reply["structuredContent"], reply["isError"]
+
+    def test_describe_handles_a_required_input_without_file_extensions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "test"))
+            with open(os.path.join(folder, "test", "bundle.yaml"), "w", encoding="utf-8") as f:
+                f.write("recipe: test.bundle\nversion: 1.0.0\n"
+                        "inputs: { bundle: HostBundle, extra: HostBundle }\n"
+                        "outputs: { bundle: { type: HostBundle, from: $inputs.bundle } }\n"
+                        "steps:\n  scrub: { use: media.metadata.strip, in: $inputs.extra }\n")
+            with open(ASSEMBLY, encoding="utf-8") as f:
+                assembly = yaml.safe_load(f)
+            assembly["paths"]["recipes_dir"] = folder
+            fd, path = tempfile.mkstemp(suffix=".yaml")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    yaml.safe_dump(assembly, f)
+                data = compose(path)["interface"].describe("test.bundle")
+            finally:
+                os.remove(path)
+            self.assertIn("my-extra.bin", data["in_a_chain"])
 
     def test_search_by_words_and_by_type(self):
         data, error = self.call("search", query="blur")

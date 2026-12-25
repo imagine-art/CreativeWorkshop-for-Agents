@@ -157,6 +157,18 @@ class Pyramid(unittest.TestCase):
                 self.assertIn(prop, out.getvalue())
                 self.assertNotIn("tags", out.getvalue())
 
+    def test_describe_handles_a_required_input_without_file_extensions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "test"))
+            with open(os.path.join(folder, "test", "bundle.yaml"), "w", encoding="utf-8") as f:
+                f.write("recipe: test.bundle\nversion: 1.0.0\n"
+                        "inputs: { bundle: HostBundle, extra: HostBundle }\n"
+                        "outputs: { bundle: { type: HostBundle, from: $inputs.bundle } }\n"
+                        "steps:\n  scrub: { use: media.metadata.strip, in: $inputs.extra }\n")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(system_with(recipes_dir=folder)["interface"].main(["describe", "test.bundle"]), 0)
+                self.assertIn("my-extra.bin", out.getvalue())
+
     def test_cli_chain_examples_compile(self):
         for block in self.s["registry"].blocks():
             with self.subTest(block=block["id"]), contextlib.redirect_stdout(io.StringIO()) as out:
