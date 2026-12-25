@@ -95,6 +95,17 @@ async function check() {
       markup.includes('<article id="video.audio.replace">'));
     assert.match(article, /<code>--audio<\/code> Audio file \(required\)/);
 
+    await page.fill("#q", "audio.mix.duck");
+    const duckAudio = page.locator('details[data-id="audio.mix.duck"][open]');
+    for (const mode of ["first", "windows", "local", "ai"]) {
+      await duckAudio.locator(`[data-mode="${mode}"]`).click();
+      const code = await duckAudio.locator("pre").textContent();
+      assert.match(code, mode === "ai" ? /music\.wav as the music input/ :
+        /run audio\.mix\.duck voice\.wav --music music\.wav$/);
+    }
+    await duckAudio.locator('[data-mode="local"]').click();
+    assert.match(await duckAudio.locator(".detail p").textContent(), /voice\.wav and music\.wav/);
+
     await page.click("#clear-filters");
     await page.getByRole("button", { name: "PNG to JPG" }).click();
     await page.locator("summary").first().click();
