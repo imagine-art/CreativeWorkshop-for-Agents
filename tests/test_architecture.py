@@ -338,6 +338,13 @@ class Errors(unittest.TestCase):
                     self.assertEqual(error["code"], "recipe.invalid")
                     self.assertIn(f"duplicate key {key!r} on line {line}", error["message"])
 
+    def test_cli_help_shows_extra_inputs_and_multi_output_examples(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.s["interface"].main(["--help"]), 0)
+        text = out.getvalue()
+        self.assertIn("--port file.srt", text)
+        self.assertIn("video.subtitle.generate clip.mp4 -o out/", text)
+
     def test_cli_add_without_a_tool_is_a_usage_error(self):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(self.s["interface"].main(["add"]), 1)

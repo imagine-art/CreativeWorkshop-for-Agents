@@ -23,11 +23,14 @@ HELP = """{b}cw{r} · CreativeWorkshop
   --explain        show which tool did each step, its version and license
   -o path          a named file is replaced. Recipes that make several files take a folder.
                     Generated names are numbered on conflicts.
+  --setting=value  for a value that begins with a dash; --port file.srt passes an extra input
   {b}add{r} <tool>       prepare a tool's environment ahead of time
 
 {d}examples{r}
   cw run image.adjust.invert photo.png
   cw run image.geometry.scale photo.png --factor 3 -o big.png
+  cw run video.subtitle.burn-in clip.mp4 --subtitle words.srt
+  cw run video.subtitle.generate clip.mp4 -o out/
   cw run recipes/image/effect/negative-glow.yaml photos/*.png -o out/
 """
 
