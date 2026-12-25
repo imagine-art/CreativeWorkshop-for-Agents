@@ -67,6 +67,12 @@ class CLI:
     # ------------------------------------------------------------ verbs
 
     def cmd_search(self, words, options):
+        # The parser keeps unknown --flags as settings; search has none, so a typo would silently drop a filter.
+        unknown = sorted(options.get("settings", {}))
+        if unknown:
+            flags = ", ".join(f"--{name.replace('_', '-')}" for name in unknown)
+            return self._fail({"code": "cli.usage", "message": f"search has no filter {flags}",
+                               "fix": "use --in <type> or --out <type>, for example: cw search blur --in Video"})
         in_type = self._type(options.get("in"))
         out_type = self._type(options.get("out"))
         found = self.registry.search(" ".join(words), in_type, out_type)
