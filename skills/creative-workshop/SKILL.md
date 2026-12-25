@@ -38,6 +38,9 @@ if (-not (Test-Path -LiteralPath $cwRoot)) {
 
 The first search prepares Python inside the installation. Each tool downloads its
 dependencies on first use. Keep these downloads local to that folder.
+If an MCP call times out during setup, finish the download from the terminal.
+Use `"$CW_ROOT/bin/cw" add pillow` for the avatar or `"$CW_ROOT/bin/cw" add piexif`
+for audio, video and PDF inspection. Check for an existing output before retrying.
 
 ## Use the tools
 

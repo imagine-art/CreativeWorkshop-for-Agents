@@ -63,6 +63,19 @@ codex mcp add creative-workshop -- cmd.exe /d /c "$cwRoot\bin\cw-mcp.cmd"
 Check the connection with `claude mcp list` or `codex mcp list`. Start a new session
 in your project and ask the client to find tools for resizing an image.
 
+#### First use on a slow connection
+
+The first call to a tool downloads its dependencies. To finish that download outside
+the client's time limit, run the relevant setup command in the same shell. These
+commands leave your media untouched.
+
+| Task | macOS and Linux | Windows PowerShell |
+| :--- | :--- | :--- |
+| Sample avatar and photo resizing | `"$CW_ROOT/bin/cw" add pillow` | `& "$cwRoot\bin\cw.cmd" add pillow` |
+| Inspect audio, video or PDFs | `"$CW_ROOT/bin/cw" add piexif` | `& "$cwRoot\bin\cw.cmd" add piexif` |
+
+For other utilities, use `describe <id> --explain` to find the tool name for `add`.
+
 ### Other MCP clients
 
 Point your client at the launcher with an absolute path. Use `CW_WORKSPACE` to set a
@@ -109,6 +122,8 @@ Windows:
   which tool did each step, its version and licence.
 
 ## Try it by hand
+
+In the macOS or Linux shell where you set `CW_ROOT`, send a search request over stdio.
 
 ```bash
 printf '%s\n' \
