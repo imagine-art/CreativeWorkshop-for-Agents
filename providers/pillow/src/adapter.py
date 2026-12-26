@@ -903,6 +903,8 @@ def geometry_slice(image, s, output_dir):
     ext = "jpg" if fmt == "jpeg" else fmt
     out = os.path.join(output_dir, "tiles.zip")
     w, h = image.size
+    if cols > w or rows > h:
+        raise ValueError(f"A {cols}x{rows} grid exceeds the {w}x{h} image. Each tile needs at least one pixel.")
     tiles = []
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for r_i in range(rows):
@@ -911,7 +913,7 @@ def geometry_slice(image, s, output_dir):
             for c_i in range(cols):
                 x0 = round(c_i * w / cols)
                 x1 = round((c_i + 1) * w / cols)
-                tile = image.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
+                tile = image.crop((x0, y0, x1, y1))
                 buf = io.BytesIO()
                 options = _profile_options(tile, fmt)
                 tile = _for_export(tile, fmt)
