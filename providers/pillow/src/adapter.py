@@ -1456,6 +1456,8 @@ def invoke(params):
         capability == "image.geometry.slice" and settings.get("format", "png") == "png")
     if not keeps_depth:
         image = _to_8bit(image)
+    if capability in NEEDS_PIXELS and image.mode in ("RGB", "L") and _has_alpha(image):
+        image = image.convert("RGBA" if image.mode == "RGB" else "LA")
     if (image.mode in ("P", "PA", "1") and capability in NEEDS_PIXELS) or (image.mode == "CMYK" and (
             capability in IMAGE_TO_IMAGE and capability != "image.color.convert-profile"
             or capability == "image.geometry.slice" and settings.get("format", "png") != "jpeg"
