@@ -52,6 +52,19 @@ class Adapter(unittest.TestCase):
                           "inputs": {"image": {"path": path or self.rgba, "format": "png"}},
                           "output_dir": self.dir}})[0]
 
+    def test_slice_rejects_grids_that_need_empty_tiles(self):
+        path = self.png("small.png", Image.new("RGB", (3, 2), "red"))
+        for columns, rows in ((8, 1), (1, 3)):
+            with self.subTest(columns=columns, rows=rows):
+                settings = {"columns": columns, "rows": rows}
+                response = self.invoke("image.geometry.slice", settings, path)
+                self.assertNotIn("result", response)
+                self.assertIn("3x2", response["error"]["data"]["message"])
+                self.assertFalse(os.path.exists(os.path.join(self.dir, "tiles.zip")))
+        settings = {"columns": 3, "rows": 2}
+        archive = self.invoke("image.geometry.slice", settings, path)["result"]["outputs"]["archive"]
+        self.assertEqual(archive["props"]["count"], 6)
+
     def test_jpeg_slice_tiles_flatten_transparency_onto_white(self):
         image = Image.new("RGBA", (32, 32), (255, 0, 0, 0))
         for x in range(16, 32):
