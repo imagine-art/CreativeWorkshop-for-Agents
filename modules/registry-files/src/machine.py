@@ -322,7 +322,7 @@ ALIASES = {"jpg": "jpeg", "tif": "tiff", "word": "docx"}
 
 def _conversion(text):
     """("png", "jpeg") for "PNG to JPG" and "convert PNG into JPG", else nothing."""
-    match = re.fullmatch(r"(?:convert )?(\w+) (?:to|into) (\w+)", text.strip().lower())
+    match = re.fullmatch(r"(?:(?:convert|turn) )?(?:an? )?(\w+) (?:to|into) (?:an? )?(\w+)", text.strip().lower())
     return (ALIASES.get(match[1], match[1]), ALIASES.get(match[2], match[2])) if match else (None, None)
 
 
@@ -334,7 +334,8 @@ def _formats(b):
 def _converts(b, source, target, extensions, made, makes):
     """Whether a block really turns `source` into `target`, honouring a direction written in its name."""
     if source not in extensions:
-        return False
+        # "video to GIF" names the input type. Prefer an explicit GIF encoder over a preview.
+        return source == _primary(b["inputs"])[1].lower() and target in _formats(b)
     # An explicit target may be outside the primary type, e.g. a spreadsheet exported as JSON.
     if target in _formats(b):
         return True

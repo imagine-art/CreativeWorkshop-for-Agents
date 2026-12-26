@@ -25,6 +25,8 @@ FIRST = {
     "remove the background from this photo": "image.background.remove",
     "photo to svg": ("image.vectorize.trace", "image.logo.from-photo"),
     "compress pdf": ("document.pdf.compress", "document.pdf.web-ready"),
+    "video to gif": "video.format.to-animation",
+    "GIF preview from video": "video.preview.keyframes-gif",
     "turn a video into a GIF": ("video.format.to-animation", "video.social.clip-to-gif"),
     "extract text from PDF": "document.extract.text",
     "trim video": "video.timeline.trim",
