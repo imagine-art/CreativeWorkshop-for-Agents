@@ -63,6 +63,11 @@ class Search(unittest.TestCase):
             with self.subTest(query=query):
                 self.assertEqual(self.ids(query), [])
 
+    def test_spreadsheet_conversions_use_the_office_converter(self):
+        for query in ("csv to xlsx", "xlsx to csv", "xlsx to json", "xlsx to txt"):
+            with self.subTest(query=query):
+                self.assertEqual(self.ids(query)[:1], ["document.convert.office-format"])
+
     def test_a_reverse_conversion_is_not_disguised_as_a_converter(self):
         self.assertEqual(self.ids("convert docx to pdf"), [])
         self.assertEqual(self.ids("pdf to word")[0], "document.convert.pdf-to-docx")

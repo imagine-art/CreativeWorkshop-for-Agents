@@ -327,21 +327,25 @@ def _conversion(text):
 
 
 def _formats(b):
-    return {ALIASES.get(f, f) for f in map(str, b["settings"].get("format", {}).get("enum", []))}
+    return {ALIASES.get(f, f) for key in ("format", "to")
+            for f in map(str, b["settings"].get(key, {}).get("enum", []))}
 
 
 def _converts(b, source, target, extensions, made, makes):
     """Whether a block really turns `source` into `target`, honouring a direction written in its name."""
-    if not (source in extensions and target in made and target in makes):
+    if source not in extensions:
+        return False
+    # An explicit target may be outside the primary type, e.g. a spreadsheet exported as JSON.
+    if target in _formats(b):
+        return True
+    if target not in made or target not in makes:
         return False
     named = re.search(r"(\w+)-to-(\w+)", b["id"].split(".")[-1])
     if named:
         return (ALIASES.get(named[1], named[1]), ALIASES.get(named[2], named[2])) == (source, target)
     # When both formats belong to the same media type (e.g. docx and pdf are both Documents),
     # only an explicit output format setting proves which way the block converts.
-    if source in made and not _formats(b):
-        return False
-    return True
+    return source not in made and not _formats(b)
 
 
 def _fits(b, input_type, output_type):

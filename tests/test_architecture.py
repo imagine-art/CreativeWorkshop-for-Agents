@@ -201,8 +201,8 @@ class Pyramid(unittest.TestCase):
         self.assertEqual([s["block_id"] for s in steps],
                          ["image.geometry.crop", "image.geometry.resize", "image.compress.web-budget"])
         self.assertEqual([s["settings"] for s in steps],
-                         [{"box": "", "aspect": 1.91, "gravity": "center"},
-                          {"width": 1200}, {"max_size_kb": 200, "strict_lossless": False}])
+                         [{"box": "", "aspect": 1200 / 630, "gravity": "center"},
+                          {"width": 1200, "height": 630}, {"max_size_kb": 200, "strict_lossless": False}])
 
     def test_audio_preview_recipe_trims_normalizes_and_exports(self):
         steps = self.s["pipeline"].compile(self.s["pipeline"].load("audio.social.clip-preview"))

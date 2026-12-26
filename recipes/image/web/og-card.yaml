@@ -4,6 +4,6 @@ summary: "Make a 1200 by 630 share card in WebP from any photo, ready for links 
 input: Image
 output: Image
 steps:
-  - image.geometry.crop:       { aspect: 1.91, gravity: center }
-  - image.geometry.resize:     { width: 1200 }
-  - image.compress.web-budget: { max_size_kb: 200 }
+  - image.geometry.crop@1:       { aspect: 1.9047619047619047, gravity: center }
+  - image.geometry.resize@1:     { width: 1200, height: 630 }
+  - image.compress.web-budget@1: { max_size_kb: 200 }

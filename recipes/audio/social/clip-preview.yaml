@@ -4,6 +4,6 @@ summary: "Take the first 30 seconds of a recording, even out its loudness and sa
 input: Audio
 output: Audio
 steps:
-  - audio.edit.trim:        { start: 0, end: 30 }
-  - audio.master.normalize: { target_lufs: -14, true_peak_db: -1.5 }
-  - audio.format.convert:   { format: mp3, bitrate: 128k }
+  - audio.edit.trim@1:        { start: 0, end: 30 }
+  - audio.master.normalize@1: { target_lufs: -14, true_peak_db: -1.5 }
+  - audio.format.convert@1:   { format: mp3, bitrate: 128k }
