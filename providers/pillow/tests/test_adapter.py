@@ -7,11 +7,13 @@ import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 
 from PIL import Image, ImageCms
 
@@ -738,6 +740,22 @@ class Adapter(unittest.TestCase):
                                      ("image.adjust.auto-enhance@1", {"mode": "equalize"}),
                                      ("image.adjust.threshold@1", {"auto": True})):
             self.assertIn("result", self.invoke(capability, settings, path))
+
+    def test_flip_refuses_16_bit_color_png_before_precision_loss(self):
+        from PIL import PngImagePlugin
+
+        for color_type, channels in ((2, 3), (6, 4)):
+            with self.subTest(channels=channels):
+                with open(self.rgba, "wb") as f:
+                    f.write(b"\x89PNG\r\n\x1a\n")
+                    PngImagePlugin.putchunk(f, b"IHDR", struct.pack(">IIBBBBB", 2, 1, 16, color_type, 0, 0, 0))
+                    row = b"\x00" + b"\x80\x00" * channels + b"\x80\x01" * channels
+                    PngImagePlugin.putchunk(f, b"IDAT", zlib.compress(row))
+                    PngImagePlugin.putchunk(f, b"IEND", b"")
+                response = self.invoke("image.geometry.flip")
+                self.assertNotIn("result", response)
+                self.assertIn("16-bit", response["error"]["data"]["message"])
+                self.assertFalse(os.path.exists(os.path.join(self.dir, "image.png")))
 
     def test_16_bit_grays_are_scaled_not_clipped_to_white(self):
         path = self.png("deep.png", Image.new("I;16", (8, 8), 20000))  # 78 in 8-bit
