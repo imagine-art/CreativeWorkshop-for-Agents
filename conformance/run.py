@@ -55,6 +55,9 @@ CAPABILITY_FIXTURES = {
 
 EXTRA_FIXTURES = {      # when a second input needs more than any file of its type
     "video.effects.hide-areas": {"areas": os.path.join(ROOT, "conformance", "fixtures", "data", "areas.json")},
+    "video.timeline.apply-edit-blueprint": {
+        "blueprint": os.path.join(ROOT, "conformance", "fixtures", "data", "edit-blueprint.json"),
+    },
 }
 
 

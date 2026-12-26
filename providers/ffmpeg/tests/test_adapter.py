@@ -122,12 +122,12 @@ class FFmpegAdapterTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
-    def invoke(self, cap, port, path, settings=None):
+    def invoke(self, cap, port, path, settings=None, *, extra_inputs=None):
         out_dir = tempfile.mkdtemp(dir=self.tmp)
         fmt = os.path.splitext(path)[1].lstrip(".")
         return self.call({"method": "invoke", "params": {
             "capability": cap, "settings": settings or {},
-            "inputs": {port: {"path": path, "format": fmt}},
+            "inputs": {port: {"path": path, "format": fmt}, **(extra_inputs or {})},
             "output_dir": out_dir,
         }})[0]
 
@@ -207,6 +207,115 @@ class FFmpegAdapterTests(unittest.TestCase):
     def test_scene_detection_requires_video(self):
         res = self.invoke("video.analyze.detect-scenes@1", "video", self.audio)
         self.assertEqual(res["error"]["data"]["code"], "provider.failed")
+
+    def make_edit_clip(self, name, picture, *, audio=None):
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), name + ".mp4")
+        args = [FFMPEG, "-v", "error", "-f", "lavfi", "-i", picture]
+        if audio:
+            args += ["-f", "lavfi", "-i", audio, "-c:a", "aac"]
+        subprocess.run(args + ["-c:v", "libx264", "-pix_fmt", "yuv420p", path],
+                       check=True, capture_output=True)
+        return path
+
+    def extract_edit(self, path, settings=None):
+        reply = self.invoke("video.analyze.edit-blueprint@1", "video", path, settings)
+        self.assertIn("result", reply, reply)
+        blueprint = reply["result"]["outputs"]["blueprint"]
+        with open(blueprint["path"], encoding="utf-8") as stream:
+            return blueprint, json.load(stream)
+
+    def apply_edit(self, path, blueprint, extras=""):
+        return self.invoke("video.timeline.apply-edit-blueprint@1", "video", path,
+                           {"extra_videos": extras}, extra_inputs={"blueprint": blueprint})
+
+    def test_edit_blueprint_measures_reference_cuts_color_and_audio(self):
+        reference = self.make_edit_clip(
+            "reference",
+            "color=black:s=96x64:r=10:d=2,geq=lum='if(lt(N,6),45,170)+30*X/W':cb=128:cr=145,setsar=4/3",
+            audio="aevalsrc='0.7*sin(2*PI*440*t)*(between(t,0.2,0.29)+between(t,1.15,1.24))':s=16000:d=3",
+        )
+        blueprint, data = self.extract_edit(reference)
+        self.assertEqual(blueprint["props"]["shot_count"], 2)
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(data["video"]["aspect_ratio"], {"numerator": 2, "denominator": 1})
+        self.assertEqual(data["video"]["fps"], {"numerator": 10, "denominator": 1})
+        self.assertEqual(data["cuts_seconds"], [0.6])
+        self.assertEqual(data["shot_durations_seconds"], [0.6, 1.4])
+        self.assertGreater(data["color"]["contrast"], 50)
+        self.assertGreater(data["color"]["mean_rgb"][0], data["color"]["mean_rgb"][2])
+        self.assertGreater(data["color"]["dominant_colors"][0]["share"], 0.1)
+        self.assertEqual(len(data["audio"]["energy_dbfs"]), 40)
+        self.assertIsNone(data["audio"]["energy_dbfs"][0])
+        self.assertEqual(len(data["audio"]["onset_peaks_seconds"]), 2)
+        for onset, expected in zip(data["audio"]["onset_peaks_seconds"], (0.2, 1.15)):
+            self.assertAlmostEqual(onset, expected, delta=0.05)
+        _, high_threshold = self.extract_edit(reference, {"threshold": 100})
+        self.assertEqual(high_threshold["cuts_seconds"], [])
+
+    def test_apply_blueprint_matches_clip_boundaries_and_keeps_target_audio(self):
+        reference = self.make_edit_clip(
+            "timing", "color=black:s=96x64:r=10:d=2,drawbox=color=white:t=fill:enable='gte(n,6)'",
+        )
+        first = self.make_edit_clip(
+            "first", "color=0x404040:s=80x64:r=20:d=1",
+            audio="aevalsrc='0.6*sin(2*PI*440*t)*between(t,0.45,0.7)':s=16000:d=1",
+        )
+        second = self.make_edit_clip("second, silent", "color=0xa0a0a0:s=64x80:r=15:d=1")
+        blueprint, reference_data = self.extract_edit(reference)
+        self.assertEqual(reference_data["audio"]["energy_dbfs"], [])
+        self.assertEqual(reference_data["audio"]["onset_peaks_seconds"], [])
+        reply = self.apply_edit(first, blueprint, second)
+        self.assertIn("result", reply, reply)
+        video = reply["result"]["outputs"]["video"]
+        self.assertEqual((video["props"]["width"], video["props"]["height"]), (96, 64))
+        frames = subprocess.run(
+            [FFMPEG, "-v", "error", "-i", video["path"], "-map", "0:v",
+             "-vf", "crop=16:16,scale=1:1,format=gray", "-f", "rawvideo", "-"],
+            check=True, capture_output=True,
+        ).stdout
+        self.assertEqual(len(frames), 20)
+        self.assertLess(max(frames[:6]) + 96, min(frames[6:]))
+        _, data = self.extract_edit(video["path"])
+        self.assertEqual(data["video"]["fps"], {"numerator": 10, "denominator": 1})
+        self.assertEqual(data["cuts_seconds"], [0.6])
+        self.assertAlmostEqual(data["audio"]["onset_peaks_seconds"][0], 0.27, delta=0.06)
+        self.assertTrue(all(level is None or level < -65 for level in data["audio"]["energy_dbfs"][14:]))
+
+    def test_apply_blueprint_retimes_a_single_silent_clip_at_fractional_rate(self):
+        reference = self.make_edit_clip(
+            "fractional",
+            "color=black:s=64x64:r=24000/1001:d=1,drawbox=color=white:t=fill:enable='between(n,5,13)'",
+        )
+        target = self.make_edit_clip(
+            "one target",
+            "color=gray:s=64x64:r=24:d=1.5,geq=lum='40+60*floor(N/12)':cb=128:cr=128",
+        )
+        blueprint, data = self.extract_edit(reference)
+        self.assertEqual(blueprint["props"]["shot_count"], 3)
+        self.assertEqual(data["video"]["fps"], {"numerator": 24000, "denominator": 1001})
+        reply = self.apply_edit(target, blueprint)
+        self.assertIn("result", reply, reply)
+        result = reply["result"]["outputs"]["video"]
+        self.assertFalse(result["props"]["has_audio"])
+        frames = subprocess.run(
+            [FFMPEG, "-v", "error", "-i", result["path"], "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"],
+            check=True, capture_output=True,
+        ).stdout
+        self.assertEqual(len(frames), 24)
+        self.assertLess(max(frames[:5]), min(frames[5:14]))
+        self.assertLess(max(frames[5:14]), min(frames[14:]))
+
+    def test_apply_blueprint_reports_invalid_timing_and_incompatible_clip_counts(self):
+        blueprint, data = self.extract_edit(self.video, {"threshold": 100})
+        reply = self.apply_edit(self.video, blueprint, self.video)
+        self.assertEqual(reply["error"]["data"]["code"], "video.edit-clip-count")
+        for malformed in ({"version": 9}, {**data, "cuts_seconds": [0.01], "shot_durations_seconds": [0.01, 1.99]}):
+            with self.subTest(data=malformed):
+                with open(blueprint["path"], "w", encoding="utf-8") as stream:
+                    json.dump(malformed, stream)
+                error = self.apply_edit(self.video, blueprint)["error"]["data"]
+                self.assertEqual(error["code"], "video.invalid-blueprint")
+                self.assertIn("Extract a fresh", error["fix"])
 
     def test_video_to_gif_and_thumbnail_and_audio_extract(self):
         gif = self.invoke("video.format.to-animation@1", "video", self.video, {"format": "gif", "fps": 8, "width": 120})

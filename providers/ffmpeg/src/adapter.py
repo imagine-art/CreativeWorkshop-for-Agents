@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unicodedata
 import zipfile
+from fractions import Fraction
 
 import imageio_ffmpeg
 from fontTools.ttLib import TTFont
@@ -22,6 +23,7 @@ from fontTools.ttLib import TTFont
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import areas as hiding  # noqa: E402
 import camera  # noqa: E402
+import edit_blueprint as edits  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -64,8 +66,8 @@ def _even_frame(args):
     return args
 
 
-def _run(args, cwd=None):
-    if "libx264" in args:
+def _run(args, cwd=None, *, even_frame=True):
+    if even_frame and "libx264" in args:
         args = _even_frame(args)
     cmd = [FFMPEG, "-hide_banner", "-y", "-nostdin"] + args
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd)
@@ -533,8 +535,7 @@ def audio_synthesize_tone(spec_path, s, out_dir):
 
 # ---------------------------------------------------------------- video & subtitle handlers
 
-def video_analyze_detect_scenes(inp, s, out_dir):
-    threshold = float(s.get("threshold", 10))
+def _scene_cuts(inp, threshold):
     filters = (f"scale=320:180,format=yuv420p,settb=AVTB,scdet=threshold={threshold},"
                "metadata=add:key=lavfi.scd.time:value=start:enable='not(n)',"
                r"metadata=print:key=lavfi.scd.time:file='pipe\:2'")
@@ -544,11 +545,198 @@ def video_analyze_detect_scenes(inp, s, out_dir):
     if not frames or frames[0][1] != "start":
         raise RuntimeError("Missing timestamp for the first video frame")
     start_us = int(frames[0][0])
-    cuts = [(int(pts) - start_us) / 1_000_000 for pts, tag in frames if tag != "start"]
+    return [(int(pts) - start_us) / 1_000_000 for pts, tag in frames if tag != "start"]
+
+
+def video_analyze_detect_scenes(inp, s, out_dir):
+    cuts = _scene_cuts(inp, float(s.get("threshold", 10)))
     path = os.path.join(out_dir, "cuts.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"count": len(cuts), "cuts_seconds": cuts}, f, indent=2)
     return {"cuts": {"path": path, "format": "json", "props": {"count": len(cuts)}}}
+
+
+def _edit_video_info(path):
+    info = _probe(path, exclude_cover_art=True)
+    if not info["has_video"]:
+        raise Stop("video.no-picture", "The edit needs a video stream", "Choose a file with a moving picture")
+    stderr = _run(["-copyts", "-start_at_zero", "-i", path, "-map", "0:V:0",
+                   "-vf", "showinfo", "-frames:v", "1", "-f", "null", "-"])
+    rate = re.search(r"config in time_base: (\d+/\d+), frame_rate: (\d+/\d+)", stderr)
+    first = re.search(r"n:\s*0\s+pts:\s*(-?\d+)\s+pts_time:[^\n]*?sar:(\d+/\d+) s:(\d+)x(\d+)", stderr)
+    if not rate or not first:
+        raise Stop("video.edit-timing", "The video frame timing could not be read", "Convert the video to MP4 and retry")
+    ticks, fps = map(Fraction, rate.groups())
+    pts, sar, width, height = first.groups()
+    width, height = int(width), int(height)
+    # Measure the decoded video clock independently of any longer audio stream.
+    timing = _run(["-loglevel", "error", "-xerror", "-i", path, "-map", "0:V:0",
+                   "-vf", "settb=AVTB,setpts=PTS-STARTPTS", "-enc_time_base", "filter", "-fps_mode", "passthrough",
+                   "-progress", "pipe:2", "-f", "null", "-"])
+    progress = re.findall(r"^out_time_us=(\d+)$", timing, re.MULTILINE)
+    if not progress or not int(progress[-1]) or fps <= 0:
+        raise Stop("video.edit-timing", "The video has no usable duration or frame rate", "Convert the video to MP4 and retry")
+    return {**info, "width": width, "height": height, "rate": fps,
+            "aspect": Fraction(width, height) * (Fraction(sar) or 1),
+            "start": int(pts) * ticks, "duration": int(progress[-1]) / 1_000_000}
+
+
+def _edit_color_samples(path, info):
+    filters = _sdr(info) + "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.5)',scale=16:16,format=rgb24"
+    result = subprocess.run(
+        [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror",
+         "-i", path, "-map", "0:V:0", "-vf", filters, "-fps_mode", "passthrough",
+         "-c:v", "rawvideo", "-threads:v", "1", "-f", "rawvideo", "-"],
+        capture_output=True,
+    )
+    if result.returncode or not result.stdout:
+        raise Stop("video.edit-color", "The video color could not be sampled", "Check that the video decodes correctly")
+    return result.stdout
+
+
+def _edit_audio_clock(info, rate):
+    return f"asetpts=PTS-({info['start']})/TB,aresample={rate}:async=1:first_pts=0"
+
+
+def _edit_audio_profile(path, info):
+    window = 0.05
+    levels = []
+    if info["has_audio"]:
+        duration = info["duration"]
+        filters = (_edit_audio_clock(info, 16000) + f",apad=whole_dur={duration},atrim=duration={duration},"
+                   "asetnsamples=n=800:p=0,astats=metadata=1:reset=1,"
+                   r"ametadata=print:key=lavfi.astats.Overall.RMS_level:file='pipe\:2'")
+        stderr = _run(["-loglevel", "error", "-xerror", "-copyts", "-start_at_zero", "-i", path,
+                       "-map", "0:a:0", "-af", filters, "-f", "null", "-"])
+        levels = [_measured(value) for value in re.findall(r"lavfi\.astats\.Overall\.RMS_level=(\S+)", stderr)]
+    return edits.audio_profile(levels, window)
+
+
+def video_analyze_edit_blueprint(inp, s, out_dir):
+    info = _edit_video_info(inp)
+    duration = info["duration"]
+    cuts = sorted({cut for cut in _scene_cuts(inp, float(s.get("threshold", 10))) if 0 < cut < duration})
+    boundaries = [0, *cuts, duration]
+    data = {
+        "version": 1,
+        "duration_seconds": duration,
+        "cuts_seconds": cuts,
+        "shot_durations_seconds": [round(end - start, 6) for start, end in zip(boundaries, boundaries[1:])],
+        "video": {"width": info["width"], "height": info["height"], "fps": edits.ratio(info["rate"]),
+                  "aspect_ratio": edits.ratio(info["aspect"])},
+        "color": edits.color_profile(_edit_color_samples(inp, info)),
+        "audio": _edit_audio_profile(inp, info),
+    }
+    path = os.path.join(out_dir, "edit-blueprint.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(data, stream, indent=2, allow_nan=False)
+    return {"blueprint": {"path": path, "format": "json", "props": {"shot_count": len(boundaries) - 1}}}
+
+
+def _edit_parameters(data):
+    try:
+        return edits.render_parameters(data)
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise Stop("video.invalid-blueprint", f"The edit blueprint is invalid: {exc}",
+                   "Extract a fresh version 1 blueprint with video.analyze.edit-blueprint") from exc
+
+
+def _edit_shot_filters(index, video_input, audio_input, info, trim, start, end, frame_start, frame_end, rate, picture):
+    frames = frame_end - frame_start
+    speed = (end - start) / float(frames / rate)
+    filters = [
+        f"{video_input}{trim},settb=AVTB,"
+        f"setpts=(PTS-STARTPTS)/{speed:.12g},{_sdr(info)}"
+        f"tpad=stop_mode=clone:stop_duration={float(2 / rate):.9f},fps={rate}:start_time=0,"
+        f"tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},{picture}[v{index}]",
+    ]
+    if audio_input:
+        samples = round(frame_end * 48000 / rate) - round(frame_start * 48000 / rate)
+        if info["has_audio"]:
+            audio = (f"{audio_input}{_edit_audio_clock(info, 48000)},aformat=channel_layouts=stereo,"
+                     f"apad,atrim=start={start:.9f}:end={end:.9f},asetpts=PTS-STARTPTS,"
+                     f"{_atempo_chain(speed)},apad")
+        else:
+            audio = "anullsrc=r=48000:cl=stereo"
+        filters.append(f"{audio},atrim=end_sample={samples},asetpts=N/SR/TB[a{index}]")
+    return filters
+
+
+def video_timeline_apply_edit_blueprint(inp, s, out_dir, blueprint):
+    try:
+        with open(blueprint, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError) as exc:
+        raise Stop("video.invalid-blueprint", "The edit blueprint could not be read as JSON",
+                   "Supply the JSON file from video.analyze.edit-blueprint") from exc
+    rate, aspect, height, boundaries, reference_color = _edit_parameters(data)
+    clips = [inp, *_split_paths(s.get("extra_videos", ""))]
+    shots = len(boundaries) - 1
+    if len(clips) not in (1, shots):
+        raise Stop("video.edit-clip-count", f"The blueprint has {shots} shots and you supplied {len(clips)} clips",
+                   "Supply a single video or one clip per shot in edit order")
+    for clip in clips:
+        if not os.path.isfile(clip):
+            raise Stop("video.edit-missing-clip", f"The target clip does not exist: {clip}",
+                       "Check the paths of the target clips")
+    infos = [_edit_video_info(clip) for clip in clips]
+    width, height = _even(height * aspect), _even(height)
+    if width > 16384:
+        raise Stop("video.edit-frame-size", "The reference aspect ratio would produce an oversized output",
+                   "Resize the reference to square pixels and extract the blueprint again")
+    sar = aspect * height / width
+    source_color = edits.color_profile(b"".join(_edit_color_samples(clip, info) for clip, info in zip(clips, infos)))
+    picture = (f"{edits.grade(source_color, reference_color)},"
+               f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,"
+               f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar={sar}:max=2147483647,format=yuv420p")
+    sound = any(info["has_audio"] for info in infos)
+    filters = []
+    split_target = len(clips) == 1 and shots > 1
+    if split_target:
+        # Cut on a source frame grid so a variable-rate gap cannot leave an empty shot.
+        source_rate = infos[0]["rate"]
+        source_frames = round(Fraction(str(infos[0]["duration"])) * source_rate)
+        if source_frames < shots:
+            raise Stop("video.edit-short-target", "The target is too short to fill the blueprint's shots",
+                       "Use a longer target video or supply one clip per shot")
+        source_bounds = [round(Fraction(index * source_frames, shots)) for index in range(shots + 1)]
+        pads = "".join(f"[source{index}]" for index in range(shots))
+        filters.append(f"[0:V:0]setpts=PTS-STARTPTS,fps={source_rate}:start_time=0,"
+                       f"tpad=stop_mode=clone:stop=1,split={shots}{pads}")
+    for index, (frame_start, frame_end) in enumerate(zip(boundaries, boundaries[1:])):
+        source = index if len(clips) > 1 else 0
+        info = infos[source]
+        video_input, trim = f"[{source}:V:0]", "null"
+        start, end = 0, info["duration"]
+        if split_target:
+            first, last = source_bounds[index:index + 2]
+            video_input, trim = f"[source{index}]", f"trim=start_frame={first}:end_frame={last}"
+            start, end = float(first / source_rate), float(last / source_rate)
+        audio_input = f"[{source}:a:0]" if sound else ""
+        filters.extend(_edit_shot_filters(index, video_input, audio_input, info, trim, start, end,
+                                          frame_start, frame_end, rate, picture))
+    video_pads = "".join(f"[v{index}]" for index in range(shots))
+    # Rebuild both clocks from frame and sample counts after concatenation.
+    filters.append(f"{video_pads}concat=n={shots}:v=1:a=0,settb=expr={1 / rate},setpts=N[vout]")
+    maps = ["-map", "[vout]"]
+    if sound:
+        audio_pads = "".join(f"[a{index}]" for index in range(shots))
+        filters.append(f"{audio_pads}concat=n={shots}:v=0:a=1,asetpts=N/SR/TB[aout]")
+        maps += ["-map", "[aout]"]
+    args = ["-copyts", "-start_at_zero"]
+    for clip in clips:
+        args += ["-i", clip]
+    out = os.path.join(out_dir, "matched-edit.mp4")
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        graph = os.path.join(work, "edit.ffgraph")
+        with open(graph, "w", encoding="utf-8") as stream:
+            stream.write(";\n".join(filters))
+        staged = os.path.join(work, "matched-edit.mp4")
+        _run(args + ["-xerror", "-abort_on", "empty_output_stream", "-/filter_complex", graph, "-map_chapters", "-1"]
+             + maps + ["-r", str(rate), "-fps_mode", "cfr"]
+             + _video_encode_args() + [staged], even_frame=False)
+        os.replace(staged, out)
+    return {"video": _video_out(out, "mp4")}
 
 
 def video_audio_extract(inp, s, out_dir):
@@ -1959,6 +2147,7 @@ HANDLERS = {
     "audio.restore.denoise": ("audio", audio_restore_denoise),
     "audio.synthesize.tone": ("spec", audio_synthesize_tone),
     "video.analyze.detect-scenes": ("video", video_analyze_detect_scenes),
+    "video.analyze.edit-blueprint": ("video", video_analyze_edit_blueprint),
     "video.analyze.social-ready": ("video", video_analyze_social_ready),
     "video.audio.extract": ("video", video_audio_extract),
     "video.audio.mix-in": ("video", video_audio_mix_in),
@@ -1984,6 +2173,7 @@ HANDLERS = {
     "video.subtitle.add-track": ("video", video_subtitle_add_track),
     "video.subtitle.burn-in": ("video", video_subtitle_burn_in),
     "video.subtitle.convert": ("subtitle", video_subtitle_convert),
+    "video.timeline.apply-edit-blueprint": ("video", video_timeline_apply_edit_blueprint),
     "video.timeline.change-speed": ("video", video_timeline_change_speed),
     "video.timeline.concat": ("video", video_timeline_concat),
     "video.timeline.cut-out": ("video", video_timeline_cut_out),
