@@ -265,8 +265,9 @@ class Graphs(unittest.TestCase):
         self.assertEqual([s["block_id"] for s in steps],
                          ["video.audio.extract", "audio.transcribe.subtitles",
                           "video.subtitle.convert", "video.subtitle.add-track"])
+        self.assertFalse(steps[1]["settings"]["words"])
         self.assertEqual(steps[2]["settings"]["format"], "srt")
-        self.assertEqual(steps[3]["wires"], {"video": ("input",), "subtitle": ("step", 2, "subtitle")})
+        self.assertEqual(steps[3]["wires"], {"video": ("input",), "subtitle": ("step", 1, "subtitle")})
 
     def test_a_named_recipe_keeps_all_its_outputs_and_nests(self):
         kit = self.s["registry"].block("video.social.post-kit")
