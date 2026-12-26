@@ -307,6 +307,20 @@ class Adapter(unittest.TestCase):
         }})[0]["result"]["outputs"]["sprite_sheet"]
         self.assertEqual(_open_copy(result["path"]).getpixel((0, 0)), pixel)
 
+    def test_resampling_a_transparent_color_matches_explicit_alpha(self):
+        image = Image.new("RGB", (78, 56), "blue")
+        image.paste("red", (14, 10, 64, 46))
+        image.save(self.rgba, transparency=(0, 0, 255))
+        explicit = self.png("explicit.png", _open_copy(self.rgba).convert("RGBA"))
+        for op, settings in (("resize", {"width": 39}), ("scale", {"factor": 0.5}),
+                             ("rotate", {"degrees": 45, "expand": True})):
+            with self.subTest(operation=op):
+                results = []
+                for path in (self.rgba, explicit):
+                    out = self.invoke("image.geometry." + op, settings, path)["result"]["outputs"]["image"]
+                    results.append(_open_copy(out["path"]).convert("RGBA"))
+                self.assertEqual(results[0], results[1])
+
     def test_invert_keeps_a_png_transparent_color(self):
         image = Image.new("RGB", (2, 1), (10, 20, 30))
         image.putpixel((1, 0), (40, 50, 60))
