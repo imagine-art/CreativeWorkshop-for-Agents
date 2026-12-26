@@ -77,6 +77,21 @@ class Pyramid(unittest.TestCase):
         self.assertEqual(level("image.effect.vintage-print"), 2)
         self.assertEqual(level("image.social.retro-avatar"), 3)
 
+    def test_share_card_recipe_crops_resizes_and_budgets(self):
+        steps = self.s["pipeline"].compile(self.s["pipeline"].load("image.web.og-card"))
+        self.assertEqual([s["block_id"] for s in steps],
+                         ["image.geometry.crop", "image.geometry.resize", "image.compress.web-budget"])
+        self.assertEqual([s["settings"] for s in steps],
+                         [{"box": "", "aspect": 1200 / 630, "gravity": "center"},
+                          {"width": 1200, "height": 630}, {"max_size_kb": 200, "strict_lossless": False}])
+
+    def test_audio_preview_recipe_trims_normalizes_and_exports(self):
+        steps = self.s["pipeline"].compile(self.s["pipeline"].load("audio.social.clip-preview"))
+        self.assertEqual([s["block_id"] for s in steps],
+                         ["audio.edit.trim", "audio.master.normalize", "audio.format.convert"])
+        self.assertEqual((steps[0]["settings"]["end"], steps[1]["settings"]["target_lufs"],
+                          steps[2]["settings"]["bitrate"]), (30, -14.0, "128k"))
+
     def test_short_recipe_names_after_a_pass_through(self):
         with tempfile.TemporaryDirectory() as folder:
             recipes = os.path.join(folder, "image", "photo")
@@ -195,21 +210,6 @@ class Pyramid(unittest.TestCase):
         pipeline = self.s["pipeline"]
         pipeline.compile(pipeline.load("3d.format.convert", {"format": "off"}))
         self.assertEqual(self.s["registry"].type_for_file("cube.off"), "Mesh")
-
-    def test_share_card_recipe_crops_resizes_and_budgets(self):
-        steps = self.s["pipeline"].compile(self.s["pipeline"].load("image.web.og-card"))
-        self.assertEqual([s["block_id"] for s in steps],
-                         ["image.geometry.crop", "image.geometry.resize", "image.compress.web-budget"])
-        self.assertEqual([s["settings"] for s in steps],
-                         [{"box": "", "aspect": 1200 / 630, "gravity": "center"},
-                          {"width": 1200, "height": 630}, {"max_size_kb": 200, "strict_lossless": False}])
-
-    def test_audio_preview_recipe_trims_normalizes_and_exports(self):
-        steps = self.s["pipeline"].compile(self.s["pipeline"].load("audio.social.clip-preview"))
-        self.assertEqual([s["block_id"] for s in steps],
-                         ["audio.edit.trim", "audio.master.normalize", "audio.format.convert"])
-        self.assertEqual((steps[0]["settings"]["end"], steps[1]["settings"]["target_lufs"],
-                          steps[2]["settings"]["bitrate"]), (30, -14.0, "128k"))
 
     def test_nested_recipes_flatten_into_one_plan(self):
         steps = self.s["pipeline"].compile(self.s["pipeline"].load(os.path.join(ROOT, "recipes/image/social/retro-avatar.yaml")))
