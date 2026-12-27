@@ -23,6 +23,7 @@ bindings:
   - image.layers.to-psd@1
   - document.pdf.redact@1
   - document.pdf.fill-form@1
+  - document.pdf.mail-merge@1
   - document.pdf.compress@1
   - document.pdf.compare@1
   - document.pdf.booklet@1

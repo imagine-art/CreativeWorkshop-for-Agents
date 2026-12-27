@@ -1,4 +1,5 @@
 """PyMuPDF provider: speaks provider-protocol@1 for permanent PDF redaction."""
+import csv
 import html
 import io
 import json
@@ -7,6 +8,8 @@ import os
 import re
 import shutil
 import sys
+import tempfile
+import zipfile
 import zlib
 from urllib.parse import unquote, unquote_plus
 
@@ -1051,6 +1054,41 @@ def _fill_form(inp, s, out, answers):
     return props
 
 
+def pdf_mail_merge(inp, s, out_dir, data):
+    out = os.path.join(out_dir, "forms.zip")
+    with tempfile.TemporaryDirectory(dir=out_dir) as work, open(data, encoding="utf-8-sig", newline="") as source:
+        rows = csv.reader(source, strict=True)
+        headers = next(rows, [])
+        if not headers or any(not name.strip() for name in headers):
+            raise ValueError("provide a CSV header with a PDF field name for each column")
+        if len(set(headers)) != len(headers):
+            raise ValueError("duplicate CSV headers would give one field multiple answers")
+        staged = os.path.join(work, "forms.zip")
+        pdf = os.path.join(work, "form.pdf")
+        count = 0
+        with zipfile.ZipFile(staged, "w") as archive:
+            while True:
+                line = rows.line_num + 1
+                try:
+                    row = next(rows, None)
+                    if row is None:
+                        break
+                    if not row:
+                        continue
+                    if len(row) != len(headers):
+                        raise ValueError(f"expected {len(headers)} columns, got {len(row)}")
+                    _fill_form(inp, s, pdf, dict(zip(headers, row)))
+                except (csv.Error, ValueError) as exc:
+                    raise ValueError(f"CSV row {line}: {exc}") from exc
+                count += 1
+                with open(pdf, "rb") as filled, archive.open(f"{count:04d}.pdf", "w") as entry:
+                    shutil.copyfileobj(filled, entry)
+        if not count:
+            raise ValueError("CSV has no data rows")
+        os.replace(staged, out)
+    return {"archive": {"path": out, "format": "zip", "props": {"documents": count, "bytes": os.path.getsize(out)}}}
+
+
 def _compare_image(page, dpi, size):
     # Render the displayed crop, including rotation, annotations and form values.
     # Align the top left corners without stretching either page.
@@ -1147,6 +1185,7 @@ HANDLERS = {
     "image.layers.to-psd": layers_to_psd,
     "document.pdf.redact": pdf_redact,
     "document.pdf.fill-form": pdf_fill_form,
+    "document.pdf.mail-merge": pdf_mail_merge,
     "document.pdf.compress": pdf_compress,
     "document.pdf.compare": pdf_compare,
     "document.pdf.booklet": pdf_booklet,
@@ -1161,7 +1200,7 @@ def invoke(params):
     inputs = params["inputs"]
     args = [(inputs.get("document") or next(iter(inputs.values())))["path"],
             params.get("settings") or {}, params["output_dir"]]
-    if cap == "document.pdf.fill-form":
+    if cap in ("document.pdf.fill-form", "document.pdf.mail-merge"):
         args.append(inputs["data"]["path"])
     elif cap == "document.pdf.compare":
         if not inputs.get("revised", {}).get("path"):
@@ -1199,7 +1238,10 @@ def main():
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"pymupdf does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid PDF")
+            fix = "check that the input is a valid PDF"
+            if (req.get("params") or {}).get("capability", "").split("@")[0] == "document.pdf.mail-merge":
+                fix = "check the fillable PDF and match the UTF-8 CSV headers and values to its fields"
+            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", fix)
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 
