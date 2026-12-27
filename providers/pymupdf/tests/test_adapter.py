@@ -906,7 +906,7 @@ class FillFormTests(AdapterTestCase):
              "agree": (150, 200, 165, 215), "country": (150, 230, 300, 250), "size": (150, 260, 300, 300),
              "locked": (150, 320, 400, 340), "code": (150, 350, 400, 370)}
 
-    def form(self, name="form.pdf"):
+    def form(self, name="form.pdf", *, checked=False):
         path = os.path.join(self.tmp, name)
         kinds = {"agree": fitz.PDF_WIDGET_TYPE_CHECKBOX, "country": fitz.PDF_WIDGET_TYPE_COMBOBOX,
                  "size": fitz.PDF_WIDGET_TYPE_LISTBOX}
@@ -919,7 +919,7 @@ class FillFormTests(AdapterTestCase):
                 field.text_fontsize = 0 if key == "auto" else 12
                 if key in ("country", "size"):
                     field.choice_values = ["Pakistan", "Japan", "Peru"] if key == "country" else ["S", "M", "L", "XL", "XXL"]
-                field.field_value = {"agree": False, "country": "Pakistan", "size": "S", "locked": "fixed"}.get(key, "")
+                field.field_value = {"agree": checked, "country": "Pakistan", "size": "S", "locked": "fixed"}.get(key, "")
                 field.field_flags = {"notes": fitz.PDF_TX_FIELD_IS_MULTILINE, "locked": 1}.get(key, 0)
                 field.text_maxlen = 4 if key == "code" else 0
                 page.add_widget(field)
@@ -948,14 +948,14 @@ class FillFormTests(AdapterTestCase):
             doc.save(path)
         return path
 
-    def mail_merge(self, csv_text):
+    def mail_merge(self, csv_text, form=None):
         data = os.path.join(self.tmp, "people.csv")
         with open(data, "w", encoding="utf-8", newline="") as f:
             f.write(csv_text)
         out = tempfile.mkdtemp(dir=self.tmp)
         reply = self.call({"method": "invoke", "params": {
             "capability": "document.pdf.mail-merge@1", "output_dir": out,
-            "inputs": {"document": {"path": self.form()}, "data": {"path": data}}}})[0]
+            "inputs": {"document": {"path": form or self.form()}, "data": {"path": data}}}})[0]
         return reply, out
 
     def test_mail_merge_keeps_rows_separate_and_in_order(self):
@@ -968,6 +968,30 @@ class FillFormTests(AdapterTestCase):
                     fields = {w.field_name: w.field_value for w in doc[0].widgets()}
                     self.assertEqual((fields["name"], fields["code"]), expected)
                     self.assertEqual(fields["country"], "Pakistan")
+
+    def test_mail_merge_reads_booleans_only_for_checkboxes(self):
+        form = self.form(checked=True)
+        self.assertEqual(self.stored(form)["agree"], "Yes")
+        reply, _ = self.mail_merge("agree,name,notes\ntrue,false,123456789012345.68\nfalse,true,123.40\n", form)
+        self.assertNotIn("error", reply)
+        with zipfile.ZipFile(reply["result"]["outputs"]["archive"]["path"]) as archive:
+            expected_fields = [("Yes", "false", "123456789012345.68"), ("Off", "true", "123.40")]
+            for path, expected in zip(archive.namelist(), expected_fields, strict=True):
+                with fitz.open(stream=archive.read(path), filetype="pdf") as doc:
+                    fields = {w.field_name: w.field_value for w in doc[0].widgets()}
+                    self.assertEqual((fields["agree"], fields["name"], fields["notes"]), expected)
+
+    def test_mail_merge_preserves_native_button_states(self):
+        for flags in (49152, 0):
+            with self.subTest(flags=flags):
+                form = self.radio_form(("false", "not sure"), flags)
+                reply, _ = self.mail_merge("plan\nfalse\nnot sure\nOff\n", form)
+                self.assertNotIn("error", reply)
+                with zipfile.ZipFile(reply["result"]["outputs"]["archive"]["path"]) as archive:
+                    expected_states = [["/false", "/Off"], ["/Off", "/not sure"], ["/Off", "/Off"]]
+                    for path, expected in zip(archive.namelist(), expected_states, strict=True):
+                        with fitz.open(stream=archive.read(path), filetype="pdf") as doc:
+                            self.assertEqual([doc.xref_get_key(w.xref, "AS")[1] for w in doc[0].widgets()], expected)
 
     def test_mail_merge_rejects_invalid_input_without_partial_files(self):
         for data, message in [("name,name\na,b", "duplicate"), (",code\na,b", "header"),

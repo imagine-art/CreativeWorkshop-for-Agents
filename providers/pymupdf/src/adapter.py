@@ -717,17 +717,20 @@ def _state(button):
     return _plain(button.on_state()) if (button.button_states() or {}).get("normal") else "Yes"
 
 
-def _button_value(name, fields, value):
+def _button_value(name, fields, value, *, csv_values=False):
     """The state to switch on, or False for none."""
     states = list(dict.fromkeys(_state(f) for f in fields))
     if value is False or value == "" or value == "Off":
         return False
     if isinstance(value, str) and value in states:
         return value
-    if fields[0].field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX and len(states) == 1:
-        if value is True:
-            return states[0]
-        raise ValueError(f"field {name!r} is a checkbox: use true or false, got {value!r}")
+    if fields[0].field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+        if csv_values and value == "false":
+            return False
+        if len(states) == 1:
+            if value is True or (csv_values and value == "true"):
+                return states[0]
+            raise ValueError(f"field {name!r} is a checkbox: use true or false, got {value!r}")
     raise ValueError(f"field {name!r} has no choice {value!r}. Its choices are: {', '.join(map(str, states))}")
 
 
@@ -963,7 +966,7 @@ def pdf_fill_form(inp, s, out_dir, data):
     return {"document": {"path": out, "format": "pdf", "props": props}}
 
 
-def _fill_form(inp, s, out, answers):
+def _fill_form(inp, s, out, answers, *, csv_values=False):
     with fitz.open(inp) as doc:
         _require_unlocked(doc)
         _check_form(doc)
@@ -997,7 +1000,7 @@ def _fill_form(inp, s, out, answers):
             if any(f.field_type != field.field_type for f in group):
                 raise ValueError(f"field {name!r} has copies of different types")
             if field.field_type in buttons:
-                value = _button_value(name, group, value)
+                value = _button_value(name, group, value, csv_values=csv_values)
                 same = all((_plain(f.field_value) == _state(f)) == (value == _state(f)) for f in group)
             elif field.field_type in choices:
                 rows, value = _choice_value(name, field, value)
@@ -1077,7 +1080,7 @@ def pdf_mail_merge(inp, s, out_dir, data):
                         continue
                     if len(row) != len(headers):
                         raise ValueError(f"expected {len(headers)} columns, got {len(row)}")
-                    _fill_form(inp, s, pdf, dict(zip(headers, row)))
+                    _fill_form(inp, s, pdf, dict(zip(headers, row)), csv_values=True)
                 except (csv.Error, ValueError) as exc:
                     raise ValueError(f"CSV row {line}: {exc}") from exc
                 count += 1
