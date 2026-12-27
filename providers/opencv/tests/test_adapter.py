@@ -10,11 +10,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import cv2
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADAPTER = os.path.join(os.path.dirname(HERE), "src", "adapter.py")
 FIXTURES = os.path.join(HERE, "..", "..", "..", "conformance", "fixtures")
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
+import global_motion as motion  # noqa: E402
 
 SIZE = (1000, 1000)
 
@@ -445,6 +449,64 @@ class Joining(unittest.TestCase):
         face = (0.4, 0.4, 0.08, 0.1)
         seen = [(n / 8, [face] if not 5 < n < 10 else []) for n in range(20)] + [(2.5, [face, (0.9, 0.9, 0.02, 0.03)])]
         self.assertEqual(len(adapter.join(seen, SIZE)), 1)
+
+
+class MotionTests(unittest.TestCase):
+    def setUp(self):
+        self.rng = np.random.default_rng(42)
+        self.wall = self.rng.integers(10, 230, (240, 320), np.uint8)
+
+    def test_translation_in_picture_fractions(self):
+        result = motion.measure(self.wall, np.roll(self.wall, (-4, 8), axis=(0, 1)))
+        self.assertAlmostEqual(result["dx"], 8/320, delta=.002)
+        self.assertAlmostEqual(result["dy"], -4/240, delta=.002)
+        self.assertAlmostEqual(result["scale"], 1, delta=.002)
+
+    def test_scale_and_clockwise_rotation_about_picture_center(self):
+        wall = cv2.GaussianBlur(self.wall, (5, 5), 1)
+        transform = cv2.getRotationMatrix2D((159.5, 119.5), -2, 1.03)
+        result = motion.measure(wall, cv2.warpAffine(wall, transform, (320, 240)))
+        self.assertAlmostEqual(result["clockwise_degrees"], 2, delta=.15)
+        self.assertAlmostEqual(result["scale"], 1.03, delta=.003)
+        self.assertAlmostEqual(result["dx"], 0, delta=.002)
+
+    def test_foreground_motion_on_stationary_background(self):
+        a, b = self.wall.copy(), self.wall.copy()
+        actor = self.rng.integers(0, 255, (100, 70), np.uint8)
+        a[75:175, 70:140] = actor
+        b[75:175, 90:160] = actor
+        result = motion.measure(a, b)
+        self.assertAlmostEqual(result["dx"], 0, delta=.002)
+        self.assertGreater(result["coverage"], .5)
+
+    def test_unknown_for_blank_frames_cuts_and_isolated_motion(self):
+        blank = np.zeros_like(self.wall)
+        self.assertEqual(motion.measure(blank, blank)["unknown"], "too_few_details")
+        self.assertIn("unknown", motion.measure(self.wall, self.rng.integers(0, 255, self.wall.shape, np.uint8)))
+        blank[80:160, 120:200] = self.wall[80:160, 120:200]
+        self.assertEqual(motion.measure(blank, np.roll(blank, 2, axis=1))["unknown"], "localized_tracks")
+
+    def test_provider_samples_timestamps_and_resumes_after_a_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "motion.avi")
+            writer = cv2.VideoWriter(src, cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 240))
+            self.assertTrue(writer.isOpened())
+            for i in range(11):
+                frame = np.zeros_like(self.wall) if i == 4 else np.roll(self.wall, i, axis=1)
+                writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+            writer.release()
+            request = {"jsonrpc":"2.0", "id":1, "method":"invoke", "params":{
+                "capability":"video.analyze.global-motion@1", "inputs":{"video":{"path":src}},
+                "settings":{"rate":5}, "output_dir":tmp}}
+            reply = json.loads(subprocess.check_output([sys.executable, "-I", ADAPTER],
+                                                       text=True, input=json.dumps(request)+"\n"))
+            self.assertIn("result", reply, reply)
+            with open(reply["result"]["outputs"]["motion"]["path"], encoding="utf-8") as f:
+                data = json.load(f)
+            self.assertEqual(data["measured"], 3)
+            self.assertEqual([p["to"] for p in data["intervals"]], [.2, .4, .6, .8, 1])
+            self.assertIn("unknown", data["intervals"][2])
+            self.assertAlmostEqual(data["intervals"][3]["dx"], 2/320, delta=.002)
 
 
 if __name__ == "__main__":

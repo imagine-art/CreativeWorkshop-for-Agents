@@ -28,6 +28,7 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - video.analyze.global-motion@1
   - video.analyze.track-faces@1
   - video.composite.replace-surface@1
   - video.generate.blocking@1

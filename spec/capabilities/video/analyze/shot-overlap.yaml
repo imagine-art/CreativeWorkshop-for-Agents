@@ -1,0 +1,22 @@
+capability: video.analyze.shot-overlap
+version: 1.0.0
+summary: Check for repeated frames across the join between two video clips without trimming either one.
+inputs:
+  video: { type: Video, primary: true, description: "the outgoing shot" }
+  following: { type: Video, description: "the incoming shot" }
+outputs:
+  report: { type: Data, primary: true, description: "JSON with candidate frame counts, times and reasons to review the join" }
+settings:
+  window:
+    type: integer
+    minimum: 1
+    maximum: 60
+    default: 24
+    description: number of frames to compare on each side of the join
+  tolerance:
+    type: number
+    minimum: 0
+    maximum: 20
+    default: 4
+    description: maximum average color difference per frame on a scale of 0 to 255
+deterministic: true

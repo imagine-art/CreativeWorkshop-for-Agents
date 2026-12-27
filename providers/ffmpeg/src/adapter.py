@@ -23,7 +23,9 @@ from fontTools.ttLib import TTFont
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import areas as hiding  # noqa: E402
 import camera  # noqa: E402
+import color_scopes  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
+import shot_overlap  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -262,6 +264,77 @@ def audio_analyze_loudness(inp, s, out_dir):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"loudness": {"path": path, "format": "json", "props": data}}
+
+
+def audio_analyze_clipping(inp, s, out_dir):
+    """Scan decoded samples at their native rate, keeping runs across read boundaries."""
+    info = _probe(inp)
+    channels, rate = info["channels"], info["sample_rate"]
+    if not channels or not rate:
+        raise Stop("audio.unknown-layout", "Cannot read the channel count or sample rate",
+                   "Export the recording as a WAV file and try again.")
+    threshold_db = float(s.get("threshold_db", -0.1))
+    threshold = 10 ** (threshold_db / 20)
+    # Integer PCM has one more negative code than positive. A recorder
+    # pinned at the top code never reaches +1.0 after normalization.
+    pcm = re.fullmatch(r"pcm_[su](8|16|24|32)(?:le|be)?", info["audio_codec"] or "")
+    positive = threshold
+    if pcm and threshold_db == 0:
+        bits = int(pcm[1])
+        positive = 1 - 2 ** (1 - bits)
+    minimum = int(s.get("min_samples", 3))
+    starts = [0] * channels
+    signs = [0] * channels
+    events = []
+    totals = [{"channel": ch + 1, "runs": 0, "samples": 0, "longest_run": 0}
+              for ch in range(channels)]
+    count = 0
+
+    def finish(channel, end):
+        nonlocal count
+        begin = starts[channel]
+        if not signs[channel] or end - begin < minimum:
+            return
+        count += 1
+        stats = totals[channel]
+        stats["runs"] += 1
+        stats["samples"] += end - begin
+        stats["longest_run"] = max(stats["longest_run"], end - begin)
+        # A long square wave can produce millions of candidates.
+        if len(events) < 10000:
+            events.append({"channel": channel + 1, "start": begin / rate, "end": end / rate,
+                           "start_sample": begin, "samples": end - begin,
+                           "polarity": "positive" if signs[channel] > 0 else "negative"})
+
+    frame = struct.Struct(f"<{channels}d")
+    command = [FFMPEG, "-nostdin", "-v", "error", "-i", inp, "-map", "0:a:0",
+               "-c:a", "pcm_f64le", "-f", "f64le", "pipe:1"]
+    position = 0
+    # Keep diagnostics separate from the sample pipe without blocking on stderr.
+    with tempfile.TemporaryFile() as errors:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as decoder:
+            while chunk := decoder.stdout.read(frame.size * 8192):
+                for values in frame.iter_unpack(chunk):
+                    for ch, value in enumerate(values):
+                        sign = 1 if value >= positive else -1 if value <= -threshold else 0
+                        if sign != signs[ch]:
+                            finish(ch, position)
+                            signs[ch] = sign
+                            starts[ch] = position
+                    position += 1
+            if decoder.wait():
+                errors.seek(0)
+                raise RuntimeError(errors.read(2048).decode("utf-8", errors="replace"))
+    for ch in range(channels):
+        finish(ch, position)
+    events.sort(key=lambda event: (event["start_sample"], event["channel"]))
+    report = {"sample_rate": rate, "channels": channels, "threshold_db": threshold_db,
+              "min_samples": minimum, "count": count, "truncated": count > len(events),
+              "channel_stats": totals, "events": events}
+    path = os.path.join(out_dir, "clipping.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2)
+    return {"report": {"path": path, "format": "json", "props": {"count": count}}}
 
 
 def audio_analyze_silence(inp, s, out_dir):
@@ -567,6 +640,14 @@ def _scene_cuts(inp, threshold):
     return [(int(pts) - start_us) / 1_000_000 for pts, tag in frames if tag != "start"]
 
 
+def video_analyze_shot_overlap(inp, s, out_dir, following):
+    report = shot_overlap.compare(FFMPEG, inp, following, int(s.get("window", 24)), float(s.get("tolerance", 4)))
+    path = os.path.join(out_dir, "shot-overlap.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2)
+    return {"report": {"path": path, "format": "json", "props": {"status": report["status"]}}}
+
+
 def video_analyze_detect_scenes(inp, s, out_dir):
     cuts = _scene_cuts(inp, float(s.get("threshold", 10)))
     path = os.path.join(out_dir, "cuts.json")
@@ -861,6 +942,88 @@ def video_color_adjust(inp, s, out_dir):
     return {"video": _video_out(out, "mp4")}
 
 
+def _first_selected_pts_us(inp, start, end):
+    # The container can outlast its picture. Check the same half-open interval
+    # that enables the edit filter against the decoded presentation timestamps.
+    check = _run(["-nostats", "-i", inp, "-map", "0:V:0", "-vf",
+                  f"select='gte(t,{start})*lt(t,{end})',showinfo=checksum=0",
+                  "-frames:v", "1", "-fps_mode:v", "passthrough", "-f", "null", "-"])
+    stamp = re.search(r"Parsed_showinfo_.*?\bn:\s*0\s+pts:\s*(-?\d+)", check)
+    if not stamp:
+        raise Stop("video.empty-range", "No picture starts in this interval",
+                   "Move the start earlier or widen the interval")
+    clocks = re.findall(r"config in time_base:\s*(\d+)/(\d+)", check[:stamp.start()])
+    if not clocks or not int(clocks[-1][1]):
+        raise Stop("video.unknown-clock", "Cannot read the picture clock",
+                   "Convert the source to a video with presentation timestamps")
+    num, den = map(int, clocks[-1])
+    # Rounding up can put the replacement just after the first selected frame.
+    return int(stamp[1]) * num * 1_000_000 // den
+
+
+def _spotlight_filter(settings):
+    """Build the mask from the presentation time, including on variable-rate video."""
+    def number(key, default, low, high):
+        value = float(settings.get(key, default))
+        if not low <= value <= high:
+            raise ValueError(f"{key} must be from {low} to {high}")
+        return value
+
+    start = number("start", 0, 0, 86400)
+    end = number("end", 1, 0, 86400)
+    if end <= start:
+        raise Stop("video.invalid-range", "The end must be later than the start",
+                   "Give a positive length for the lighting adjustment")
+    span = end - start
+    fade = min(number("fade", 0, 0, 60), span/2)
+    strength = number("strength", 0.25, -1, 1)
+    softness = number("softness", 0.6, 0, 1)
+
+    def axis(key, coordinate, size, default):
+        origin = number(key, 0.5, 0, 1)
+        target = number("to_"+key, -1, -1, 1)
+        if target == -1:
+            target = origin
+        elif target < 0:
+            raise ValueError(f"to_{key} must be -1 or between 0 and 1")
+        radius = number("radius_"+key, default, .01, 1)
+        center = f"({origin}+({target-origin})*(T-{start})/{span})"
+        return f"pow(({coordinate}-({size}-1)*{center})/({size}*{radius}),2)"
+
+    squared = axis("x", "X", "W", .2) + "+" + axis("y", "Y", "H", .3)
+    if softness:
+        # Smoothstep gives zero slope at both the inner and outer edges.
+        mask = f"st(0,clip((1-sqrt({squared}))/{softness},0,1));ld(0)*ld(0)*(3-2*ld(0))"
+    else:
+        mask = f"lte({squared},1)"
+    envelope = f"min(1,min(T-{start},{end}-T)/{fade})" if fade else "1"
+    goal = 235 if strength >= 0 else 16
+    # Keep chroma and push luma toward the requested studio-range endpoint.
+    level = f"lum(X,Y)+({goal}-lum(X,Y))*{abs(strength)}*({mask})*({envelope})"
+    active = f"gte(t,{start})*lt(t,{end})"
+    return f"geq=lum='{level}':cb='cb(X,Y)':cr='cr(X,Y)':interpolation=nearest:enable='{active}'", start, end
+
+
+def video_color_spotlight(inp, s, out_dir):
+    effect, start, end = _spotlight_filter(s)
+    info = _probe(inp, exclude_cover_art=True)
+    if not info["has_video"]:
+        raise Stop("video.missing-picture", "No video stream", "Choose a clip with a picture")
+    _first_selected_pts_us(inp, start, end)
+    filters = _sdr(info) + "scale=out_range=tv,format=yuv420p," + effect
+    out = os.path.join(out_dir, "spotlight.mp4")
+    args = ["-i", inp, "-map", "0:V:0", "-map", "0:a:0?", "-vf", filters, "-fps_mode:v", "passthrough",
+            "-enc_time_base:v", "filter", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast",
+            "-crf", "17", "-movflags", "+faststart"]
+    if info["has_audio"]:
+        if info["audio_codec"] == "aac":
+            args += ["-c:a", "copy"]
+        else:
+            args += ["-c:a", "aac", "-b:a", "192k"]
+    _run(args + [out])
+    return {"video": _video_out(out, "mp4")}
+
+
 def video_effects_fade(inp, s, out_dir):
     fi, fo = float(s.get("fade_in", 0.4)), float(s.get("fade_out", 0.4))
     info = _probe(inp)
@@ -1133,6 +1296,59 @@ def video_timeline_change_speed(inp, s, out_dir):
     return {"video": _video_out(out, "mp4")}
 
 
+def _repair_canvas(info, width, height, fit):
+    # Work in display coordinates for anamorphic and upright phone footage.
+    if fit == "cover":
+        resize = (f"scale={width}:{height}:force_original_aspect_ratio=increase:"
+                  f"force_divisible_by=2,crop={width}:{height}")
+    elif fit == "contain":
+        resize = (f"scale={width}:{height}:force_original_aspect_ratio=decrease:"
+                  f"force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black")
+    else:
+        raise ValueError("fit must be cover or contain")
+    return _sdr(info) + _square(info) + resize + ",setsar=1,format=yuv420p"
+
+
+def video_timeline_replace_range(inp, s, out_dir, replacement):
+    start = float(s.get("start", 0))
+    end = float(s.get("end", 0.5))
+    if not 0 <= start < end <= 86400:
+        raise Stop("video.invalid-range", "The end must be later than the start",
+                   "Choose a positive interval within the original clip")
+    short = s.get("short", "hold")
+    if short not in ("hold", "reveal"):
+        raise ValueError("short must be hold or reveal")
+    source = _probe(inp, exclude_cover_art=True)
+    take = _probe(replacement, exclude_cover_art=True)
+    for info in (source, take):
+        if not info["has_video"]:
+            raise Stop("video.missing-picture", "Both files need moving picture streams",
+                       "Use a video file for the original and the replacement")
+    width, height = _even(_shown_width(source)), _even(source["height"])
+    base = _sdr(source) + f"scale={width}:{height},setsar=1,format=yuv420p"
+    patch = _repair_canvas(take, width, height, s.get("fit", "cover"))
+    anchor = _first_selected_pts_us(inp, start, end)
+    # Keep the original as the clock. The replacement can have a different
+    # frame rate. A fine time base avoids rounding the cut to a replacement frame.
+    # Extend only the secondary input. With shortest=1 the original picture
+    # determines the end, even if the corrected take or the audio runs longer.
+    pad = "tpad=stop=-1:stop_mode=clone" if short == "hold" else "tpad=stop=-1:stop_mode=add:color=black@0"
+    graph = (
+        f"[0:V:0]{base}[base];"
+        f"[1:V:0]settb=AVTB,setpts=PTS-STARTPTS,trim=duration={end-start:.6f},"
+        f"{patch},format=yuva420p,{pad},setpts=PTS+{anchor}[patch];"
+        f"[base][patch]overlay=shortest=1:enable='gte(t,{start})*lt(t,{end})'[v]"
+    )
+    out = os.path.join(out_dir, "repaired.mp4")
+    args = ["-i", inp, "-i", replacement, "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?",
+            "-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast",
+            "-crf", "18", "-movflags", "+faststart"]
+    if source["has_audio"]:
+        args += ["-c:a", "copy"] if source["audio_codec"] == "aac" else ["-c:a", "aac", "-b:a", "192k"]
+    _run(args + [out], even_frame=False)
+    return {"video": _video_out(out, "mp4")}
+
+
 def video_timeline_cut_out(inp, s, out_dir):
     start = float(s.get("start", 0.5))
     end = float(s.get("end", 1.0))
@@ -1176,7 +1392,7 @@ def video_transform_crop(inp, s, out_dir):
     x_expr = "(iw-ow)/2" if x < 0 else str(x)
     y_expr = "(ih-oh)/2" if y < 0 else str(y)
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", f"crop={w}:{h}:{x_expr}:{y_expr}"] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", f"crop={w}:{h}:{x_expr}:{y_expr}:exact=1"] + _video_encode_args() + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -1910,6 +2126,31 @@ def _check(rule, want, v):
     return None
 
 
+def video_analyze_color_scopes(inp, s, out_dir):
+    at = float(s.get("time", 0))
+    info = _probe(inp, exclude_cover_art=True)
+    if not info["has_video"]:
+        raise Stop("video.missing-picture", "No video stream", "Choose a video with a picture")
+    factor = min(448 / _shown_width(info), 256 / info["height"])
+    width = max(1, round(_shown_width(info) * factor))
+    height = max(1, round(info["height"] * factor))
+    vf = _sdr(info) + f"scale={width}:{height}:flags=area,format=rgb24"
+    cmd = [FFMPEG, "-nostdin", "-v", "error", "-ss", str(at), "-i", inp, "-map", "0:V:0",
+           "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"]
+    rgb = subprocess.check_output(cmd)
+    if len(rgb) != 3 * width * height:
+        raise Stop("video.no-frame", "No picture at that time", "Choose a time earlier in the clip")
+    out = os.path.abspath(os.path.join(out_dir, "scopes.png"))
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        shutil.copyfile(os.path.join(FILES, "Poppins-ExtraBold.ttf"), os.path.join(stage, "label.ttf"))
+        with open(os.path.join(stage, "plots.rgb"), "wb") as stream:
+            stream.write(color_scopes.chart(rgb, width, height))
+        _run(["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size",
+              f"{color_scopes.WIDTH}x{color_scopes.HEIGHT}", "-i", "plots.rgb",
+              "-vf", color_scopes.titles(at), "-frames:v", "1", out], cwd=stage)
+    return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
+
+
 def video_analyze_social_ready(inp, s, out_dir):
     info = _probe(inp)
     if not info["has_video"]:
@@ -2208,6 +2449,7 @@ def video_audio_mix_in(inp, s, out_dir, audio):
 
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
+    "audio.analyze.clipping": ("audio", audio_analyze_clipping),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
     "audio.analyze.spectrogram": ("audio", audio_analyze_spectrogram),
     "audio.analyze.waveform": ("audio", audio_analyze_waveform),
@@ -2236,15 +2478,18 @@ HANDLERS = {
     "audio.restore.dehum": ("audio", audio_restore_dehum),
     "audio.restore.denoise": ("audio", audio_restore_denoise),
     "audio.synthesize.tone": ("spec", audio_synthesize_tone),
+    "video.analyze.color-scopes": ("video", video_analyze_color_scopes),
     "video.analyze.detect-scenes": ("video", video_analyze_detect_scenes),
     "video.analyze.compare-quality": ("video", video_analyze_compare_quality),
     "video.analyze.edit-blueprint": ("video", video_analyze_edit_blueprint),
+    "video.analyze.shot-overlap": ("video", video_analyze_shot_overlap),
     "video.analyze.social-ready": ("video", video_analyze_social_ready),
     "video.audio.extract": ("video", video_audio_extract),
     "video.audio.mix-in": ("video", video_audio_mix_in),
     "video.audio.mute": ("video", video_audio_mute),
     "video.audio.replace": ("video", video_audio_replace),
     "video.color.adjust": ("video", video_color_adjust),
+    "video.color.spotlight": ("video", video_color_spotlight),
     "video.color.apply-lut": ("video", video_color_apply_lut),
     "video.composite.overlay": ("video", video_composite_overlay),
     "video.composite.stack": ("video", video_composite_stack),
@@ -2267,6 +2512,7 @@ HANDLERS = {
     "video.timeline.apply-edit-blueprint": ("video", video_timeline_apply_edit_blueprint),
     "video.timeline.change-speed": ("video", video_timeline_change_speed),
     "video.timeline.concat": ("video", video_timeline_concat),
+    "video.timeline.replace-range": ("video", video_timeline_replace_range),
     "video.timeline.cut-out": ("video", video_timeline_cut_out),
     "video.timeline.split": ("video", video_timeline_split),
     "video.timeline.trim": ("video", video_timeline_trim),

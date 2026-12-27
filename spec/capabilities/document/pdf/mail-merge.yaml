@@ -1,0 +1,10 @@
+capability: document.pdf.mail-merge
+version: 1.0.0
+summary: Fill one copy of a PDF form per CSV row and bundle the numbered PDFs in a ZIP in row order.
+inputs:
+  document: { type: Document, primary: true, description: "Fillable PDF form" }
+  data: { type: Document, description: "UTF-8 CSV with unique headers matching PDF field names. Cells are text. Use true for a checkbox with one on state and false to clear a checkbox. Exact state names take precedence. Omitted columns keep their original values." }
+outputs:
+  archive: { type: Archive, primary: true }
+settings: {}
+deterministic: true

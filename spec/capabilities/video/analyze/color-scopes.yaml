@@ -1,0 +1,10 @@
+capability: video.analyze.color-scopes
+version: 1.0.0
+summary: Inspect exposure and color with a luma waveform, an RGB parade and a vectorscope beside a sampled frame.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "PNG chart of the sampled SDR picture, with full-range levels from 0 to 255" }
+settings:
+  time: { type: number, minimum: 0, maximum: 86400, default: 0, description: "sample the first available picture at or after this time in seconds" }
+deterministic: true
