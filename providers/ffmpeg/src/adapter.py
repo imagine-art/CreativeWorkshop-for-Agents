@@ -110,7 +110,7 @@ def _probe(path, *, exclude_cover_art=False):
         text = "\n".join(line for line in text.splitlines() if "(attached pic)" not in line)
     info = {"duration": 0.0, "width": 0, "height": 0, "sample_rate": 44100, "has_video": False, "has_audio": False,
             "fps": 0.0, "tick_rate": 0.0, "video_codec": None, "pixels": None, "audio_codec": None, "channels": 0, "hdr": False,
-            "alpha": False}
+            "alpha": False, "pixel_aspect": 1.0}
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
     if m:
         info["duration"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
@@ -130,9 +130,13 @@ def _probe(path, *, exclude_cover_art=False):
         info["tick_rate"] = float(ticks.group(1)) * (1000 if ticks.group(2) else 1) if ticks else 0.0
         info["hdr"] = bool(re.search(r"arib-std-b67|smpte2084", line))
         info["alpha"] = bool(re.search(r"alpha_mode\s*:\s*1", text[vm.start():]))
+        shape = re.search(r"\[SAR (\d+):(\d+)", line)
+        if shape and int(shape[1]) and int(shape[2]):
+            info["pixel_aspect"] = int(shape[1]) / int(shape[2])
         turned = re.search(r"rotation of (-?[\d.]+)", text[vm.start():])
         if turned and round(abs(float(turned.group(1)))) % 180 == 90:     # a phone held upright
             info["width"], info["height"] = info["height"], info["width"]
+            info["pixel_aspect"] = 1 / info["pixel_aspect"]
     am = re.search(r"Stream #\d+:\d+[^:]*: Audio:.*?,\s*(\d+)\s*Hz", text)
     if am:
         info["has_audio"] = True
@@ -148,6 +152,21 @@ def _probe(path, *, exclude_cover_art=False):
 def _sdr(info):
     """The filter that brings an HDR picture to ordinary colours, or nothing for any other picture."""
     return HDR_TO_SDR if info["hdr"] else ""
+
+
+def _stretched(info):
+    """DV and DVD store pixels that are not square. Under 1% is only rounding, so leave those pictures alone."""
+    return abs(info["pixel_aspect"] - 1) >= 0.01
+
+
+def _shown_width(info):
+    """The width that players show, for a picture of the stored height."""
+    return round(info["width"] * info["pixel_aspect"]) if _stretched(info) else info["width"]
+
+
+def _square(info):
+    """The filter that gives a picture square pixels in its shown shape, or nothing when it has them."""
+    return f"scale={_shown_width(info)}:{info['height']}:flags=lanczos,setsar=1," if _stretched(info) else ""
 
 
 def _picture(path, info):
@@ -1107,21 +1126,22 @@ def _ratio(aspect):
 
 def video_transform_reframe(inp, s, out_dir, faces=None):
     ratio = _ratio(s.get("aspect", "9:16"))
-    sdr = _sdr(_probe(inp))
+    info = _probe(inp)
+    look = _sdr(info) + _square(info)
     tw = _even(int(s.get("width", 360)))
     th = _even(tw / ratio)
     mode = s.get("mode", "crop")
     out = os.path.join(out_dir, "video.mp4")
     if mode == "pad":
-        vf = f"{sdr}scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:black"
+        vf = f"{look}scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:black"
         _run(["-i", inp, "-vf", vf] + _video_encode_args() + [out])
     elif mode == "blur":
-        _run(["-i", inp, "-filter_complex", f"[0:v]{sdr}{_blur_fill(tw, th)}[v]", "-map", "[v]", "-map", "0:a:0?"]
+        _run(["-i", inp, "-filter_complex", f"[0:v]{look}{_blur_fill(tw, th)}[v]", "-map", "[v]", "-map", "0:a:0?"]
              + _video_encode_args(crf=19) + [out])
     elif mode == "follow":
-        _follow(inp, faces, sdr, tw, th, out, out_dir)
+        _follow(inp, faces, look, tw, th, out, out_dir)
     else:
-        vf = f"{sdr}scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos,crop={tw}:{th},setsar=1"
+        vf = f"{look}scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos,crop={tw}:{th},setsar=1"
         _run(["-i", inp, "-vf", vf] + _video_encode_args(crf=19) + [out])
     return {"video": _video_out(out, "mp4")}
 
@@ -1143,7 +1163,7 @@ def _first_picture(inp):
     return float(first.group(1)) if first else 0.0
 
 
-def _follow(inp, faces, sdr, tw, th, out, out_dir):
+def _follow(inp, faces, look, tw, th, out, out_dir):
     """Crop around the faces shot by shot; shots that cannot be framed show the whole picture over blur."""
     try:
         with open(faces or "", encoding="utf-8") as f:
@@ -1155,7 +1175,7 @@ def _follow(inp, faces, sdr, tw, th, out, out_dir):
                    "give it the result of video.analyze.track-faces as faces, "
                    "or use video.transform.reframe-smart, which does both") from None
     picture = _probe(inp)
-    width, height = picture["width"], picture["height"]
+    width, height = _shown_width(picture), picture["height"]
     scale = max(tw / width, th / height)
     sw, sh = max(tw, _even(width * scale)), max(th, _even(height * scale))      # the picture, just covering the frame
     sideways = sw - tw >= sh - th
@@ -1168,7 +1188,7 @@ def _follow(inp, faces, sdr, tw, th, out, out_dir):
     paths = camera.plan(moves, shots, size, frame, centre=0.5 if sideways else 0.42)
     whole = ["-map", "[v]", "-map", "0:a:0?"] + _video_encode_args(crf=19) + [os.path.abspath(out)]
     if not any(paths):
-        _run(["-i", inp, "-filter_complex", f"[0:v]{sdr}{_blur_fill(tw, th)}[v]"] + whole)
+        _run(["-i", inp, "-filter_complex", f"[0:v]{look}{_blur_fill(tw, th)}[v]"] + whole)
         return
 
     # one line per straight camera move; times are shifted to the clock of a file that does not start at zero
@@ -1184,10 +1204,10 @@ def _follow(inp, faces, sdr, tw, th, out, out_dir):
         close = (f"scale={sw}:{sh}:flags=lanczos,format=yuv444p,sendcmd=f=camera.txt,"
                  f"crop@camera={tw}:{th}:0:0:exact=1,format=yuv420p,setsar=1")
         if all(paths):
-            graph = f"[0:v]{sdr}{close}[v]"
+            graph = f"[0:v]{look}{close}[v]"
         else:
             when = "+".join(f"gte(t,{s + zero:.4f})*lt(t,{e + zero:.4f})" for (s, e), p in zip(shots, paths) if p)
-            graph = (f"[0:v]{sdr}split[near][far];[near]{close}[close];[far]{_blur_fill(tw, th)}[wide];"
+            graph = (f"[0:v]{look}split[near][far];[near]{close}[close];[far]{_blur_fill(tw, th)}[wide];"
                      f"[wide][close]overlay=enable='{when}'[v]")
         _run(["-i", os.path.abspath(inp), "-filter_complex", graph] + whole, cwd=stage)
 
@@ -1477,7 +1497,7 @@ def video_timeline_concat(inp, s, out_dir):
             raise FileNotFoundError(f"video not found: {c}")
     streams = [_probe(c) for c in clips]
     info0 = streams[0]
-    w = max(2, (info0["width"] or 320) // 2 * 2)
+    w = max(2, (_shown_width(info0) or 320) // 2 * 2)
     h = max(2, (info0["height"] or 240) // 2 * 2)
     has_audio = any(info["has_audio"] for info in streams)
     sound = _common_sound(streams)[1]
@@ -1487,7 +1507,7 @@ def video_timeline_concat(inp, s, out_dir):
     filters = []
     v_labels = []
     for idx, info in enumerate(streams):
-        filters.append(f"[{idx}:v]{_sdr(info)}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{idx}]")
+        filters.append(f"[{idx}:v]{_sdr(info)}{_square(info)}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{idx}]")
         v_labels.append(f"[v{idx}]")
         if info["has_audio"]:
             filters.append(f"[{idx}:a]{sound}[sound{idx}]")
@@ -1527,7 +1547,7 @@ def video_transition_crossfade(inp, s, out_dir):
         if not info["has_video"]:
             raise Stop("video.no-picture", f"clip {idx} has no picture", "choose a file with a video track")
     first = streams[0]
-    w = max(2, (first["width"] or 320) // 2 * 2)
+    w = max(2, (_shown_width(first) or 320) // 2 * 2)
     h = max(2, (first["height"] or 240) // 2 * 2)
     # a mostly still screen recording averages a few frames a second; its tick rate keeps the next clip smooth
     fps = next((f for f in (first["tick_rate"], first["fps"]) if 1 <= f <= 120), 30)     # browser recordings claim 1000
@@ -1546,7 +1566,7 @@ def video_transition_crossfade(inp, s, out_dir):
         args += ["-i", clip]
         seconds = f"{length / fps:.6f}"
         # xfade needs one size, rate and pixel format, and picture right up to the end of each clip
-        filters.append(f"[{idx}:v:0]{_sdr(info)}"
+        filters.append(f"[{idx}:v:0]{_sdr(info)}{_square(info)}"
                        f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
                        f"fps={fps:g}:start_time=0,format=yuv420p,tpad=stop=-1:stop_mode=clone,"
                        f"trim=end_frame={length}[v{idx}]")
@@ -1891,11 +1911,15 @@ def video_composite_stack(inp, s, out_dir):
         raise FileNotFoundError(f"second video not found: {second}")
     layout = str(s.get("layout", "horizontal")).lower()
     info = _probe(inp)
-    w = max(2, (info["width"] or 320) // 2 * 2)
+    w = max(2, (_shown_width(info) or 320) // 2 * 2)
     h = max(2, (info["height"] or 240) // 2 * 2)
     stack_op = "vstack" if layout == "vertical" else "hstack"
-    fc = (f"[0:v]{_sdr(info)}scale={w}:{h},setsar=1[v0];"
-          f"[1:v]{_sdr(_probe(second))}scale={w}:{h},setsar=1[v1];"
+    other = _probe(second)
+    # Both cells use the first clip's display size. Fit each picture without stretching it.
+    fit = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+           f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+    fc = (f"[0:v]{_sdr(info)}{_square(info)}{fit}[v0];"
+          f"[1:v]{_sdr(other)}{_square(other)}{fit}[v1];"
           f"[v0][v1]{stack_op}=inputs=2:shortest=1[v]")
     out = os.path.join(out_dir, "stacked.mp4")
     args = ["-i", inp, "-i", second, "-filter_complex", fc, "-map", "[v]"]

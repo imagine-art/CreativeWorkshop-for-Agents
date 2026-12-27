@@ -8,6 +8,7 @@ import filecmp
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -940,6 +941,92 @@ class FFmpegAdapterTests(unittest.TestCase):
         path = os.path.join(self.tmp, name)
         subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", source, *options, path], check=True, capture_output=True)
         return path
+
+    def wide_clip(self, name="wide.mp4", size="180x144", aspect="64/45", box="70:100"):
+        """A white square in the middle of a black picture, as a DV or DVD file stores it: squeezed."""
+        w, h = box.split(":")
+        return self.make(name, f"color=black:s={size}:r=10:d=1.5",
+                         "-vf", f"drawbox=x=(iw-{w})/2:y=(ih-{h})/2:w={w}:h={h}:c=white:t=fill,setsar={aspect}",
+                         "-pix_fmt", "yuv420p")
+
+    def white_box(self, path, left=0, width=None, at="0.5", *, top=0, height=None):
+        """The width and height of the white area in part of one frame. The file must have square pixels."""
+        facts = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True).stderr
+        self.assertRegex(facts, r"SAR 1:1\b")
+        found = subprocess.run([FFMPEG, "-hide_banner", "-ss", at, "-i", path, "-frames:v", "1", "-vf",
+                                f"crop={width or 'iw'}:{height or 'ih'}:{left}:{top},format=gray,bbox=min_val=128", "-f", "null", "-"],
+                               capture_output=True, text=True).stderr
+        return tuple(int(v) for v in re.search(r" w:(\d+) h:(\d+)", found).groups())
+
+    def assertSquare(self, box):
+        self.assertGreater(box[1], 20)
+        self.assertAlmostEqual(box[0] / box[1], 1, delta=0.05)
+
+    def test_joined_clips_keep_the_shape_of_non_square_pixels(self):
+        wide = self.wide_clip()
+        plain = self.wide_clip("plain.mp4", "256x144", "1", "100:100")
+        for cap, settings in (("video.timeline.concat@1", {}), ("video.transition.crossfade@1", {"duration": 0.2})):
+            for first, second in ((wide, plain), (plain, wide)):
+                with self.subTest(cap=cap, first=os.path.basename(first)):
+                    res = self.invoke(cap, "video", first, {**settings, "extra_videos": second})
+                    out = res["result"]["outputs"]["video"]
+                    self.assertEqual((out["props"]["width"], out["props"]["height"]), (256, 144))
+                    self.assertSquare(self.white_box(out["path"]))
+                    self.assertSquare(self.white_box(out["path"], at="2.2"))
+
+    def test_stacked_clips_keep_the_shape_of_non_square_pixels(self):
+        wide = self.wide_clip()
+        plain = self.wide_clip("plain.mp4", "256x144", "1", "100:100")
+        for first, second in ((wide, plain), (plain, wide)):
+            with self.subTest(first=os.path.basename(first)):
+                res = self.invoke("video.composite.stack@1", "video", first, {"second_video": second})
+                out = res["result"]["outputs"]["video"]
+                self.assertEqual((out["props"]["width"], out["props"]["height"]), (512, 144))
+                self.assertSquare(self.white_box(out["path"], 0, 256))
+                self.assertSquare(self.white_box(out["path"], 256, 256))
+
+    def test_stack_fits_different_display_aspects_in_the_first_clips_cells(self):
+        wide = self.wide_clip()  # 180x144 stored, 256x144 displayed
+        plain = self.wide_clip("plain.mp4", "180x144", "1", "100:100")
+        for first, second, width in ((wide, plain, 256), (plain, wide, 180)):
+            for layout in ("horizontal", "vertical"):
+                with self.subTest(first=os.path.basename(first), layout=layout):
+                    settings = {"second_video": second, "layout": layout}
+                    res = self.invoke("video.composite.stack@1", "video", first, settings)
+                    out = res["result"]["outputs"]["video"]
+                    dx, dy = (width, 0) if layout == "horizontal" else (0, 144)
+                    self.assertEqual((out["props"]["width"], out["props"]["height"]), (width + dx, 144 + dy))
+                    self.assertSquare(self.white_box(out["path"], width=width, height=144))
+                    box = self.white_box(out["path"], left=dx, top=dy, width=width, height=144)
+                    self.assertSquare(box)
+                    self.assertAlmostEqual(box[1], 70 if second == wide else 100, delta=2)
+
+    def test_reframed_clips_keep_the_shape_of_non_square_pixels(self):
+        wide = self.wide_clip()
+        for mode in ("crop", "pad", "blur"):
+            with self.subTest(mode=mode):
+                res = self.invoke("video.transform.reframe@1", "video", wide, {"mode": mode, "aspect": "16:9", "width": 256})
+                self.assertSquare(self.white_box(res["result"]["outputs"]["video"]["path"]))
+        faces = os.path.join(self.tmp, "wide-faces.json")
+        with open(faces, "w", encoding="utf-8") as f:
+            json.dump({"duration": 1.5, "faces": [{"boxes": [[n / 10, 0.4, 0.3, 0.2, 0.3] for n in range(15)]}]}, f)
+        out = self.run_with("video.transform.reframe@1", {"video": wide, "faces": faces},
+                            {"mode": "follow", "aspect": "1:1", "width": 144})["result"]["outputs"]["video"]["path"]
+        self.assertSquare(self.white_box(out))
+
+    def test_a_turned_clip_with_non_square_pixels_keeps_its_shape(self):
+        stored = self.wide_clip()
+        turned = os.path.join(self.tmp, "turned.mp4")
+        subprocess.run([FFMPEG, "-y", "-display_rotation", "90", "-i", stored, "-c", "copy", turned],
+                       check=True, capture_output=True)
+        out = self.invoke("video.timeline.concat@1", "video", turned)["result"]["outputs"]["video"]
+        self.assertGreater(out["props"]["height"], out["props"]["width"])
+        self.assertSquare(self.white_box(out["path"]))
+
+    def test_a_pixel_shape_that_is_only_rounding_changes_nothing(self):
+        clip = self.wide_clip("almost.mp4", "160x120", "1279/1280", "60:60")
+        out = self.invoke("video.timeline.concat@1", "video", clip)["result"]["outputs"]["video"]
+        self.assertEqual((out["props"]["width"], out["props"]["height"]), (160, 120))
 
     def pixel(self, path, x, y, decoder=()):
         """One (r, g, b, a) pixel of the first frame."""
