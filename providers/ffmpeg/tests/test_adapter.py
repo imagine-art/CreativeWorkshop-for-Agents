@@ -200,6 +200,19 @@ class FFmpegAdapterTests(unittest.TestCase):
                                         {"reference": reference})["error"]
                     self.assertIn(f"{label} has no readable video stream", error["message"])
 
+    def test_compare_quality_requires_a_32_pixel_reference_on_each_axis(self):
+        for width, height in ((16, 32), (32, 16)):
+            with self.subTest(width=width, height=height):
+                tiny = self.quality_encode(f"quality-{width}x{height}.mkv",
+                                           "-vf", f"scale={width}:{height}", "-c:v", "ffv1")
+                for video, reference in ((tiny, ""), (self.video, tiny)):
+                    error = self.invoke("video.analyze.compare-quality@1", "video", video,
+                                        {"reference": reference})["error"]
+                    self.assertIn("The reference must be at least 32 by 32 pixels", error["message"])
+                self.assertGreater(self.quality_report(tiny, reference=self.video)["frame_count"], 0)
+        minimum = self.quality_encode("quality-32x32.mkv", "-vf", "scale=32:32", "-c:v", "ffv1")
+        self.assertGreater(self.quality_report(minimum)["frame_count"], 0)
+
     def test_frames_in_different_formats_all_reach_the_video(self):
         archive = os.path.join(self.tmp, "mixed.zip")
         with zipfile.ZipFile(archive, "w") as zf:

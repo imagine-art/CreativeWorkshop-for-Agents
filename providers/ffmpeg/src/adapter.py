@@ -652,6 +652,9 @@ def video_analyze_compare_quality(inp, s, out_dir):
                        f"Choose a {label.lower()} file with a video stream")
 
     width, height = info["width"], info["height"]
+    if min(width, height) < 32:
+        raise Stop("video.reference-too-small", "The reference must be at least 32 by 32 pixels",
+                   "Use a larger reference, or resize the input before comparing it with itself")
     normalize = (f"settb=AVTB,setpts=PTS-STARTPTS,scale={width}:{height}:flags=bicubic,"
                  "format=yuv420p,setsar=1,split=3")
     sync = "shortest=1:repeatlast=0:ts_sync_mode=nearest"
