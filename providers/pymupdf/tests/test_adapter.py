@@ -796,7 +796,9 @@ class ScanCleanupTests(AdapterTestCase):
     def test_clean_keeps_blank_pages_and_rotated_page_sizes(self):
         source = os.path.join(self.tmp, "pages.pdf")
         with fitz.open() as doc:
-            doc.new_page(width=200, height=300).set_rotation(90)
+            blank = doc.new_page(width=200, height=300)
+            blank.set_rotation(90)
+            doc.xref_set_key(blank.xref, "Annots", "[]")
             page = doc.new_page(width=100, height=120)
             scan = fitz.Pixmap(fitz.csGRAY, fitz.IRect(0, 0, 100, 120), False)
             scan.clear_with(220)
@@ -812,6 +814,22 @@ class ScanCleanupTests(AdapterTestCase):
             reply = self.clean(os.path.join(os.path.dirname(PDF), name))
             self.assertIn("image-only", reply["error"]["message"])
             self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_clean_rejects_named_links_and_widgets_outside_acroform(self):
+        scan = os.path.join(os.path.dirname(PDF), "scan.pdf")
+        source = os.path.join(self.tmp, "annotated.pdf")
+        annotations = ("/Subtype /Link /A << /S /Named /N /Print >>", "/Subtype /Widget /FT /Tx /T (Field)")
+        for entries in annotations:
+            with self.subTest(entries=entries):
+                with fitz.open(scan) as doc:
+                    annotation, annots = doc.get_new_xref(), doc.get_new_xref()
+                    doc.update_object(annotation, f"<< /Type /Annot /Rect [10 10 50 30] {entries} >>")
+                    doc.update_object(annots, f"[{annotation} 0 R]")
+                    doc.xref_set_key(doc[0].xref, "Annots", f"{annots} 0 R")
+                    doc.save(source)
+                reply = self.clean(source, dpi=72)
+                self.assertIn("page 1 is not an image-only scan", reply.get("error", {}).get("message", ""))
+                self.assertEqual(os.listdir(self.tmp), ["annotated.pdf"])
 
 
 class CompareTests(AdapterTestCase):

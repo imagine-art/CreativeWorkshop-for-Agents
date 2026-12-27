@@ -546,8 +546,11 @@ def scan_cleanup(inp, s, out_dir):
             raise ValueError("provide a scanned PDF with at least one page")
         if source.is_form_pdf or source.get_ocgs() or _has_attachments(source) or source.get_toc():
             raise ValueError("provide an image-only scan without forms, layers, attachments or bookmarks")
+        pdf = mupdf.pdf_document_from_fz_document(source.this)
         for page in source:
-            if page.get_texttrace() or page.first_annot or page.get_links() or page.get_drawings():
+            # The page dictionary includes widgets and links whose actions MuPDF does not expose.
+            annots = mupdf.pdf_dict_gets(mupdf.pdf_load_object(pdf, page.xref), "Annots")
+            if mupdf.pdf_array_len(annots) or page.get_texttrace() or page.get_drawings():
                 raise ValueError(f"page {page.number + 1} is not an image-only scan. "
                                  "Use the original scan before adding text or annotations")
             rect = page.rect
