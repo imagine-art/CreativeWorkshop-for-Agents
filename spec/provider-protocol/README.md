@@ -23,6 +23,7 @@ one JSON object per line in, one JSON object per line out.
 ```
 - Settings arrive **complete and validated** (defaults filled in by the pipeline). Providers stay simple.
 - Files never travel over the wire: only paths. Outputs are written inside `output_dir` only.
+- An output can include non-fatal messages as a list of strings in `props.warnings`. Run results show these messages for the step, including on cache hits.
 
 ### Errors
 Standard JSON-RPC errors; `data` follows `error@1` (`code`, `message`, `fix`).

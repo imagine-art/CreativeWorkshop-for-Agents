@@ -192,6 +192,25 @@ class Tools(unittest.TestCase):
         self.assertTrue(os.path.normcase(output).startswith(os.path.normcase(os.path.realpath(self.work))))
         self.assertEqual(data["results"][0]["steps"][0]["block_id"], "image.adjust.invert")
 
+    def test_svg_warnings_are_reported_on_fresh_and_cached_runs(self):
+        path = os.path.join(self.work, "card.svg")
+        picture = f"picture-{os.path.basename(self.work)}.png"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+                    f'<image href="{picture}" width="1" height="1"/></svg>')
+        args = {"target": "vector.render.raster", "files": ["card.svg"]}
+        warning = f"Missing linked SVG image: {picture!r}"
+        for cached in (False, True):
+            data, error = self.call("run", **args)
+            self.assertFalse(error, data)
+            step = data["results"][0]["steps"][0]
+            self.assertEqual(step["cached"], cached)
+            self.assertEqual(step["warnings"], [warning])
+        cli = subprocess.run([sys.executable, os.path.join(ROOT, "assembly", "compose.py"),
+                              "run", args["target"], path, "-o", os.path.join(self.work, "card.png")],
+                             capture_output=True, text=True, encoding="utf-8", check=True)
+        self.assertIn(warning, cli.stdout)
+
     def test_secondary_inputs_follow_workspace_and_file_contents(self):
         layer = os.path.join(self.work, "layer.png")
         for target, setting, value in (("image.composite.overlay", "overlay_path", "layer.png"),

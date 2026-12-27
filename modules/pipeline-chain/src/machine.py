@@ -96,6 +96,10 @@ class Pipeline:
                     record.update(index=index + 1, cached=done["cached"], seconds=done["seconds"],
                                   provider=done["provider"], upstream_version=done["upstream_version"],
                                   output=done["outputs"][step["out_port"]])
+                    warnings = [warning for output in done["outputs"].values()
+                                for warning in output.get("props", {}).get("warnings", [])]
+                    if warnings:
+                        record["warnings"] = warnings
                     trail.append(record)
                     if on_step:
                         on_step(source, record)

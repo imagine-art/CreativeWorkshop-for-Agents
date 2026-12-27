@@ -6,6 +6,9 @@ import shutil
 import struct
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import resvg_py
 
@@ -53,34 +56,32 @@ def _check_size(inp, width, height, zoom, out_dir):
         raise ValueError(f"output of {w:.0f}x{h:.0f} pixels is too large to render; lower zoom, width or height")
 
 
-
 def _find_missing_linked_images(svg_path):
-    import warnings
-    import xml.etree.ElementTree as ET
-    if not svg_path or not os.path.isfile(svg_path):
-        return []
-    base_dir = os.path.dirname(os.path.abspath(svg_path))
     try:
         tree = ET.parse(svg_path)
-    except ET.ParseError:
+    except (ET.ParseError, OSError):
         return []
-    root = tree.getroot()
+    base_dir = Path(svg_path).parent.resolve()
+    svg = "{http://www.w3.org/2000/svg}"
     xlink_href = "{http://www.w3.org/1999/xlink}href"
     missing = []
-    for elem in root.iter():
-        if not elem.tag.endswith("image"):
+    for elem in tree.iter():
+        if elem.tag not in ("image", "feImage", f"{svg}image", f"{svg}feImage"):
             continue
-        href = elem.attrib.get("href") or elem.attrib.get(xlink_href)
-        if not href:
-            continue
-        target = href.strip()
-        if not target or target.startswith(("data:", "http://", "https://", "#")):
-            continue
-        if os.path.isabs(target):
-            continue
-        if not os.path.exists(os.path.normpath(os.path.join(base_dir, target))):
-            missing.append(target)
-    return missing
+        href = elem.get("href", elem.get(xlink_href, "")).strip()
+        try:
+            url = urlsplit(href)
+            name = Path(unquote(url.path))
+            if url.scheme or url.netloc or not url.path or name.anchor:
+                continue
+            asset = (base_dir / name).resolve()
+            if asset.is_relative_to(base_dir) and not asset.is_file():
+                missing.append(href)
+        except (OSError, RuntimeError, ValueError):
+            # An invalid or unreadable relative reference is also unavailable.
+            missing.append(href)
+    return list(dict.fromkeys(missing))
+
 
 def render_raster(inp, s, out_dir):
     width = int(s.get("width") or 0)
@@ -96,14 +97,16 @@ def render_raster(inp, s, out_dir):
     if width == 0 and height == 0 and zoom != 1.0:
         kwargs["zoom"] = zoom
 
-    for missing in _find_missing_linked_images(inp):
-        import warnings; warnings.warn(f"Missing linked SVG image: {missing}", UserWarning, stacklevel=2)
     png_bytes = resvg_py.svg_to_bytes(**kwargs)
     out = os.path.join(out_dir, "rendered.png")
     with open(out, "wb") as f:
         f.write(png_bytes)
     w, h = _png_size(png_bytes)
-    return {"image": {"path": out, "format": "png", "props": {"width": w, "height": h, "format": "png"}}}
+    props = {"width": w, "height": h, "format": "png"}
+    missing = _find_missing_linked_images(inp)
+    if missing:
+        props["warnings"] = [f"Missing linked SVG image: {link!r}" for link in missing]
+    return {"image": {"path": out, "format": "png", "props": props}}
 
 
 def svg_normalize(inp, s, out_dir):
