@@ -631,6 +631,68 @@ def _edit_audio_profile(path, info):
     return edits.audio_profile(levels, window)
 
 
+def _quality_score(value):
+    score = float(value)
+    return None if score == math.inf else score
+
+
+def _quality_frame_scores(path, key):
+    field = re.compile(rf"\b{key}:(\S+)")
+    with open(path, encoding="utf-8") as stream:
+        return [_quality_score(field.search(line)[1]) for line in stream]
+
+
+def video_analyze_compare_quality(inp, s, out_dir):
+    video = os.path.abspath(inp)
+    reference = os.path.abspath(s.get("reference") or inp)
+    for label, path in (("Input", video), ("Reference", reference)):
+        info = _probe(path, exclude_cover_art=True) if os.path.isfile(path) else {}
+        if not info.get("has_video"):
+            raise Stop("video.no-video", f"{label} has no readable video stream",
+                       f"Choose a {label.lower()} file with a video stream")
+
+    width, height = info["width"], info["height"]
+    normalize = (f"settb=AVTB,setpts=PTS-STARTPTS,scale={width}:{height}:flags=bicubic,"
+                 "format=yuv420p,setsar=1,split=3")
+    sync = "shortest=1:repeatlast=0:ts_sync_mode=nearest"
+    per_frame = s.get("include_per_frame", False)
+    psnr_log = ":stats_file=psnr.log" if per_frame else ""
+    ssim_log = ":stats_file=ssim.log" if per_frame else ""
+    graph = (
+        f"[0:V:0]{normalize}[v0][v1][v2];[1:V:0]{normalize}[r0][r1][r2];"
+        f"[v0][r0]libvmaf={sync}:n_threads=1:log_fmt=json:log_path=vmaf.json[vmaf];"
+        f"[v1][r1]psnr={sync}{psnr_log}[psnr];[v2][r2]ssim={sync}{ssim_log}[ssim]"
+    )
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        log = _run(["-xerror", "-i", video, "-i", reference, "-filter_complex", graph,
+                    "-map", "[vmaf]", "-map", "[psnr]", "-map", "[ssim]",
+                    "-fps_mode", "passthrough", "-f", "null", "-"], cwd=work)
+        with open(os.path.join(work, "vmaf.json"), encoding="utf-8") as stream:
+            vmaf = json.load(stream)
+        frames = vmaf["frames"]
+        if not frames:
+            raise Stop("video.no-comparison-frames", "No video frames could be compared",
+                       "Choose clips with decodable video frames")
+        report = {
+            "vmaf": vmaf["pooled_metrics"]["vmaf"]["mean"],
+            "psnr": _quality_score(re.search(r"PSNR .*?average:(\S+)", log)[1]),
+            "ssim": _quality_score(re.search(r"SSIM .*?All:(\S+)", log)[1]),
+            "frame_count": len(frames),
+        }
+        if per_frame:
+            psnr = _quality_frame_scores(os.path.join(work, "psnr.log"), "psnr_avg")
+            ssim = _quality_frame_scores(os.path.join(work, "ssim.log"), "All")
+            report["per_frame"] = [
+                {"frame": frame["frameNum"], "vmaf": frame["metrics"]["vmaf"], "psnr": p, "ssim": q}
+                for frame, p, q in zip(frames, psnr, ssim, strict=True)
+            ]
+
+    path = os.path.join(out_dir, "compare-quality.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+    return {"report": {"path": path, "format": "json", "props": {"frame_count": len(frames)}}}
+
+
 def video_analyze_edit_blueprint(inp, s, out_dir):
     info = _edit_video_info(inp)
     duration = info["duration"]
@@ -2172,6 +2234,7 @@ HANDLERS = {
     "audio.restore.denoise": ("audio", audio_restore_denoise),
     "audio.synthesize.tone": ("spec", audio_synthesize_tone),
     "video.analyze.detect-scenes": ("video", video_analyze_detect_scenes),
+    "video.analyze.compare-quality": ("video", video_analyze_compare_quality),
     "video.analyze.edit-blueprint": ("video", video_analyze_edit_blueprint),
     "video.analyze.social-ready": ("video", video_analyze_social_ready),
     "video.audio.extract": ("video", video_audio_extract),
