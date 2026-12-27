@@ -28,6 +28,7 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - audio.analyze.clipping@1
   - audio.analyze.loudness@1
   - audio.analyze.silence@1
   - audio.analyze.spectrogram@1
@@ -57,15 +58,18 @@ bindings:
   - audio.restore.dehum@1
   - audio.restore.denoise@1
   - audio.synthesize.tone@1
+  - video.analyze.color-scopes@1
   - video.analyze.detect-scenes@1
   - video.analyze.edit-blueprint@1
   - video.analyze.review-flags@1
+  - video.analyze.shot-overlap@1
   - video.analyze.social-ready@1
   - video.audio.extract@1
   - video.audio.mix-in@1
   - video.audio.mute@1
   - video.audio.replace@1
   - video.color.adjust@1
+  - video.color.spotlight@1
   - video.color.apply-lut@1
   - video.composite.overlay@1
   - video.composite.stack@1
@@ -88,6 +92,7 @@ bindings:
   - video.timeline.apply-edit-blueprint@1
   - video.timeline.change-speed@1
   - video.timeline.concat@1
+  - video.timeline.replace-range@1
   - video.timeline.cut-out@1
   - video.timeline.split@1
   - video.timeline.trim@1

@@ -1,0 +1,25 @@
+capability: audio.analyze.clipping
+version: 1.0.0
+summary: Locate possible clipping by finding consecutive near-full-scale samples of the same polarity per channel.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+outputs:
+  report:
+    type: Data
+    primary: true
+settings:
+  threshold_db:
+    type: number
+    minimum: -6
+    maximum: 0
+    default: -0.1
+    description: level in dB relative to digital full scale at or above which to flag samples
+  min_samples:
+    type: integer
+    minimum: 1
+    maximum: 10000
+    default: 3
+    description: minimum consecutive samples on the same side of zero to report
+deterministic: true

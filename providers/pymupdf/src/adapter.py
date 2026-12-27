@@ -1,4 +1,5 @@
 """PyMuPDF provider: speaks provider-protocol@1 for permanent PDF redaction."""
+import csv
 import html
 import io
 import json
@@ -7,6 +8,8 @@ import os
 import re
 import shutil
 import sys
+import tempfile
+import zipfile
 import zlib
 from urllib.parse import unquote, unquote_plus
 
@@ -714,17 +717,20 @@ def _state(button):
     return _plain(button.on_state()) if (button.button_states() or {}).get("normal") else "Yes"
 
 
-def _button_value(name, fields, value):
+def _button_value(name, fields, value, *, csv_values=False):
     """The state to switch on, or False for none."""
     states = list(dict.fromkeys(_state(f) for f in fields))
     if value is False or value == "" or value == "Off":
         return False
     if isinstance(value, str) and value in states:
         return value
-    if fields[0].field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX and len(states) == 1:
-        if value is True:
-            return states[0]
-        raise ValueError(f"field {name!r} is a checkbox: use true or false, got {value!r}")
+    if fields[0].field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+        if csv_values and value == "false":
+            return False
+        if len(states) == 1:
+            if value is True or (csv_values and value == "true"):
+                return states[0]
+            raise ValueError(f"field {name!r} is a checkbox: use true or false, got {value!r}")
     raise ValueError(f"field {name!r} has no choice {value!r}. Its choices are: {', '.join(map(str, states))}")
 
 
@@ -955,7 +961,12 @@ def _check_form(doc):
 
 
 def pdf_fill_form(inp, s, out_dir, data):
-    answers = _answers(data)
+    out = os.path.join(out_dir, "document.pdf")
+    props = _fill_form(inp, s, out, _answers(data))
+    return {"document": {"path": out, "format": "pdf", "props": props}}
+
+
+def _fill_form(inp, s, out, answers, *, csv_values=False):
     with fitz.open(inp) as doc:
         _require_unlocked(doc)
         _check_form(doc)
@@ -989,7 +1000,7 @@ def pdf_fill_form(inp, s, out_dir, data):
             if any(f.field_type != field.field_type for f in group):
                 raise ValueError(f"field {name!r} has copies of different types")
             if field.field_type in buttons:
-                value = _button_value(name, group, value)
+                value = _button_value(name, group, value, csv_values=csv_values)
                 same = all((_plain(f.field_value) == _state(f)) == (value == _state(f)) for f in group)
             elif field.field_type in choices:
                 rows, value = _choice_value(name, field, value)
@@ -1038,13 +1049,47 @@ def pdf_fill_form(inp, s, out_dir, data):
                     doc.xref_set_key(owner, "I", f"[{rows[0]}]" if rows else "null")
                 else:
                     _draw_text(doc, field, value)
-        out = os.path.join(out_dir, "document.pdf")
         doc.save(out, garbage=3, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP, no_new_id=True)
         count = len(doc)
     props = {"format": "pdf", "pages": count, "filled": len(plan), "bytes": os.path.getsize(out)}
     if outdated:
         props["totals_not_updated"] = outdated
-    return {"document": {"path": out, "format": "pdf", "props": props}}
+    return props
+
+
+def pdf_mail_merge(inp, s, out_dir, data):
+    out = os.path.join(out_dir, "forms.zip")
+    with tempfile.TemporaryDirectory(dir=out_dir) as work, open(data, encoding="utf-8-sig", newline="") as source:
+        rows = csv.reader(source, strict=True)
+        headers = next(rows, [])
+        if not headers or any(not name.strip() for name in headers):
+            raise ValueError("provide a CSV header with a PDF field name for each column")
+        if len(set(headers)) != len(headers):
+            raise ValueError("duplicate CSV headers would give one field multiple answers")
+        staged = os.path.join(work, "forms.zip")
+        pdf = os.path.join(work, "form.pdf")
+        count = 0
+        with zipfile.ZipFile(staged, "w") as archive:
+            while True:
+                line = rows.line_num + 1
+                try:
+                    row = next(rows, None)
+                    if row is None:
+                        break
+                    if not row:
+                        continue
+                    if len(row) != len(headers):
+                        raise ValueError(f"expected {len(headers)} columns, got {len(row)}")
+                    _fill_form(inp, s, pdf, dict(zip(headers, row)), csv_values=True)
+                except (csv.Error, ValueError) as exc:
+                    raise ValueError(f"CSV row {line}: {exc}") from exc
+                count += 1
+                with open(pdf, "rb") as filled, archive.open(f"{count:04d}.pdf", "w") as entry:
+                    shutil.copyfileobj(filled, entry)
+        if not count:
+            raise ValueError("CSV has no data rows")
+        os.replace(staged, out)
+    return {"archive": {"path": out, "format": "zip", "props": {"documents": count, "bytes": os.path.getsize(out)}}}
 
 
 def _compare_image(page, dpi, size):
@@ -1143,6 +1188,7 @@ HANDLERS = {
     "image.layers.to-psd": layers_to_psd,
     "document.pdf.redact": pdf_redact,
     "document.pdf.fill-form": pdf_fill_form,
+    "document.pdf.mail-merge": pdf_mail_merge,
     "document.pdf.compress": pdf_compress,
     "document.pdf.compare": pdf_compare,
     "document.pdf.booklet": pdf_booklet,
@@ -1157,7 +1203,7 @@ def invoke(params):
     inputs = params["inputs"]
     args = [(inputs.get("document") or next(iter(inputs.values())))["path"],
             params.get("settings") or {}, params["output_dir"]]
-    if cap == "document.pdf.fill-form":
+    if cap in ("document.pdf.fill-form", "document.pdf.mail-merge"):
         args.append(inputs["data"]["path"])
     elif cap == "document.pdf.compare":
         if not inputs.get("revised", {}).get("path"):
@@ -1195,7 +1241,10 @@ def main():
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"pymupdf does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid PDF")
+            fix = "check that the input is a valid PDF"
+            if (req.get("params") or {}).get("capability", "").split("@")[0] == "document.pdf.mail-merge":
+                fix = "check the fillable PDF and match the UTF-8 CSV headers and values to its fields"
+            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", fix)
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 

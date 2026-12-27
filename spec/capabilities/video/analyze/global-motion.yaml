@@ -1,0 +1,10 @@
+capability: video.analyze.global-motion
+version: 1.0.0
+summary: Estimate dominant image drift, rotation and apparent zoom between sampled video frames.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  motion: { type: Data, primary: true, description: "JSON of frame pairs with times, tracking support and image transforms or a reason for uncertainty" }
+settings:
+  rate: { type: number, minimum: 1, maximum: 30, default: 8, description: "how many times per second to sample the picture" }
+deterministic: true

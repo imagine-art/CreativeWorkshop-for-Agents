@@ -230,6 +230,87 @@ class FFmpegAdapterTests(unittest.TestCase):
         return self.invoke("video.timeline.apply-edit-blueprint@1", "video", path,
                            {"extra_videos": extras}, extra_inputs={"blueprint": blueprint})
 
+    def overlap_report(self, first, second, **settings):
+        reply = self.run_with("video.analyze.shot-overlap@1", {"video": first, "following": second}, settings)
+        self.assertIn("result", reply, reply)
+        with open(reply["result"]["outputs"]["report"]["path"], encoding="utf-8") as stream:
+            return json.load(stream)
+
+    def test_overlap_finds_a_moving_sequence_after_reencoding(self):
+        pattern = "testsrc2=s=192x108:r=10:d=2"
+        first = self.make_edit_clip("before", pattern + ",trim=end_frame=12", audio="sine=d=2")
+        second = self.make_edit_clip("after", pattern + ",trim=start_frame=7,setpts=PTS-STARTPTS")
+        report = self.overlap_report(first, second, tolerance=6)
+        self.assertEqual(report["status"], "candidate", report)
+        match, = report["candidates"]
+        self.assertEqual((match["frames"], match["outgoing_start_frame"]), (5, 7))
+        self.assertAlmostEqual(match["outgoing_start_seconds"], 0.7)
+        self.assertAlmostEqual(match["incoming_last_seconds"], 0.4)
+        self.assertAlmostEqual(report["outgoing_last_seconds"], 1.1)
+
+    def test_overlap_single_shared_frame_and_clean_continuation(self):
+        pattern = "testsrc2=s=192x108:r=10:d=2"
+        first = self.make_edit_clip("before", pattern + ",trim=end_frame=12")
+        for start, expected in [(11, "candidate"), (12, "none")]:
+            with self.subTest(start=start):
+                second = self.make_edit_clip("after", pattern + f",trim=start_frame={start},setpts=PTS-STARTPTS")
+                report = self.overlap_report(first, second)
+                self.assertEqual(report["status"], expected, report)
+                self.assertEqual([m["frames"] for m in report["candidates"]], [1] if start == 11 else [])
+
+    def test_overlap_marks_static_and_single_frame_clips_for_review(self):
+        hold = self.make_edit_clip("hold", "color=black:s=96x54:r=10:d=2")
+        still = self.make_edit_clip("still", "color=black:s=96x54:r=10:d=0.1")
+        for other in (hold, still):
+            report = self.overlap_report(hold, other, window=3)
+            self.assertEqual(report["status"], "ambiguous")
+            self.assertIn("flat_boundary", report["review_reasons"])
+            self.assertLessEqual(len(report["candidates"]), 3)
+
+    def test_overlap_not_fooled_by_a_small_moving_object(self):
+        base = "color=black:s=192x108:r=10:d=1,drawbox=y=40:w=12:h=12:color=white:t=fill:x="
+        left = self.make_edit_clip("left", base + "20")
+        right = self.make_edit_clip("right", base + "100")
+        self.assertEqual(self.overlap_report(left, right)["status"], "none")
+
+    def test_overlap_flags_different_timing(self):
+        pattern = "testsrc2=s=192x108:r=10:d=2"
+        first = self.make_edit_clip("before", pattern + ",trim=end_frame=12")
+        slower = self.make_edit_clip("after", pattern + ",trim=start_frame=7,setpts=2*(PTS-STARTPTS),fps=5")
+        report = self.overlap_report(first, slower, tolerance=6)
+        self.assertIn("different_timing", report["review_reasons"], report)
+        self.assertAlmostEqual(report["candidates"][0]["incoming_last_seconds"], 0.8)
+
+    def test_overlap_uses_presentation_times_across_an_irregular_gap(self):
+        pattern = "testsrc2=s=192x108:r=10:d=2"
+        first = self.make_edit_clip("before", pattern + ",trim=end_frame=12")
+        path = os.path.join(self.tmp, "variable.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", pattern,
+                        "-vf", "trim=start_frame=7,setpts='PTS-STARTPTS+if(gte(N,2),3,0)'",
+                        "-fps_mode", "vfr", "-c:v", "libx264", path], check=True, capture_output=True)
+        report = self.overlap_report(first, path, tolerance=6)
+        self.assertIn("different_timing", report["review_reasons"], report)
+        self.assertAlmostEqual(report["candidates"][0]["incoming_last_seconds"], 0.7)
+
+    def test_overlap_uses_one_clock_across_a_resolution_change(self):
+        parts = []
+        for width, offset in ((64, 0), (96, 2)):
+            part = os.path.join(self.tmp, f"shot-{width}.ts")
+            subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={width}x64:r=10:d=2",
+                            "-c:v", "libx264", "-bf", "0", "-muxdelay", "0", "-output_ts_offset", str(offset), part],
+                           check=True, capture_output=True)
+            with open(part, "rb") as stream:
+                parts.append(stream.read())
+        mixed = os.path.join(self.tmp, "shot-resolution-change.ts")
+        with open(mixed, "wb") as stream:
+            stream.write(b"".join(parts))
+        following = self.make_edit_clip("next", "testsrc2=s=96x64:r=10:d=2,trim=start_frame=14,setpts=PTS-STARTPTS")
+        report = self.overlap_report(mixed, following, window=8, tolerance=6)
+        match, = report["candidates"]
+        self.assertEqual((match["frames"], match["outgoing_start_frame"]), (6, 34))
+        self.assertAlmostEqual(match["outgoing_start_seconds"], 3.4)
+        self.assertAlmostEqual(report["outgoing_last_seconds"], 3.9)
+
     def test_edit_blueprint_measures_reference_cuts_color_and_audio(self):
         reference = self.make_edit_clip(
             "reference",
@@ -380,6 +461,27 @@ class FFmpegAdapterTests(unittest.TestCase):
             res = self.invoke("video.color.apply-lut@1", "video", self.video, {"lut_path": lut, "intensity": intensity})
             self.assertIn("result", res)
 
+    def test_video_crop_keeps_odd_offsets_on_subsampled_frames(self):
+        # The white region starts at (5, 7), also the centered origin for 32x32.
+        clip = self.make_edit_clip("border", "color=black:s=42x46:r=5:d=1,format=yuv444p,"
+                                   "drawbox=x=5:y=7:w=32:h=32:color=white:t=fill")
+        for offsets in ({"x": 5, "y": 7}, {}, {"x": 4, "y": 6}):
+            with self.subTest(offsets=offsets):
+                reply = self.invoke("video.transform.crop@1", "video", clip,
+                                    {"width": 32, "height": 32, **offsets})
+                self.assertIn("result", reply, reply)
+                path = reply["result"]["outputs"]["video"]["path"]
+                pixels = subprocess.run(
+                    [FFMPEG, "-v", "error", "-i", path, "-frames:v", "1",
+                     "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                    check=True, capture_output=True).stdout
+                self.assertEqual(len(pixels), 32 * 32)
+                # The even origin deliberately includes a black row and column.
+                border = offsets.get("x") == 4
+                self.assertEqual(pixels[16] < 128, border)
+                self.assertEqual(pixels[16 * 32] < 128, border)
+                self.assertGreater(pixels[33], 128)
+
     def test_video_reframe_and_trim_and_rotate(self):
         reframed = self.invoke("video.transform.reframe@1", "video", self.video,
                                {"aspect": "9:16", "mode": "blur", "width": 180})
@@ -526,6 +628,62 @@ class FFmpegAdapterTests(unittest.TestCase):
         subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "sine=r=22050:d=2", speech], check=True, capture_output=True)
         res = self.invoke("audio.edit.split@1", "audio", speech, {"format": "ogg"})
         self.assertGreaterEqual(res["result"]["outputs"]["archive"]["props"]["count"], 2)
+
+    def spotlight_frames(self, **settings):
+        src = self.make_edit_clip("even-gray", "color=gray:s=160x96:r=10:d=2")
+        reply = self.invoke("video.color.spotlight@1", "video", src, settings)
+        self.assertIn("result", reply, reply)
+        out = reply["result"]["outputs"]["video"]
+        self.assertFalse(out["props"]["has_audio"])
+        pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", out["path"], "-pix_fmt", "gray",
+                                          "-f", "rawvideo", "-"])
+        self.assertEqual(len(pixels), 20 * 160 * 96)
+        return lambda frame, x=80, y=48: pixels[(frame*96 + y)*160 + x]
+
+    def test_spotlight_moves_only_inside_selected_time_and_area(self):
+        sample = self.spotlight_frames(start=.5, end=1.5, x=.25, to_x=.75, radius_x=.12, strength=.65)
+        self.assertAlmostEqual(sample(4, 40), 128, delta=6)
+        self.assertGreater(sample(5, 40), 195)
+        self.assertAlmostEqual(sample(5, 80), 128, delta=6)
+        self.assertGreater(sample(10), 195)
+        self.assertAlmostEqual(sample(10, 40), 128, delta=6)
+        self.assertGreater(sample(14, 112), 195)
+        self.assertAlmostEqual(sample(15, 120), 128, delta=6)
+
+    def test_spotlight_softness_darkening_and_axis_radii(self):
+        sample = self.spotlight_frames(strength=-.75, softness=1, radius_x=.25, radius_y=.125)
+        self.assertLess(sample(3), 45)
+        self.assertTrue(55 < sample(3, 100) < 110)
+        self.assertAlmostEqual(sample(3, 80, 68), 128, delta=6)
+        self.assertAlmostEqual(sample(3, 130), 128, delta=6)
+
+    def test_spotlight_fades_and_hard_edge(self):
+        sample = self.spotlight_frames(start=0, end=1, fade=2, softness=0, strength=.8)
+        self.assertAlmostEqual(sample(0), 128, delta=6)
+        self.assertLess(sample(2), sample(5))
+        self.assertAlmostEqual(sample(2), sample(8), delta=6)
+        self.assertAlmostEqual(sample(5), sample(5, 100), delta=6)
+        self.assertAlmostEqual(sample(5, 122), 128, delta=6)
+
+    def test_spotlight_keeps_original_audio_and_rejects_bad_times(self):
+        reply = self.invoke("video.color.spotlight@1", "video", self.video)
+        self.assertIn("result", reply, reply)
+        def audio(path):
+            return subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-map", "0:a:0",
+                                            "-c:a", "copy", "-f", "adts", "-"])
+        self.assertEqual(audio(reply["result"]["outputs"]["video"]["path"]), audio(self.video))
+        for start, end in [(1, 1), (2, 1)]:
+            reply = self.invoke("video.color.spotlight@1", "video", self.video, {"start": start, "end": end})
+            self.assertEqual(reply["error"]["data"]["code"], "video.invalid-range")
+
+    def test_spotlight_requires_a_picture_in_the_half_open_interval(self):
+        source = self.make_edit_clip("short-picture", "color=gray:s=64x64:r=10:d=0.5", audio="sine=d=3")
+        for start, end in ((0.31, 0.4), (1, 2), (10, 12)):
+            with self.subTest(start=start, end=end):
+                reply = self.invoke("video.color.spotlight@1", "video", source, {"start": start, "end": end})
+                self.assertEqual(reply["error"]["data"]["code"], "video.empty-range")
+        reply = self.invoke("video.color.spotlight@1", "video", source, {"start": 0.4, "end": 0.5})
+        self.assertIn("result", reply, reply)
 
     def test_concat_preserves_sound_after_a_silent_clip(self):
         muted = self.invoke("video.audio.mute@1", "video", self.video)["result"]["outputs"]["video"]["path"]
@@ -876,6 +1034,103 @@ class FFmpegAdapterTests(unittest.TestCase):
             "capability": cap, "settings": settings or {}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
             "inputs": {port: {"path": path} for port, path in inputs.items()}}})[0]
 
+    def repair(self, first, second, **settings):
+        reply = self.run_with("video.timeline.replace-range@1", {"video": first, "replacement": second}, settings)
+        self.assertIn("result", reply, reply)
+        return reply["result"]["outputs"]["video"]["path"]
+
+    def white_frames(self, path):
+        pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-vf", "scale=1:1",
+                                          "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        return [i for i, value in enumerate(pixels) if value > 128], len(pixels)
+
+    def presentation_times(self, path):
+        result = subprocess.run([FFMPEG, "-nostats", "-i", path, "-map", "0:V:0", "-vf", "showinfo=checksum=0",
+                                 "-fps_mode:v", "passthrough", "-f", "null", "-"], check=True, capture_output=True)
+        return re.findall(rb"pts_time:(\S+)", result.stderr)
+
+    def test_repair_preserves_fractional_source_cadence(self):
+        base = self.make_edit_clip("base", "color=black:s=96x54:r=30000/1001:d=1")
+        patch = self.make_edit_clip("patch", "color=white:s=64x64:r=10:d=1")
+        output = self.repair(base, patch, start=0.1001, end=0.3003)
+        self.assertEqual(self.white_frames(output), (list(range(3, 9)), 30))
+
+    def test_repair_starts_at_first_selected_picture(self):
+        base = self.make_edit_clip("base", "color=black:s=96x54:r=5:d=2")
+        patch = self.make_edit_clip("patch", "color=white:s=64x64:r=25:d=0.04")
+        output = self.repair(base, patch, start=0.01, end=0.5, short="reveal")
+        self.assertEqual(self.white_frames(output), ([1], 10))
+
+    def test_repair_exact_boundaries_and_original_audio(self):
+        base = self.make_edit_clip("base", "color=black:s=96x54:r=10:d=2", audio="sine=f=440:d=2")
+        patch = self.make_edit_clip("patch", "color=white:s=64x64:r=7:d=3", audio="sine=f=880:d=3")
+        output = self.repair(base, patch, start=0.4, end=1.2)
+        self.assertEqual(self.white_frames(output), (list(range(4, 12)), 20))
+
+        def packets(path):
+            return subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-map", "0:a:0",
+                                            "-c:a", "copy", "-f", "adts", "-"])
+        self.assertTrue(packets(base))
+        self.assertEqual(packets(output), packets(base))
+
+    def test_repair_short_take_either_holds_or_reveals_original(self):
+        base = self.make_edit_clip("base", "color=black:s=96x54:r=10:d=2")
+        patch = self.make_edit_clip("patch", "color=white:s=64x64:r=10:d=0.3", audio="sine=d=1")
+        for mode, stop in (("hold", 10), ("reveal", 5)):
+            with self.subTest(mode=mode):
+                output = self.repair(base, patch, start=0.2, end=1.0, short=mode)
+                self.assertEqual(self.white_frames(output), (list(range(2, stop)), 20))
+                info = subprocess.run([FFMPEG, "-i", output], capture_output=True)
+                self.assertNotIn(b"Audio:", info.stderr)
+
+    def test_repair_contain_pads_instead_of_stretching(self):
+        base = self.make_edit_clip("base", "color=red:s=96x54:r=10:d=1")
+        patch = self.make_edit_clip("patch", "color=white:s=64x64:r=10:d=2")
+        path = self.repair(base, patch, start=0, end=2, fit="contain")
+        frame = self.frame(path, 0)
+        self.assertEqual(len(frame), 96 * 54)
+        self.assertLess(max(frame[0]), 20)
+        self.assertGreater(min(frame[48]), 230)
+        self.assertEqual(self.white_frames(path)[1], 10)
+
+    def test_repair_rejects_empty_interval_even_if_sound_continues(self):
+        base = self.make_edit_clip("short", "color=black:s=64x64:r=10:d=1", audio="sine=d=2")
+        for start, end, reason in ((1, 0, "invalid"), (1.2, 1.8, "empty"), (0.01, 0.02, "empty")):
+            reply = self.run_with("video.timeline.replace-range@1", {"video": base, "replacement": self.video},
+                                  {"start": start, "end": end})
+            self.assertEqual(reply["error"]["data"]["code"], f"video.{reason}-range")
+
+    def test_repair_preserves_irregular_frame_timing(self):
+        base = os.path.join(self.tmp, "gap.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=black:s=64x64:r=10:d=1",
+                        "-vf", "setpts='PTS+if(gte(N,4),3,0)'", "-fps_mode", "vfr", "-c:v", "libx264", base],
+                       check=True, capture_output=True)
+        patch = self.make_edit_clip("patch", "color=white:s=64x64:r=12:d=1")
+        output = self.repair(base, patch, start=0.45, end=0.9)
+        self.assertEqual(self.white_frames(output), ([4, 5], 10))
+        self.assertEqual(self.presentation_times(output), self.presentation_times(base))
+
+    def test_picture_edits_preserve_submillisecond_spacing(self):
+        source = os.path.join(self.tmp, "closely-spaced-frames.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=black:s=64x64:r=30:d=1",
+                        "-vf", "settb=1/16000,setpts='if(eq(N,1),8,PTS)'", "-enc_time_base:v", "filter",
+                        "-fps_mode:v", "passthrough", "-c:v", "libx264", "-bf", "0", source],
+                       check=True, capture_output=True)
+        stamps = self.presentation_times(source)
+        self.assertEqual(stamps[:2], [b"0", b"0.0005"])
+        patch = self.make_edit_clip("bright-patch", "color=white:s=64x64:r=30:d=1")
+        repaired = self.repair(source, patch, start=0.0005, end=0.002)
+        self.assertEqual(self.presentation_times(repaired), stamps)
+        self.assertEqual(self.white_frames(repaired), ([1], len(stamps)))
+
+        reply = self.invoke("video.color.spotlight@1", "video", source, {"start": 0.0005, "end": 0.002, "strength": 1})
+        self.assertIn("result", reply, reply)
+        spotlight = reply["result"]["outputs"]["video"]["path"]
+        self.assertEqual(self.presentation_times(spotlight), stamps)
+        center = subprocess.check_output([FFMPEG, "-v", "error", "-i", spotlight, "-vf", "crop=2:2:32:32,scale=1:1",
+                                          "-fps_mode:v", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+        self.assertEqual([i for i, value in enumerate(center) if value > 128], [1])
+
     def frame(self, video, at):
         """One frame as (r, g, b) values."""
         raw = subprocess.check_output([FFMPEG, "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1",
@@ -1179,9 +1434,110 @@ class FFmpegAdapterTests(unittest.TestCase):
         with open(first, "rb") as a, open(second, "rb") as b:
             self.assertEqual(a.read(), b.read())
 
+    def clipping_report(self, frames, **settings):
+        path = os.path.join(self.tmp, "peaks.wav")
+        with wave.open(path, "wb") as stream:
+            stream.setparams((len(frames[0]), 2, 8000, 0, "NONE", ""))
+            samples = array.array("h", (v for frame in frames for v in frame))
+            if sys.byteorder == "big":
+                samples.byteswap()
+            stream.writeframes(samples.tobytes())
+        reply = self.invoke("audio.analyze.clipping@1", "audio", path, settings)
+        self.assertIn("result", reply, reply)
+        output = reply["result"]["outputs"]["report"]
+        with open(output["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(output["props"]["count"], report["count"])
+        return report
+
+    def test_clipping_at_digital_ceiling_handles_both_pcm_rails(self):
+        frames = [(32767,)] * 4 + [(32766,)] * 5 + [(-32768,)] * 3
+        report = self.clipping_report(frames, threshold_db=0)
+        self.assertEqual([(e["start_sample"], e["samples"]) for e in report["events"]], [(0, 4), (9, 3)])
+        self.assertEqual(report["channel_stats"][0]["samples"], 7)
+
+    def test_clipping_distinguishes_adjacent_32_bit_codes(self):
+        path = os.path.join(self.tmp, "rails.wav")
+        with wave.open(path, "wb") as stream:
+            stream.setparams((1, 4, 8000, 0, "NONE", ""))
+            stream.writeframes(b"".join(v.to_bytes(4, "little", signed=True)
+                                      for v in [2147483646] * 4 + [2147483647] * 4))
+        reply = self.invoke("audio.analyze.clipping@1", "audio", path, {"threshold_db": 0})
+        with open(reply["result"]["outputs"]["report"]["path"], encoding="utf-8") as stream:
+            event, = json.load(stream)["events"]
+        self.assertEqual((event["start_sample"], event["samples"]), (4, 4))
+
+    def test_clipping_tracks_channels_across_buffers_and_at_eof(self):
+        frames = [(0, 0)] * 8191 + [(32767, 0)] * 2 + [(32767, -32768)] * 3
+        report = self.clipping_report(frames)
+        self.assertEqual(report["count"], 2)
+        self.assertFalse(report["truncated"])
+        left, right = report["events"]
+        self.assertEqual((left["channel"], left["start_sample"], left["samples"]), (1, 8191, 5))
+        self.assertEqual((right["channel"], right["start_sample"], right["samples"]), (2, 8193, 3))
+        self.assertEqual((left["polarity"], right["polarity"]), ("positive", "negative"))
+        self.assertEqual([stats["longest_run"] for stats in report["channel_stats"]], [5, 3])
+        self.assertEqual(right["start"], 8193 / 8000)
+        self.assertEqual(right["end"], len(frames) / 8000)
+
+    def test_clipping_rejects_short_peaks_and_sign_changes(self):
+        frames = [(32767,), (-32768,), (32767,), (0,), (30000,), (30000,)]
+        self.assertEqual(self.clipping_report(frames)["events"], [])
+        report = self.clipping_report(frames, threshold_db=-1, min_samples=2)
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["events"][0]["start_sample"], 4)
+
+    def test_clipping_bounds_the_report_but_counts_every_run(self):
+        report = self.clipping_report([(32767,), (0,)] * 10001, min_samples=1)
+        self.assertTrue(report["truncated"])
+        self.assertEqual(report["channel_stats"][0],
+                         {"channel": 1, "runs": 10001, "samples": 10001, "longest_run": 1})
+        self.assertEqual(report["count"], 10001)
+        self.assertEqual(len(report["events"]), 10000)
+
     def test_silence_removal_preserves_short_sounds(self):
         res = self.invoke("audio.edit.remove-silence@1", "audio", self.audio, {"min_duration": 1})
         self.assertAlmostEqual(res["result"]["outputs"]["audio"]["props"]["duration"], 2, delta=0.02)
+
+    def test_scopes_luma_keeps_horizontal_position_and_channel_levels(self):
+        import color_scopes as scopes
+        pixels = bytes([0, 0, 0, 255, 255, 255, 255, 0, 0] * 2)
+        red, green, blue, luma, chroma = scopes.distributions(pixels, 3)
+        self.assertEqual(luma, {(0, 255): 2, (1, 0): 2, (2, 201): 2})
+        self.assertEqual(red[2, 0], 2)
+        self.assertEqual(green[2, 255], 2)
+        self.assertEqual(blue[2, 255], 2)
+        self.assertEqual(chroma[128, 127], 4)
+        self.assertEqual(sum(chroma.values()), 6)
+
+    def test_scopes_opposing_chroma_and_neutral_axis(self):
+        import color_scopes as scopes
+        for level in range(256):
+            self.assertEqual(scopes.components(level, level, level), (level, 128, 128))
+        self.assertEqual(scopes.components(255, 0, 0)[2], 255)
+        self.assertEqual(scopes.components(0, 255, 255)[2], 0)
+        self.assertEqual(scopes.components(0, 0, 255)[1], 255)
+        self.assertEqual(scopes.components(255, 255, 0)[1], 0)
+
+    def test_scopes_sample_portrait_frame_without_counting_padding(self):
+        clip = self.make_edit_clip("levels", "color=black:s=64x128:r=10:d=1,"
+                                   "drawbox=color=white:t=fill:enable='gte(t,0.5)'")
+        for at, level in [(0, 0), (0.5, 255)]:
+            reply = self.invoke("video.analyze.color-scopes@1", "video", clip, {"time": at})
+            self.assertIn("result", reply, reply)
+            image = reply["result"]["outputs"]["image"]
+            self.assertEqual((image["props"]["width"], image["props"]["height"]), (1472, 800))
+            pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", image["path"],
+                                              "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            def sample(x, y):
+                return pixels[(1472*y+x)*3]
+            self.assertAlmostEqual(sample(256, 200), level, delta=3)
+            self.assertGreater(max(sample(518, 92+y) for y in range(256) if abs(y-(255-level)) <= 3), 160)
+            self.assertLess(sample(518, 92+level), 60)
+
+    def test_scopes_time_past_picture_reports_a_fix(self):
+        reply = self.invoke("video.analyze.color-scopes@1", "video", self.video, {"time": 30})
+        self.assertEqual(reply["error"]["data"]["code"], "video.no-frame")
 
     def test_spectrogram_size_includes_legend(self):
         res = self.invoke("audio.analyze.spectrogram@1", "audio", self.audio, {"width": 320, "height": 120})

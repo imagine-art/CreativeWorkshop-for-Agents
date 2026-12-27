@@ -1,0 +1,14 @@
+capability: video.timeline.replace-range
+version: 1.0.0
+summary: Replace the picture during a time range with a second clip while keeping the original soundtrack.
+inputs:
+  video: { type: Video, primary: true, description: "original picture and sound" }
+  replacement: { type: Video, description: "corrected take starting from its first picture, sound ignored" }
+outputs:
+  video: { type: Video, primary: true, description: "the edited video with the original timeline" }
+settings:
+  start: { type: number, minimum: 0, maximum: 86400, default: 0, description: "start in seconds, inclusive" }
+  end: { type: number, minimum: 0, maximum: 86400, default: 0.5, description: "end in seconds, exclusive, clipped to the original picture" }
+  fit: { type: string, enum: [cover, contain], default: cover, description: "crop to fill or pad with black to show the full replacement" }
+  short: { type: string, enum: [hold, reveal], default: hold, description: "when the take ends early, hold its final frame or reveal the original" }
+deterministic: true
