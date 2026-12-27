@@ -1,0 +1,11 @@
+capability: document.scan.cleanup
+version: 1.0.0
+summary: Straighten tilted text and reduce uneven paper shadows in an image-only PDF scan before OCR.
+inputs:
+  document: { type: Document, primary: true, description: "Image-only PDF scan of printed pages" }
+outputs:
+  document: { type: Document, primary: true, description: "Grayscale PDF with the original page order and displayed sizes" }
+settings:
+  deskew: { type: boolean, default: true, description: "Correct small tilts in lines of printed text. Turn off for diagrams or handwriting." }
+  dpi: { type: integer, minimum: 72, maximum: 300, default: 200, description: "Resolution of the cleaned pages, up to 25 million pixels per page" }
+deterministic: true
