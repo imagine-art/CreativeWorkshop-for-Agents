@@ -21,6 +21,7 @@ import imageio_ffmpeg
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 import areas  # noqa: E402
 import camera  # noqa: E402
+import edit_blueprint as edits  # noqa: E402
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -305,11 +306,50 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertLess(max(frames[:5]), min(frames[5:14]))
         self.assertLess(max(frames[5:14]), min(frames[14:]))
 
+    def test_edit_blueprint_coalesces_a_vfr_cut_before_the_first_output_frame(self):
+        reference = os.path.join(self.tmp, "two milliseconds.mp4")
+        picture = ("color=black:s=96x64:r=30:d=1,"
+                   "drawbox=color=white:t=fill:enable='eq(n,1)+gte(n,15)',"
+                   "settb=1/16000,setpts='if(eq(N,1),32,PTS)'")
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", picture, "-c:v", "libx264", "-bf", "0",
+                        "-enc_time_base:v", "filter", "-fps_mode", "passthrough", reference],
+                       check=True, capture_output=True)
+        blueprint, data = self.extract_edit(reference)
+        target = self.make_edit_clip("different footage", "color=red:s=96x64:r=24:d=1")
+        reply = self.apply_edit(target, blueprint)
+        self.assertIn("result", reply, reply)
+        self.assertEqual(data["video"]["fps"], {"numerator": 30, "denominator": 1})
+        self.assertEqual(data["measured_cuts_seconds"], [0.002, 0.5])
+        self.assertEqual(data["cuts_seconds"], [0.5])
+        self.assertEqual(data["shot_durations_seconds"], [0.5, 0.5])
+        self.assertEqual(blueprint["props"]["shot_count"], 2)
+        output = reply["result"]["outputs"]["video"]
+        self.assertAlmostEqual(output["props"]["duration"], 1, places=3)
+
+    def test_edit_blueprint_refuses_references_outside_renderer_limits(self):
+        for name, picture, message in (
+            ("fast", "color=black:s=64x64:r=300:d=0.1", "frame rate"),
+            ("wide", "color=black:s=200x200:r=10:d=0.2,setsar=100/1", "frame size"),
+            ("busy", f"color=black:s=64x64:r=30:d={2 * (edits.MAX_SHOTS + 1) / 30 + 0.01},"
+                     "drawbox=color=white:t=fill:enable='mod(floor(n/2),2)'", "shots"),
+        ):
+            with self.subTest(name=name):
+                reference = self.make_edit_clip(name, picture)
+                reply = self.invoke("video.analyze.edit-blueprint@1", "video", reference)
+                error = reply["error"]["data"]
+                self.assertEqual(error["code"], "video.edit-reference-limit")
+                self.assertIn(message, error["message"])
+
     def test_apply_blueprint_reports_invalid_timing_and_incompatible_clip_counts(self):
         blueprint, data = self.extract_edit(self.video, {"threshold": 100})
         reply = self.apply_edit(self.video, blueprint, self.video)
         self.assertEqual(reply["error"]["data"]["code"], "video.edit-clip-count")
-        for malformed in ({"version": 9}, {**data, "cuts_seconds": [0.01], "shot_durations_seconds": [0.01, 1.99]}):
+        too_many = {**data, "duration_seconds": edits.MAX_SHOTS + 1, "cuts_seconds": list(range(1, edits.MAX_SHOTS + 1)),
+                    "shot_durations_seconds": [1] * (edits.MAX_SHOTS + 1)}
+        too_wide = {**data, "video": {**data["video"], "height": 200, "aspect_ratio": {"numerator": 100, "denominator": 1}}}
+        too_fast = {**data, "video": {**data["video"], "fps": {"numerator": 300, "denominator": 1}}}
+        for malformed in ({"version": 9}, {**data, "cuts_seconds": [0.01], "shot_durations_seconds": [0.01, 1.99]},
+                          too_many, too_wide, too_fast):
             with self.subTest(data=malformed):
                 with open(blueprint["path"], "w", encoding="utf-8") as stream:
                     json.dump(malformed, stream)

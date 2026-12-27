@@ -615,22 +615,27 @@ def _edit_audio_profile(path, info):
 def video_analyze_edit_blueprint(inp, s, out_dir):
     info = _edit_video_info(inp)
     duration = info["duration"]
-    cuts = sorted({cut for cut in _scene_cuts(inp, float(s.get("threshold", 10))) if 0 < cut < duration})
-    boundaries = [0, *cuts, duration]
+    threshold = float(s.get("threshold", 10))
+    video = {"width": info["width"], "height": info["height"], "fps": edits.ratio(info["rate"]),
+             "aspect_ratio": edits.ratio(info["aspect"])}
+    try:
+        rate, _, _, _ = edits.render_geometry(video)
+        cuts = sorted({cut for cut in _scene_cuts(inp, threshold) if 0 < cut < duration})
+        timing = edits.timing_on_grid(duration, cuts, rate)
+    except ValueError as exc:
+        raise Stop("video.edit-reference-limit", f"Cannot create a renderable blueprint: {exc}",
+                   "Choose a reference that fits the limit above, or raise the cut threshold for fewer shots") from exc
     data = {
         "version": 1,
-        "duration_seconds": duration,
-        "cuts_seconds": cuts,
-        "shot_durations_seconds": [round(end - start, 6) for start, end in zip(boundaries, boundaries[1:])],
-        "video": {"width": info["width"], "height": info["height"], "fps": edits.ratio(info["rate"]),
-                  "aspect_ratio": edits.ratio(info["aspect"])},
+        **timing,
+        "video": video,
         "color": edits.color_profile(_edit_color_samples(inp, info)),
         "audio": _edit_audio_profile(inp, info),
     }
     path = os.path.join(out_dir, "edit-blueprint.json")
     with open(path, "w", encoding="utf-8") as stream:
         json.dump(data, stream, indent=2, allow_nan=False)
-    return {"blueprint": {"path": path, "format": "json", "props": {"shot_count": len(boundaries) - 1}}}
+    return {"blueprint": {"path": path, "format": "json", "props": {"shot_count": len(timing["shot_durations_seconds"])}}}
 
 
 def _edit_parameters(data):
@@ -669,7 +674,7 @@ def video_timeline_apply_edit_blueprint(inp, s, out_dir, blueprint):
     except (OSError, ValueError) as exc:
         raise Stop("video.invalid-blueprint", "The edit blueprint could not be read as JSON",
                    "Supply the JSON file from video.analyze.edit-blueprint") from exc
-    rate, aspect, height, boundaries, reference_color = _edit_parameters(data)
+    rate, aspect, width, height, boundaries, reference_color = _edit_parameters(data)
     clips = [inp, *_split_paths(s.get("extra_videos", ""))]
     shots = len(boundaries) - 1
     if len(clips) not in (1, shots):
@@ -680,10 +685,6 @@ def video_timeline_apply_edit_blueprint(inp, s, out_dir, blueprint):
             raise Stop("video.edit-missing-clip", f"The target clip does not exist: {clip}",
                        "Check the paths of the target clips")
     infos = [_edit_video_info(clip) for clip in clips]
-    width, height = _even(height * aspect), _even(height)
-    if width > 16384:
-        raise Stop("video.edit-frame-size", "The reference aspect ratio would produce an oversized output",
-                   "Resize the reference to square pixels and extract the blueprint again")
     sar = aspect * height / width
     source_color = edits.color_profile(b"".join(_edit_color_samples(clip, info) for clip, info in zip(clips, infos)))
     picture = (f"{edits.grade(source_color, reference_color)},"

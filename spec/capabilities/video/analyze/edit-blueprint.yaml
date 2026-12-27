@@ -4,7 +4,16 @@ summary: Measure a reference video's cut rhythm, framing, color and audio energy
 inputs:
   video: { type: Video, primary: true }
 outputs:
-  blueprint: { type: Data, primary: true, description: "versioned JSON with cuts, shot durations, video geometry, color statistics and estimated audio onsets" }
+  blueprint:
+    type: Data
+    primary: true
+    description: >
+      Version 1 JSON with video geometry, color statistics and estimated audio onsets.
+      measured_cuts_seconds and measured_duration_seconds record the reference clock.
+      cuts_seconds, duration_seconds and shot_durations_seconds describe the rendered clock.
+      Cuts are rounded to the nearest output frame. Cuts on the same frame or at either
+      endpoint are coalesced so every shot spans at least one frame. Outputs support up to
+      256 shots, 240 frames per second and 16384 pixels in either dimension.
 settings:
   threshold:
     type: number
