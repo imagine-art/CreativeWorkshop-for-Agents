@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 import fitz
 from PIL import Image
@@ -946,6 +947,37 @@ class FillFormTests(AdapterTestCase):
             doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<</Fields[{parent} 0 R]>>")
             doc.save(path)
         return path
+
+    def mail_merge(self, csv_text):
+        data = os.path.join(self.tmp, "people.csv")
+        with open(data, "w", encoding="utf-8", newline="") as f:
+            f.write(csv_text)
+        out = tempfile.mkdtemp(dir=self.tmp)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.mail-merge@1", "output_dir": out,
+            "inputs": {"document": {"path": self.form()}, "data": {"path": data}}}})[0]
+        return reply, out
+
+    def test_mail_merge_keeps_rows_separate_and_in_order(self):
+        reply, _ = self.mail_merge('\ufeffname,code\r\n"Li, Mei",0012\r\n\r\nAda,0042\r\n')
+        self.assertNotIn("error", reply)
+        with zipfile.ZipFile(reply["result"]["outputs"]["archive"]["path"]) as archive:
+            self.assertEqual(archive.namelist(), ["0001.pdf", "0002.pdf"])
+            for path, expected in zip(archive.namelist(), [("Li, Mei", "0012"), ("Ada", "0042")]):
+                with fitz.open(stream=archive.read(path), filetype="pdf") as doc:
+                    fields = {w.field_name: w.field_value for w in doc[0].widgets()}
+                    self.assertEqual((fields["name"], fields["code"]), expected)
+                    self.assertEqual(fields["country"], "Pakistan")
+
+    def test_mail_merge_rejects_invalid_input_without_partial_files(self):
+        for data, message in [("name,name\na,b", "duplicate"), (",code\na,b", "header"),
+                              ("name\n", "no data"), ("missing\na", "missing"),
+                              ("name\na\nb,c", "row 3"), ("country\nJapan\ninvalid", "row 3"),
+                              ('name\na\n"open', "row 3")]:
+            with self.subTest(data=data):
+                reply, out = self.mail_merge(data)
+                self.assertIn(message, reply["error"]["message"])
+                self.assertEqual(os.listdir(out), [])
 
     def fill(self, data, form=None, settings=None):
         answers = os.path.join(tempfile.mkdtemp(dir=self.tmp), "answers.json")
