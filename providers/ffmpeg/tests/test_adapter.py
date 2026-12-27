@@ -450,6 +450,17 @@ class FFmpegAdapterTests(unittest.TestCase):
         with open(result["result"]["outputs"]["report"]["path"], encoding="utf-8") as f:
             self.assertEqual(json.load(f)["intervals"], [])
 
+    def test_review_flags_counts_the_display_time_of_the_last_frozen_frame(self):
+        video = os.path.join(self.tmp, "review-low-rate-freeze.mp4")
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "color=blue:s=64x64:r=1:d=2",
+                        "-c:v", "libx264", video], check=True, capture_output=True)
+        result = self.invoke("video.analyze.review-flags@1", "video", video,
+                             {"minimum_frozen_seconds": 1.5})
+        with open(result["result"]["outputs"]["report"]["path"], encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual(report["intervals"], [{"kind": "frozen", "start_seconds": 0,
+                                               "end_seconds": None, "observed_seconds": 2}])
+
     def test_short_clip_still_produces_a_preview_frame(self):
         res = self.invoke("video.frames.extract@1", "video", self.video, {"fps": 0.1})
         self.assertEqual(res["result"]["outputs"]["archive"]["props"]["count"], 1)

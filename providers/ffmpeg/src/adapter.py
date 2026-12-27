@@ -1855,17 +1855,10 @@ def video_analyze_review_flags(inp, s, out_dir):
     tolerance = float(s.get("freeze_tolerance", 0.001))
     if not (0.05 <= black_min <= 60 and 0.05 <= frozen_min <= 60 and 0 <= tolerance <= 0.1):
         raise Stop("video.review-settings", "Invalid review thresholds", "Use durations of 0.05 to 60 seconds and tolerance of 0 to 0.1")
-    # The detectors attach start/end metadata to decoded frames. A trailing
-    # interval has no end marker when the picture never returns to normal.
+    # Apply the duration thresholds after decoding. The last frame still
+    # occupies time even if no subsequent timestamp triggers the detector.
     vf = ("settb=AVTB,setpts=PTS-STARTPTS,blackdetect=d=0:pix_th=0.1:pic_th=0.98,"
-          f"freezedetect=n={tolerance}:d={frozen_min},metadata=mode=print")
-    stderr = _run(["-xerror", "-i", inp, "-map", "0:V:0", "-vf", vf, "-an",
-                   "-enc_time_base", "filter", "-fps_mode", "passthrough", "-progress", "pipe:2", "-f", "null", "-"])
-    times = re.findall(r"^out_time_us=(\d+)$", stderr, re.MULTILINE)
-    frames = re.findall(r"^frame=\s*(\d+)$", stderr, re.MULTILINE)
-    if not times or not frames or not int(frames[-1]):
-        raise Stop("video.no-frames", "No picture frames could be reviewed", "Choose a video with decodable frames")
-    observed = int(times[-1]) / 1_000_000
+          f"freezedetect=n={tolerance}:d=0,metadata=mode=print:file=intervals.txt")
 
     keys = {"black_start": ("black", True), "black_end": ("black", False),
             "freezedetect.freeze_start": ("frozen", True), "freezedetect.freeze_end": ("frozen", False)}
@@ -1879,15 +1872,28 @@ def video_analyze_review_flags(inp, s, out_dir):
                               "end_seconds": None if end is None else round(end, 6),
                               "observed_seconds": round(length, 6)})
 
-    entries = re.findall(r"^\[Parsed_metadata_\d+ @ [^\]]+\] lavfi\.(black_start|black_end|"
-                         r"freezedetect\.freeze_start|freezedetect\.freeze_end)=([0-9.eE+-]+)$", stderr, re.MULTILINE)
-    for key, value in entries:
-        kind, is_start = keys[key]
-        timestamp = float(value)
-        if is_start:
-            starts[kind] = timestamp
-        elif kind in starts:
-            record(kind, starts.pop(kind), timestamp)
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        stderr = _run(["-loglevel", "warning", "-xerror", "-i", os.path.abspath(inp), "-map", "0:V:0",
+                       "-vf", vf, "-an", "-enc_time_base", "filter", "-fps_mode", "passthrough",
+                       "-progress", "pipe:2", "-f", "null", "-"], cwd=work)
+        times = re.findall(r"^out_time_us=(\d+)$", stderr, re.MULTILINE)
+        frames = re.findall(r"^frame=\s*(\d+)$", stderr, re.MULTILINE)
+        if not times or not frames or not int(frames[-1]):
+            raise Stop("video.no-frames", "No picture frames could be reviewed", "Choose a video with decodable frames")
+        observed = int(times[-1]) / 1_000_000
+
+        with open(os.path.join(work, "intervals.txt"), encoding="utf-8") as events:
+            for event in events:
+                if not event.startswith("lavfi."):
+                    continue
+                key, _, value = event[6:].strip().partition("=")
+                if key in keys:
+                    kind, is_start = keys[key]
+                    timestamp = float(value)
+                    if is_start:
+                        starts[kind] = timestamp
+                    elif kind in starts:
+                        record(kind, starts.pop(kind), timestamp)
     for kind, start in starts.items():
         record(kind, start, None)
 
