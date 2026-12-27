@@ -403,6 +403,34 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertLess(pixels[0], 10)
         self.assertGreater(pixels[-1], 245)
 
+    def test_contact_sheet_uses_picture_duration_not_longer_audio(self):
+        video = os.path.join(self.tmp, "long-audio.mp4")
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "color=white:s=32x32:r=24:d=1",
+                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=5",
+                        "-c:v", "libx264", "-c:a", "aac", video], check=True, capture_output=True)
+        res = self.invoke("video.frames.contact-sheet@1", "video", video,
+                          {"columns": 3, "rows": 2, "tile_width": 32})
+        image = res["result"]["outputs"]["image"]["path"]
+        pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", image,
+                                          "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        width = 96
+        self.assertEqual(len(pixels), width * 64)
+        centers = [pixels[(y * 32 + 16) * width + x * 32 + 16]
+                   for y in range(2) for x in range(3)]
+        self.assertTrue(all(value > 245 for value in centers), centers)
+
+    def test_contact_sheet_can_fill_grid_from_a_single_frame(self):
+        video = os.path.join(self.tmp, "single-frame.mp4")
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "color=white:s=32x32:r=24",
+                        "-frames:v", "1", "-c:v", "libx264", video], check=True, capture_output=True)
+        res = self.invoke("video.frames.contact-sheet@1", "video", video,
+                          {"columns": 3, "rows": 2, "tile_width": 32})
+        image = res["result"]["outputs"]["image"]["path"]
+        pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", image,
+                                          "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        self.assertEqual(len(pixels), 96 * 64)
+        self.assertGreater(min(pixels), 245)
+
     def test_short_clip_still_produces_a_preview_frame(self):
         res = self.invoke("video.frames.extract@1", "video", self.video, {"fps": 0.1})
         self.assertEqual(res["result"]["outputs"]["archive"]["props"]["count"], 1)

@@ -985,11 +985,27 @@ def video_frames_contact_sheet(inp, s, out_dir):
     rows = int(s.get("rows", 2))
     tw = int(s.get("tile_width", 160))
     total_tiles = max(1, cols * rows)
-    info = _probe(inp)
-    dur = max(0.2, info["duration"])
+    info = _probe(inp, exclude_cover_art=True)
+    if not info["has_video"]:
+        raise Stop("video.no-picture", "The contact sheet needs a video stream", "Choose a file with a moving picture")
+    # Read the picture's packet timestamps, without decoding the video or counting audio.
+    packets = subprocess.run([FFMPEG, "-hide_banner", "-v", "error", "-nostdin", "-i", inp,
+                              "-map", "0:V:0", "-c:v", "copy", "-f", "framecrc", "-"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
+    tb = re.search(r"^#tb 0: (\d+/\d+)$", packets, re.MULTILINE)
+    timing = [(int(pts), int(length)) for pts, length in re.findall(
+        r"^0,[^,]+,\s*(-?\d+),\s*(\d+),", packets, re.MULTILINE)]
+    if not tb or not timing:
+        raise Stop("video.no-picture-timing", "The video has no usable picture timestamps", "Convert the video to MP4 and retry")
+    tick = Fraction(tb.group(1))
+    first = min(pts for pts, _ in timing)
+    last = max(pts + length for pts, length in timing)
+    dur = float((last - first) * tick)
+    if dur <= 0:
+        dur = 1 / (info["fps"] or 25)
     out = os.path.join(out_dir, "contact-sheet.png")
-    vf = f"fps={total_tiles}/{dur},{_sdr(info)}scale={tw}:-1:flags=lanczos,tile={cols}x{rows}"
-    _run(["-i", inp, "-vf", vf, "-frames:v", "1", out])
+    vf = f"setpts=PTS-STARTPTS,fps={total_tiles}/{dur},{_sdr(info)}scale={tw}:-1:flags=lanczos,tile={cols}x{rows}"
+    _run(["-i", inp, "-map", "0:V:0", "-vf", vf, "-frames:v", "1", out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
