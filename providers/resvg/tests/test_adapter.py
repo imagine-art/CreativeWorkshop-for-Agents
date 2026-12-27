@@ -56,5 +56,34 @@ class ResvgTests(unittest.TestCase):
         self.assertIn("131072x131072", res["error"]["message"])
 
 
+
+    def test_find_missing_linked_images(self):
+        import sys, tempfile
+        src_dir = os.path.join(ROOT, "providers", "resvg", "src")
+        if src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
+        import adapter
+
+        with tempfile.TemporaryDirectory() as d:
+            present = os.path.join(d, "ok.png")
+            with open(present, "wb") as f:
+                f.write(b"png")
+            svg = os.path.join(d, "card.svg")
+            with open(svg, "w", encoding="utf-8") as f:
+                f.write(
+                    '<svg xmlns="http://www.w3.org/2000/svg" '
+                    'xmlns:xlink="http://www.w3.org/1999/xlink">'
+                    '<image href="ok.png"/>'
+                    '<image href="missing.png"/>'
+                    '<image xlink:href="also_missing.png"/>'
+                    '<image href="https://example.com/a.png"/>'
+                    '<image href="data:image/png;base64,AA=="/>'
+                    "</svg>"
+                )
+            self.assertEqual(
+                adapter._find_missing_linked_images(svg),
+                ["missing.png", "also_missing.png"],
+            )
+
 if __name__ == "__main__":
     unittest.main()

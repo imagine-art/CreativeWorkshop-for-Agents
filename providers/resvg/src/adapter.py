@@ -53,6 +53,35 @@ def _check_size(inp, width, height, zoom, out_dir):
         raise ValueError(f"output of {w:.0f}x{h:.0f} pixels is too large to render; lower zoom, width or height")
 
 
+
+def _find_missing_linked_images(svg_path):
+    import warnings
+    import xml.etree.ElementTree as ET
+    if not svg_path or not os.path.isfile(svg_path):
+        return []
+    base_dir = os.path.dirname(os.path.abspath(svg_path))
+    try:
+        tree = ET.parse(svg_path)
+    except ET.ParseError:
+        return []
+    root = tree.getroot()
+    xlink_href = "{http://www.w3.org/1999/xlink}href"
+    missing = []
+    for elem in root.iter():
+        if not elem.tag.endswith("image"):
+            continue
+        href = elem.attrib.get("href") or elem.attrib.get(xlink_href)
+        if not href:
+            continue
+        target = href.strip()
+        if not target or target.startswith(("data:", "http://", "https://", "#")):
+            continue
+        if os.path.isabs(target):
+            continue
+        if not os.path.exists(os.path.normpath(os.path.join(base_dir, target))):
+            missing.append(target)
+    return missing
+
 def render_raster(inp, s, out_dir):
     width = int(s.get("width") or 0)
     height = int(s.get("height") or 0)
@@ -67,6 +96,8 @@ def render_raster(inp, s, out_dir):
     if width == 0 and height == 0 and zoom != 1.0:
         kwargs["zoom"] = zoom
 
+    for missing in _find_missing_linked_images(inp):
+        import warnings; warnings.warn(f"Missing linked SVG image: {missing}", UserWarning, stacklevel=2)
     png_bytes = resvg_py.svg_to_bytes(**kwargs)
     out = os.path.join(out_dir, "rendered.png")
     with open(out, "wb") as f:
