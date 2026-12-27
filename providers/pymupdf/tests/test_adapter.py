@@ -773,6 +773,26 @@ class ScanCleanupTests(AdapterTestCase):
             right = ink.crop((215, 150, 455, 230)).getbbox()
             self.assertLessEqual(abs(left[3] - right[3]), 3)
 
+    def test_shadow_only_keeps_the_input_angle(self):
+        source = os.path.join(os.path.dirname(PDF), "scan.pdf")
+        result = self.clean(source, dpi=144, deskew=False)["result"]["outputs"]["document"]
+        with fitz.open(result["path"]) as doc:
+            pix = doc[0].get_pixmap(dpi=144, colorspace=fitz.csGRAY)
+            image = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+            self.assertGreater(image.getpixel((100, 720)), 240)
+            ink = image.point(lambda v: 255 if v < 100 else 0)
+            left = ink.crop((20, 150, 190, 230)).getbbox()
+            right = ink.crop((210, 150, 455, 230)).getbbox()
+            self.assertGreater(left[3] - right[3], 10)
+
+    def test_clean_checks_render_size_before_allocating_pixels(self):
+        source = os.path.join(self.tmp, "poster.pdf")
+        with fitz.open() as doc:
+            doc.new_page(width=3000, height=3000)
+            doc.save(source)
+        self.assertIn("dpi", self.clean(source, dpi=0)["error"]["message"])
+        self.assertIn("25 million", self.clean(source, dpi=300)["error"]["message"])
+
     def test_clean_keeps_blank_pages_and_rotated_page_sizes(self):
         source = os.path.join(self.tmp, "pages.pdf")
         with fitz.open() as doc:
