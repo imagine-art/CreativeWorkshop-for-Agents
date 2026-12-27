@@ -55,6 +55,34 @@ class ResvgTests(unittest.TestCase):
         }})[0]
         self.assertIn("131072x131072", res["error"]["message"])
 
+    def test_render_reports_unavailable_relative_images_in_the_reply(self):
+        present = os.path.join(self.tmp, "ok image.png")
+        shutil.copyfile(os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"), present)
+        svg = os.path.join(self.tmp, "card.svg")
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">'
+                '<image href="ok%20image.png?v=2" width="1" height="1"/>'
+                '<image href="missing.png" width="1" height="1"/>'
+                '<image href="missing.png" width="1" height="1"/>'
+                '<filter id="filter"><feImage xlink:href="also_missing.png"/></filter>'
+                '<image href="https://example.com/a.png"/>'
+                '<image href="//example.com/a.png"/>'
+                '<image href="data:image/png;base64,AA=="/>'
+                '<image href="#fragment"/>'
+                '<image href="%2e%2e/outside.png"/>'
+                '</svg>'
+            )
+        result = self.call({"method": "invoke", "params": {
+            "capability": "vector.render.raster@1", "settings": {},
+            "inputs": {"vector": {"path": svg}}, "output_dir": self.tmp,
+        }})[0]["result"]["outputs"]["image"]
+        self.assertTrue(os.path.isfile(result["path"]))
+        self.assertEqual(result["props"]["warnings"], [
+            "Missing linked SVG image: 'missing.png'",
+            "Missing linked SVG image: 'also_missing.png'",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -563,6 +563,34 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertEqual(report["intervals"], [{"kind": "frozen", "start_seconds": 0,
                                                "end_seconds": None, "observed_seconds": 2}])
 
+    def test_contact_sheet_uses_picture_duration_not_longer_audio(self):
+        video = os.path.join(self.tmp, "long-audio.mp4")
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "color=white:s=32x32:r=24:d=1",
+                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=5",
+                        "-c:v", "libx264", "-c:a", "aac", video], check=True, capture_output=True)
+        res = self.invoke("video.frames.contact-sheet@1", "video", video,
+                          {"columns": 3, "rows": 2, "tile_width": 32})
+        image = res["result"]["outputs"]["image"]["path"]
+        pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", image,
+                                          "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        width = 96
+        self.assertEqual(len(pixels), width * 64)
+        centers = [pixels[(y * 32 + 16) * width + x * 32 + 16]
+                   for y in range(2) for x in range(3)]
+        self.assertTrue(all(value > 245 for value in centers), centers)
+
+    def test_contact_sheet_can_fill_grid_from_a_single_frame(self):
+        video = os.path.join(self.tmp, "single-frame.mp4")
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "color=white:s=32x32:r=24",
+                        "-frames:v", "1", "-c:v", "libx264", video], check=True, capture_output=True)
+        res = self.invoke("video.frames.contact-sheet@1", "video", video,
+                          {"columns": 3, "rows": 2, "tile_width": 32})
+        image = res["result"]["outputs"]["image"]["path"]
+        pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", image,
+                                          "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        self.assertEqual(len(pixels), 96 * 64)
+        self.assertGreater(min(pixels), 245)
+
     def test_short_clip_still_produces_a_preview_frame(self):
         res = self.invoke("video.frames.extract@1", "video", self.video, {"fps": 0.1})
         self.assertEqual(res["result"]["outputs"]["archive"]["props"]["count"], 1)
@@ -1589,6 +1617,111 @@ class FFmpegAdapterTests(unittest.TestCase):
                 ])
                 self.assertEqual(set(samples[:3900]), {128})
                 self.assertGreater(max(samples[4100:5900]), 150)
+
+    def recording(self, name, source, codec):
+        path = os.path.join(self.tmp, name)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc='{source}':s=48000:d=1",
+                        "-c:a", codec, path], check=True, capture_output=True)
+        return path
+
+    def stored(self, path):
+        """How a file stores its samples, and the samples themselves."""
+        text = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True).stderr
+        samples = array.array("d", subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-f", "f64le", "-"]))
+        return re.search(r"Audio: (\w+)", text).group(1), samples
+
+    def test_every_audio_edit_keeps_the_stored_precision(self):
+        extra = {"audio.edit.concat": {"crossfade": 0.1}, "audio.edit.trim": {"start": 0, "end": 0.5},
+                 "audio.format.convert": {"format": "wav"}, "audio.mix.volume": {"pan": 0.2}}
+        names = ["audio.edit.concat", "audio.edit.fade", "audio.edit.pitch-shift", "audio.edit.remove-silence",
+                 "audio.edit.tempo", "audio.edit.trim", "audio.effects.distort", "audio.effects.echo",
+                 "audio.effects.modulate", "audio.effects.reverb", "audio.format.channels", "audio.format.convert",
+                 "audio.format.resample", "audio.master.compress", "audio.master.eq", "audio.master.limit",
+                 "audio.master.normalize", "audio.mix.tracks", "audio.mix.volume", "audio.restore.declick",
+                 "audio.restore.dehum", "audio.restore.denoise"]
+        for codec in ("pcm_s16le", "pcm_s24le", "pcm_f32le"):
+            source = self.recording(f"stored-{codec}.wav", "0.2*sin(2*PI*440*t)", codec)
+            # one adapter for all of them: starting it again for each would take most of the time
+            results = self.call(*({"method": "invoke", "params": {
+                "capability": f"{name}@1", "settings": extra.get(name, {}), "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                "inputs": {"audio": {"path": source, "format": "wav"}}}} for name in names))
+            for name, res in zip(names, results, strict=True):
+                with self.subTest(utility=name, codec=codec):
+                    kept, samples = self.stored(res["result"]["outputs"]["audio"]["path"])
+                    self.assertEqual(kept, codec)
+                    # detail that 16 bits cannot hold shows that no filter rounded it away on the way
+                    self.assertEqual(any((v * 32768) % 1 for v in samples), codec != "pcm_s16le")
+
+    def test_joining_and_mixing_keep_every_digit_of_a_32_bit_integer(self):
+        def constant(name, codec, value):
+            path = os.path.join(self.tmp, name)
+            form = {"pcm_s32le": "i", "pcm_f32le": "f"}[codec]
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", codec[4:], "-ar", "48000", "-ac", "1", "-i", "-",
+                            "-c:a", codec, path], input=array.array(form, [value] * 4800).tobytes(), check=True)
+            return path
+        exact = 1073741825 / 2 ** 31        # just above a half, which a 32-bit float rounds to a half
+        whole, silent = constant("whole.wav", "pcm_s32le", 1073741825), constant("silent.wav", "pcm_s32le", 0)
+        loud = constant("over.wav", "pcm_f32le", 1.25)
+        for capability, first, settings, expected in (
+            ("audio.edit.concat", whole, {"extra_audio": loud}, ("pcm_f64le", exact, 1.25)),
+            ("audio.mix.tracks", whole, {"extra_audio": silent}, ("pcm_s32le", exact, exact)),
+            ("audio.mix.tracks", silent, {"extra_audio": whole, "mix_volume": 1}, ("pcm_s32le", exact, exact)),
+            ("audio.mix.volume", whole, {"gain_db": 0}, ("pcm_s32le", exact, exact)),
+        ):
+            with self.subTest(capability=capability, first=first):
+                res = self.invoke(f"{capability}@1", "audio", first, settings)
+                kept, samples = self.stored(res["result"]["outputs"]["audio"]["path"])
+                self.assertEqual((kept, samples[0], max(samples)), expected)
+        res = self.invoke("audio.mix.duck@1", "audio", whole, {"music_volume": 0},
+                          extra_inputs={"music": {"path": silent, "format": "wav"}})
+        kept, samples = self.stored(res["result"]["outputs"]["audio"]["path"])
+        self.assertEqual((kept, samples[0]), ("pcm_s32le", exact))
+
+    def test_a_trim_changes_no_sample_of_a_24_bit_or_float_recording(self):
+        for source, codec in (("0.0001*sin(2*PI*440*t)", "pcm_s24le"), ("0.0001*sin(2*PI*440*t)", "pcm_s32le"),
+                              ("2*sin(2*PI*440*t)", "pcm_f32le"), ("2*sin(2*PI*440*t)", "pcm_f64le")):
+            with self.subTest(codec=codec):
+                path = self.recording(f"exact-{codec}.wav", source, codec)
+                res = self.invoke("audio.edit.trim@1", "audio", path, {"start": 0, "end": 0.5})
+                kept, samples = self.stored(res["result"]["outputs"]["audio"]["path"])
+                self.assertEqual(kept, codec)
+                self.assertEqual(samples, self.stored(path)[1][:24000])
+
+    def test_lossless_files_become_a_wav_as_precise_as_they_are(self):
+        source = self.recording("precise.wav", "0.0001*sin(2*PI*440*t)", "pcm_s24le")
+        for name, codec, expected in (("deep.flac", "flac", "pcm_s24le"), ("deep.m4a", "alac", "pcm_s24le"),
+                                      ("small.mp3", "libmp3lame", "pcm_s16le"), ("small.ogg", "libvorbis", "pcm_s16le")):
+            with self.subTest(name=name):
+                path = os.path.join(self.tmp, name)
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-i", source, "-c:a", codec, path], check=True)
+                res = self.invoke("audio.format.convert@1", "audio", path, {"format": "wav"})
+                self.assertEqual(self.stored(res["result"]["outputs"]["audio"]["path"])[0], expected)
+
+    def test_a_mix_is_as_precise_as_its_most_precise_part(self):
+        plain = self.recording("mix-16.wav", "0.2*sin(2*PI*300*t)", "pcm_s16le")
+        deep = self.recording("mix-24.wav", "0.2*sin(2*PI*1000*t)", "pcm_s24le")
+        for name in ("audio.edit.concat", "audio.mix.tracks"):
+            for first, second in ((plain, deep), (deep, plain)):
+                with self.subTest(utility=name, first=first):
+                    res = self.invoke(f"{name}@1", "audio", first, {"extra_audio": second})
+                    self.assertEqual(self.stored(res["result"]["outputs"]["audio"]["path"])[0], "pcm_s24le")
+        res = self.call({"method": "invoke", "params": {
+            "capability": "audio.mix.duck@1", "settings": {}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+            "inputs": {"audio": {"path": plain, "format": "wav"}, "music": {"path": deep, "format": "wav"}}}})[0]
+        self.assertEqual(self.stored(res["result"]["outputs"]["audio"]["path"])[0], "pcm_s24le")
+
+    def test_camera_sound_and_split_parts_keep_their_precision(self):
+        source = self.recording("camera.wav", "0.0001*sin(2*PI*440*t)", "pcm_s24le")
+        clip = os.path.join(self.tmp, "camera.mov")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:size=64x64:rate=10:duration=1",
+                        "-i", source, "-c:v", "prores_ks", "-c:a", "pcm_s24le", clip], check=True)
+        res = self.invoke("video.audio.extract@1", "video", clip, {"format": "wav"})
+        self.assertEqual(self.stored(res["result"]["outputs"]["audio"]["path"])[0], "pcm_s24le")
+        res = self.invoke("audio.edit.split@1", "audio", source, {"segment_seconds": 0.5, "format": "wav"})
+        parts = tempfile.mkdtemp(dir=self.tmp)
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as zf:
+            zf.extractall(parts)
+        self.assertEqual(self.stored(os.path.join(parts, "part_0000.wav"))[0], "pcm_s24le")
 
     def sound(self, name, source, seconds, rate=16000):
         path = os.path.join(self.tmp, name)

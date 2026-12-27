@@ -326,7 +326,7 @@ class _BadParams(Exception):
 
 
 def _step(step, explain, registry):
-    keep = ("index", "block_id", "version", "settings", "depth", "parent", "cached", "seconds")
+    keep = ("index", "block_id", "version", "settings", "depth", "parent", "cached", "seconds", "warnings")
     item = {k: step[k] for k in keep if k in step}
     if explain:
         impls = registry.block(step["block_id"])["implementations"]

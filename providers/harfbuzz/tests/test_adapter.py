@@ -151,6 +151,35 @@ class HarfBuzzTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 self.assertIn(message, response["error"]["message"])
 
+    def test_shaping_detects_the_direction_only_when_asked(self):
+        def shaped(text, **settings):
+            replies = self.call(*({"method": "invoke", "params": {
+                "capability": capability, "settings": {"text": text, **settings},
+                "inputs": {"font": {"path": FONT}}, "output_dir": self.tmp}}
+                for capability in ("font.shape.text@1", "font.shape.measure@1")))
+            data = []
+            for reply in replies:
+                with open(next(iter(reply["result"]["outputs"].values()))["path"], encoding="utf-8") as f:
+                    data.append(json.load(f))
+            self.assertEqual((data[0]["direction"], data[0]["width"]), (data[1]["direction"], data[1]["width"]))
+            return data[0]["direction"], [glyph["cluster"] for glyph in data[0]["glyphs"]]
+
+        cases = [("Hello", "ltr"), ("123", "ltr"), ("", "ltr"), (" - ", "ltr"), ("۱۲۳", "ltr"), ("١٢", "ltr"),
+                 ("欢迎", "ltr"), ("سلام", "rtl"), ("שלום", "rtl"), ("(سلام!)", "rtl"), ("؟!", "ltr"),
+                 ("سلام ٫", "rtl"), ("سلام 2026", "ltr"), ("سلام ٢٠٢٦", "ltr"), ("سلام ۲۰۲۶", "ltr"),
+                 ("سلام Hi", "ltr"), ("سلام 欢迎", "ltr")]
+        for text, direction in cases:
+            with self.subTest(text=text):
+                default = shaped(text)
+                self.assertEqual(default, shaped(text, direction="ltr"))
+                self.assertEqual(default[0], "ltr")
+                detected, order = shaped(text, direction="auto")
+                self.assertEqual((detected, order), shaped(text, direction=direction))
+                self.assertEqual(detected, direction)
+                self.assertEqual(order, sorted(order, reverse=direction == "rtl"))
+        self.assertEqual(shaped("\u0633\u0644", direction="ltr"), ("ltr", [0, 1]))
+        self.assertEqual(shaped("Hi", direction="rtl"), ("rtl", [1, 0]))
+
 
 if __name__ == "__main__":
     unittest.main()

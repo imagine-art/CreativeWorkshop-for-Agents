@@ -186,6 +186,8 @@ class CLI:
             tool = f"  {c['d']}· {step['provider']} {step['upstream_version']}{c['r']}" if options.get("explain") else ""
             print(f" {c['g']}✓{c['r']} {step['index']:>2}  {name:<32} "
                   f"{c['d']}{self._changed(step):<24}{c['r']} {timing:>6}{tool}")
+            for warning in step.get("warnings", []):
+                print(f"    {c['y']}Warning{c['r']}: {warning}")
 
         output = options.get("output")
         if output and self.registry.type_for_file(output) and not os.path.isdir(output):

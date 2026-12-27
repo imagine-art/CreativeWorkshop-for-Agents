@@ -83,10 +83,18 @@ def _shape(inp, text, font_size, direction):
     }
 
 
+def _direction(text, wanted):
+    if wanted in ("ltr", "rtl"):
+        return wanted
+    letter_directions = {unicodedata.bidirectional(char) for char in text if char.isalpha()}
+    has_digits = any(char.isdecimal() for char in text)
+    return "rtl" if letter_directions & {"R", "AL"} and "L" not in letter_directions and not has_digits else "ltr"
+
+
 def shape_measure(inp, s, out_dir):
     text = str(s.get("text", "Hello world"))
     font_size = float(s.get("font_size", 32))
-    direction = str(s.get("direction", "ltr")).lower()
+    direction = _direction(text, str(s.get("direction", "ltr")).lower())
     shaped = _shape(inp, text, font_size, direction)
     metrics = {k: v for k, v in shaped.items() if k != "glyphs"}
     out = os.path.join(out_dir, "metrics.json")
@@ -100,7 +108,7 @@ def shape_measure(inp, s, out_dir):
 def shape_text(inp, s, out_dir):
     text = str(s.get("text", "Hello"))
     font_size = float(s.get("font_size", 32))
-    direction = str(s.get("direction", "ltr")).lower()
+    direction = _direction(text, str(s.get("direction", "ltr")).lower())
     shaped = _shape(inp, text, font_size, direction)
     out = os.path.join(out_dir, "shaped.json")
     with open(out, "w", encoding="utf-8") as f:

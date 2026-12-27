@@ -77,6 +77,18 @@ class Pyramid(unittest.TestCase):
         self.assertEqual(level("image.effect.vintage-print"), 2)
         self.assertEqual(level("image.social.retro-avatar"), 3)
 
+    def test_run_only_reports_string_warnings_and_preserves_output_metadata(self):
+        for props, warnings in (("opaque", None), ({"warnings": "one"}, None),
+                                ({"warnings": [None, "one", 2]}, ["one"])):
+            with self.subTest(props=props):
+                output = {"props": props}
+                done = {"outputs": {"image": output}, "cached": True, "seconds": 0.0,
+                        "provider": "example", "upstream_version": None}
+                with mock.patch.object(self.s["executor"], "execute", return_value=done):
+                    result, = self.s["pipeline"].run("image.adjust.invert", [FIXTURE])
+                self.assertEqual(result["output"]["props"], props)
+                self.assertEqual(result["steps"][0].get("warnings"), warnings)
+
     def test_share_card_recipe_crops_resizes_and_budgets(self):
         steps = self.s["pipeline"].compile(self.s["pipeline"].load("image.web.og-card"))
         self.assertEqual([s["block_id"] for s in steps],

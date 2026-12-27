@@ -96,6 +96,14 @@ class Pipeline:
                     record.update(index=index + 1, cached=done["cached"], seconds=done["seconds"],
                                   provider=done["provider"], upstream_version=done["upstream_version"],
                                   output=done["outputs"][step["out_port"]])
+                    warnings = []
+                    for output in done["outputs"].values():
+                        props = output.get("props")
+                        messages = props.get("warnings") if isinstance(props, dict) else None
+                        if isinstance(messages, list):
+                            warnings.extend(message for message in messages if isinstance(message, str))
+                    if warnings:
+                        record["warnings"] = warnings
                     trail.append(record)
                     if on_step:
                         on_step(source, record)
