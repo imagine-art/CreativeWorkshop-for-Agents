@@ -955,7 +955,12 @@ def _check_form(doc):
 
 
 def pdf_fill_form(inp, s, out_dir, data):
-    answers = _answers(data)
+    out = os.path.join(out_dir, "document.pdf")
+    props = _fill_form(inp, s, out, _answers(data))
+    return {"document": {"path": out, "format": "pdf", "props": props}}
+
+
+def _fill_form(inp, s, out, answers):
     with fitz.open(inp) as doc:
         _require_unlocked(doc)
         _check_form(doc)
@@ -1038,13 +1043,12 @@ def pdf_fill_form(inp, s, out_dir, data):
                     doc.xref_set_key(owner, "I", f"[{rows[0]}]" if rows else "null")
                 else:
                     _draw_text(doc, field, value)
-        out = os.path.join(out_dir, "document.pdf")
         doc.save(out, garbage=3, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP, no_new_id=True)
         count = len(doc)
     props = {"format": "pdf", "pages": count, "filled": len(plan), "bytes": os.path.getsize(out)}
     if outdated:
         props["totals_not_updated"] = outdated
-    return {"document": {"path": out, "format": "pdf", "props": props}}
+    return props
 
 
 def _compare_image(page, dpi, size):
