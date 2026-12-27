@@ -1,0 +1,15 @@
+capability: video.analyze.review-flags
+version: 1.0.0
+summary: Find nearly black intervals and sustained still pictures in a video, with timestamps for manual quality review.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: "JSON with count, observed_until_seconds and intervals containing kind (black or frozen), start_seconds, end_seconds and observed_seconds. An end of null means the interval persists through the last observed picture. Flags may be intentional creative choices."
+settings:
+  minimum_black_seconds: { type: number, minimum: 0.05, maximum: 60, default: 0.25, description: "Minimum observed duration of a nearly black picture (at least 98% dark pixels)" }
+  minimum_frozen_seconds: { type: number, minimum: 0.05, maximum: 60, default: 0.8, description: "Minimum observed duration of a still picture" }
+  freeze_tolerance: { type: number, minimum: 0, maximum: 0.1, default: 0.001, description: "Normalized picture-change tolerance; larger values flag small movements as still" }
+deterministic: true

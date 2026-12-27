@@ -59,6 +59,7 @@ bindings:
   - audio.synthesize.tone@1
   - video.analyze.detect-scenes@1
   - video.analyze.edit-blueprint@1
+  - video.analyze.review-flags@1
   - video.analyze.social-ready@1
   - video.audio.extract@1
   - video.audio.mix-in@1
