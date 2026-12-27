@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -391,6 +392,42 @@ class BinaryProvisionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             self.mod._download_verified("https://example.invalid/a.tar.gz", "not-a-sha", os.path.join(self.tmp, "x"))
         self.assertEqual(ctx.exception.error["code"], "runtime.invalid-checksum")
+
+    def test_download_retries_temporary_http_errors_and_verifies_the_response(self):
+        url = "https://example.invalid/pinned"
+        target = os.path.join(self.tmp, "x")
+        body = b"pinned file"
+        good = hashlib.sha256(body).hexdigest()
+        for sha in (good, "0" * 64):
+            with self.subTest(sha=sha):
+                unavailable = urllib.error.HTTPError(url, 503, "Service unavailable", None, io.BytesIO())
+                with mock.patch.object(self.mod.urllib.request, "urlopen",
+                                       side_effect=[unavailable, io.BytesIO(body)]) as open_url, \
+                     mock.patch.object(self.mod.time, "sleep") as sleep:
+                    if sha == good:
+                        self.mod._download_verified(url, sha, target)
+                        with open(target, "rb") as file:
+                            self.assertEqual(file.read(), body)
+                    else:
+                        with self.assertRaises(RuntimeError) as ctx:
+                            self.mod._download_verified(url, sha, target)
+                        self.assertEqual(ctx.exception.error["code"], "runtime.checksum-mismatch")
+                    self.assertEqual(open_url.call_count, 2)
+                    sleep.assert_called_once_with(2)
+
+    def test_download_limits_retries_and_skips_permanent_http_errors(self):
+        url = "https://example.invalid/pinned"
+        target = os.path.join(self.tmp, "x")
+        for status, attempts in ((404, 1), (503, 4)):
+            with self.subTest(status=status):
+                errors = [urllib.error.HTTPError(url, status, "fetch failed", None, io.BytesIO())
+                          for _ in range(attempts)]
+                with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=errors) as open_url, \
+                     mock.patch.object(self.mod.time, "sleep") as sleep, self.assertRaises(RuntimeError) as ctx:
+                    self.mod._download_verified(url, "0" * 64, target)
+                self.assertEqual(ctx.exception.error["code"], "runtime.download-failed")
+                self.assertEqual(open_url.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
 
 
 if __name__ == "__main__":

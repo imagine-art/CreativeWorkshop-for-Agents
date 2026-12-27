@@ -1,0 +1,10 @@
+capability: audio.restore.dereverb
+version: 1.0.0
+summary: Reduce room echo and reverb on a voice, singing or a solo instrument. Stereo recorded with two microphones improves most.
+inputs:
+  audio: { type: Audio, primary: true }
+outputs:
+  audio: { type: Audio, primary: true }
+settings:
+  tail_seconds: { type: number, minimum: 0.1, maximum: 1.0, default: 0.5, description: "how much of the echo after each sound to look for, in seconds. Raise it for halls and stairwells, lower it for small rooms" }
+deterministic: true

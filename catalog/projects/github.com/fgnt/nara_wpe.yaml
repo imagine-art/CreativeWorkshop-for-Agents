@@ -1,0 +1,20 @@
+source: github.com/fgnt/nara_wpe
+name: nara_wpe
+discovered: '2026-12-27'
+via:
+- contributor
+language: Python
+license: MIT
+forms:
+- library
+integration: library
+install: pip install nara-wpe
+activity:
+  last_push: '2025-03-19'
+  latest_release: 0.0.11
+  archived: false
+status: integrated
+selected_for:
+- audio.restore.dereverb
+notes: 'audio: Weighted prediction error dereverberation. No model or weights, runs on the CPU.'
+risks: Single echoes and finished music mixes do not improve. One microphone gives a smaller gain than two.

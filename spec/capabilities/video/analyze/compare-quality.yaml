@@ -1,0 +1,19 @@
+capability: video.analyze.compare-quality
+version: 1.0.0
+summary: Compare a video's picture quality against a reference and report VMAF, PSNR, and SSIM scores.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: >
+      JSON with VMAF, PSNR in decibels, SSIM, and the number of frames compared.
+      The comparison uses the reference dimensions and aligns both videos from their first frame,
+      scoring only their shared duration. A null PSNR means the compared pixels match exactly.
+      The reference must be at least 32 pixels wide and 32 pixels high.
+      Optional per-frame scores are listed in playback order with frame numbers starting at zero.
+settings:
+  reference: { type: string, default: "", description: "path to reference video to compare against (if empty, compares against itself)" }
+  include_per_frame: { type: boolean, default: false, description: "include scores for each compared frame" }
+deterministic: true

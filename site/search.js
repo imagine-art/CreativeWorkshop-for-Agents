@@ -23,12 +23,13 @@
     "than more most way thing things like something stuff").split(" "));
 
   // Everyday phrases -> the words utilities are named with. Multi-word keys are matched first.
+  const OFFICE_PDF = ["office", "pdf"];
   const SYNONYMS = {
     "cut out": "background remove cutout", "remove bg": "background remove", "transparent background": "background remove",
     "black and white": "grayscale", "speech to text": "transcribe speech", "text to speech": "generate speech",
     "read aloud": "generate speech", "read text": "ocr text extract", "scanned page": "ocr text", "turn into": "convert", "change format": "convert format",
-    "word to pdf": "office pdf", "docx to pdf": "office pdf", "excel to pdf": "office pdf", "xlsx to pdf": "office pdf",
-    "powerpoint to pdf": "office pdf", "pptx to pdf": "office pdf",
+    "word to pdf": OFFICE_PDF, "docx to pdf": OFFICE_PDF, "excel to pdf": OFFICE_PDF, "xlsx to pdf": OFFICE_PDF,
+    "powerpoint to pdf": OFFICE_PDF, "pptx to pdf": OFFICE_PDF,
     "file size": "compress optimize", "smaller file": "compress optimize", "make smaller": "resize compress",
     "make bigger": "upscale resize", "higher resolution": "upscale", "3d model": "3d mesh model",
     "speed up": "speed", "slow down": "speed", "colour blind": "simulate cvd", "color blind": "simulate cvd",
@@ -142,7 +143,8 @@
     const phrases = Object.keys(SYNONYMS).filter((k) => k.includes(" ")).sort((a, b) => b.length - a.length);
     for (const p of phrases) {
       if (text.includes(" " + p + " ")) {
-        groups.push({ words: terms(SYNONYMS[p]) });
+        // An array marks separate concepts to match, such as office input and PDF output.
+        for (const term of [].concat(SYNONYMS[p])) groups.push({ words: terms(term) });
         text = text.replace(" " + p + " ", " ");
       }
     }

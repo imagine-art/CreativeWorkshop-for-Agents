@@ -143,6 +143,76 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertCountEqual(res["bindings"], bindings)
         self.assertIn("video.analyze.detect-scenes@1", res["bindings"])
 
+    def quality_report(self, video, **settings):
+        reply = self.invoke("video.analyze.compare-quality@1", "video", video, settings)
+        self.assertIn("result", reply, reply)
+        report = reply["result"]["outputs"]["report"]
+        with open(report["path"], encoding="utf-8") as stream:
+            return json.load(stream)
+
+    def quality_encode(self, name, *flags):
+        path = os.path.join(self.tmp, name)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.video, "-an",
+                        *flags, path], check=True, capture_output=True)
+        return path
+
+    def test_compare_quality_self(self):
+        report = self.quality_report(self.video)
+        self.assertEqual(report["frame_count"], 30)
+        self.assertGreater(report["vmaf"], 95)
+        self.assertLessEqual(report["vmaf"], 100)
+        self.assertIsNone(report["psnr"])
+        self.assertEqual(report["ssim"], 1)
+        self.assertNotIn("per_frame", report)
+
+    def test_compare_quality_compressed_and_per_frame(self):
+        compressed = self.quality_encode("quality-compressed.mp4", "-c:v", "libx264", "-crf", "40")
+        report = self.quality_report(compressed, reference=self.video, include_per_frame=True)
+        self.assertTrue(0 < report["vmaf"] < 95, report["vmaf"])
+        self.assertTrue(15 < report["psnr"] < 40, report["psnr"])
+        self.assertTrue(0.5 < report["ssim"] < 1, report["ssim"])
+        frames = report.pop("per_frame")
+        self.assertEqual(report["frame_count"], 30)
+        self.assertEqual([frame["frame"] for frame in frames], list(range(30)))
+        self.assertAlmostEqual(sum(frame["vmaf"] for frame in frames) / 30, report["vmaf"], places=5)
+        self.assertAlmostEqual(sum(frame["ssim"] for frame in frames) / 30, report["ssim"], places=5)
+        self.assertTrue(all(math.isfinite(frame["psnr"]) for frame in frames))
+        self.assertEqual(report, self.quality_report(compressed, reference=self.video))
+
+    def test_compare_quality_resizes_and_aligns_overlapping_frames(self):
+        smaller = self.quality_encode("quality-smaller.mkv", "-vf", "scale=128:96,format=yuv444p",
+                                      "-c:v", "ffv1", "-t", "1", "-output_ts_offset", "7")
+        report = self.quality_report(self.video, reference=smaller, include_per_frame=True)
+        # The container rounds timestamps to milliseconds, including at the overlap boundary.
+        self.assertIn(report["frame_count"], (14, 15))
+        self.assertEqual(len(report["per_frame"]), report["frame_count"])
+        self.assertGreater(report["ssim"], 0.9)
+        self.assertTrue(math.isfinite(report["psnr"]))
+
+    def test_compare_quality_rejects_invalid_and_audio_only_files_on_either_side(self):
+        invalid = os.path.join(self.tmp, "invalid.mp4")
+        with open(invalid, "wb") as stream:
+            stream.write(b"invalid video")
+        for path in (invalid, self.audio, os.path.join(self.tmp, "missing.mp4")):
+            for label, video, reference in (("Input", path, self.video), ("Reference", self.video, path)):
+                with self.subTest(path=path, label=label):
+                    error = self.invoke("video.analyze.compare-quality@1", "video", video,
+                                        {"reference": reference})["error"]
+                    self.assertIn(f"{label} has no readable video stream", error["message"])
+
+    def test_compare_quality_requires_a_32_pixel_reference_on_each_axis(self):
+        for width, height in ((16, 32), (32, 16)):
+            with self.subTest(width=width, height=height):
+                tiny = self.quality_encode(f"quality-{width}x{height}.mkv",
+                                           "-vf", f"scale={width}:{height}", "-c:v", "ffv1")
+                for video, reference in ((tiny, ""), (self.video, tiny)):
+                    error = self.invoke("video.analyze.compare-quality@1", "video", video,
+                                        {"reference": reference})["error"]
+                    self.assertIn("The reference must be at least 32 by 32 pixels", error["message"])
+                self.assertGreater(self.quality_report(tiny, reference=self.video)["frame_count"], 0)
+        minimum = self.quality_encode("quality-32x32.mkv", "-vf", "scale=32:32", "-c:v", "ffv1")
+        self.assertGreater(self.quality_report(minimum)["frame_count"], 0)
+
     def test_frames_in_different_formats_all_reach_the_video(self):
         archive = os.path.join(self.tmp, "mixed.zip")
         with zipfile.ZipFile(archive, "w") as zf:

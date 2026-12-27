@@ -29,6 +29,8 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -78,7 +80,16 @@ def _download_verified(url, expected_sha256, dest_path):
     digest = hashlib.sha256()
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "CreativeWorkshop/0.1"})
-        with urllib.request.urlopen(req, timeout=180) as resp, open(dest_path, "wb") as out:
+        for delay in (2, 5, 10, None):
+            try:
+                response = urllib.request.urlopen(req, timeout=180)
+                break
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                if delay is None or exc.code not in {429, 500, 502, 503, 504}:
+                    raise
+                time.sleep(delay)
+        with response as resp, open(dest_path, "wb") as out:
             while True:
                 chunk = resp.read(65536)
                 if not chunk:

@@ -58,6 +58,7 @@ bindings:
   - audio.restore.dehum@1
   - audio.restore.denoise@1
   - audio.synthesize.tone@1
+  - video.analyze.compare-quality@1
   - video.analyze.color-scopes@1
   - video.analyze.detect-scenes@1
   - video.analyze.edit-blueprint@1
