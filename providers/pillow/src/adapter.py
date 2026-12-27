@@ -34,9 +34,12 @@ PROVIDER = "pillow"
 def _open(ref, *, require_single_frame=False):
     with Image.open(ref["path"]) as im:
         if require_single_frame and getattr(im, "n_frames", 1) > 1:
-            raise ValueError("Format conversion requires a single-frame image to avoid losing pages or frames")
+            raise ValueError("This operation requires a single-frame image to avoid losing pages or frames")
         fmt = im.format
         info = dict(im.info)
+        # After loading, Pillow exposes 16-bit color PNGs as ordinary 8-bit RGB(A).
+        info["png_depth_loss"] = fmt == "PNG" and any(
+            tile.args in ("RGB;16B", "RGBA;16B", "LA;16B") for tile in im.tile)
         im.load()
         copied = im.copy()
         copied.format = fmt
@@ -179,7 +182,12 @@ def resize(image, s):
 
 
 def rotate(image, s):
-    return image.rotate(s["degrees"], resample=Image.Resampling.BICUBIC, expand=s["expand"])
+    # Pillow's bicubic rotation samples 16-bit modes as individual bytes.
+    gray16 = image.mode.startswith("I;16")
+    if gray16:
+        image = image.convert("I")
+    result = image.rotate(s["degrees"], resample=Image.Resampling.BICUBIC, expand=s["expand"])
+    return result.convert("I;16") if gray16 else result
 
 
 GRAVITY = {
@@ -1449,15 +1457,20 @@ def invoke(params):
 
     if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)
-    image = _open(params["inputs"]["image"], require_single_frame=capability == "image.format.convert")
+    single_frame = capability == "image.format.convert" or capability.startswith("image.geometry.")
+    image = _open(params["inputs"]["image"], require_single_frame=single_frame)
     source_format = (image.format or "").lower()
     # The outputs carry no orientation tag, so turn the pixels the way viewers show them.
     image = ImageOps.exif_transpose(image)
     keeps_depth = capability in KEEPS_16_BIT or (
         capability == "image.format.convert" and settings["format"] in ("png", "tiff")) or (
         capability == "image.geometry.slice" and settings.get("format", "png") == "png")
+    if image.info.pop("png_depth_loss", False) and keeps_depth and capability != "image.analyze.properties":
+        raise ValueError("Cannot preserve 16-bit color PNG samples. Convert to 8-bit explicitly before editing.")
     if not keeps_depth:
         image = _to_8bit(image)
+    if capability in NEEDS_PIXELS and image.mode in ("RGB", "L") and _has_alpha(image):
+        image = image.convert("RGBA" if image.mode == "RGB" else "LA")
     if (image.mode in ("P", "PA", "1") and capability in NEEDS_PIXELS) or (image.mode == "CMYK" and (
             capability in IMAGE_TO_IMAGE and capability != "image.color.convert-profile"
             or capability == "image.geometry.slice" and settings.get("format", "png") != "jpeg"

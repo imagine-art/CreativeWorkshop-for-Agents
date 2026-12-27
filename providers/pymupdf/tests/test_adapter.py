@@ -591,15 +591,312 @@ class PyMuPdfTests(AdapterTestCase):
         with fitz.open(res["result"]["outputs"]["document"]["path"]) as doc:
             self.assertEqual([link["uri"] for link in doc[0].get_links()], ["https://example.com"])
 
+    def booklet_request(self, source, out_dir, **settings):
+        return {"method": "invoke", "params": {
+            "capability": "document.pdf.booklet@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": out_dir,
+        }}
+
+    def booklet(self, source, **settings):
+        return self.call(self.booklet_request(source, self.tmp, **settings))[0]
+
+    def numbered_pdf(self, count, blank=None):
+        path = os.path.join(self.tmp, "pages.pdf")
+        with fitz.open() as doc:
+            for number in range(1, count + 1):
+                page = doc.new_page(width=200, height=300)
+                if number != blank:
+                    page.insert_text((95, 150), str(number))
+            doc.save(path)
+        return path
+
+    def assert_booklet(self, source, expected, blanks, **settings):
+        result = self.booklet(source, **settings)["result"]["outputs"]["document"]
+        self.assertEqual(result["props"]["blank_pages"], blanks)
+        self.assertEqual(result["props"]["pages"], len(expected))
+        self.assertEqual(result["props"]["sheets"], len(expected) // 2)
+        with fitz.open(result["path"]) as doc:
+            self.assertEqual(len(doc), len(expected))
+            for page, pair in zip(doc, expected):
+                self.assertEqual(page.rect, fitz.Rect(0, 0, 842, 595))
+                self.assertEqual(page.rotation, 0)
+                halves = (fitz.Rect(x, 0, x + 421, 595) for x in (0, 421))
+                self.assertEqual(tuple(page.get_text(clip=r).strip() for r in halves), pair)
+
+    def test_booklet_produces_identical_pdf_bytes(self):
+        source = self.numbered_pdf(4)
+        replies = self.call(*(self.booklet_request(source, tempfile.mkdtemp(dir=self.tmp)) for _ in range(2)))
+        first, second = (reply["result"]["outputs"]["document"]["path"] for reply in replies)
+        with open(first, "rb") as a, open(second, "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_booklet_refuses_layers_before_hidden_artwork_can_appear(self):
+        source = os.path.join(self.tmp, "layers.pdf")
+        with fitz.open() as doc:
+            draft = doc.add_ocg("Draft", on=False)
+            page = doc.new_page()
+            page.insert_text((50, 50), "Approved")
+            page.insert_text((50, 90), "Proof only", oc=draft)
+            doc.save(source)
+        with fitz.open(source) as doc:
+            self.assertNotIn("Proof only", doc[0].get_text())
+        reply = self.booklet(source)
+        self.assertIn("error", reply)
+        self.assertIn("layers", reply["error"]["message"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "booklet.pdf")))
+
+    def test_booklet_orders_both_sides_from_the_outer_sheet_in(self):
+        source = self.numbered_pdf(8)
+        pairs = [("8", "1"), ("2", "7"), ("6", "3"), ("4", "5")]
+        self.assert_booklet(source, pairs, 0)
+        self.assert_booklet(source, [(b, a) for a, b in pairs], 0, binding="right")
+
+    def test_booklet_pads_only_at_the_end_and_keeps_blank_backs(self):
+        self.assert_booklet(self.numbered_pdf(1), [("", "1"), ("", "")], 3)
+        self.assert_booklet(self.numbered_pdf(2), [("", "1"), ("2", "")], 2)
+        self.assert_booklet(self.numbered_pdf(3), [("1", ""), ("3", "2")], 1, binding="right")
+        self.assert_booklet(self.numbered_pdf(5, blank=3),
+                            [("", "1"), ("2", ""), ("", ""), ("4", "5")], 3)
+
+    def test_booklet_fits_rotated_crops_without_stretching_or_rasterizing(self):
+        source = os.path.join(self.tmp, "mixed.pdf")
+        with fitz.open() as doc:
+            for angle in (0, 90, 180, 270):
+                size = 100 if angle in (90, 180) else 200
+                page = doc.new_page(width=320, height=500)
+                crop = fitz.Rect(40, 50, 40 + size, 50 + 2 * size)
+                page.draw_rect(crop, color=None, fill=(0, 0, 1))
+                page.draw_rect((40, 50, 80, 90), color=None, fill=(1, 0, 0))
+                page.insert_text((80, 160), "Sharp")
+                page.set_cropbox(crop)
+                page.set_rotation(angle)
+            doc.save(source)
+
+        result = self.booklet(source, paper="us-letter", margin_mm=12.7)["result"]["outputs"]["document"]
+        with fitz.open(result["path"]) as doc:
+            # Half a Letter sheet minus a half-inch inset leaves 324 x 540 points.
+            # A 1:2 crop fills the height, a 2:1 crop fills the width.
+            for page, corners in zip(doc, [((55, 370), (470, 55)), ((340, 240), (720, 550))]):
+                self.assertEqual(page.rect, fitz.Rect(0, 0, 792, 612))
+                self.assertEqual(page.get_images(), [])
+                self.assertEqual(page.get_text().count("Sharp"), 2)
+                boxes = [d["rect"] for d in page.get_drawings() if d["fill"] == (0, 0, 1)]
+                self.assertEqual(len(boxes), 2)
+                for box, target in zip(boxes, [(36, 225, 360, 387), (459, 36, 729, 576)]):
+                    for actual, expected in zip(box, target):
+                        self.assertAlmostEqual(actual, expected, places=2)
+                pixels = page.get_pixmap()
+                for x, y in corners:
+                    self.assertEqual(pixels.pixel(x, y), (255, 0, 0))
+        with fitz.open(source) as doc:
+            self.assertEqual([p.rotation for p in doc], [0, 90, 180, 270])
+
+    def test_booklet_prints_annotations_and_filled_fields_without_screen_notes(self):
+        source = os.path.join(self.tmp, "form.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page(width=300, height=400)
+            page.add_freetext_annot((20, 20, 250, 50), "Approved")
+            stamp = page.add_rect_annot((20, 60, 80, 120))
+            stamp.set_colors(fill=(1, 0, 0))
+            stamp.update()
+            for y, flags in [(140, 0), (190, fitz.PDF_ANNOT_IS_PRINT | fitz.PDF_ANNOT_IS_HIDDEN)]:
+                note = page.add_freetext_annot((20, y, 250, y + 30), "Private")
+                note.set_flags(flags)
+            field = fitz.Widget()
+            field.field_type = fitz.PDF_WIDGET_TYPE_TEXT
+            field.field_name, field.field_value = "attendee", "Alex"
+            field.rect = fitz.Rect(20, 240, 200, 270)
+            page.add_widget(field)
+            page.set_rotation(90)
+            doc.save(source)
+
+        result = self.booklet(source, paper="us-letter", margin_mm=0)["result"]["outputs"]["document"]
+        with fitz.open(result["path"]) as doc:
+            page = doc[0]
+            self.assertIn("Approved", page.get_text())
+            self.assertIn("Alex", page.get_text())
+            self.assertNotIn("Private", page.get_text())
+            self.assertEqual(page.get_pixmap().pixel(703, 207), (255, 0, 0))
+            self.assertFalse(list(page.widgets()))
+            self.assertFalse(list(page.annots()))
+        with fitz.open(source) as doc:
+            page = doc[0]
+            self.assertEqual(page.first_widget.field_value, "Alex")
+            self.assertEqual(len(list(page.annots())), 4)
+
+    def test_booklet_paper_sizes_and_margin_limits(self):
+        source = self.numbered_pdf(1)
+        for paper, width, height, margin in (("a5", 595, 420, 50), ("a3", 1191, 842, 0),
+                                              ("us-legal", 1008, 612, 5)):
+            with self.subTest(paper=paper):
+                result = self.booklet(source, paper=paper, margin_mm=margin)["result"]["outputs"]["document"]
+                with fitz.open(result["path"]) as doc:
+                    self.assertEqual(doc[0].rect, fitz.Rect(0, 0, width, height))
+                    self.assertEqual(doc[0].get_text().strip(), "1")
+
+    def test_booklet_rejects_invalid_settings(self):
+        for key, value in (("binding", "top"), ("paper", "unknown"), ("margin_mm", -1),
+                           ("margin_mm", 51), ("margin_mm", True), ("margin_mm", "wide")):
+            with self.subTest(key=key, value=value):
+                self.assertIn(key, self.booklet(PDF, **{key: value})["error"]["message"])
+
     def test_password_protected_pdf_says_to_decrypt_first(self):
         src = os.path.join(self.tmp, "locked.pdf")
         with fitz.open(PDF) as doc:
             doc.save(src, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="x", owner_pw="y")
         replies = self.call(*({"method": "invoke", "params": {
             "capability": cap, "settings": {}, "inputs": {"document": {"path": src}}, "output_dir": self.tmp,
-        }} for cap in ("document.pdf.redact@1", "document.pdf.compress@1", "vector.convert.to-svg@1")))
+        }} for cap in ("document.pdf.redact@1", "document.pdf.compress@1", "document.pdf.booklet@1",
+                       "vector.convert.to-svg@1")))
         for reply in replies:
             self.assertIn("document.pdf.decrypt", reply["error"]["message"])
+
+
+class CompareTests(AdapterTestCase):
+    def pdf(self, name, draw, size=(120, 90), rotation=0):
+        path = os.path.join(self.tmp, name)
+        with fitz.open() as doc:
+            for marks in draw:
+                page = doc.new_page(width=size[0], height=size[1])
+                for x, colour in marks:
+                    page.draw_rect((x, 10, x + 10, 20), color=None, fill=colour)
+                page.set_rotation(rotation)
+            doc.save(path)
+        return path
+
+    def comparison_request(self, original, revised, **settings):
+        inputs = {"document": {"path": original}}
+        if revised:
+            inputs["revised"] = {"path": revised}
+        return {"method": "invoke", "params": {
+            "capability": "document.pdf.compare@1", "settings": settings, "inputs": inputs,
+            "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }}
+
+    def compare(self, original, revised, **settings):
+        return self.call(self.comparison_request(original, revised, **settings))[0]
+
+    def report(self, *args, **settings):
+        result = self.compare(*args, **settings)["result"]["outputs"]["document"]
+        self.assertEqual(result["props"]["bytes"], os.path.getsize(result["path"]))
+        return fitz.open(result["path"]), result["props"]
+
+    def test_same_comparison_produces_identical_pdf_bytes(self):
+        original = self.pdf("old.pdf", [[]])
+        revised = self.pdf("new.pdf", [[(20, (0, 0, 0))]])
+        replies = self.call(*(self.comparison_request(original, revised) for _ in range(2)))
+        first, second = (reply["result"]["outputs"]["document"]["path"] for reply in replies)
+        with open(first, "rb") as a, open(second, "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_highlights_both_directions_and_colour_only_changes(self):
+        black = (0, 0, 0)
+        old = self.pdf("old.pdf", [[(10, black), (50, (1, 0, 0)), (70, black)]])
+        new = self.pdf("new.pdf", [[(30, black), (50, (0, 0, 1)), (70, black)]])
+        # The red to blue change is also detectable when luminance differences are ignored.
+        report, props = self.report(old, new, dpi=72, tolerance=60)
+        with report:
+            self.assertEqual(props["changed_pages"], 1)
+            pixels = report[0].get_pixmap()
+            self.assertEqual(pixels.pixel(15, 61), (0, 93, 194))
+            self.assertEqual(pixels.pixel(35, 61), (197, 77, 0))
+            self.assertEqual(pixels.pixel(55, 61), (118, 41, 165))
+            self.assertEqual(pixels.pixel(75, 61), (119, 119, 119))
+            self.assertEqual(pixels.pixel(95, 61), (255, 255, 255))
+
+    def test_changed_only_keeps_original_numbers_and_blank_added_or_removed_pages(self):
+        old = self.pdf("old.pdf", [[], [], []])
+        new = self.pdf("new.pdf", [[], [(10, (0, 0, 0))], [], []])
+        for left, right, label in ((old, new, "Added"), (new, old, "Removed")):
+            report, props = self.report(left, right, pages="changed")
+            with report:
+                self.assertEqual((props["compared_pages"], props["changed_pages"], len(report)), (4, 2, 2))
+                self.assertEqual(props[label.lower() + "_pages"], 1)
+                self.assertIn("Page 2 - Changed", report[0].get_text())
+                self.assertIn("Page 4 - " + label, report[1].get_text())
+        report, props = self.report(old, new)
+        with report:
+            self.assertEqual(len(report), 4)
+            self.assertIn("Page 1 - Unchanged", report[0].get_text())
+
+    def test_same_appearance_and_tolerance_produce_a_valid_summary(self):
+        old = self.pdf("old.pdf", [[(10, (0, 0, 0))]])
+        new = self.pdf("new.pdf", [[(10, (1 / 255, 0, 0))]])
+        for other, tolerance in ((old, 0), (new, 1)):
+            report, props = self.report(old, other, pages="changed", tolerance=tolerance)
+            with report:
+                self.assertEqual(props["changed_pages"], 0)
+                self.assertIn("No visual differences", report[0].get_text())
+        report, props = self.report(old, new)
+        with report:
+            self.assertEqual(props["changed_pages"], 1)
+
+    def test_same_visible_crop_ignores_metadata_and_hidden_artwork(self):
+        paths = []
+        for index in range(2):
+            path = os.path.join(self.tmp, f"crop{index}.pdf")
+            with fitz.open() as doc:
+                page = doc.new_page(width=200, height=200)
+                page.insert_text((60, 80), "Same price")
+                if index:
+                    page.insert_text((10, 20), "Outside the crop")
+                    doc.set_metadata({"title": "Second edition"})
+                page.set_cropbox(fitz.Rect(50, 50, 170, 140))
+                doc.save(path)
+            paths.append(path)
+        report, props = self.report(*paths)
+        with report:
+            self.assertEqual(props["changed_pages"], 0)
+            self.assertIn("Unchanged", report[0].get_text())
+
+    def test_rotated_pages_and_size_only_changes(self):
+        marks = [[(10, (0, 0, 0))]]
+        original = self.pdf("old.pdf", marks)
+        rotated = self.pdf("rotated.pdf", marks, rotation=90)
+        report, props = self.report(original, rotated, dpi=72)
+        with report:
+            self.assertEqual(props["changed_pages"], 1)
+            self.assertIn("120 x 90 to 90 x 120", report[0].get_text())
+            self.assertEqual(report[0].get_pixmap().pixel(75, 61), (197, 77, 0))
+        bigger = self.pdf("larger.pdf", marks, size=(130, 90))
+        report, props = self.report(original, bigger, pages="changed")
+        with report:
+            self.assertEqual(props["changed_pages"], 1)
+            self.assertIn("Size:", report[0].get_text())
+
+    def test_scan_and_visible_note_changes(self):
+        paths = []
+        for index in range(3):
+            path = os.path.join(self.tmp, f"scan{index}.pdf")
+            with fitz.open() as doc:
+                page = doc.new_page(width=120, height=90)
+                png = io.BytesIO()
+                Image.new("RGB", (40, 40), "white" if index == 0 else "black").save(png, "PNG")
+                page.insert_image((10, 10, 50, 50), stream=png.getvalue())
+                if index == 2:
+                    page.add_freetext_annot((60, 10, 115, 40), "New")
+                doc.save(path)
+            paths.append(path)
+        for first, second in zip(paths, paths[1:]):
+            report, props = self.report(first, second)
+            with report:
+                self.assertEqual(props["changed_pages"], 1)
+
+    def test_refuses_bad_settings_missing_input_locked_pdf_and_oversized_page(self):
+        for settings in ({"dpi": 0}, {"dpi": 301}, {"tolerance": -1}, {"tolerance": True}, {"pages": "odd"}):
+            with self.subTest(settings=settings):
+                self.assertIn(next(iter(settings)), self.compare(PDF, PDF, **settings)["error"]["message"])
+        self.assertIn("revised", self.compare(PDF, None)["error"]["message"])
+        png = os.path.join(self.tmp, "image.png")
+        Image.new("RGB", (10, 10)).save(png)
+        self.assertIn("both inputs", self.compare(PDF, png)["error"]["message"])
+        locked = os.path.join(self.tmp, "locked.pdf")
+        with fitz.open(PDF) as doc:
+            doc.save(locked, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="x", owner_pw="y")
+        for left, right in ((PDF, locked), (locked, PDF)):
+            self.assertIn("decrypt", self.compare(left, right)["error"]["message"])
+        huge = self.pdf("huge.pdf", [[]], size=(10000, 10000))
+        self.assertIn("lower the dpi", self.compare(PDF, huge)["error"]["message"])
 
 
 class FillFormTests(AdapterTestCase):
@@ -677,6 +974,15 @@ class FillFormTests(AdapterTestCase):
     def seen(self, path, key):
         with fitz.open(path) as doc:
             return doc[0].get_text(clip=fitz.Rect(self.BOXES[key])).strip()
+
+    def test_fill_keeps_exact_decimal_text(self):
+        for number in ("123456789012345.68", "123456789012345.69", "123.40", "1e309"):
+            with self.subTest(number=number):
+                path = self.filled('{"name":' + number + '}')["path"]
+                self.assertEqual(self.stored(path)["name"], number)
+                self.assertEqual(self.seen(path, "name"), number)
+        conflict = '{"name":123456789012345.68,"name":123456789012345.69}'
+        self.assertIn("more than one answer", self.fill(conflict)["error"]["message"])
 
     def test_fill_text_checkbox_and_choices(self):
         out = self.filled({"name": "Ayesha Khan", "notes": "Line one\nLine two", "agree": True, "country": "Japan", "code": 42})

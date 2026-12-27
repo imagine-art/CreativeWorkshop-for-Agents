@@ -7,11 +7,13 @@ import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 
 from PIL import Image, ImageCms
 
@@ -320,6 +322,20 @@ class Adapter(unittest.TestCase):
         }})[0]["result"]["outputs"]["sprite_sheet"]
         self.assertEqual(_open_copy(result["path"]).getpixel((0, 0)), pixel)
 
+    def test_resampling_a_transparent_color_matches_explicit_alpha(self):
+        image = Image.new("RGB", (78, 56), "blue")
+        image.paste("red", (14, 10, 64, 46))
+        image.save(self.rgba, transparency=(0, 0, 255))
+        explicit = self.png("explicit.png", _open_copy(self.rgba).convert("RGBA"))
+        for op, settings in (("resize", {"width": 39}), ("scale", {"factor": 0.5}),
+                             ("rotate", {"degrees": 45, "expand": True})):
+            with self.subTest(operation=op):
+                results = []
+                for path in (self.rgba, explicit):
+                    out = self.invoke("image.geometry." + op, settings, path)["result"]["outputs"]["image"]
+                    results.append(_open_copy(out["path"]).convert("RGBA"))
+                self.assertEqual(results[0], results[1])
+
     def test_invert_keeps_a_png_transparent_color(self):
         image = Image.new("RGB", (2, 1), (10, 20, 30))
         image.putpixel((1, 0), (40, 50, 60))
@@ -369,6 +385,17 @@ class Adapter(unittest.TestCase):
         image = _open_copy(res["result"]["outputs"]["image"]["path"]).convert("RGBA")
         self.assertEqual(image.getpixel((0, 0))[3], 0)
         self.assertEqual(image.getpixel((28, 0)), (255, 255, 255, 255))
+
+    def test_rotate_preserves_16_bit_brightness(self):
+        for value in (32768, 49152, 65535):
+            path = self.png("gray.png", Image.new("I;16", (83, 59), value))
+            for angle in (45, 90):
+                with self.subTest(value=value, angle=angle):
+                    settings = {"degrees": angle, "expand": True}
+                    out = self.invoke("image.geometry.rotate", settings, path)["result"]["outputs"]["image"]
+                    with Image.open(out["path"]) as result:
+                        self.assertEqual(result.mode, "I;16")
+                        self.assertEqual(result.getpixel((result.width // 2, result.height // 2)), value)
 
     def test_crop_by_box_keeps_only_that_rectangle(self):
         out = self.invoke("image.geometry.crop@1", {"box": "4, 2, 10, 6", "aspect": 1, "gravity": "center"})
@@ -661,6 +688,18 @@ class Adapter(unittest.TestCase):
                 self.assertEqual(result.getpixel((1, 0)), image.convert("RGBA").getpixel((1, 0)))
                 self.assertTrue(out["props"]["has_alpha"])
 
+    def test_geometry_edits_reject_multiple_frames_before_writing(self):
+        frames = [Image.new("RGB", (8, 8), c) for c in ("red", "blue")]
+        for ext in ("png", "tiff", "gif", "webp"):
+            path = os.path.join(self.dir, f"multi.{ext}")
+            frames[0].save(path, save_all=True, append_images=frames[1:], duration=100)
+            for operation, settings in (("resize", {"width": 4}), ("auto-orient", {})):
+                with self.subTest(ext=ext, operation=operation):
+                    result = self.invoke("image.geometry." + operation, settings, path)
+                    self.assertNotIn("result", result)
+                    self.assertIn("single-frame", result["error"]["data"]["message"])
+                    self.assertFalse(os.path.exists(os.path.join(self.dir, "image.png")))
+
     def test_format_conversion_rejects_multipage_tiff_before_writing(self):
         path = os.path.join(self.dir, "pages.tiff")
         pages = [Image.new("RGB", (8, 8), color) for color in ("red", "green", "blue")]
@@ -751,6 +790,22 @@ class Adapter(unittest.TestCase):
                                      ("image.adjust.auto-enhance@1", {"mode": "equalize"}),
                                      ("image.adjust.threshold@1", {"auto": True})):
             self.assertIn("result", self.invoke(capability, settings, path))
+
+    def test_flip_refuses_16_bit_color_png_before_precision_loss(self):
+        from PIL import PngImagePlugin
+
+        for color_type, channels in ((2, 3), (6, 4)):
+            with self.subTest(channels=channels):
+                with open(self.rgba, "wb") as f:
+                    f.write(b"\x89PNG\r\n\x1a\n")
+                    PngImagePlugin.putchunk(f, b"IHDR", struct.pack(">IIBBBBB", 2, 1, 16, color_type, 0, 0, 0))
+                    row = b"\x00" + b"\x80\x00" * channels + b"\x80\x01" * channels
+                    PngImagePlugin.putchunk(f, b"IDAT", zlib.compress(row))
+                    PngImagePlugin.putchunk(f, b"IEND", b"")
+                response = self.invoke("image.geometry.flip")
+                self.assertNotIn("result", response)
+                self.assertIn("16-bit", response["error"]["data"]["message"])
+                self.assertFalse(os.path.exists(os.path.join(self.dir, "image.png")))
 
     def test_16_bit_grays_are_scaled_not_clipped_to_white(self):
         path = self.png("deep.png", Image.new("I;16", (8, 8), 20000))  # 78 in 8-bit
