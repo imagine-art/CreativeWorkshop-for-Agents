@@ -35,6 +35,7 @@ bindings:
   - document.scan.cleanup@1
   - document.extract.attachments@1
   - vector.convert.to-svg@1
+  - design.layout.render-html@1
 
 version: 0.10.0
 status: experimental

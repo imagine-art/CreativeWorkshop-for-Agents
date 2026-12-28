@@ -1,0 +1,17 @@
+capability: design.layout.render-html
+version: 1.0.0
+summary: Render an HTML and CSS layout to a PNG, JPEG, or WebP image at exact pixel dimensions.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  width:      { type: integer, minimum: 32, maximum: 8192, default: 1200, description: "output width in pixels" }
+  height:     { type: integer, minimum: 32, maximum: 8192, default: 630, description: "output height in pixels" }
+  format:     { type: string, enum: [png, jpeg, webp], default: png, description: "output image format" }
+  scale:      { type: number, minimum: 0.5, maximum: 4.0, default: 1.0, description: "device pixel scale factor applied when laying out the page" }
+  background: { type: string, default: "#ffffff", description: "canvas background hex color, or 'transparent' for PNG and WebP" }
+  margin:     { type: integer, minimum: 0, maximum: 256, default: 0, description: "outer margin in pixels around the rendered layout" }
+  css:        { type: string, default: "", description: "extra CSS rules applied on top of the document stylesheet" }
+  quality:    { type: integer, minimum: 1, maximum: 100, default: 92, description: "compression quality for JPEG and WebP output" }
+deterministic: true
