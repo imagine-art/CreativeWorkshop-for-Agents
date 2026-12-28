@@ -4994,5 +4994,91 @@ class GreenScreenTests(VideoFixture):
             self.key(plain, {"color": "#808080"})
 
 
+class TestTimelineRenderEdit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cw-timeline-test-")
+        self.ffmpeg = adapter.imageio_ffmpeg.get_ffmpeg_exe()
+        self.clip_a = self._make_clip("a.mp4", "0xcc3322", 1.2, 320, 180, freq=440)
+        self.clip_b = self._make_clip("b.mp4", "0x2266cc", 1.2, 240, 240, freq=660)
+        self.music = os.path.join(self.tmp, "music.wav")
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "sine=frequency=220:duration=2.0", "-ar", "48000", "-ac", "2", self.music],
+            check=True,
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _make_clip(self, name, color, dur, w, h, freq=440):
+        path = os.path.join(self.tmp, name)
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", f"color={color}:s={w}x{h}:d={dur}:r=25",
+             "-f", "lavfi", "-i", f"sine=frequency={freq}:duration={dur}",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path],
+            check=True,
+        )
+        return path
+
+    def _run(self, video, timeline_obj, **settings):
+        tl_path = os.path.join(self.tmp, f"tl_{len(os.listdir(self.tmp))}.json")
+        with open(tl_path, "w", encoding="utf-8") as fh:
+            json.dump(timeline_obj, fh)
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        return adapter.invoke({
+            "capability": "video.timeline.render-edit@1",
+            "inputs": {
+                "video": {"path": video, "format": "mp4"},
+                "timeline": {"path": tl_path, "format": "json"},
+            },
+            "settings": settings,
+            "output_dir": out_dir,
+        })["outputs"]["video"]
+
+    def test_multi_clip_crossfade_title_and_audio_mix(self):
+        tl = {
+            "clips": [
+                {"source": 0, "in": 0.0, "out": 0.9, "transition": {"type": "crossfade", "duration": 0.3}},
+                {"source": 1, "in": 0.0, "out": 0.9},
+            ],
+            "titles": [
+                {"text": "Multi Track Title", "start": 0.1, "end": 1.0, "position": "bottom", "font_size": 24, "color": "#ffffff"}
+            ],
+            "audio_tracks": [
+                {"path": self.music, "start": 0.0, "volume": 0.3, "fade_in": 0.1, "fade_out": 0.2}
+            ],
+        }
+        out = self._run(self.clip_a, tl, extra_videos=self.clip_b, width=320, height=180, fps=25)
+        self.assertEqual((out["props"]["width"], out["props"]["height"]), (320, 180))
+        self.assertEqual(out["props"]["clips"], 2)
+        self.assertEqual(out["props"]["titles"], 1)
+        self.assertEqual(out["props"]["audio_tracks"], 1)
+        self.assertAlmostEqual(out["props"]["duration"], 1.5, delta=0.2)
+
+    def test_cut_vs_speed_and_determinism(self):
+        tl = {
+            "clips": [
+                {"source": 0, "in": 0.0, "out": 1.0, "speed": 2.0, "transition": {"type": "cut"}},
+                {"source": 0, "in": 0.0, "out": 0.5, "speed": 1.0},
+            ]
+        }
+        out1 = self._run(self.clip_a, tl)
+        out2 = self._run(self.clip_a, tl)
+        self.assertAlmostEqual(out1["props"]["duration"], 1.0, delta=0.18)
+        with open(out1["path"], "rb") as f1, open(out2["path"], "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_rejects_invalid_timeline_ranges_and_sources(self):
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": []})
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": [{"source": 0, "in": 0.8, "out": 0.4}]})
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": [{"source": 3, "in": 0.0, "out": 0.5}]})
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": [{"source": 0, "in": 0.0, "out": 0.5, "transition": {"type": "starwipe"}}]})
+
+
 if __name__ == "__main__":
     unittest.main()

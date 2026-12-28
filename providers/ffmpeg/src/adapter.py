@@ -18,6 +18,10 @@ import zipfile
 from fractions import Fraction
 
 import imageio_ffmpeg
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+from timeline_render import render_edit as video_timeline_render_edit
 from fontTools.ttLib import TTFont
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
@@ -4318,6 +4322,7 @@ HANDLERS = {
     "video.subtitle.convert": ("subtitle", video_subtitle_convert),
     "video.subtitle.sync": ("subtitle", video_subtitle_sync),
     "video.timeline.apply-edit-blueprint": ("video", video_timeline_apply_edit_blueprint),
+    "video.timeline.render-edit": ("video", video_timeline_render_edit),
     "video.timeline.auto-clip": ("video", video_timeline_auto_clip),
     "video.timeline.change-speed": ("video", video_timeline_change_speed),
     "video.timeline.chapters": ("video", video_timeline_chapters),

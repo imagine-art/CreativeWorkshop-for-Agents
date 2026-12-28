@@ -103,6 +103,7 @@ bindings:
   - video.subtitle.convert@1
   - video.subtitle.sync@1
   - video.timeline.apply-edit-blueprint@1
+  - video.timeline.render-edit@1
   - video.timeline.auto-clip@1
   - video.timeline.change-speed@1
   - video.timeline.chapters@1

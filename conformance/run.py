@@ -86,6 +86,9 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.timeline.apply-edit-blueprint": {
         "blueprint": os.path.join(ROOT, "conformance", "fixtures", "data", "edit-blueprint.json"),
     },
+    "video.timeline.render-edit": {
+        "timeline": os.path.join(ROOT, "conformance", "fixtures", "data", "edit-timeline.json"),
+    },
 }
 
 
