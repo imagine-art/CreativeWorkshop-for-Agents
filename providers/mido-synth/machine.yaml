@@ -1,0 +1,32 @@
+machine: mido-synth
+kind: provider
+implements: provider-protocol@1
+summary: Polyphonic Standard MIDI File and JSON score synthesizer built on Mido and NumPy.
+
+upstream:
+  repo: https://github.com/mido/mido
+  package: pypi:mido
+  version: "1.3.3"
+  license: MIT
+  forms: [library]
+  also:
+    - repo: https://github.com/numpy/numpy
+      version: "2.2.6"
+      license: BSD-3-Clause
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.synthesize.midi@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
