@@ -1,0 +1,14 @@
+capability: document.convert.office-to-pdf
+version: 1.0.0
+summary: Convert office documents (DOCX, XLSX, PPTX, ODT, RTF) into a PDF document.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  paper:          { type: string, enum: [a4, us-letter, legal, a3], default: a4, description: "page size for the generated PDF" }
+  orientation:    { type: string, enum: [auto, portrait, landscape], default: auto, description: "page orientation (auto uses landscape for presentations and wide spreadsheets)" }
+  margin_mm:      { type: number, minimum: 5, maximum: 50, default: 18, description: "page margin in millimeters" }
+  include_images: { type: boolean, default: true, description: "embed pictures found inside office packages" }
+  sheet:          { type: string, default: "", description: "for spreadsheets, render only the named worksheet (empty renders all sheets)" }
+deterministic: true

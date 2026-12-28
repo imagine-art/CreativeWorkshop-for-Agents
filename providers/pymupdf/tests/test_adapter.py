@@ -2365,5 +2365,146 @@ class ImagesToPdfTests(AdapterTestCase):
                 self.assertFalse(os.path.exists(os.path.join(self.tmp, "pictures.pdf")))
 
 
+class TestOfficeToPdf(AdapterTestCase):
+    def _run(self, path, **settings):
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        return self.call({"method": "invoke", "params": {
+            "capability": "document.convert.office-to-pdf@1",
+            "inputs": {"document": {"path": path, "format": os.path.splitext(path)[1].lstrip(".")}},
+            "settings": settings,
+            "output_dir": out_dir,
+        }})[0]
+
+    def _make_docx(self, name="report.docx"):
+        path = os.path.join(self.tmp, name)
+        img_buf = io.BytesIO()
+        Image.new("RGB", (40, 20), (20, 120, 220)).save(img_buf, format="PNG")
+        doc_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+            ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+            ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<w:body>'
+            '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Quarterly Brief</w:t></w:r></w:p>'
+            '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Revenue grew 24 percent.</w:t></w:r></w:p>'
+            '<w:tbl>'
+            '<w:tr><w:tc><w:p><w:r><w:t>Region</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Total</w:t></w:r></w:p></w:tc></w:tr>'
+            '<w:tr><w:tc><w:p><w:r><w:t>EMEA</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>420</w:t></w:r></w:p></w:tc></w:tr>'
+            '</w:tbl>'
+            '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p>'
+            '</w:body></w:document>'
+        )
+        rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/chart.png"/>'
+            '</Relationships>'
+        )
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("word/document.xml", doc_xml)
+            zf.writestr("word/_rels/document.xml.rels", rels_xml)
+            zf.writestr("word/media/chart.png", img_buf.getvalue())
+        return path
+
+    def _make_pptx(self, name="deck.pptx"):
+        path = os.path.join(self.tmp, name)
+        pres_xml = '<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>'
+        slide1 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+            ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<p:cSld><p:spTree>'
+            '<p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>'
+            '<p:txBody><a:p><a:r><a:t>Product Roadmap</a:t></a:r></a:p></p:txBody></p:sp>'
+            '<p:sp><p:nvSpPr><p:nvPr/></p:nvSpPr>'
+            '<p:txBody><a:p><a:r><a:t>Milestone One Ready</a:t></a:r></a:p></p:txBody></p:sp>'
+            '</p:spTree></p:cSld></p:sld>'
+        )
+        slide2 = slide1.replace("Product Roadmap", "Next Quarter").replace("Milestone One Ready", "Ship v2")
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("ppt/presentation.xml", pres_xml)
+            zf.writestr("ppt/slides/slide1.xml", slide1)
+            zf.writestr("ppt/slides/slide2.xml", slide2)
+        return path
+
+    def _make_odt(self, name="notes.odt"):
+        path = os.path.join(self.tmp, name)
+        content = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
+            ' xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
+            '<office:body><office:text>'
+            '<text:h text:outline-level="1">Meeting Notes</text:h>'
+            '<text:p>Action item: publish release notes.</text:p>'
+            '</office:text></office:body></office:document-content>'
+        )
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+            zf.writestr("content.xml", content)
+        return path
+
+    def test_converts_docx_with_table_and_image_deterministically(self):
+        docx = self._make_docx()
+        r1 = self._run(docx, paper="a4", margin_mm=15)
+        r2 = self._run(docx, paper="a4", margin_mm=15)
+        self.assertIn("result", r1)
+        out1 = r1["result"]["outputs"]["document"]
+        out2 = r2["result"]["outputs"]["document"]
+        self.assertEqual(out1["props"]["source_format"], "docx")
+        with fitz.open(out1["path"]) as doc:
+            text = doc[0].get_text()
+            self.assertIn("Quarterly Brief", text)
+            self.assertIn("Revenue grew 24 percent.", text)
+            self.assertIn("EMEA", text)
+            self.assertGreaterEqual(len(doc[0].get_images()), 1)
+        with open(out1["path"], "rb") as f1, open(out2["path"], "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_converts_xlsx_fixture_and_handles_missing_sheet(self):
+        xlsx = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.xlsx")
+        res = self._run(xlsx)
+        self.assertIn("result", res)
+        out = res["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["source_format"], "xlsx")
+        self.assertGreaterEqual(out["props"]["pages"], 1)
+        bad = self._run(xlsx, sheet="NoSuchSheet")
+        self.assertIn("error", bad)
+
+    def test_converts_pptx_to_landscape_multi_page_pdf(self):
+        pptx = self._make_pptx()
+        res = self._run(pptx)
+        self.assertIn("result", res)
+        out = res["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["orientation"], "landscape")
+        self.assertEqual(out["props"]["pages"], 2)
+        with fitz.open(out["path"]) as doc:
+            self.assertIn("Product Roadmap", doc[0].get_text())
+            self.assertIn("Next Quarter", doc[1].get_text())
+
+    def test_converts_odt_and_rtf(self):
+        odt_res = self._run(self._make_odt())
+        self.assertIn("result", odt_res)
+        with fitz.open(odt_res["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertIn("Meeting Notes", doc[0].get_text())
+
+        rtf_path = os.path.join(self.tmp, "memo.rtf")
+        with open(rtf_path, "w", encoding="utf-8") as fh:
+            fh.write(r"{\rtf1\ansi{\fonttbl\f0 Helvetica;}\b Urgent Memo\b0\par Ship on Friday.}")
+        rtf_res = self._run(rtf_path)
+        self.assertIn("result", rtf_res)
+        with fitz.open(rtf_res["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertIn("Urgent Memo", doc[0].get_text())
+            self.assertIn("Ship on Friday.", doc[0].get_text())
+
+    def test_rejects_unsupported_file_and_invalid_settings(self):
+        bad_file = os.path.join(self.tmp, "random.bin")
+        with open(bad_file, "wb") as fh:
+            fh.write(b"not an office file")
+        self.assertIn("error", self._run(bad_file))
+        docx = self._make_docx("valid.docx")
+        self.assertIn("error", self._run(docx, paper="tabloid"))
+        self.assertIn("error", self._run(docx, margin_mm=2))
+
+
 if __name__ == "__main__":
     unittest.main()

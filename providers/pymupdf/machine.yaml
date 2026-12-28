@@ -33,6 +33,7 @@ bindings:
   - document.pdf.bookmarks@1
   - document.pdf.split-bookmarks@1
   - document.scan.cleanup@1
+  - document.convert.office-to-pdf@1
   - document.extract.attachments@1
   - vector.convert.to-svg@1
 
