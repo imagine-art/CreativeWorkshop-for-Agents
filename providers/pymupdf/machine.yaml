@@ -1,7 +1,7 @@
 machine: pymupdf
 kind: provider
 implements: provider-protocol@1
-summary: Photos to PDF, scan cleanup and interleaving, PDF comparison, booklet printing, permanent redaction, compression, attachment extraction, PDF-to-SVG export, and Illustrator layers to a layered PSD via PyMuPDF in an isolated process boundary.
+summary: Photos to PDF, scan cleanup and interleaving, PDF comparison, booklet and multi-page-per-sheet printing, permanent redaction, compression, attachment extraction, PDF-to-SVG export, and Illustrator layers to a layered PSD via PyMuPDF in an isolated process boundary.
 
 upstream:
   repo: https://github.com/pymupdf/PyMuPDF
@@ -28,13 +28,14 @@ bindings:
   - document.pdf.compress@1
   - document.pdf.compare@1
   - document.pdf.booklet@1
+  - document.pdf.impose@1
   - document.pdf.interleave@1
   - document.pdf.bookmarks@1
   - document.scan.cleanup@1
   - document.extract.attachments@1
   - vector.convert.to-svg@1
 
-version: 0.8.1
+version: 0.9.0
 status: experimental
 license: Apache-2.0
 maintainers: []

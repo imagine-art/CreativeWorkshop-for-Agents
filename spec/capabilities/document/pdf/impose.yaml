@@ -1,0 +1,41 @@
+capability: document.pdf.impose
+version: 1.0.0
+summary: Put several PDF pages on each printed sheet (n-up), such as two or four to a page, for handouts that save paper.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  pages_per_sheet:
+    type: integer
+    enum: [2, 4, 6, 8, 9, 16]
+    default: 2
+    description: Number of pages placed on each side of a sheet.
+  paper:
+    type: string
+    enum: [a3, a4, a5, us-letter, us-legal]
+    default: a4
+    description: Size of the sheet you print on.
+  orientation:
+    type: string
+    enum: [auto, portrait, landscape]
+    default: auto
+    description: How the sheet is turned. Auto picks the one that keeps the pages largest.
+  binding:
+    type: string
+    enum: [left, right]
+    default: left
+    description: Side the document is bound on. Right places the pages from right to left, as for Arabic, Hebrew or Urdu.
+  margin_mm:
+    type: number
+    minimum: 0
+    maximum: 50
+    default: 5
+    description: Empty space in millimetres along the edges of the sheet.
+  gap_mm:
+    type: number
+    minimum: 0
+    maximum: 50
+    default: 5
+    description: Empty space in millimetres between the pages.
+deterministic: true

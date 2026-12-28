@@ -23,6 +23,8 @@ from fitz import mupdf
 from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence
 
 PROVIDER = "pymupdf"
+SMALLEST_PLACE = 28     # points, about a centimetre: less than this holds no page worth printing
+SMALL_PRINT = 0.35      # below this, 10 point text is under 3.5 points
 fitz.set_messages(stream=sys.stderr)    # MuPDF prints warnings about damaged files, which must not mix with the replies
 
 
@@ -822,6 +824,115 @@ def pdf_booklet(inp, s, out_dir):
     return {"document": {"path": out, "format": "pdf",
                          "props": {"format": "pdf", "pages": total // 2, "sheets": total // 4,
                                    "blank_pages": blanks, "bytes": os.path.getsize(out)}}}
+
+
+def _sheet_layout(sizes, count, paper, orientation, margin, gap):
+    """The sheet size, columns, rows and place size that keep the pages largest."""
+    short, long = fitz.paper_size(paper.removeprefix("us-"))
+    sheets = {"portrait": (short, long), "landscape": (long, short)}
+    rows = max(n for n in range(1, count + 1) if count % n == 0 and n * n <= count)
+    best = None
+    for name, (width, height) in sheets.items():
+        if orientation not in ("auto", name):
+            continue
+        for across, down in ((count // rows, rows), (rows, count // rows)):
+            place = ((width - 2 * margin - (across - 1) * gap) / across,
+                     (height - 2 * margin - (down - 1) * gap) / down)
+            if min(place) < SMALLEST_PLACE:
+                continue
+            scales = [min(place[0] / w, place[1] / h) for w, h in sizes]
+            if best is None or sum(scales) > sum(best[-1]) * (1 + 1e-9):
+                best = name, (width, height), across, down, place, scales
+    if best is None:
+        raise ValueError(f"{count} pages do not fit on this paper with these margins and gaps. "
+                         "Use smaller ones, fewer pages per sheet or larger paper")
+    return best
+
+
+def pdf_impose(inp, s, out_dir):
+    count = s.get("pages_per_sheet", 2)
+    paper, orientation = s.get("paper", "a4"), s.get("orientation", "auto")
+    binding = s.get("binding", "left")
+    if type(count) is not int or count not in (2, 4, 6, 8, 9, 16):
+        raise ValueError("pages_per_sheet must be 2, 4, 6, 8, 9 or 16")
+    if paper not in ("a3", "a4", "a5", "us-letter", "us-legal"):
+        raise ValueError("paper must be a3, a4, a5, us-letter or us-legal")
+    if orientation not in ("auto", "portrait", "landscape"):
+        raise ValueError("orientation must be auto, portrait or landscape")
+    if binding not in ("left", "right"):
+        raise ValueError("binding must be left or right")
+    spaces = []
+    for name in ("margin_mm", "gap_mm"):
+        value = s.get(name, 5)
+        if type(value) not in (int, float) or not 0 <= value <= 50:
+            raise ValueError(f"{name} must be a number between 0 and 50")
+        spaces.append(value * 72 / 25.4)
+    margin, gap = spaces
+
+    out = os.path.join(out_dir, "imposed.pdf")
+    with fitz.open(inp) as source, fitz.open() as result:
+        _require_unlocked(source)
+        if not source.is_pdf or not len(source):
+            raise ValueError("this needs a PDF with at least one page")
+        # show_pdf_page copies the artwork without the document's layer visibility settings.
+        if source.get_ocgs():
+            raise ValueError("this PDF has layers that could reveal hidden artwork when printed. "
+                             "Export a flat PDF with only the artwork you want to print")
+        # Baking removes links, and it is the page as shown that they are measured on.
+        shown, links = [page.rect for page in source], [page.get_links() for page in source]
+        orientation, (width, height), across, down, place, scales = _sheet_layout(
+            [(r.width, r.height) for r in shown], count, paper, orientation, margin, gap)
+        _bake_for_print(source)
+
+        spots = []          # where each page ends up: its sheet and its rectangle there
+        for index, (rect, scale) in enumerate(zip(shown, scales)):
+            sheet, position = divmod(index, count)
+            row, column = divmod(position, across)
+            if binding == "right":
+                column = across - 1 - column
+            left = margin + column * (place[0] + gap) + (place[0] - rect.width * scale) / 2
+            top = margin + row * (place[1] + gap) + (place[1] - rect.height * scale) / 2
+            spots.append((sheet, fitz.Rect(left, top, left + rect.width * scale, top + rect.height * scale)))
+            if not position:
+                result.new_page(width=width, height=height)
+            page = source[index]
+            # Import the unrotated crop box, then apply the clockwise
+            # display rotation in the placement (positive is counterclockwise).
+            rotation = page.rotation
+            if rotation:
+                page.set_rotation(0)
+            result[sheet].show_pdf_page(spots[index][1], source, index, rotate=-rotation)
+
+        left_out = 0
+        for (sheet, spot), rect, scale, found in zip(spots, shown, scales, links):
+            move = fitz.Matrix(scale, 0, 0, scale, spot.x0 - rect.x0 * scale, spot.y0 - rect.y0 * scale)
+            for link in found:
+                area = (link["from"] & rect) * move
+                target = link.get("page", -1)
+                if area.is_empty:
+                    continue
+                if link["kind"] == fitz.LINK_URI:
+                    result[sheet].insert_link({"kind": fitz.LINK_URI, "from": area, "uri": link["uri"]})
+                elif (link["kind"] in (fitz.LINK_GOTO, fitz.LINK_NAMED) and type(target) is int
+                      and 0 <= target < len(spots)):
+                    result[sheet].insert_link({"kind": fitz.LINK_GOTO, "from": area, "page": spots[target][0],
+                                               "to": spots[target][1].tl, "zoom": 0})
+                else:
+                    left_out += 1       # it opens another file or runs a command
+        result.save(out, deflate=True, no_new_id=True)
+        props = {"format": "pdf", "pages": len(result), "source_pages": len(source), "pages_per_sheet": count,
+                 "columns": across, "rows": down, "orientation": orientation,
+                 "empty_places": -len(source) % count, "smallest_scale_percent": round(min(scales) * 100, 1),
+                 "bytes": os.path.getsize(out)}
+    warnings = []
+    if min(scales) < SMALL_PRINT:
+        warnings.append(f"Pages shrink to {min(scales):.0%} of their size, so small text may be hard to read. "
+                        "Choose fewer pages per sheet or larger paper")
+    if left_out:
+        warnings.append(f"Links that open other files or run commands were left out: {left_out}")
+    if warnings:
+        props["warnings"] = warnings
+    return {"document": {"path": out, "format": "pdf", "props": props}}
 
 
 def _split_paths(value):
@@ -1747,6 +1858,7 @@ HANDLERS = {
     "document.pdf.compress": pdf_compress,
     "document.pdf.compare": pdf_compare,
     "document.pdf.booklet": pdf_booklet,
+    "document.pdf.impose": pdf_impose,
     "document.pdf.interleave": pdf_interleave,
     "document.pdf.bookmarks": pdf_bookmarks,
     "document.scan.cleanup": scan_cleanup,

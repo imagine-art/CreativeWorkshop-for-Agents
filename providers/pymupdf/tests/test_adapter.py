@@ -858,6 +858,166 @@ class PyMuPdfTests(AdapterTestCase):
             self.assertIn("document.pdf.decrypt", reply["error"]["message"])
 
 
+class ImposeTests(AdapterTestCase):
+    def request(self, source, out_dir=None, **settings):
+        return {"method": "invoke", "params": {
+            "capability": "document.pdf.impose@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": out_dir or self.tmp}}
+
+    def impose(self, source, **settings):
+        return self.call(self.request(source, **settings))[0]["result"]["outputs"]["document"]
+
+    def numbered(self, count, size=(595, 842)):
+        path = os.path.join(self.tmp, "numbered.pdf")
+        with fitz.open() as doc:
+            for number in range(1, count + 1):
+                page = doc.new_page(width=size[0], height=size[1])
+                page.insert_text((size[0] / 2 - 20, size[1] / 2), f"p{number}", fontsize=40)
+            doc.save(path)
+        return path
+
+    def places(self, result):
+        """The page number at each place of each sheet, in rows from the top left."""
+        across, down = result["props"]["columns"], result["props"]["rows"]
+        with fitz.open(result["path"]) as doc:
+            return [[page.get_text(clip=fitz.Rect(page.rect.width * c / across, page.rect.height * r / down,
+                                                  page.rect.width * (c + 1) / across, page.rect.height * (r + 1) / down)).strip()
+                     for r in range(down) for c in range(across)] for page in doc]
+
+    def test_pages_run_along_the_rows_from_the_binding_side(self):
+        source = self.numbered(6)
+        left = self.impose(source, pages_per_sheet=4)
+        self.assertEqual(self.places(left), [["p1", "p2", "p3", "p4"], ["p5", "p6", "", ""]])
+        self.assertEqual({k: left["props"][k] for k in ("pages", "source_pages", "empty_places", "columns", "rows")},
+                         {"pages": 2, "source_pages": 6, "empty_places": 2, "columns": 2, "rows": 2})
+        right = self.impose(source, pages_per_sheet=4, binding="right")
+        self.assertEqual(self.places(right), [["p2", "p1", "p4", "p3"], ["p6", "p5", "", ""]])
+
+    def test_auto_orientation_keeps_the_pages_largest(self):
+        cases = [((595, 842), 2, "landscape", 2, 1), ((595, 842), 4, "portrait", 2, 2), ((595, 842), 8, "landscape", 4, 2),
+                 ((960, 540), 2, "portrait", 1, 2), ((960, 540), 6, "landscape", 2, 3), ((595, 842), 16, "portrait", 4, 4)]
+        for size, count, orientation, across, down in cases:
+            with self.subTest(size=size, count=count):
+                result = self.impose(self.numbered(count, size), pages_per_sheet=count)
+                self.assertEqual([result["props"][k] for k in ("orientation", "columns", "rows")], [orientation, across, down])
+                self.assertEqual(self.places(result), [[f"p{n}" for n in range(1, count + 1)]])
+
+    def test_paper_and_orientation_can_be_chosen(self):
+        source = self.numbered(2)
+        for paper, orientation, size in (("us-letter", "portrait", (612, 792)), ("a3", "landscape", (1191, 842)),
+                                         ("a5", "auto", (595, 420))):
+            with self.subTest(paper=paper):
+                result = self.impose(source, paper=paper, orientation=orientation)
+                with fitz.open(result["path"]) as doc:
+                    self.assertEqual(tuple(doc[0].rect[2:]), size)
+
+    def test_pages_keep_their_shape_and_stay_inside_margins_and_gaps(self):
+        source = os.path.join(self.tmp, "boxes.pdf")
+        with fitz.open() as doc:
+            for angle in (0, 90, 180, 270):
+                page = doc.new_page(width=320, height=500)
+                crop = fitz.Rect(40, 50, 240, 450)
+                page.draw_rect(crop, color=None, fill=(0, 0, 1))
+                page.draw_rect((40, 50, 80, 90), color=None, fill=(1, 0, 0))
+                page.set_cropbox(crop)
+                page.set_rotation(angle)
+            doc.save(source)
+        result = self.impose(source, pages_per_sheet=4, orientation="portrait", margin_mm=25.4, gap_mm=12.7)
+        with fitz.open(result["path"]) as doc:
+            page = doc[0]
+            self.assertEqual(page.get_images(), [])
+            boxes = [d["rect"] for d in page.get_drawings() if d["fill"] == (0, 0, 1)]
+            # A4 less 72 point margins and a 36 point gap leaves places of 207.5 x 331.
+            for box, (x, y), wide in zip(boxes, ((72, 72), (315.5, 72), (72, 439), (315.5, 439)), (False, True) * 2):
+                width, height = (207.5, 103.75) if wide else (165.5, 331)
+                expected = (x + (207.5 - width) / 2, y + (331 - height) / 2)
+                for actual, wanted in zip(box, (*expected, expected[0] + width, expected[1] + height)):
+                    self.assertAlmostEqual(actual, wanted, places=1)
+            pixels = page.get_pixmap()
+            for box, corner in zip(boxes, ("tl", "tr", "br", "bl")):      # where the red mark is after each turn
+                point = getattr(box, corner)
+                x = point.x + (5 if "l" in corner else -5)
+                y = point.y + (5 if "t" in corner else -5)
+                self.assertEqual(pixels.pixel(int(x), int(y)), (255, 0, 0))
+
+    def test_links_stay_on_their_text_and_lead_to_the_new_place(self):
+        source = os.path.join(self.tmp, "links.pdf")
+        with fitz.open() as doc:
+            for number, angle in enumerate((0, 90, 180, 270, 0)):
+                page = doc.new_page(width=400, height=600)
+                page.insert_text((100, 200), f"web{number}", fontsize=30)
+                page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(100, 175, 170, 205), "uri": f"https://example.com/{number}"})
+                page.set_cropbox(fitz.Rect(50, 100, 350, 500))
+                page.set_rotation(angle)
+            doc[0].insert_text((100, 300), "next", fontsize=30)
+            doc[0].insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(50, 175, 120, 205), "page": 4, "to": fitz.Point(0, 0)})
+            doc[0].insert_link({"kind": fitz.LINK_LAUNCH, "from": fitz.Rect(50, 230, 120, 260), "file": "setup.exe"})
+            doc.save(source)
+        result = self.impose(source, pages_per_sheet=4, gap_mm=0, margin_mm=0)
+        with fitz.open(result["path"]) as doc:
+            found = {}
+            for page in doc:
+                for link in page.get_links():
+                    if link["kind"] == fitz.LINK_URI:
+                        found[link["uri"]] = page.get_text(clip=link["from"] + (-2, -2, 2, 2)).strip()
+                    else:
+                        self.assertEqual((page.number, link["kind"], link["page"]), (0, fitz.LINK_GOTO, 1))
+                        inner = link
+            self.assertEqual(found, {f"https://example.com/{n}": f"web{n}" for n in range(5)})
+            self.assertAlmostEqual(inner["to"].y, 12.0, delta=13)       # the fifth page, at the top left of sheet two
+            self.assertEqual(sum(len(page.get_links()) for page in doc), 6)
+        self.assertIn("left out: 1", result["props"]["warnings"][-1])
+
+    def test_marks_and_fields_are_printed_without_screen_notes(self):
+        source = os.path.join(self.tmp, "form.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page(width=300, height=400)
+            page.add_freetext_annot((20, 20, 250, 50), "Approved")
+            page.add_freetext_annot((20, 140, 250, 170), "Private").set_flags(0)
+            field = fitz.Widget()
+            field.field_type = fitz.PDF_WIDGET_TYPE_TEXT
+            field.field_name, field.field_value = "attendee", "Alex"
+            field.rect = fitz.Rect(20, 240, 200, 270)
+            page.add_widget(field)
+            doc.save(source)
+        with fitz.open(self.impose(source)["path"]) as doc:
+            text = doc[0].get_text()
+            self.assertIn("Approved", text)
+            self.assertIn("Alex", text)
+            self.assertNotIn("Private", text)
+            self.assertFalse(list(doc[0].widgets()))
+
+    def test_says_when_pages_do_not_fit_or_become_tiny(self):
+        source = self.numbered(2)
+        reply = self.call(self.request(source, pages_per_sheet=16, paper="a5", margin_mm=50, gap_mm=50))[0]
+        self.assertIn("do not fit", reply["error"]["message"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "imposed.pdf")))
+        self.assertIn("22%", self.impose(source, pages_per_sheet=16)["props"]["warnings"][0])
+        self.assertNotIn("warnings", self.impose(source, pages_per_sheet=4)["props"])
+
+    def test_rejects_invalid_settings_layers_and_locked_files(self):
+        for key, value in (("pages_per_sheet", 3), ("pages_per_sheet", True), ("paper", "b5"), ("orientation", "wide"),
+                           ("binding", "top"), ("margin_mm", -1), ("margin_mm", True), ("gap_mm", 51), ("gap_mm", "wide")):
+            with self.subTest(key=key, value=value):
+                self.assertIn(key, self.call(self.request(PDF, **{key: value}))[0]["error"]["message"])
+        layers, locked = os.path.join(self.tmp, "layers.pdf"), os.path.join(self.tmp, "locked.pdf")
+        with fitz.open() as doc:
+            doc.new_page().insert_text((50, 50), "Proof only", oc=doc.add_ocg("Draft", on=False))
+            doc.save(layers)
+        with fitz.open(PDF) as doc:
+            doc.save(locked, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="x", owner_pw="y")
+        for path, word in ((layers, "layers"), (locked, "document.pdf.decrypt")):
+            self.assertIn(word, self.call(self.request(path))[0]["error"]["message"])
+
+    def test_the_same_input_gives_identical_files(self):
+        replies = self.call(*(self.request(PDF, tempfile.mkdtemp(dir=self.tmp), pages_per_sheet=4) for _ in range(2)))
+        contents = []
+        for reply in replies:
+            with open(reply["result"]["outputs"]["document"]["path"], "rb") as f:
+                contents.append(f.read())
+        self.assertEqual(*contents)
+
+
 class InterleaveTests(AdapterTestCase):
     def scan(self, name, numbers):
         path = os.path.join(self.tmp, name + ".pdf")
