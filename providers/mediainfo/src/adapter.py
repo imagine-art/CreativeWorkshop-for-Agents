@@ -144,7 +144,7 @@ def _hdr(track):
 
 def _rotation(track):
     """Clockwise degrees a player turns the stored picture."""
-    value = _whole(track.rotation)
+    value = _number(track.rotation)
     return None if value is None else value % 360
 
 
