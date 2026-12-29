@@ -14,6 +14,8 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 MELODY_JSON = os.path.join(ROOT, "conformance", "fixtures", "data", "melody.json")
+MELODY_MID = os.path.join(ROOT, "conformance", "fixtures", "midi", "melody.mid")
+CW = os.path.join(ROOT, "bin", "cw")
 
 
 class MidoSynthTests(unittest.TestCase):
@@ -42,15 +44,16 @@ class MidoSynthTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _call(self, path, **settings):
+    def _call(self, path, port="midi", **settings):
         out_dir = tempfile.mkdtemp(dir=self.tmp)
+        fmt = os.path.splitext(path)[1].lstrip(".").lower() or "mid"
         req = {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "invoke",
             "params": {
                 "capability": "audio.synthesize.midi@1",
-                "inputs": {"midi": {"path": path, "format": "json"}},
+                "inputs": {port: {"path": path, "format": fmt}},
                 "settings": settings,
                 "output_dir": out_dir,
             },
@@ -88,18 +91,32 @@ class MidoSynthTests(unittest.TestCase):
         self.assertLess(fast["props"]["duration"], normal["props"]["duration"])
 
     def test_synthesizes_json_melody_fixture(self):
-        resp = self._call(MELODY_JSON, sample_rate=48000, reverb=0.2)
+        resp = self._call(MELODY_JSON, port="score", sample_rate=48000, reverb=0.2)
         self.assertIn("result", resp)
         props = resp["result"]["outputs"]["audio"]["props"]
         self.assertEqual(props["source_kind"], "json")
         self.assertEqual(props["sample_rate"], 48000)
         self.assertEqual(props["note_count"], 8)
 
+    def test_cli_synthesizes_midi_file_from_disk(self):
+        out = os.path.join(self.tmp, "from-cli.wav")
+        env = os.environ.copy()
+        env["PATH"] = os.path.join(ROOT, ".cw", "bin") + os.pathsep + env.get("PATH", "")
+        proc = subprocess.run(
+            [CW, "run", "audio.synthesize.midi", MELODY_MID, "-o", out],
+            capture_output=True, text=True, encoding="utf-8", env=env, cwd=self.tmp,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        self.assertTrue(os.path.isfile(out))
+        with wave.open(out, "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 2)
+            self.assertGreater(wf.getnframes(), 0)
+
     def test_rejects_empty_score_and_invalid_settings(self):
         empty = os.path.join(self.tmp, "empty.json")
         with open(empty, "w", encoding="utf-8") as fh:
             json.dump({"notes": []}, fh)
-        self.assertIn("error", self._call(empty))
+        self.assertIn("error", self._call(empty, port="score"))
         self.assertIn("error", self._call(self.mid_path, sample_rate=12345))
         self.assertIn("error", self._call(self.mid_path, instrument="kazoo"))
         self.assertIn("error", self._call(self.mid_path, tempo_scale=10.0))

@@ -32,6 +32,10 @@ types:
     home: audio
     interchange: [wav, flac]
     extensions: [wav, mp3, flac, ogg, m4a, aac, opus, aiff, wma]
+  Midi:
+    home: audio           # a Standard MIDI score of timed notes, not rendered audio
+    interchange: [mid]
+    extensions: [mid, midi]
   Subtitle:
     home: video
     interchange: [srt, vtt]

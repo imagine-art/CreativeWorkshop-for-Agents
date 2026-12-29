@@ -2,7 +2,8 @@ capability: audio.synthesize.midi
 version: 1.0.0
 summary: Synthesize a Standard MIDI file or JSON note sequence into stereo WAV audio.
 inputs:
-  midi: { type: Data, primary: true }
+  midi:  { type: Midi, primary: true }
+  score: { type: Data, optional: true, description: "JSON note sequence used instead of a MIDI file" }
 outputs:
   audio: { type: Audio, primary: true }
 settings:

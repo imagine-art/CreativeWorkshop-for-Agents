@@ -337,7 +337,9 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise LookupError(cap)
-    inp = next(iter(params["inputs"].values()))["path"]
+    inputs = params["inputs"]
+    chosen = inputs.get("midi") or inputs.get("score") or next(iter(inputs.values()))
+    inp = chosen["path"]
     return {"outputs": HANDLERS[cap](inp, params.get("settings") or {}, params["output_dir"])}
 
 
