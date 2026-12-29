@@ -1,0 +1,12 @@
+capability: audio.separate.melody-drums
+version: 1.0.0
+summary: Split music into two tracks, the notes that ring and the drums that hit, in seconds and without an AI model.
+inputs:
+  audio: { type: Audio, primary: true, description: "a song, a loop or a live recording" }
+outputs:
+  melody: { type: Audio, primary: true, description: "voices, strings, keys and pads, as long as the input and with its channels" }
+  drums: { type: Audio, description: "drums, claps, clicks and the attack of plucked notes" }
+settings:
+  strictness: { type: number, minimum: 1, maximum: 8, default: 1, description: "1 distributes all the sound between the two tracks; 2 to 4 leaves out what is unclear, for cleaner parts" }
+  format: { type: string, enum: [wav, flac], default: wav, description: "both keep the full quality" }
+deterministic: true

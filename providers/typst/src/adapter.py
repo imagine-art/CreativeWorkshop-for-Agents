@@ -143,8 +143,26 @@ HANDLERS = {
 }
 
 
+def photo_calendar(inp, s, out_dir, events=None):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import photo_calendar as calendar_pages
+    return calendar_pages.write(inp, _read_text(events) if events else "", s, out_dir, UNDATED)
+
+
+def flipbook(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import flipbook as leaves
+    return leaves.write(inp, s, out_dir, UNDATED)
+
+
 def invoke(params):
+    if params["capability"].split("@")[0] == "document.generate.photo-calendar":
+        inputs = params["inputs"]
+        return {"outputs": photo_calendar(inputs["photos"]["path"], params.get("settings") or {}, params["output_dir"],
+                                          (inputs.get("events") or {}).get("path"))}
     cap = params["capability"].split("@")[0]
+    if cap == "document.generate.flipbook":
+        return {"outputs": flipbook(params["inputs"]["frames"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap not in HANDLERS:
         raise LookupError(cap)
     port = "text" if cap == "document.generate.typeset" else "data"

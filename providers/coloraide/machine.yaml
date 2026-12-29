@@ -19,6 +19,7 @@ fusable: false
 bindings:
   - color.convert.values@1
   - color.accessibility.contrast@1
+  - color.accessibility.contrast-grid@1
   - color.accessibility.fix-contrast@1
   - color.accessibility.simulate-cvd@1
   - color.palette.harmony@1
@@ -26,7 +27,7 @@ bindings:
   - color.palette.swatches@1
   - color.palette.export-tokens@1
   - color.generate.pattern@1
-version: 0.4.0
+version: 0.5.0
 status: experimental
 license: Apache-2.0
 maintainers: []

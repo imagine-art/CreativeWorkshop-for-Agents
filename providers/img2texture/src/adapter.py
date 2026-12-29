@@ -40,6 +40,7 @@ def _to_rgb(image, icc):
     if alpha:
         image = image.convert("RGB")
         image.putalpha(alpha)
+        image.info.pop("transparency", None)    # a see-through palette colour is in the alpha now
     return image, icc
 
 

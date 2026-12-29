@@ -1,0 +1,17 @@
+capability: font.generate.handwriting
+version: 1.0.0
+title: Turn your handwriting into a font
+summary: Turn a photo or scan of a filled-in handwriting sheet into a font of your own handwriting, with accented letters and kerning.
+inputs:
+  image: { type: Image, primary: true, description: "photo or scan of the sheet from font.generate.handwriting-sheet, with all of its black squares in view" }
+outputs:
+  font: { type: Font, primary: true }
+  report: { type: Data, description: "which characters were read, added and missing, and which letters ran into the next box" }
+settings:
+  extra_images: { type: string, default: "", description: "comma-separated paths to pictures of the second and third page" }
+  name:       { type: string, default: "", description: "name of the font; empty uses the one printed on the sheet" }
+  format:     { type: string, enum: [ttf, woff2], default: ttf, description: "ttf for apps, woff2 for websites" }
+  spacing:    { type: number, minimum: 0, maximum: 3, default: 1.0, description: "space between letters, compared with the usual amount" }
+  straighten: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how much letters that miss the line are moved to it; 0 keeps them where they were written" }
+  thicken:    { type: number, minimum: 0, maximum: 60, default: 0, description: "make thin pen lines thicker, in thousandths of the font size" }
+deterministic: true

@@ -283,6 +283,36 @@ class FontToolsTests(unittest.TestCase):
             names = {r.toUnicode() for r in font["name"].names if r.nameID in (1, 3, 4, 21, 25)}
         self.assertEqual(names, {"New", "New Bold", "New-Bold"})
 
+    def test_contours_of_control_points_alone_become_postscript_curves(self):
+        from fontTools.pens.areaPen import AreaPen
+        from fontTools.pens.boundsPen import BoundsPen
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+        path = os.path.join(self.tmp, "dots.ttf")
+        with TTFont(FONT) as font:
+            name = font.getBestCmap()[ord("o")]
+            pen = TTGlyphPen(None)
+            # TrueType lets a circle consist of the corners of a square around it.
+            pen.qCurveTo((100, 0), (100, 600), (700, 600), (700, 0), None)
+            pen.closePath()
+            pen.qCurveTo((300, 200), (500, 200), (500, 400), (300, 400), None)
+            pen.closePath()
+            font["glyf"][name] = pen.glyph()
+            font.save(path)
+        reply = self.invoke("font.convert.outlines@1", path, {"target": "otf"})
+        self.assertIn("result", reply, reply)
+        measured = []
+        for file in (path, reply["result"]["outputs"]["font"]["path"]):
+            with TTFont(file) as font:
+                glyphs, glyph = font.getGlyphSet(), font.getBestCmap()[ord("o")]
+                area, bounds = AreaPen(glyphs), BoundsPen(glyphs)
+                glyphs[glyph].draw(area)
+                glyphs[glyph].draw(bounds)
+                measured.append((abs(area.value), bounds.bounds))
+        self.assertAlmostEqual(measured[0][0], measured[1][0], delta=measured[0][0] * 0.01)
+        for was, now in zip(measured[0][1], measured[1][1]):
+            self.assertAlmostEqual(was, now, delta=2)
+
     def test_rename_reaches_the_names_inside_postscript_outlines(self):
         otf = self.invoke("font.convert.outlines@1", settings={"target": "otf"})["result"]["outputs"]["font"]["path"]
         for family, ps, full, inner in (

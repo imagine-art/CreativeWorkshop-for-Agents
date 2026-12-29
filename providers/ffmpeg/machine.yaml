@@ -58,6 +58,7 @@ bindings:
   - audio.restore.dehum@1
   - audio.restore.denoise@1
   - audio.synthesize.tone@1
+  - image.effects.before-after@1
   - image.effects.camera-move@1
   - video.analyze.color-look-blueprint@1
   - video.analyze.compare-quality@1
@@ -80,6 +81,7 @@ bindings:
   - video.color.apply-lut@1
   - video.composite.overlay@1
   - video.composite.green-screen@1
+  - video.composite.before-after@1
   - video.composite.stack@1
   - video.composite.text-overlay@1
   - video.effects.camera-move@1
@@ -111,6 +113,7 @@ bindings:
   - video.timeline.loop@1
   - video.timeline.reverse@1
   - video.timeline.replace-range@1
+  - video.timeline.slideshow@1
   - video.timeline.slow-motion@1
   - video.timeline.cut-out@1
   - video.timeline.freeze-frame@1

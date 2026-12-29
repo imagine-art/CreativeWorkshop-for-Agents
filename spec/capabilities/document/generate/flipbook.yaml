@@ -1,0 +1,16 @@
+capability: document.generate.flipbook
+version: 1.0.0
+summary: Lay out the frames of a video or animation as a paper flipbook to print, cut and staple.
+inputs:
+  frames: { type: Archive, primary: true, description: "ZIP of numbered JPEG or PNG pictures, such as the frames of a video" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with cut lines, printed on one side" }
+settings:
+  paper: { type: string, enum: [a4, a3, letter], default: a4 }
+  leaf_width: { type: number, minimum: 40, maximum: 200, default: 95, description: "width of one leaf in millimetres, with the strip for the staples" }
+  binding: { type: number, minimum: 8, maximum: 50, default: 20, description: "width of the empty strip on the left for staples or a clip, in millimetres" }
+  most_leaves: { type: integer, minimum: 2, maximum: 500, default: 120, description: "when there are more pictures, this many are taken at even distances" }
+  order: { type: string, enum: [stack, rows], default: stack, description: "stack lets you cut all sheets at once and lay the piles on each other; rows goes from left to right on each sheet" }
+  numbers: { type: boolean, default: true, description: "print a small number on the strip of each leaf" }
+  title: { type: string, default: "", description: "words for a cover leaf; empty for no cover" }
+deterministic: true

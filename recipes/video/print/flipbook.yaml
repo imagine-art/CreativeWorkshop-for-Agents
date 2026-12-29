@@ -1,0 +1,9 @@
+recipe: video.print.flipbook
+version: 1.0.0
+summary: Turn a short video into a paper flipbook, a PDF to print, cut and staple.
+input: Video
+output: Document
+steps:
+  - video.transform.scale: { width: 900 }
+  - video.frames.extract: { fps: 10, format: jpg, max_frames: 120 }
+  - document.generate.flipbook: {}

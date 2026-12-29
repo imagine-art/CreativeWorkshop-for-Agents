@@ -8,7 +8,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import yaml
@@ -422,6 +424,277 @@ class Tools(unittest.TestCase):
         path = os.path.join(ROOT, "conformance", "fixtures", "text", "sample.txt")
         data, error = self.call("inspect", file=path)
         self.assertEqual((error, data["code"]), (True, "inspect.unsupported"))
+
+
+class OutputFinalization(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = compose_mod._load(os.path.join(ROOT, "interfaces", "interface-mcp"),
+                                       {"machine": "interface-mcp", "entry": "src/machine.py"})
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.work = self.temp.name
+        self.source = os.path.join(self.work, "photo.png")
+        with open(self.source, "wb") as f:
+            f.write(b"source")
+
+    def file(self, name, body):
+        path = os.path.join(self.work, name)
+        with open(path, "wb") as f:
+            f.write(body)
+        return path
+
+    def server(self, outputs):
+        result = {"input": self.source, "output": next(iter(outputs.values())), "outputs": outputs, "steps": []}
+
+        class Pipeline:
+            def run(self, *_args, **_kwargs):
+                return [result]
+
+        return self.module.MCP(Pipeline(), None, None, workspace=self.work)
+
+    def call(self, server, output_dir="cw-out"):
+        args = {"target": "test.block", "files": ["photo.png"], "output_dir": output_dir}
+        return server._call({"name": "run", "arguments": args})
+
+    def test_malformed_inline_json_does_not_publish_an_output(self):
+        source = self.file("broken.json", b"{broken")
+        out_dir = os.path.join(self.work, "cw-out")
+        os.mkdir(out_dir)
+        existing = self.file("cw-out/photo.block.json", b"existing")
+        ref = {"path": source, "format": "json"}
+        response = self.call(self.server({"data": ref}))
+        self.assertTrue(response["isError"])
+        self.assertEqual(response["structuredContent"]["code"], "internal")
+        self.assertEqual(os.listdir(out_dir), ["photo.block.json"])
+        with open(existing, "rb") as f:
+            self.assertEqual(f.read(), b"existing")
+        with open(source, "rb") as f:
+            self.assertEqual(f.read(), b"{broken")
+
+    def test_later_export_failure_removes_only_this_calls_outputs(self):
+        first = self.file("first.png", b"first")
+        missing = os.path.join(self.work, "missing.png")
+        out_dir = os.path.join(self.work, "cw-out")
+        os.mkdir(out_dir)
+        existing = self.file("cw-out/photo.first.png", b"existing")
+        numbered = self.file("cw-out/photo.first.2.png", b"numbered")
+        unrelated = self.file("cw-out/keep.txt", b"keep")
+        outputs = {"first": {"path": first, "format": "png"},
+                   "second": {"path": missing, "format": "png"}}
+        response = self.call(self.server(outputs))
+        self.assertTrue(response["isError"])
+        self.assertEqual(response["structuredContent"]["code"], "output.write-failed")
+        self.assertIn("missing.png", response["structuredContent"]["message"])
+        self.assertEqual(response["structuredContent"]["fix"], "choose a writable directory inside the workspace")
+        self.assertEqual(sorted(os.listdir(out_dir)), ["keep.txt", "photo.first.2.png", "photo.first.png"])
+        for path, body in ((first, b"first"), (existing, b"existing"), (numbered, b"numbered"),
+                           (unrelated, b"keep"), (self.source, b"source")):
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), body)
+
+    def test_context_entry_failure_cleans_exclusively_created_output(self):
+        source = self.file("image.png", b"image")
+        real_open = open
+        created = []
+
+        class FailOnEnter:
+            def __init__(self, handle):
+                self.handle = handle
+
+            def fileno(self):
+                return self.handle.fileno()
+
+            def close(self):
+                self.handle.close()
+
+            def __enter__(self):
+                raise OSError("entry failed")
+
+            def __exit__(self, *_args):
+                self.handle.close()
+
+        def open_file(path, mode="r", *args, **kwargs):
+            handle = real_open(path, mode, *args, **kwargs)
+            if mode == "xb":
+                created.append(handle)
+                return FailOnEnter(handle)
+            return handle
+
+        with mock.patch("builtins.open", side_effect=open_file):
+            response = self.call(self.server({"image": {"path": source, "format": "png"}}))
+        self.assertEqual(response["structuredContent"]["code"], "output.write-failed")
+        self.assertIn("entry failed", response["structuredContent"]["message"])
+        self.assertEqual(os.listdir(os.path.join(self.work, "cw-out")), [])
+        self.assertTrue(all(handle.closed for handle in created))
+        with open(source, "rb") as f:
+            self.assertEqual(f.read(), b"image")
+
+    def test_valid_mixed_outputs_keep_order_content_and_inline_json(self):
+        facts = self.file("facts.json", b'{"count": 2}')
+        image = self.file("image.png", b"image")
+        outputs = {"facts": {"path": facts, "format": "json"},
+                   "image": {"path": image, "format": "png"}}
+        response = self.call(self.server(outputs), output_dir="exports")
+        self.assertFalse(response["isError"], response)
+        result = response["structuredContent"]["results"][0]
+        self.assertEqual(list(result["outputs"]), ["facts", "image"])
+        self.assertEqual(os.path.dirname(result["output"]), os.path.realpath(os.path.join(self.work, "exports")))
+        self.assertEqual(result["data"], {"count": 2})
+        self.assertEqual(result["outputs"]["facts"]["data"], {"count": 2})
+        self.assertNotIn("data", result["outputs"]["image"])
+        for name, body in (("facts", b'{"count": 2}'), ("image", b"image")):
+            with open(result["outputs"][name]["output"], "rb") as f:
+                self.assertEqual(f.read(), body)
+
+    def test_single_output_and_json_null_keep_their_response_shape(self):
+        image = self.file("image.png", b"image")
+        os.mkdir(os.path.join(self.work, "cw-out"))
+        existing = self.file("cw-out/photo.block.png", b"existing")
+        numbered = self.file("cw-out/photo.block.2.png", b"numbered")
+        response = self.call(self.server({"image": {"path": image, "format": "png"}}))
+        self.assertFalse(response["isError"], response)
+        result = response["structuredContent"]["results"][0]
+        self.assertEqual(set(result), {"input", "output", "format", "steps"})
+        self.assertNotIn("outputs", result)
+        self.assertTrue(result["output"].endswith("photo.block.3.png"))
+        with open(result["output"], "rb") as f:
+            self.assertEqual(f.read(), b"image")
+        for path, body in ((existing, b"existing"), (numbered, b"numbered")):
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), body)
+
+        null = self.file("null.json", b"null")
+        response = self.call(self.server({"data": {"path": null, "format": "json"}}))
+        self.assertFalse(response["isError"], response)
+        result = response["structuredContent"]["results"][0]
+        self.assertIn("data", result)
+        self.assertIsNone(result["data"])
+
+    def test_large_json_is_exported_without_inline_parsing(self):
+        source = self.file("large.json", b"{" + b" " * (self.module.MAX_INLINE_BYTES + 1))
+        response = self.call(self.server({"data": {"path": source, "format": "json"}}))
+        self.assertFalse(response["isError"], response)
+        result = response["structuredContent"]["results"][0]
+        self.assertNotIn("data", result)
+        self.assertEqual(os.path.getsize(result["output"]), os.path.getsize(source))
+
+    def test_cleanup_failure_preserves_original_error_and_reports_residue(self):
+        first = self.file("first.png", b"first")
+        second = self.file("second.png", b"second")
+        outputs = {"first": {"path": first, "format": "png"},
+                   "second": {"path": second, "format": "png"},
+                   "third": {"path": os.path.join(self.work, "missing.png"), "format": "png"}}
+        real_unlink = os.unlink
+
+        def unlink(path):
+            if path.endswith("photo.first.png"):
+                raise PermissionError("cleanup denied")
+            real_unlink(path)
+
+        with mock.patch.object(self.module.os, "unlink", side_effect=unlink):
+            response = self.call(self.server(outputs))
+        error = response["structuredContent"]
+        self.assertEqual(error["code"], "output.write-failed")
+        self.assertIn("missing.png", error["message"])
+        self.assertTrue(error["fix"].startswith("choose a writable directory inside the workspace"))
+        self.assertIn("photo.first.png", error["fix"])
+        self.assertEqual(os.listdir(os.path.join(self.work, "cw-out")), ["photo.first.png"])
+
+    def test_success_result_serialization_failure_cleans_up(self):
+        source = self.file("image.png", b"image")
+        server = self.server({"image": {"path": source, "format": "png"}})
+        real_result = self.module._tool_result
+        calls = []
+
+        def serialize(data, is_error=False):
+            calls.append(is_error)
+            if not is_error:
+                raise RuntimeError("serialization failed")
+            return real_result(data, is_error=True)
+
+        with mock.patch.object(self.module, "_tool_result", side_effect=serialize):
+            response = self.call(server)
+        self.assertEqual(calls, [False, True])
+        self.assertEqual(response["structuredContent"]["code"], "internal")
+        self.assertFalse(os.listdir(os.path.join(self.work, "cw-out")))
+
+    def test_cleanup_does_not_remove_a_file_replaced_after_creation(self):
+        image = self.file("image.png", b"image")
+        replacement = self.file("replacement.png", b"replacement")
+        outputs = {"first": {"path": image, "format": "png"},
+                   "second": {"path": os.path.join(self.work, "missing.png"), "format": "png"}}
+        original = self.server(outputs)
+
+        class ReplacedMCP(self.module.MCP):
+            def _write(self, ref, source, target, out_dir, *args, **kwargs):
+                path = super()._write(ref, source, target, out_dir, *args, **kwargs)
+                if target == "first":
+                    os.replace(replacement, path)
+                return path
+
+        server = ReplacedMCP(original.pipeline, None, None, workspace=self.work)
+        response = self.call(server)
+        self.assertEqual(response["structuredContent"]["code"], "output.write-failed")
+        path = os.path.join(self.work, "cw-out", "photo.first.png")
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"replacement")
+        self.assertIn(repr(os.path.realpath(path)), response["structuredContent"]["fix"])
+
+    def test_concurrent_successful_exports_get_distinct_names(self):
+        image = self.file("image.png", b"image")
+        ref = {"path": image, "format": "png"}
+        server = self.server({"image": ref})
+        out_dir = os.path.join(self.work, "cw-out")
+        barrier = threading.Barrier(2)
+
+        def export():
+            barrier.wait(timeout=5)
+            return server._write(ref, self.source, "test.block", out_dir, [])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            paths = [future.result() for future in [pool.submit(export) for _ in range(2)]]
+        self.assertEqual({os.path.basename(path) for path in paths}, {"photo.block.png", "photo.block.2.png"})
+        for path in paths:
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), b"image")
+
+    def test_concurrent_exports_keep_the_successful_invocations_files(self):
+        image = self.file("image.png", b"image")
+        os.mkdir(os.path.join(self.work, "cw-out"))
+        existing = self.file("cw-out/photo.first.png", b"existing")
+        barrier = threading.Barrier(2)
+        module = self.module
+
+        class SynchronizedMCP(module.MCP):
+            def _write(self, ref, source, target, out_dir, *args, **kwargs):
+                path = super()._write(ref, source, target, out_dir, *args, **kwargs)
+                if target == "first":
+                    barrier.wait(timeout=5)
+                return path
+
+        good = {"first": {"path": image, "format": "png"},
+                "second": {"path": image, "format": "png"}}
+        bad = {"first": {"path": image, "format": "png"},
+               "second": {"path": os.path.join(self.work, "missing.png"), "format": "png"}}
+        servers = [self.server(outputs) for outputs in (good, bad)]
+        servers = [SynchronizedMCP(s.pipeline, None, None, workspace=self.work) for s in servers]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = [future.result() for future in [pool.submit(self.call, s) for s in servers]]
+        self.assertFalse(a["isError"], a)
+        self.assertEqual(b["structuredContent"]["code"], "output.write-failed")
+        made = a["structuredContent"]["results"][0]["outputs"]
+        output = made["first"]["output"]
+        with open(output, "rb") as f:
+            self.assertEqual(f.read(), b"image")
+        with open(made["second"]["output"], "rb") as f:
+            self.assertEqual(f.read(), b"image")
+        with open(existing, "rb") as f:
+            self.assertEqual(f.read(), b"existing")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.work, "cw-out"))),
+                         sorted(["photo.first.png", *(os.path.basename(ref["output"]) for ref in made.values())]))
 
 
 class RealStdio(unittest.TestCase):

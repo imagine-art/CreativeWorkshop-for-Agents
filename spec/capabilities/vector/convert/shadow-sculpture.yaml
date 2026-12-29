@@ -1,0 +1,20 @@
+capability: vector.convert.shadow-sculpture
+version: 1.0.0
+summary: Make one 3D object whose shadows are different pictures, such as a word from the front, a logo from the side and a heart from above.
+inputs:
+  front: { type: Vector, primary: true, description: "the shadow seen from the front, as an SVG of solid shapes" }
+  side:  { type: Vector, optional: true, description: "the shadow seen from the right; it becomes as tall as the front picture" }
+  top:   { type: Vector, optional: true, description: "the shadow seen from above; give a side picture, a top picture or both" }
+outputs:
+  mesh:    { type: Mesh, primary: true, description: "closed solids in millimetres, ready to print" }
+  shadows: { type: Vector, description: "the shadows that the object really casts, measured from the model; red marks what is missing from a picture" }
+settings:
+  size: { type: number, minimum: 5, maximum: 2000, default: 80, description: "longest side of the object in millimetres, without the base" }
+  arrange: { type: string, enum: [auto, keep], default: auto, description: "auto may mirror the front or side picture, so that it reads correctly from the other side, and may turn the top picture, when three pictures fit together better that way; keep uses them as drawn" }
+  spare_pieces: { type: string, enum: [remove, keep], default: remove, description: "remove leaves out loose pieces that no shadow needs" }
+  base: { type: string, enum: [auto, none, plate], default: auto, description: "a plate under the object; auto adds it only when the object would fall into several pieces" }
+  base_depth: { type: number, minimum: 0.4, maximum: 100, default: 2, description: "thickness of the plate in millimetres" }
+  white: { type: string, enum: [open, solid], default: open, description: "open lets light through white shapes, such as a white page or a white hole; solid makes them cast a shadow too" }
+  color: { type: string, default: "#d8d8d8", description: "colour of the object in glb and 3mf, such as #1a1a1a" }
+  format: { type: string, enum: [glb, 3mf, stl], default: stl, description: "stl and 3mf open in printing programs, glb is for rendering" }
+deterministic: true
