@@ -28,15 +28,18 @@ class ShapelyBooleanTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _call(self, path, **settings):
+    def _call(self, path, other=None, **settings):
         out_dir = tempfile.mkdtemp(dir=self.tmp)
+        inputs = {"vector": {"path": path, "format": "svg"}}
+        if other:
+            inputs["other"] = {"path": other, "format": "svg"}
         req = {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "invoke",
             "params": {
                 "capability": "vector.path.boolean@1",
-                "inputs": {"vector": {"path": path, "format": "svg"}},
+                "inputs": inputs,
                 "settings": settings,
                 "output_dir": out_dir,
             },
@@ -105,6 +108,36 @@ class ShapelyBooleanTests(unittest.TestCase):
         self.assertIn("error", self._call(self.overlap_svg, operation="xor"))
         self.assertIn("error", self._call(self.overlap_svg, tolerance=0.001))
         self.assertIn("error", self._call(self.overlap_svg, precision=9))
+
+    def _nested_svg(self, fill_rule):
+        path = os.path.join(self.tmp, f"nested-{fill_rule}.svg")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+                f'<path fill="#000000" fill-rule="{fill_rule}" '
+                'd="M 0 0 H 100 V 100 H 0 Z M 25 25 H 75 V 75 H 25 Z"/>'
+                "</svg>"
+            )
+        return path
+
+    def test_nonzero_and_evenodd_nested_rings_keep_their_filled_area(self):
+        nonzero = self._call(self._nested_svg("nonzero"), operation="union")
+        evenodd = self._call(self._nested_svg("evenodd"), operation="union")
+        self.assertIn("result", nonzero)
+        self.assertIn("result", evenodd)
+        self.assertAlmostEqual(nonzero["result"]["outputs"]["vector"]["props"]["area"], 10000.0, delta=1.0)
+        self.assertAlmostEqual(evenodd["result"]["outputs"]["vector"]["props"]["area"], 7500.0, delta=1.0)
+
+    def test_second_drawing_and_subtract_alias_match_two_input_contract(self):
+        first = os.path.join(self.tmp, "first.svg")
+        second = os.path.join(self.tmp, "second.svg")
+        with open(first, "w", encoding="utf-8") as fh:
+            fh.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="100" height="100"/></svg>')
+        with open(second, "w", encoding="utf-8") as fh:
+            fh.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect x="50" width="100" height="100"/></svg>')
+        resp = self._call(first, other=second, operation="subtract")
+        self.assertIn("result", resp)
+        self.assertAlmostEqual(resp["result"]["outputs"]["vector"]["props"]["area"], 5000.0, delta=1.0)
 
 
 if __name__ == "__main__":

@@ -285,8 +285,16 @@ def _parse_path_rings(d, tol):
     return rings
 
 
-def _rings_to_geom(rings, mat):
-    polys = []
+def _signed_area(pts):
+    area = 0.0
+    for i, (x1, y1) in enumerate(pts):
+        x2, y2 = pts[(i + 1) % len(pts)]
+        area += x1 * y2 - x2 * y1
+    return area / 2.0
+
+
+def _rings_to_geom(rings, mat, fill_rule="nonzero"):
+    prepared = []
     for pts in rings:
         tpts = [_apply_mat(mat, x, y) for x, y in pts]
         if len(tpts) < 3:
@@ -295,19 +303,47 @@ def _rings_to_geom(rings, mat):
         if not p.is_valid:
             p = make_valid(p)
         if not p.is_empty and p.area > 1e-9:
-            polys.append(p)
-    if not polys:
+            prepared.append((p, 1 if _signed_area(tpts) >= 0 else -1))
+    if not prepared:
         return None
-    if len(polys) == 1:
-        return polys[0]
-    # Apply even-odd / nested hole rule for compound subpaths
-    result = polys[0]
-    for p in polys[1:]:
-        result = result.symmetric_difference(p)
+    if len(prepared) == 1:
+        return prepared[0][0]
+
+    rule = (fill_rule or "nonzero").strip().lower()
+    if rule == "evenodd":
+        result = prepared[0][0]
+        for p, _orient in prepared[1:]:
+            result = result.symmetric_difference(p)
+        return make_valid(result) if not result.is_valid else result
+
+    # Nonzero: same-wound nested rings stay filled; opposite-wound nested rings become holes.
+    result = unary_union([p for p, _orient in prepared])
+    prepared.sort(key=lambda item: item[0].area, reverse=True)
+    for poly, orient in prepared:
+        containers = [
+            (other, other_orient)
+            for other, other_orient in prepared
+            if other.area > poly.area + 1e-9 and other.contains(poly.representative_point())
+        ]
+        if not containers:
+            continue
+        _parent, parent_orient = min(containers, key=lambda item: item[0].area)
+        if parent_orient != orient:
+            result = result.difference(poly)
     return make_valid(result) if not result.is_valid else result
 
 
-def _element_to_geom(el, mat, tol):
+def _fill_rule(el, inherited):
+    raw = el.attrib.get("fill-rule")
+    if not raw:
+        style = el.attrib.get("style", "")
+        match = re.search(r"(?:^|;)\s*fill-rule\s*:\s*([^;]+)", style)
+        raw = match.group(1).strip() if match else inherited
+    value = (raw or "nonzero").strip().lower()
+    return "evenodd" if value == "evenodd" else "nonzero"
+
+
+def _element_to_geom(el, mat, tol, fill_rule="nonzero"):
     tag = _local(el.tag)
     if tag == "rect":
         x = _float_attr(el, "x", 0.0)
@@ -317,7 +353,7 @@ def _element_to_geom(el, mat, tol):
         if w <= 0 or h <= 0:
             return None
         pts = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
-        return _rings_to_geom([pts], mat)
+        return _rings_to_geom([pts], mat, fill_rule)
     if tag in ("circle", "ellipse"):
         cx = _float_attr(el, "cx", 0.0)
         cy = _float_attr(el, "cy", 0.0)
@@ -331,30 +367,31 @@ def _element_to_geom(el, mat, tol):
         circum = 2.0 * math.pi * max(rx, ry)
         steps = max(16, min(180, int(math.ceil(circum / max(tol, 0.05)))))
         pts = [(cx + rx * math.cos(2 * math.pi * k / steps), cy + ry * math.sin(2 * math.pi * k / steps)) for k in range(steps)]
-        return _rings_to_geom([pts], mat)
+        return _rings_to_geom([pts], mat, fill_rule)
     if tag in ("polygon", "polyline"):
         nums = [float(x) for x in NUM_RE.findall(el.attrib.get("points", ""))]
         pts = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
-        return _rings_to_geom([pts], mat) if len(pts) >= 3 else None
+        return _rings_to_geom([pts], mat, fill_rule) if len(pts) >= 3 else None
     if tag == "path":
         rings = _parse_path_rings(el.attrib.get("d", ""), tol)
-        return _rings_to_geom(rings, mat)
+        return _rings_to_geom(rings, mat, fill_rule)
     return None
 
 
-def _collect_shapes(el, parent_mat, tol, out):
+def _collect_shapes(el, parent_mat, tol, out, fill_rule="nonzero"):
     tag = _local(el.tag)
     if tag in NON_RENDERED:
         return
     mat = _mat_mul(parent_mat, _parse_transform(el.attrib.get("transform", "")))
+    fill_rule = _fill_rule(el, fill_rule)
     if tag in ("path", "rect", "circle", "ellipse", "polygon", "polyline"):
-        geom = _element_to_geom(el, mat, tol)
+        geom = _element_to_geom(el, mat, tol, fill_rule)
         if geom is not None and not geom.is_empty:
             style = {k: el.attrib[k] for k in ("fill", "stroke", "stroke-width", "opacity", "style") if k in el.attrib}
             out.append((geom, style))
     else:
         for child in el:
-            _collect_shapes(child, mat, tol, out)
+            _collect_shapes(child, mat, tol, out, fill_rule)
 
 
 def _extract_polygons(geom):
@@ -404,14 +441,42 @@ def _geom_to_path_d(geom, precision):
     return " ".join(segments)
 
 
-def path_boolean(inp, settings, out_dir):
-    if not inp or not os.path.isfile(inp):
-        raise ValueError(f"input SVG file not found: {inp}")
+OP_ALIASES = {
+    "union": "union",
+    "difference": "difference",
+    "subtract": "difference",
+    "intersection": "intersection",
+    "intersect": "intersection",
+    "exclusion": "exclusion",
+    "exclude": "exclusion",
+    "division": "division",
+}
 
+
+def _load_shapes(path, tol):
+    if not path or not os.path.isfile(path):
+        raise ValueError(f"input SVG file not found: {path}")
+    try:
+        tree = ET.parse(path)
+    except ET.ParseError as exc:
+        raise ValueError(f"invalid SVG XML: {exc}") from exc
+    root = tree.getroot()
+    shapes = []
+    _collect_shapes(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), tol, shapes)
+    if not shapes:
+        raise ValueError("no closed vector shapes or paths found in SVG")
+    return root, shapes
+
+
+def path_boolean(inp, settings, out_dir, other=None):
     s = settings or {}
-    op = str(s.get("operation", "union")).strip().lower()
-    if op not in ("union", "difference", "intersection", "exclusion", "division"):
-        raise ValueError(f"operation must be union, difference, intersection, exclusion, or division; got {op!r}")
+    requested = str(s.get("operation", "union")).strip().lower()
+    op = OP_ALIASES.get(requested)
+    if not op:
+        raise ValueError(
+            f"operation must be union, difference, intersection, exclusion, division, "
+            f"or the subtract/intersect/exclude aliases; got {requested!r}"
+        )
 
     tol = s.get("tolerance", 0.5)
     if isinstance(tol, bool) or not isinstance(tol, (int, float)) or not math.isfinite(float(tol)) or not (0.05 <= float(tol) <= 10.0):
@@ -424,21 +489,30 @@ def path_boolean(inp, settings, out_dir):
 
     preserve_style = bool(s.get("preserve_style", True))
 
-    try:
-        tree = ET.parse(inp)
-    except ET.ParseError as exc:
-        raise ValueError(f"invalid SVG XML: {exc}") from exc
-
-    root = tree.getroot()
-    shapes = []
-    _collect_shapes(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), tol, shapes)
-    if not shapes:
-        raise ValueError("no closed vector shapes or paths found in SVG")
+    root, shapes = _load_shapes(inp, tol)
+    other_shapes = []
+    if other:
+        _other_root, other_shapes = _load_shapes(other, tol)
 
     geoms = [g for g, _ in shapes]
     first_style = shapes[0][1] if preserve_style else {}
+    color = str(s.get("color", "") or "").strip()
 
-    if op == "union":
+    if other_shapes:
+        left = unary_union(geoms)
+        right = unary_union([g for g, _ in other_shapes])
+        if op == "union":
+            pieces = [unary_union([left, right])]
+        elif op == "difference":
+            pieces = [left.difference(right)]
+        elif op == "intersection":
+            pieces = [left.intersection(right)]
+        elif op == "exclusion":
+            pieces = [left.symmetric_difference(right)]
+        else:
+            pieces = [left.difference(right), left.intersection(right)]
+        shapes = shapes + other_shapes
+    elif op == "union":
         pieces = [unary_union(geoms)]
     elif op == "difference":
         base = geoms[0]
@@ -478,8 +552,10 @@ def path_boolean(inp, settings, out_dir):
         p_attrib = {"d": d, "fill-rule": "evenodd"}
         for k, v in first_style.items():
             p_attrib[k] = v
-        if "fill" not in p_attrib and "style" not in p_attrib:
-            p_attrib["fill"] = "#000000"
+        if color and not preserve_style:
+            p_attrib["fill"] = color
+        elif "fill" not in p_attrib and "style" not in p_attrib:
+            p_attrib["fill"] = color or "#000000"
         ET.SubElement(out_root, f"{{{SVG_NS}}}path", p_attrib)
         total_area += sum(poly.area for poly in _extract_polygons(piece))
         output_paths += 1
@@ -514,8 +590,10 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise LookupError(cap)
-    inp = next(iter(params["inputs"].values()))["path"]
-    return {"outputs": HANDLERS[cap](inp, params.get("settings") or {}, params["output_dir"])}
+    inputs = params["inputs"]
+    inp = (inputs.get("vector") or next(iter(inputs.values())))["path"]
+    other = (inputs.get("other") or {}).get("path")
+    return {"outputs": HANDLERS[cap](inp, params.get("settings") or {}, params["output_dir"], other)}
 
 
 def describe(_params):

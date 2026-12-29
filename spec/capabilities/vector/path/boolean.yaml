@@ -1,12 +1,14 @@
 capability: vector.path.boolean
 version: 1.0.0
-summary: Combine or split SVG shapes and paths using boolean operations (union, difference, intersection, exclusion, division).
+summary: Unite, subtract, intersect or exclude the shapes of two SVG drawings, or combine the shapes inside one drawing.
 inputs:
   vector: { type: Vector, primary: true }
+  other:  { type: Vector, optional: true, description: "the second drawing, in the same coordinates" }
 outputs:
   vector: { type: Vector, primary: true }
 settings:
-  operation:      { type: string, enum: [union, difference, intersection, exclusion, division], default: union, description: "boolean set operation applied across the shapes in document order" }
+  operation:      { type: string, enum: [union, subtract, difference, intersect, intersection, exclude, exclusion, division], default: union, description: "how to combine the shapes" }
+  color:          { type: string, default: "#000000", description: "fill colour of the result" }
   tolerance:      { type: number, minimum: 0.05, maximum: 10.0, default: 0.5, description: "curve flattening tolerance in SVG user units" }
   precision:      { type: integer, minimum: 1, maximum: 6, default: 3, description: "decimal places kept in output path coordinates" }
   preserve_style: { type: boolean, default: true, description: "copy fill and stroke attributes from the first shape onto the resulting path" }
