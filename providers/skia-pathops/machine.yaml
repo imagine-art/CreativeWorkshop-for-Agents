@@ -1,0 +1,29 @@
+machine: skia-pathops
+kind: provider
+implements: provider-protocol@1
+summary: Boolean operations and stroke outlining for SVG shapes, on Skia path ops.
+
+upstream:
+  repo: https://github.com/fonttools/skia-pathops
+  package: pypi:skia-pathops
+  version: "0.9.2"
+  license: BSD-3-Clause
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - vector.path.boolean@1
+  - vector.path.stroke-to-path@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

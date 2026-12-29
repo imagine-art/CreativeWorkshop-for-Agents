@@ -1,0 +1,11 @@
+capability: vector.path.stroke-to-path
+version: 1.0.0
+summary: Outline every shape of an SVG drawing as a filled path of a chosen line width.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  width: { type: number, minimum: 0.1, maximum: 1000, default: 4, description: "line width in drawing units" }
+  color: { type: string, default: "#000000", description: "fill colour of the result" }
+deterministic: true

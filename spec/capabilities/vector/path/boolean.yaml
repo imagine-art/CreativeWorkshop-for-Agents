@@ -1,0 +1,12 @@
+capability: vector.path.boolean
+version: 1.0.0
+summary: Unite, subtract, intersect or exclude the shapes of two SVG drawings.
+inputs:
+  vector: { type: Vector, primary: true }
+  other:  { type: Vector, description: "the second drawing, in the same coordinates" }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  operation: { type: string, enum: [union, subtract, intersect, exclude], default: union, description: "how to combine the shapes" }
+  color: { type: string, default: "#000000", description: "fill colour of the result" }
+deterministic: true

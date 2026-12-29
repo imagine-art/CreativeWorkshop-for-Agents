@@ -14,9 +14,11 @@ activity:
   last_push: '2026-02-16'
   latest_release: v0.9.2
   archived: false
-status: triaged
-could_add:
+status: integrated
+selected_for:
 - vector.path.boolean
+- vector.path.stroke-to-path
+could_add:
 - vector.path.simplify
 notes: 'vector-design-font: Permissive Skia path booleans; would replace Inkscape for booleans if GPL
   becomes a problem.'
