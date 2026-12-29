@@ -1,4 +1,5 @@
 """Provider tests for segno QR code adapter."""
+import io
 import json
 import os
 import shutil
@@ -6,6 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
+
+import segno
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 
@@ -101,6 +105,75 @@ class SegnoTests(unittest.TestCase):
         self.assertEqual((solid.count("<path"), clear.count("<path")), (2, 1))
         self.assertIn("#248", clear)
         self.assertEqual(svg("none"), clear)
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def codes(self, text, encoding="utf-8", **settings):
+        path = os.path.join(self.tmp, "list.csv")
+        with open(path, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "design.code.qr-batch@1", "settings": settings, "inputs": {"list": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}}) + "\n"
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True, text=True, encoding="utf-8")
+        reply = json.loads(done.stdout)
+        if "error" in reply:
+            return reply["error"]["message"], None
+        out = reply["result"]["outputs"]["archive"]
+        with zipfile.ZipFile(out["path"]) as archive:
+            self.files = {name: archive.read(name) for name in archive.namelist()}
+        return json.loads(self.files["codes.json"]), out["props"]
+
+    def test_every_row_gets_a_code_with_its_own_content(self):
+        text = "table,room\n1,Garden\n2,Garden\n3,Hall & Bar\n"
+        listed, props = self.codes(text, content="https://menu.example/?t={Table}", label="{room} {table}", format="both")
+        self.assertEqual([row["content"] for row in listed], [f"https://menu.example/?t={n}" for n in (1, 2, 3)])
+        self.assertEqual([row["file"] for row in listed], ["Garden-1.svg", "Garden-2.svg", "Hall-Bar-3.svg"])
+        self.assertEqual((props["codes"], props["different"]), (3, 3))
+        self.assertEqual(sum(name.endswith(".png") for name in self.files), 3)
+        # The file holds exactly the squares of this content.
+        body = io.BytesIO()
+        segno.make_qr("https://menu.example/?t=2", error="M").save(body, kind="png", scale=16, border=4, dark="#000000", light="#ffffff")
+        self.assertEqual(self.files["Garden-2.png"], body.getvalue())
+        sheet = self.files["sheet.html"].decode()
+        self.assertEqual((sheet.count("<figure>"), sheet.count("<svg")), (3, 3))
+        self.assertIn("Hall &amp; Bar 3", sheet)
+
+    def test_lists_as_people_save_them(self):
+        for text, wanted in (("https://a.example/?x=1,2\nhttps://b.example\n", ["https://a.example/?x=1,2", "https://b.example"]),
+                             ("name;url\r\nOne;https://a.example\r\n\r\nTwo;https://b.example\r\n", ["https://a.example", "https://b.example"]),
+                             ("url\nhttps://a.example\n", ["https://a.example"]),
+                             ('id\ttext\n7\t"Hello, ""you"""\n', ['Hello, "you"'])):
+            for encoding in ("utf-8-sig", "utf-16"):
+                with self.subTest(text=text, encoding=encoding):
+                    self.assertEqual([row["content"] for row in self.codes(text, encoding)[0]], wanted)
+
+    def test_single_column_template_and_quoted_link(self):
+        listed, _ = self.codes("table\n1\n2\n", content="table-{Table}")
+        self.assertEqual([row["content"] for row in listed], ["table-1", "table-2"])
+        listed, _ = self.codes('url\n"https://menu.example/?a=1,2"\n')
+        self.assertEqual(listed[0]["content"], "https://menu.example/?a=1,2")
+
+    def test_names_that_repeat_or_are_not_allowed(self):
+        listed, props = self.codes("name,url\nA/B,x\na b,y\na-b,y\ncon,z\nMüller,q\n,r\n")
+        self.assertEqual([row["file"] for row in listed],
+                         ["A-B.svg", "a-b-2.svg", "a-b-3.svg", "code-con.svg", "Müller.svg", "0006.svg"])
+        self.assertEqual((props["different"], props["same_as_an_earlier_entry"]), (5, [3]))
+        first = dict(self.files)
+        self.codes("name,url\nA/B,x\na b,y\na-b,y\ncon,z\nMüller,q\n,r\n")
+        self.assertEqual(first, self.files)
+
+    def test_mistakes_in_the_list_are_named(self):
+        for text, settings, words in (("a,b\n1,2\n", {"content": "{c}"}, "no column named c. The list has: a, b"),
+                                      ("name,url\nx,\n", {}, "entry 1 is empty"), ("name,url\n", {}, "no rows"), ("\n", {}, "empty"),
+                                      ("a,a\n1,2\n", {}, "heading of its own"), ("a,b\n1,2,3\n", {}, "row 2 has 3 cells"),
+                                      ("url\n" + "x" * 3000 + "\n", {}, "entry 1 is too long"),
+                                      ("url\nx\n", {"size_mm": 200}, "does not fit")):
+            with self.subTest(words=words):
+                self.assertIn(words, self.codes(text, **settings)[0])
 
 
 if __name__ == "__main__":

@@ -75,7 +75,7 @@ def read_glb(path, *, millimetres=True):
     return found
 
 
-class ManifoldTests(unittest.TestCase):
+class AdapterCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
 
@@ -88,6 +88,8 @@ class ManifoldTests(unittest.TestCase):
                              text=True, encoding="utf-8").stdout
         return [json.loads(line) for line in out.splitlines()]
 
+
+class ManifoldTests(AdapterCase):
     def ask(self, drawing, box="0 0 100 100", **settings):
         """drawing is the inside of an SVG, or the path of a whole one."""
         path = drawing
@@ -289,8 +291,163 @@ class ManifoldTests(unittest.TestCase):
 
     def test_protocol(self):
         about, unknown = self.call({"method": "describe"}, {"method": "dance"})
-        self.assertEqual(about["result"]["bindings"], ["vector.convert.mesh@1"])
+        self.assertEqual(about["result"]["bindings"], ["vector.convert.mesh@1", "vector.convert.shadow-sculpture@1"])
         self.assertEqual(unknown["error"]["data"]["code"], "protocol.unknown-method")
+
+
+
+def shadow(mesh, across, up, box, cells=200):
+    """The shadow of a mesh on a grid, painted triangle by triangle, without any help from the adapter.
+
+    across and up name the axes of the view, box is the size of the view in millimetres.
+    """
+    x, y = np.meshgrid(*((np.arange(cells) + 0.5) * side / cells for side in box), indexing="ij")
+    dark = np.zeros((cells, cells), dtype=bool)
+    for a, b, c in mesh.corners[mesh.faces][:, :, [across, up]].astype(float):
+        turn = [(q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) for p, q in ((a, b), (b, c), (c, a))]
+        dark |= np.logical_and.reduce([t > 0 for t in turn]) | np.logical_and.reduce([t < 0 for t in turn])
+    return dark
+
+
+SQUARE = '<rect x="10" y="10" width="80" height="80"/>'
+DISC = '<circle cx="50" cy="50" r="40"/>'
+ELL = '<path d="M10 10H40V60H90V90H10Z"/>'                       # an L, which no mirroring or turning leaves as it was
+TWO = '<path d="M10 10H30V90H10ZM70 10H90V90H70Z"/>'             # two posts
+GAP = '<path d="M10 10H90V30H10ZM10 50H90V90H10Z"/>'             # nothing between a quarter and half of the height
+
+
+class ShadowSculptureTests(AdapterCase):
+    def ask(self, settings=None, **drawings):
+        inputs = {}
+        for name, drawing in drawings.items():
+            path = os.path.join(self.tmp, f"{name}.svg")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{drawing}</svg>')
+            inputs[name] = {"path": path, "format": "svg"}
+        return self.call({"method": "invoke", "params": {
+            "capability": "vector.convert.shadow-sculpture", "settings": settings or {}, "inputs": inputs,
+            "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+
+    def sculpt(self, settings=None, **drawings):
+        reply = self.ask(settings, **drawings)
+        self.assertIn("result", reply, reply)
+        out = reply["result"]["outputs"]
+        mesh = read_stl(out["mesh"]["path"])
+        self.assertTrue(mesh.closed(), "the object is not closed")
+        return mesh, out["mesh"]["props"], out["shadows"]["path"]
+
+    def test_square_square_and_disc_give_a_cylinder(self):
+        mesh, props, _ = self.sculpt(front=SQUARE, side=SQUARE, top=DISC)
+        self.assertAlmostEqual(mesh.volume, math.pi * 40 ** 2 * 80, delta=60)
+        np.testing.assert_allclose(mesh.bounds, [[0, 0, 0], [80, 80, 80]], atol=1e-3)
+        self.assertEqual(props["shadow_match_percent"], {"front": 100, "side": 100, "top": 100})
+        self.assertNotIn("warnings", props)
+
+    def test_each_shadow_is_its_picture_the_right_way_round(self):
+        mesh, props, _ = self.sculpt({"arrange": "keep"}, front=ELL, side=ELL)
+        self.assertEqual(props["shadow_match_percent"], {"front": 100, "side": 100})
+        center = (np.arange(200) + 0.5) / 200
+        across, up = np.meshgrid(center, center, indexing="ij")
+        wanted = (across < 3 / 8) | (up < 3 / 8)                # the foot of the L points to the right
+        for name, axis in (("front", 0), ("side", 1)):
+            with self.subTest(view=name):
+                self.assertGreater((shadow(mesh, axis, 2, (80, 80)) == wanted).mean(), 0.99)
+
+    def test_the_top_picture_has_its_lower_edge_at_the_front(self):
+        mesh, props, _ = self.sculpt(front=SQUARE, top=ELL)
+        self.assertEqual(props["shadow_match_percent"], {"front": 100, "top": 100})
+        center = (np.arange(200) + 0.5) / 200
+        x, y = np.meshgrid(center, center, indexing="ij")
+        self.assertGreater((shadow(mesh, 0, 1, (80, 80)) == ((x < 3 / 8) | (y < 3 / 8))).mean(), 0.99)
+
+    def test_the_reported_match_is_the_shadow_of_the_file(self):
+        """What a gap in one picture costs the other one, by hand: a quarter of its height."""
+        mesh, props, sheet = self.sculpt({"base": "none"}, front=GAP, side=SQUARE)
+        self.assertEqual(props["shadow_match_percent"], {"front": 100, "side": 75})
+        self.assertAlmostEqual(shadow(mesh, 1, 2, (80, 80)).mean(), 0.75, delta=0.01)
+        self.assertTrue(any("side shadow shows 75" in note for note in props["warnings"]))
+        with open(sheet, encoding="utf-8") as f:
+            views = {view.get("id"): [path.get("class") for path in view] for view in ET.parse(f).getroot()
+                     if view.get("id")}
+        self.assertEqual(views, {"front": ["shadow"], "side": ["shadow", "missing"]})
+
+    def test_auto_turns_the_pictures_only_when_that_keeps_more(self):
+        corner = '<path d="M10 10H90V90H60V40H10Z"/>'            # the L turned by half a turn
+        keep = self.sculpt({"arrange": "keep"}, front=ELL, side=ELL, top=corner)[1]
+        auto = self.sculpt(front=ELL, side=ELL, top=corner)[1]
+        self.assertEqual(set(keep["arrangement"].values()), {"as drawn"})
+        self.assertNotEqual(set(auto["arrangement"].values()), {"as drawn"})
+        self.assertGreater(min(auto["shadow_match_percent"].values()), min(keep["shadow_match_percent"].values()))
+        already = self.sculpt(front=SQUARE, side=SQUARE, top=ELL)[1]
+        self.assertEqual(set(already["arrangement"].values()), {"as drawn"})
+
+    def test_auto_reports_what_the_finished_shadows_show(self):
+        """A mirrored front has to appear mirrored in the file as well, not only in the report."""
+        corner = '<path d="M10 10H90V90H60V40H10Z"/>'
+        mesh, props, _ = self.sculpt(front=ELL, side=ELL, top=corner)
+        center = (np.arange(200) + 0.5) / 200
+        across, up = np.meshgrid(center, center, indexing="ij")
+        for name, axis in (("front", 0), ("side", 1)):
+            along = 1 - across if props["arrangement"][name] == "mirrored" else across
+            wanted = (along < 3 / 8) | (up < 3 / 8)
+            dark = shadow(mesh, axis, 2, (80, 80))
+            self.assertFalse((dark & ~wanted).mean() > 0.01, name)
+            self.assertAlmostEqual(100 * dark.sum() / wanted.sum(), props["shadow_match_percent"][name], delta=1.5)
+
+    def test_pieces_that_no_shadow_needs_are_left_out(self):
+        mesh, props, _ = self.sculpt({"base": "none"}, front=TWO, side=TWO)
+        self.assertEqual((props["pieces"], props["spare_pieces_removed"]), (2, 2))
+        self.assertEqual(mesh.pieces(), 2)
+        self.assertEqual(props["shadow_match_percent"], {"front": 100, "side": 100})
+        for axis in (0, 1):
+            self.assertAlmostEqual(shadow(mesh, axis, 2, (80, 80)).mean(), 0.5, delta=0.01)
+        everything, props, _ = self.sculpt({"base": "none", "spare_pieces": "keep"}, front=TWO, side=TWO)
+        self.assertEqual((everything.pieces(), props["spare_pieces_removed"]), (4, 0))
+
+    def test_auto_adds_a_plate_only_when_pieces_would_fall_apart(self):
+        mesh, props, _ = self.sculpt({"base_depth": 3}, front=TWO, side=TWO)
+        self.assertEqual((props["base"], props["pieces"], mesh.pieces()), (True, 1, 1))
+        self.assertAlmostEqual(float(mesh.bounds[0][2]), -3, places=3)
+        self.assertFalse(self.sculpt(front=SQUARE, side=DISC)[1]["base"])
+        round_foot = self.sculpt({"base": "plate"}, front=DISC, side=DISC)[0]
+        self.assertEqual(round_foot.pieces(), 1)
+
+    def test_pieces_in_the_air_are_reported(self):
+        props = self.sculpt(front=GAP, side=SQUARE)[1]
+        self.assertEqual(props["pieces"], 2)
+        self.assertTrue(any("hang in the air" in note for note in props["warnings"]), props)
+
+    def test_light_passes_white_shapes_unless_asked(self):
+        page = '<rect width="100" height="100" fill="#fff"/>' + SQUARE + '<rect x="30" y="30" width="40" height="40" fill="#fff"/>'
+        mesh = self.sculpt(front=page, side=SQUARE)[0]
+        self.assertAlmostEqual(mesh.volume, (80 ** 2 - 40 ** 2) * 80, delta=30)
+        whole = self.sculpt({"white": "solid"}, front=page, side=SQUARE)[0]
+        self.assertAlmostEqual(whole.volume, 80 ** 3, delta=30)
+        white = self.sculpt(front='<g fill="#fff">' + SQUARE + "</g>", side=SQUARE)[1]
+        self.assertTrue(any("white" in note for note in white["warnings"]))
+
+    def test_a_glb_stands_upright_in_metres(self):
+        tall = '<rect x="40" y="10" width="20" height="80"/>'
+        reply = self.ask({"format": "glb", "color": "#ff0000"}, front=tall, side=tall)
+        (material, model), = read_glb(reply["result"]["outputs"]["mesh"]["path"], millimetres=False)
+        np.testing.assert_allclose(np.ptp(model.bounds, axis=0), [0.02, 0.08, 0.02], atol=1e-6)
+        self.assertEqual(material["pbrMetallicRoughness"]["baseColorFactor"], [1.0, 0.0, 0.0, 1.0])
+        self.assertTrue(model.closed())
+
+    def test_the_same_pictures_give_the_same_files(self):
+        def files():
+            out = self.ask({"format": "3mf"}, front=ELL, side=TWO, top=DISC)["result"]["outputs"]
+            found = []
+            for name in ("mesh", "shadows"):
+                with open(out[name]["path"], "rb") as f:
+                    found.append(f.read())
+            return found
+        self.assertEqual(files(), files())
+
+    def test_problems_are_explained(self):
+        self.assertIn("one picture is not enough", self.ask(front=SQUARE)["error"]["message"])
+        self.assertIn("no solid shapes", self.ask(front=SQUARE, side="")["error"]["message"])
+        self.assertIn("color 'red'", self.ask({"color": "red"}, front=SQUARE, side=SQUARE)["error"]["message"])
 
 
 if __name__ == "__main__":

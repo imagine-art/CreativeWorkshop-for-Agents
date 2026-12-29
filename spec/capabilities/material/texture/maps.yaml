@@ -1,0 +1,17 @@
+capability: material.texture.maps
+version: 1.0.0
+summary: Make the normal, height and ambient occlusion maps for a texture photo, so that bricks, bark or cloth look raised in a game or 3D scene.
+inputs:
+  image: { type: Image, primary: true, description: "a texture seen from the front in even light" }
+outputs:
+  normal: { type: Image, primary: true, description: "the direction each point faces, for the light" }
+  height: { type: Image, description: "how high each point is, in 16 bits, for displacement; white is high" }
+  occlusion: { type: Image, description: "the soft shade in cracks and gaps" }
+settings:
+  strength: { type: number, minimum: 0.05, maximum: 10, default: 1, description: "how deep the relief looks" }
+  detail: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "0 keeps large shapes such as stones and beams, 1 only the fine grain" }
+  smooth: { type: number, minimum: 0, maximum: 20, default: 0.5, description: "soften the noise of the photo, in pixels" }
+  invert: { type: boolean, default: false, description: "for textures whose dark parts are high, such as dark stones in light mortar" }
+  tileable: { type: boolean, default: true, description: "the texture repeats, so its opposite edges belong together; turn off for a single picture" }
+  green: { type: string, enum: [up, down], default: up, description: "up is the OpenGL way of glTF files, down is the DirectX way; the guide lists which program wants which" }
+deterministic: true

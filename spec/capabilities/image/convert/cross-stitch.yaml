@@ -1,0 +1,18 @@
+capability: image.convert.cross-stitch
+version: 1.0.0
+summary: Turn a picture into a cross-stitch pattern, with a symbol chart, a thread list and the finished size, ready to print.
+inputs:
+  image: { type: Image, primary: true, description: "a picture with clear shapes works best; see-through parts stay without stitches" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with the look when finished, the thread list and the chart" }
+  preview: { type: Image, description: "PNG of the stitched picture" }
+settings:
+  width_stitches: { type: integer, minimum: 10, maximum: 400, default: 80, description: "stitches from left to right; the height follows the picture" }
+  colors: { type: integer, minimum: 2, maximum: 40, default: 16, description: "thread colours at most" }
+  fabric_count: { type: integer, minimum: 6, maximum: 32, default: 14, description: "stitches per inch of the fabric, printed on its label; 14 is the usual Aida" }
+  strands: { type: integer, minimum: 1, maximum: 6, default: 2, description: "threads in the needle, to work out how much to buy" }
+  tidy: { type: boolean, default: true, description: "give a single stitch that stands alone the colour around it" }
+  leave_background: { type: boolean, default: false, description: "leave out the even colour that touches the edges, so the fabric shows" }
+  chart: { type: string, enum: [color, black-and-white], default: color, description: "symbols on their colour, or symbols only" }
+  paper: { type: string, enum: [a4, letter], default: a4 }
+deterministic: true

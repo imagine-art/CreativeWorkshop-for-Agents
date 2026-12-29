@@ -1965,7 +1965,135 @@ def pdf_compare(inp, s, out_dir, revised):
     return {"document": {"path": out, "format": "pdf", "props": props}}
 
 
+def _print_boxes(page, obj, min_bleed, issues):
+    """Compare boxes in unrotated PDF coordinates, then size the finished sheet."""
+    unit = mupdf.pdf_dict_gets(obj, "UserUnit")
+    scale = mupdf.pdf_to_real(unit) if unit.m_internal else 1
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError(f"invalid UserUnit on page {page.number + 1}")
+    mm = scale * 25.4 / 72
+
+    def box(name, missing_code):
+        value = mupdf.pdf_dict_gets(obj, name)
+        if not value.m_internal:
+            if min_bleed:
+                issues.append({"code": missing_code})
+            return crop, False
+        if mupdf.pdf_array_len(value) == 4:
+            coords = [mupdf.pdf_array_get(value, i) for i in range(4)]
+            if all(mupdf.pdf_is_number(c) for c in coords):
+                rect = fitz.Rect([mupdf.pdf_to_real(c) for c in coords]).normalize()
+                if not rect.is_empty and not rect.is_infinite and all(map(math.isfinite, rect)):
+                    return rect, True
+        issues.append({"code": "invalid_box", "box": name})
+        return None, True
+
+    media = page.mediabox
+    crop = page.cropbox
+    # PyMuPDF exposes CropBox from the top, but MediaBox uses the PDF origin.
+    crop = fitz.Rect(crop.x0, media.y1 - crop.y1, crop.x1, media.y1 - crop.y0)
+    trim, has_trim = box("TrimBox", "missing_trim_box")
+    bleed, has_bleed = box("BleedBox", "missing_bleed_box")
+    for name, rect in (("TrimBox", trim), ("BleedBox", bleed)):
+        if rect is not None and not media.contains(rect):
+            issues.append({"code": "box_outside_media", "box": name})
+    if trim is None:
+        return None, None
+    size = [trim.width * mm, trim.height * mm]
+    if page.rotation in (90, 270):
+        size.reverse()
+    if bleed is None:
+        return size, None
+    edges = {"left": trim.x0 - bleed.x0, "bottom": trim.y0 - bleed.y0,
+             "right": bleed.x1 - trim.x1, "top": bleed.y1 - trim.y1}
+    margins = {edge: round(points * mm, 3) for edge, points in edges.items()}
+    outside = [edge for edge, margin in margins.items() if margin < 0]
+    if outside:
+        issues.append({"code": "trim_outside_bleed", "edges": outside})
+    elif min_bleed and has_trim and has_bleed:
+        short = [edge for edge, margin in margins.items() if margin < min_bleed]
+        if short:
+            issues.append({"code": "insufficient_bleed", "edges": short})
+    return size, margins
+
+
+def _print_fonts(page, issues):
+    # Font resources include those in nested forms. Type 3 embeds glyphs as page instructions.
+    fonts = []
+    seen = set()
+    for xref, extension, kind, name, resource, _ in page.get_fonts():
+        key = xref or (resource, name)
+        if key in seen:
+            continue
+        seen.add(key)
+        embedded = kind == "Type3" or extension != "n/a"
+        fonts.append({"name": name or resource, "embedded": embedded})
+        if not embedded:
+            issues.append({"code": "font_not_embedded", "font": name or resource})
+    return fonts
+
+
+def _print_images(page, min_dpi, issues):
+    images = page.get_image_info()
+    for number, image in enumerate(images, 1):
+        # The two vectors are the placed image axes, even when rotated or skewed.
+        a, b, c, d = image["transform"][:4]
+        width, height = math.hypot(a, b), math.hypot(c, d)
+        if not width or not height or not math.isfinite(width + height):
+            issues.append({"code": "unknown_image_dpi", "image": number})
+            continue
+        dpi = [round(72 * image["width"] / width, 2), round(72 * image["height"] / height, 2)]
+        if min(dpi) < min_dpi:
+            issues.append({"code": "low_image_dpi", "image": number, "dpi": dpi,
+                           "pixels": [image["width"], image["height"]]})
+    return len(images)
+
+
+def pdf_preflight(inp, s, out_dir):
+    min_dpi, min_bleed = s.get("min_dpi", 300), s.get("min_bleed_mm", 0)
+    if type(min_dpi) is not int or not 1 <= min_dpi <= 9600:
+        raise ValueError("min_dpi must be an integer from 1 to 9600")
+    if type(min_bleed) not in (int, float) or not 0 <= min_bleed <= 100:
+        raise ValueError("min_bleed_mm must be from 0 to 100")
+    pages, flagged = [], []
+    reference = None
+    with fitz.open(inp) as doc:
+        _require_unlocked(doc)
+        if not doc.is_pdf or not len(doc):
+            raise ValueError("supply a PDF with at least one page")
+        pdf = mupdf.pdf_document_from_fz_document(doc.this)
+        for number, page in enumerate(doc, 1):
+            issues = []
+            obj = mupdf.pdf_load_object(pdf, page.xref)
+            size, margins = _print_boxes(page, obj, min_bleed, issues)
+            if size:
+                if reference is None:
+                    reference = size
+                elif any(abs(a - b) > 0.1 for a, b in zip(size, reference)):
+                    issues.append({"code": "page_size_mismatch", "expected_mm": [round(v, 3) for v in reference]})
+            fonts = _print_fonts(page, issues)
+            count = _print_images(page, min_dpi, issues)
+            pages.append({"page": number, "trim_size_mm": [round(v, 3) for v in size] if size else None,
+                          "bleed_mm": margins, "fonts": fonts, "image_count": count, "issues": issues})
+            if issues:
+                flagged.append(number)
+    out = os.path.join(out_dir, "preflight.json")
+    with open(out, "w", encoding="utf-8", newline="\n") as stream:
+        json.dump({"min_dpi": min_dpi, "min_bleed_mm": min_bleed, "pages_with_issues": flagged,
+                   "pages": pages}, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    return {"report": {"path": out, "format": "json",
+                       "props": {"pages": len(pages), "pages_with_issues": len(flagged)}}}
+
+
+def image_to_cross_stitch(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import cross_stitch
+    return cross_stitch.write(inp, s, out_dir)
+
+
 HANDLERS = {
+    "image.convert.cross-stitch": image_to_cross_stitch,
     "image.convert.pdf": images_to_pdf,
     "image.layers.to-psd": layers_to_psd,
     "document.pdf.redact": pdf_redact,
@@ -1973,6 +2101,7 @@ HANDLERS = {
     "document.pdf.mail-merge": pdf_mail_merge,
     "document.pdf.compress": pdf_compress,
     "document.pdf.compare": pdf_compare,
+    "document.pdf.preflight": pdf_preflight,
     "document.pdf.booklet": pdf_booklet,
     "document.pdf.impose": pdf_impose,
     "document.pdf.interleave": pdf_interleave,
@@ -2041,6 +2170,8 @@ def main():
                 fix = "supply a valid DOCX, XLSX, PPTX, ODT, or RTF file and verify paper, orientation, and margin_mm"
             elif (req.get("params") or {}).get("capability", "").split("@")[0] == "image.convert.pdf":
                 fix = "open the named picture in an image viewer, save it again as JPEG or PNG and retry"
+            elif capability == "image.convert.cross-stitch":
+                fix = "use an ordinary picture such as a PNG or JPEG, and change the setting that the message names"
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", fix)
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()

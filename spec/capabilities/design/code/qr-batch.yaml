@@ -1,0 +1,19 @@
+capability: design.code.qr-batch
+version: 1.0.0
+summary: Make a QR code for every row of a list, for tables, tickets, products or guests, with names under them and a sheet to print.
+inputs:
+  list: { type: Document, primary: true, description: "a CSV with headings, or a CSV with one link per line" }
+outputs:
+  archive: { type: Archive, primary: true, description: "one file per code, a sheet to print and a list of what each code holds" }
+settings:
+  content: { type: string, default: "", description: "what a code holds, with column names in braces, such as https://shop.example/t/{table}; empty takes the column text, url, link or code" }
+  label: { type: string, default: "", description: "the words under a code and its file name, such as Table {table}; empty takes the column name, title, label, id or number" }
+  format: { type: string, enum: [svg, png, both], default: svg }
+  size_mm: { type: number, minimum: 8, maximum: 180, default: 30, description: "width of a code on the sheet in millimetres" }
+  paper: { type: string, enum: [a4, letter], default: a4 }
+  scale: { type: integer, minimum: 1, maximum: 100, default: 16, description: "pixels per small square of a PNG" }
+  border: { type: integer, minimum: 0, maximum: 20, default: 4, description: "empty edge in small squares; phones need about 4" }
+  error_correction: { type: string, enum: [L, M, Q, H], default: M, description: "how much may be dirty or covered: L 7%, M 15%, Q 25%, H 30%" }
+  dark: { type: string, default: "#000000" }
+  light: { type: string, default: "#ffffff", description: "or transparent" }
+deterministic: true

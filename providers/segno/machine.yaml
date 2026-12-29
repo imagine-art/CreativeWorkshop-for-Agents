@@ -21,8 +21,9 @@ fusable: false
 
 bindings:
   - design.code.qr@1
+  - design.code.qr-batch@1
 
-version: 0.1.2
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

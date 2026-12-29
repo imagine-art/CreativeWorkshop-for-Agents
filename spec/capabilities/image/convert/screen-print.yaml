@@ -1,0 +1,24 @@
+capability: image.convert.screen-print
+version: 1.0.0
+title: Separate a picture into screen printing films
+summary: Separate artwork or a photo into screen printing films for T-shirts and posters, one black film per ink colour, with halftone dots, a white base for dark fabric and registration marks.
+inputs:
+  image: { type: Image, primary: true, description: "artwork or a photo; transparent parts are not printed" }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with films.pdf, one page per ink at actual size, preview.png, which shows the expected print, and inks.csv, which lists the inks in printing order" }
+settings:
+  width:      { type: number, minimum: 10, maximum: 1000, default: 280, description: "width of the print in millimetres; 280 is a full shirt front, 90 a chest logo" }
+  garment:    { type: string, default: "#ffffff", description: "colour of the shirt or paper as hex; parts of the picture in this colour are left bare" }
+  inks:       { type: string, default: "", description: "ink colours as hex, separated by commas, such as #ffffff,#d42a2a; empty picks them from the picture" }
+  colors:     { type: integer, minimum: 1, maximum: 10, default: 6, description: "most ink colours to pick, not counting the white base; not used when inks is set" }
+  shading:    { type: string, enum: [auto, solid, dots, grain], default: auto, description: "solid prints flat areas only; dots mixes the inks with halftone dots; grain mixes them with small scattered squares; auto takes solid for flat artwork and dots for the rest" }
+  lines:      { type: number, minimum: 15, maximum: 100, default: 45, description: "rows of halftone dots per inch; the screen mesh needs about 4 to 5 times as many threads per inch" }
+  dot_gain:   { type: number, minimum: 0, maximum: 25, default: 15, description: "how many percentage points a 50 percent dot grows on press; the films get smaller dots to make up for it" }
+  base:       { type: string, enum: [auto, "on", "off"], default: auto, description: "print white below the light inks, so that they stay bright; auto does it on dark fabric" }
+  choke:      { type: number, minimum: 0, maximum: 2, default: 0.15, description: "how far the white base stops short of the colours on top, in millimetres" }
+  trap:       { type: number, minimum: 0, maximum: 2, default: 0.15, description: "how far a solid ink runs under a darker neighbour, in millimetres, so that no fabric shows when the screens are slightly off" }
+  background: { type: string, enum: [skip, print], default: skip, description: "skip leaves out one plain colour that surrounds the artwork" }
+  mirror:     { type: boolean, default: false, description: "flip the films, for a printer that puts its ink on the other side of the film" }
+  paper:      { type: string, enum: [fit, a4, a3, letter, tabloid], default: fit, description: "film size; fit makes the page as large as the print and its marks" }
+  film_dpi:   { type: integer, minimum: 300, maximum: 1200, default: 720, description: "dots per inch of the films" }
+deterministic: true

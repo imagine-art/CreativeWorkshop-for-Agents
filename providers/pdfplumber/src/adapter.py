@@ -9,7 +9,10 @@ import unicodedata
 from collections import Counter
 
 import pdfplumber
+from pdfminer.layout import LTChar
 from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfminer.utils import decode_text
+from pdfplumber import page as library_page
 from pdfplumber.utils.exceptions import PdfminerException
 from pdfplumber.table import Table
 from pdfplumber.utils import extract_text
@@ -52,6 +55,61 @@ def _open(path):
         if any(isinstance(arg, PDFPasswordIncorrect) for arg in exc.args):
             raise ValueError("this PDF is password-protected. Run document.pdf.decrypt on it first") from exc
         raise
+
+
+class _LetterReader(library_page.PDFPageAggregatorWithMarkedContent):
+    """Reads the letters of a page with the notes about them.
+
+    Browsers note which letter they draw with some shapes, as many Arabic fonts put a letter together from several.
+    The library does not read these notes, so letters are missing or stand there as signs without a meaning.
+    """
+
+    def begin_page(self, page, ctm):
+        self.notes = []
+        super().begin_page(page, ctm)
+
+    def begin_tag(self, tag, props=None):
+        super().begin_tag(tag, props)
+        note = props.get("ActualText") if isinstance(props, dict) else None
+        text = decode_text(note) if isinstance(note, bytes) else ""
+        self.notes.append((text, self.cur_item, len(getattr(self.cur_item, "_objs", ()))))
+
+    def end_tag(self):
+        super().end_tag()
+        text, item, start = self.notes.pop() if self.notes else ("", None, 0)
+        if item is not self.cur_item or not _usable(text):
+            return
+        shapes = item._objs[start:]
+        if shapes and all(isinstance(shape, LTChar) for shape in shapes) and _touching(shapes):
+            # A span can repeat the decoded letters across a cell boundary. Keep their individual positions.
+            if len(shapes) > 1 and "".join(shape.get_text() for shape in shapes) == text:
+                return
+            sideways = abs(shapes[0].matrix[1]) > abs(shapes[0].matrix[0])
+            char = max(shapes, key=lambda shape: shape.height if sideways else shape.width)
+            char._text = text
+            if sideways:
+                char.set_bbox((char.x0, min(shape.y0 for shape in shapes), char.x1, max(shape.y1 for shape in shapes)))
+            else:
+                char.set_bbox((min(shape.x0 for shape in shapes), char.y0, max(shape.x1 for shape in shapes), char.y1))
+            item._objs[start:] = [char]
+
+
+def _usable(note):
+    """Whether a note tells a letter. Long ones can go over several lines, and other scripts are read well without."""
+    return 0 < len(note) < 9 and any("\u0590" <= c < "\u0900" for c in note) and not any(
+        c < " " or c == "\ufffd" or unicodedata.category(c) == "Cs" for c in note)
+
+
+def _touching(shapes):
+    """Whether shapes can be parts of one letter. A note can also be about letters in several cells."""
+    return all(
+        max(shape.x0 - other.x1, other.x0 - shape.x1, shape.y0 - other.y1, other.y0 - shape.y1)
+        < 0.15 * max(shape.width, shape.height)
+        for shape, other in zip(shapes, shapes[1:]))
+
+
+# pdfplumber 0.11 has no setting for this, so all pages in this process are read this way.
+library_page.PDFPageAggregatorWithMarkedContent = _LetterReader
 
 
 def _single_letters(page):
@@ -153,9 +211,30 @@ def _from_the_right(line):
     return as_stored if _in_pairs(as_stored) and not _in_pairs(turned) else turned
 
 
+def _kinds(line):
+    """The directions of the letters of a right-to-left line, given from left to right.
+
+    Brackets after a Latin word belong to it, as in Word (2019), unless there are right-to-left letters in them.
+    """
+    kinds = [_direction(text) for text in line]
+    opening = next((text for text in line if text in tuple("()")), "(")     # how brackets look or which ones they are
+    waiting = []
+    for i, text in enumerate(line):
+        if text not in tuple("()"):
+            continue
+        if text == opening:
+            waiting.append(i)
+        elif waiting:
+            start = waiting.pop()
+            before = next((kind for kind in reversed(kinds[:start]) if kind in ("L", "AN", "bracket", *RIGHT)), "")
+            latin = before == "L" and not any(kind in ("AN", *RIGHT) for kind in kinds[start + 1:i])
+            kinds[start] = kinds[i] = "L" if latin else "bracket"
+    return kinds
+
+
 def _typed(line, mirrored):
     """The letters of a right-to-left line in the order of reading. Numbers and Latin words in it run to the right."""
-    kinds = [_direction(text) for text in line]
+    kinds = _kinds(line)
     typed, after, end = [], "R", len(line)
     while end:
         start = end - 1
@@ -164,7 +243,7 @@ def _typed(line, mirrored):
             last -= 1
         if kinds[last] in ("L", *NUMBER):
             # 15 belongs to iPhone 15. Arabic digits never belong to a Latin word.
-            left = next((i for i in range(last, -1, -1) if kinds[i] in (*RIGHT, "AN")), -1) + 1
+            left = next((i for i in range(last, -1, -1) if kinds[i] in (*RIGHT, "AN", "bracket")), -1) + 1
             latin = [i for i in range(left, last + 1) if kinds[i] == "L"]
             if latin and (kinds[last] != "L" or last == end - 1):
                 start, after = latin[0], "L"
@@ -219,53 +298,71 @@ def _height(char):
 
 
 def _lines(chars):
-    """The letters of every line of a cell.
+    """The letters of every line of a cell, from left to right.
 
-    Numbers are often in another font, so only the line that the letters stand on is the same. The letters of an Urdu
-    word step down to it, by less than the distance to the next line.
+    Letters belong together if they stand next to each other at about the same level. The letters of an Urdu word step
+    down to the line, so a letter is compared with its neighbours and not with the line. In Nastaliq fonts a step can be
+    almost as high as a line, so it only counts between letters that are drawn one after the other.
     """
-    lines, last = [], None
-    for char in sorted(chars, key=_baseline):
-        if last is None or _baseline(char) - _baseline(last) > 0.35 * min(_height(char), _height(last)):
-            lines.append([])
-        lines[-1].append(char)
-        last = char
-    kept = []
-    for line in lines:      # a small raised or lowered number, as in m\u00b2, belongs to the line that it stands in
-        kept.append(line)
-        while len(kept) > 1 and _stands_in(*sorted(kept[-2:], key=lambda row: max(map(_height, row)))):
-            kept[-2:] = [kept[-2] + kept[-1]]
-    return kept
+    ordered = sorted(enumerate(chars), key=lambda item: _left_edge(item[1]))
+    groups = {number: [(number, char)] for number, char in ordered}
+    levels, largest = {}, max(map(_height, chars), default=1)
+    for number, char in ordered:
+        level = int(_baseline(char) // largest)
+        for other, near in [item for i in (level - 1, level, level + 1) for item in levels.get(i, ())]:
+            large, step = max(_height(char), _height(near)), 0.9 if abs(number - other) < 3 else 0.5
+            middle = (char["x0"] + char["x1"]) / 2
+            if middle < near["x1"] or char["x0"] - near["x0"] < 0.1:      # under each other, as in a list of letters
+                large, step = min(_height(char), _height(near)), 0.5
+            if groups[number] is not groups[other] and char["x0"] - near["x1"] < large and abs(
+                    _baseline(char) - _baseline(near)) < step * large:
+                small, group = sorted((groups[number], groups[other]), key=len)
+                group += small
+                groups.update((member, group) for member, _ in small)
+        beside = [item for item in levels.get(level, ()) if char["x0"] - item[1]["x1"] < largest]
+        levels[level] = [*beside, (number, char)]
+    lines = []      # words of a line can be far from each other
+    for group in sorted({id(group): [c for _, c in group] for group in groups.values()}.values(), key=_level):
+        if lines and _level(group) - _level(lines[-1]) < 0.2 * _height(group[0]):
+            lines[-1] += group
+        else:
+            lines.append(group)
+    return [sorted(line, key=_left_edge) for line in lines]
 
 
-def _stands_in(small, line):
-    if max(map(_height, small)) > 0.9 * max(map(_height, line)):
-        return False
-    top, bottom = min(c["top"] for c in line), max(c["bottom"] for c in line)
-    return all(top < (c["top"] + c["bottom"]) / 2 < bottom for c in small) and not any(
-        c["x0"] < other["x1"] - 0.5 and c["x1"] > other["x0"] + 0.5 for c in small for other in line if other["text"].strip())
+def _level(group):
+    return Counter(round(_baseline(char), 1) for char in group).most_common(1)[0][0]
+
+
+def _left_edge(char):
+    """Where a letter starts. The sign in Persian words that parts two letters lies on the one before it."""
+    return char["x0"] - 0.1 * (unicodedata.category(char["text"][0]) == "Cf")
 
 
 def _right_to_left_text(chars, to_the_left):
     """The text of a cell with Arabic, Urdu or Hebrew. A PDF only says where each letter is, so the library reads it
     backwards."""
     text = []
-    for line in _lines([c for c in chars if c["text"]]):
-        line.sort(key=lambda c: c["x0"])
-        letters, marks, said, reached = [], [], [], None
+    for line in _lines([c for c in chars if c["text"] > "\x1f"]):
+        letters, marks, said, reached, last = [], [], [], None, None
+        spaced = any(char["text"] == " " for char in line)
         for char in line:
             letter = _letter(char["text"])
             signs = [unicodedata.category(c) == "Mn" for c in letter]
             if signs and (all(signs) or any(signs) and char["x1"] - char["x0"] < 0.1):
                 marks.append((char, letter))
             else:
-                if reached is not None and char["x0"] - reached > 3:
+                # Where the PDF has spaces, a small gap is only the shape of the letters.
+                joined = spaced and last and last.get("fontname") == char.get("fontname") and all(
+                    _direction(other["text"]) in RIGHT for other in (last, char))
+                if reached is not None and char["x0"] - reached > (max(3, 0.5 * _height(char)) if joined else 3):
                     letters.append(None)
                     said.append(" ")
                 letters.append(char)
                 said.append(letter)
+                last = char
             reached = max(char["x1"], reached or char["x1"])
-        places = [i for i, letter in enumerate(letters) if letter]
+        places = [i for i, letter in enumerate(letters) if letter and unicodedata.category(said[i][:1] or " ")[0] == "L"]
         for mark, sign in marks:      # vowel signs belong to the letter that they stand on
             middle = (mark["x0"] + mark["x1"]) / 2
             if places:
