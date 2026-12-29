@@ -19,8 +19,9 @@ if [ ! -x "$PY" ] || ! "$PY" -I -c "import yaml" 2>/dev/null; then
     fi
   fi
   echo "preparing .venv …" >&2
-  if [ ! -x "$PY" ]; then
-    uv venv --quiet --python 3.12 "$ROOT/.venv" || exit 1
+  # After the folder is moved or its Python removed, .venv is still there but cannot start. Make it anew.
+  if [ ! -x "$PY" ] || ! "$PY" -I -c "" 2>/dev/null; then
+    uv venv --quiet --clear --python 3.12 "$ROOT/.venv" || exit 1
   fi
   if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
     PY="$ROOT/.venv/Scripts/python.exe"

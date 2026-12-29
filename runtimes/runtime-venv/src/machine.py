@@ -216,6 +216,26 @@ def _site_packages(env):
     return matches[0] if matches else None
 
 
+def _still_works(env):
+    """False when a built environment points at things that are gone, as after the folder is moved
+    or the Python it was made from is removed. It is then built again."""
+    if not os.path.isfile(_python(env)):              # on macOS and Linux a link to the base Python
+        return False
+    config = os.path.join(env, "pyvenv.cfg")
+    if os.path.isfile(config):                        # on Windows python.exe stays, but cannot start
+        with open(config, encoding="utf-8") as f:
+            settings = dict(line.split("=", 1) for line in f if "=" in line)
+        home = next((value.strip() for key, value in settings.items() if key.strip() == "home"), "")
+        if not os.path.isdir(home):
+            return False
+    site_dir = _site_packages(env)
+    pth = os.path.join(site_dir, "_cw_source.pth") if site_dir else ""
+    if not os.path.isfile(pth):
+        return True
+    with open(pth, encoding="utf-8") as f:            # fetched source code is found by its full path
+        return all(os.path.isdir(line.strip()) for line in f if line.strip())
+
+
 def _write_source_pth(env, source_dir, subdirs):
     site_dir = _site_packages(env)
     if not site_dir:
@@ -278,7 +298,7 @@ class VenvRuntime:
             if not os.path.exists(stamp_file):
                 return False
             with open(stamp_file, encoding="utf-8") as f:
-                return f.read() == stamp
+                return f.read() == stamp and _still_works(env)
 
         if ready():
             return env

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Moving or renaming the CreativeWorkshop folder no longer breaks it. Environments that cannot start any more are built again.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Setup works from PowerShell 7 on Windows.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.

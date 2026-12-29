@@ -27,8 +27,10 @@ if errorlevel 1 (
   )
 )
 echo preparing .venv ... >&2
-if not exist "%PY%" (
-  uv venv --quiet --python 3.12 "%ROOT%\.venv" || exit /b 1
+rem After the folder is moved or its Python removed, .venv is still there but cannot start. Make it anew.
+"%PY%" -I -c "" >nul 2>nul
+if errorlevel 1 (
+  uv venv --quiet --clear --python 3.12 "%ROOT%\.venv" || exit /b 1
 )
 uv pip install --quiet --python "%PY%" -r "%ROOT%\assembly\requirements.txt" || exit /b 1
 :run
