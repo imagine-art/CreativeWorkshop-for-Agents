@@ -2635,6 +2635,104 @@ class TestOfficeToPdf(AdapterTestCase):
         self.assertIn("error", self._run(docx, paper="tabloid"))
         self.assertIn("error", self._run(docx, margin_mm=2))
 
+    def _make_xlsx_absolute_target(self, name="absolute.xlsx"):
+        path = os.path.join(self.tmp, name)
+        workbook = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+            ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="Sales" sheetId="1" r:id="rId1"/></sheets></workbook>'
+        )
+        rels = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"'
+            ' Target="/xl/worksheets/sheet1.xml"/>'
+            '</Relationships>'
+        )
+        sheet = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<sheetData>'
+            '<row r="1"><c r="A1" t="inlineStr"><is><t>AbsoluteTargetCell</t></is></c></row>'
+            '<row r="2"><c r="A2" t="inlineStr"><is><t>KeptSheetRow</t></is></c></row>'
+            '</sheetData></worksheet>'
+        )
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("xl/workbook.xml", workbook)
+            zf.writestr("xl/_rels/workbook.xml.rels", rels)
+            zf.writestr("xl/worksheets/sheet1.xml", sheet)
+        return path
+
+    def test_xlsx_absolute_relationship_target_keeps_sheet_text(self):
+        res = self._run(self._make_xlsx_absolute_target())
+        self.assertIn("result", res)
+        out = res["result"]["outputs"]["document"]
+        self.assertGreaterEqual(out["props"]["pages"], 1)
+        with fitz.open(out["path"]) as doc:
+            text = "".join(page.get_text() for page in doc)
+            self.assertIn("AbsoluteTargetCell", text)
+            self.assertIn("KeptSheetRow", text)
+
+    def test_pptx_follows_presentation_slide_order(self):
+        path = os.path.join(self.tmp, "reordered.pptx")
+        slide1 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+            ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<p:cSld><p:spTree>'
+            '<p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>'
+            '<p:txBody><a:p><a:r><a:t>FilenameFirst</a:t></a:r></a:p></p:txBody></p:sp>'
+            '</p:spTree></p:cSld></p:sld>'
+        )
+        slide2 = slide1.replace("FilenameFirst", "PresentationFirst")
+        pres = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+            ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<p:sldIdLst>'
+            '<p:sldId id="256" r:id="rId2"/>'
+            '<p:sldId id="257" r:id="rId1"/>'
+            '</p:sldIdLst></p:presentation>'
+        )
+        rels = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>'
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>'
+            '</Relationships>'
+        )
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("ppt/presentation.xml", pres)
+            zf.writestr("ppt/_rels/presentation.xml.rels", rels)
+            zf.writestr("ppt/slides/slide1.xml", slide1)
+            zf.writestr("ppt/slides/slide2.xml", slide2)
+        res = self._run(path)
+        self.assertIn("result", res)
+        out = res["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["pages"], 2)
+        with fitz.open(out["path"]) as doc:
+            self.assertIn("PresentationFirst", doc[0].get_text())
+            self.assertIn("FilenameFirst", doc[1].get_text())
+            self.assertNotIn("FilenameFirst", doc[0].get_text())
+
+    def test_truncated_conversion_is_reported(self):
+        path = os.path.join(self.tmp, "huge.docx")
+        paragraphs = "".join(
+            f'<w:p><w:r><w:t>Line {i} of a document that exceeds the page cap.</w:t></w:r></w:p>'
+            for i in range(20000)
+        )
+        doc_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f'<w:body>{paragraphs}</w:body></w:document>'
+        )
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("word/document.xml", doc_xml)
+        res = self._run(path, paper="a4", margin_mm=18)
+        self.assertIn("error", res)
+        self.assertIn("500 pages", res["error"]["message"])
+
 
 class CrossStitchTests(AdapterTestCase):
     def stitch(self, image, **settings):

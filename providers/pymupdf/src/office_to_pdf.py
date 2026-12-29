@@ -84,6 +84,16 @@ def _read_rels(zf, rels_path):
     return rels
 
 
+def _resolve_part(base_dir, target):
+    """Resolve an OOXML relationship Target against the package."""
+    raw = (target or "").replace("\\", "/").strip()
+    if not raw:
+        return ""
+    if raw.startswith("/"):
+        return posixpath.normpath(raw.lstrip("/"))
+    return posixpath.normpath(posixpath.join(base_dir, raw))
+
+
 def _data_uri(zf, zip_path):
     norm = posixpath.normpath(zip_path).lstrip("/")
     if norm not in zf.namelist():
@@ -150,7 +160,7 @@ def _render_docx_html(path, include_images):
                             for blip in sub.iter(f"{A_NS}blip"):
                                 rid = blip.attrib.get(f"{R_NS}embed")
                                 if rid and rid in rels:
-                                    uri = _data_uri(zf, posixpath.join("word", rels[rid]))
+                                    uri = _data_uri(zf, _resolve_part("word", rels[rid]))
                                     if uri:
                                         fragments.append(f'<div class="img-wrap"><img src="{uri}"/></div>')
 
@@ -217,9 +227,7 @@ def _render_xlsx_html(path, sheet_filter):
             for sh in sheets_el.findall(f"{S_NS}sheet"):
                 name = sh.attrib.get("name", "Sheet")
                 rid = sh.attrib.get(f"{R_NS}id")
-                target = rels.get(rid, "")
-                if target and not target.startswith("xl/"):
-                    target = posixpath.normpath(posixpath.join("xl", target.lstrip("/")))
+                target = _resolve_part("xl", rels.get(rid, ""))
                 sheet_entries.append((name, target))
 
         if sheet_filter:
@@ -230,8 +238,8 @@ def _render_xlsx_html(path, sheet_filter):
             sheet_entries = matched
 
         for s_idx, (name, target) in enumerate(sheet_entries):
-            if target not in zf.namelist():
-                continue
+            if not target or target not in zf.namelist():
+                raise ValueError(f"worksheet {name!r} is missing from the workbook package")
             ws_root = ET.fromstring(zf.read(target))
             sdata = ws_root.find(f"{S_NS}sheetData")
             rows = []
@@ -285,10 +293,23 @@ def _render_xlsx_html(path, sheet_filter):
 def _render_pptx_html(path, include_images):
     slides_html = []
     with zipfile.ZipFile(path, "r") as zf:
-        slide_files = sorted(
-            (n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
-            key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)),
-        )
+        slide_files = []
+        if "ppt/presentation.xml" in zf.namelist():
+            pres = ET.fromstring(zf.read("ppt/presentation.xml"))
+            rels = _read_rels(zf, "ppt/_rels/presentation.xml.rels")
+            sld_lst = pres.find(f"{P_NS}sldIdLst")
+            if sld_lst is not None:
+                for sld in sld_lst.findall(f"{P_NS}sldId"):
+                    rid = sld.attrib.get(f"{R_NS}id")
+                    target = _resolve_part("ppt", rels.get(rid, ""))
+                    if not target or target not in zf.namelist():
+                        raise ValueError("presentation slide list points at a missing slide")
+                    slide_files.append(target)
+        if not slide_files:
+            slide_files = sorted(
+                (n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)),
+            )
         if not slide_files:
             raise ValueError("PPTX archive contains no slides")
 
@@ -340,7 +361,7 @@ def _render_pptx_html(path, include_images):
                 for blip in root.iter(f"{A_NS}blip"):
                     rid = blip.attrib.get(f"{R_NS}embed")
                     if rid and rid in rels:
-                        uri = _data_uri(zf, posixpath.join("ppt/slides", rels[rid]))
+                        uri = _data_uri(zf, _resolve_part("ppt/slides", rels[rid]))
                         if uri:
                             parts.append(f'<div class="img-wrap"><img src="{uri}"/></div>')
 
@@ -446,6 +467,11 @@ def _build_pdf_from_html(body_html, paper, orientation, margin_mm, prefer_landsc
             story.draw(device)
             writer.end_page()
             pages_written += 1
+        if more:
+            raise ValueError(
+                "conversion stopped after 500 pages with content still remaining; "
+                "split the document or raise the page limit"
+            )
     finally:
         writer.close()
 
