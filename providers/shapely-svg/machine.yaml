@@ -1,0 +1,28 @@
+machine: shapely-svg
+kind: provider
+implements: provider-protocol@1
+summary: Computational geometry boolean operations on SVG shapes and paths via Shapely and GEOS.
+
+upstream:
+  repo: https://github.com/shapely/shapely
+  package: pypi:shapely
+  version: "2.1.2"
+  license: BSD-3-Clause
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - vector.path.boolean@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

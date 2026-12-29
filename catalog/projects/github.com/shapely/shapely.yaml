@@ -18,7 +18,7 @@ status: integrated
 selected_for:
 - vector.convert.dxf
 - vector.convert.embroidery
-could_add:
 - vector.path.boolean
+could_add:
 - vector.path.offset
 notes: 'vector: Joins, cuts and offsets flat shapes. Used here to prepare artwork for cutting and embroidery.'
