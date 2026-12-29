@@ -19,6 +19,10 @@ R07: scikit-image utilities in folders with square brackets.
 ## Current task
 None in progress.
 
+## Combined check (all five branches merged locally, not pushed)
+- `tools/validate.py` passed; unit tests 263 OK (8 skipped); conformance 402 passed, 0 failed with `CW_NETWORK_SANDBOX=require`; blender and recipe bindings 71 passed, 0 failed under a path with quotes, brackets, `%` and non-ASCII characters.
+- `engine-reliability` and `linked-pictures-in-documents` conflict in `modules/pipeline-chain/src/machine.py`. Resolve by keeping the `engine-reliability` loop, and in `_run_one` use `inputs = self._with_linked_files(step, _gather(step, made), source)`. All other conflicts are only `CHANGELOG.md`.
+
 ## Next tasks
 See `NEXT_TASKS.md`.
 
@@ -27,6 +31,7 @@ See `NEXT_TASKS.md`.
 2. R01 to R03, then R04, R05, R06, R07, one branch per independent topic.
 
 ## Blockers and limits
+- No scheduled continuation exists. Creating one was blocked by the permission check and waits for the owner's approval.
 - Upstream issues: only page 1 of the open issues (25 of 44) could be read. Closed issues were not searched. Originality claims are limited accordingly.
 - Pull requests were searched through fetched PR refs (`refs/pull/*/head`), not their discussion text.
 - Work was verified on Linux only. macOS and Windows paths are untested unless a report says otherwise.

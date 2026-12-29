@@ -11,7 +11,7 @@ Check this before proposing anything. Scores (1 to 10): innovation / usefulness 
 | C05 | ffmpeg utilities in folders with `%` | 3/5/4/9/10/10 | medium | done (R05) | not found |
 | C06 | Recover after the folder is moved or renamed | 5/9/7/9/9/9 | high | done (R06) | PR #30 touches installs, does not handle a move |
 | C07 | scikit-image in folders with `[ ]` | 4/7/5/9/9/9 | high | done (R07) | not found |
-| C08 | Markdown with linked images to DOCX and ODT | 5/7/6/7/7/8 | high | pending | refusal reproduced; extends C04 |
+| C08 | Markdown with linked images to DOCX and ODT | 5/7/6/7/7/8 | medium | deferred | refusal reproduced. Pandoc runs sandboxed and cannot read the files; needs Markdown parsing in the engine or a contract change, so design it first |
 | C09 | `cw doctor`: report what is missing or broken | 4/6/4/?/8/9 | medium | pending | check originality first |
 | C10 | `--json` output for the CLI | 3/6/4/?/8/9 | medium | pending | check originality first |
 | C11 | Parallel batches (`--jobs`) | 5/7/7/?/6/7 | medium | pending | needs care with the one-process-per-tool model |
