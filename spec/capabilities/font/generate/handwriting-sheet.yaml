@@ -1,0 +1,12 @@
+capability: font.generate.handwriting-sheet
+version: 1.0.0
+title: Print a sheet to write your own font on
+summary: Make a printable sheet with a box for every character, to fill in by hand and turn into a handwriting font.
+inputs:
+  name: { type: Text, primary: true, description: "name of the font; the first line is used, up to 40 characters, and printed on the sheet" }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  paper: { type: string, enum: [a4, us-letter], default: a4, description: "paper in your printer" }
+  pages: { type: integer, minimum: 1, maximum: 3, default: 1, description: "how many times to write every character; with 2 or 3, repeated letters in a word look different, as they do in real writing" }
+deterministic: true

@@ -115,6 +115,10 @@ Windows:
   started in). Results are written to `output_dir` (default `cw-out`), and a path that leaves the
   workspace is refused with `output.outside-workspace`. Existing files are preserved by
   numbering new outputs when names collide. Inputs and recipe files can be read outside the workspace.
+- **Output failures.** Successful responses identify every exported file. If result preparation or
+  export fails, the server removes files created by that call when it can and reports any it could
+  not remove in the error. Existing files are left alone. This is not a multi-file transaction:
+  process crashes, transport failures and external changes to output files can still leave results.
 - **Clean protocol.** Only protocol messages go to stdout. Everything else goes to stderr.
 - **Same sandbox as `cw`.** Each tool runs in its own environment. Network blocking for
   `network: none` requires macOS with `sandbox-exec` available.

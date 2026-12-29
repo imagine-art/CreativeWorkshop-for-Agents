@@ -108,8 +108,27 @@ def _checked_canvas(missing):
                 "S": pdfdoc.PDFName("Luminosity"), "G": self._doc.Reference(mask)})}))
             self._code.append(f"/{name} gs")
 
+        def draw_as_one(self, opacity, draw):
+            """Let everything that draw() adds shine through together, so that overlapping shapes do not show in each other."""
+            start, outer = len(self._code), self._extgstate
+            self._extgstate = outer.pushCopy()
+            self._extgstate._d = {}    # a PDF starts every group without transparency
+            draw()
+            self._extgstate = outer
+            numbers = [" ".join(map(pdfdoc.fp_str, matrix)) for matrix in (self._currentMatrix, inverse(self._currentMatrix))]
+            content = "\n".join([f"{numbers[0]} cm", *self._code[start:]])
+            del self._code[start:]
+            group = pdfdoc.PDFStream(pdfdoc.PDFDictionary({
+                "Type": pdfdoc.PDFName("XObject"), "Subtype": pdfdoc.PDFName("Form"),
+                "BBox": pdfdoc.PDFArray([0, 0, *self._pagesize]),
+                "Group": pdfdoc.PDFDictionary({"S": pdfdoc.PDFName("Transparency"), "CS": pdfdoc.PDFName("DeviceRGB"), "I": "true"})}),
+                pdfdoc.pdfdocEnc(content), [pdfdoc.PDFZCompress] if self._pageCompression else None)
+            state = self._own_resource("ExtGState", pdfdoc.PDFDictionary({"ca": opacity, "CA": opacity}))
+            # The gradients inside are placed on the page, so the group is too.
+            self._code.append(f"q {numbers[1]} cm /{state} gs /{self._own_resource('XObject', group)} Do Q")
+
         def _own_resource(self, kind, value):
-            own = self.__dict__.setdefault("_own", {"Pattern": {}, "ExtGState": {}})[kind]
+            own = self.__dict__.setdefault("_own", {"Pattern": {}, "ExtGState": {}, "XObject": {}})[kind]
             name = f"Own{len(own)}"
             own[name] = value
             return name
@@ -121,10 +140,16 @@ def _checked_canvas(missing):
 
             def check_format(document):
                 check(document)
+                resources, groups = page.Resources, own.get("XObject")
+                if groups:    # a group draws with the resources of its page
+                    page.Resources = document.Reference(resources)
+                    for group in groups.values():
+                        group.dictionary["Resources"] = page.Resources
+                    own["XObject"] = {name: document.Reference(group) for name, group in groups.items()}
                 for kind, values in own.items():
                     if values:
-                        listed = getattr(page.Resources, kind, None)
-                        setattr(page.Resources, kind, pdfdoc.PDFDictionary({**(listed.dict if listed else {}), **values}))
+                        listed = getattr(resources, kind, None)
+                        setattr(resources, kind, pdfdoc.PDFDictionary({**(listed.dict if listed else {}), **values}))
 
             page.check_format = check_format
 
@@ -239,6 +264,16 @@ def _separate_paints(group):
             group.contents[i] = Group(*parts)
 
 
+def _draw_group(renderer, group, draw=renderPDF._PDFRenderer.drawGroup):
+    opacity, (a, b, c, d, _, _) = getattr(group, "_opacity", 1), renderer._canvas._currentMatrix
+    if opacity == 1 or a * d == b * c:    # flattened to nothing
+        return draw(renderer, group)
+    renderer._canvas.draw_as_one(opacity, lambda: draw(renderer, group))
+
+
+renderPDF._PDFRenderer.drawGroup = _draw_group
+
+
 def _leaves(item, matrix=UNCHANGED):
     """The shapes and texts in an item: the list each one is in, its place in it, and how it is moved."""
     for i, child in enumerate(item.contents):
@@ -284,7 +319,8 @@ def _identity_filter(node, value):
 class Renderer(SvgRenderer):
     """svglib leaves out the outlines of text, gradients in outlines and text, and shadows and other effects, without a warning.
 
-    It also forgets a shape's own transform when it fills it, and fills the clip path of a shape that has one.
+    It also forgets a shape's own transform when it fills it, fills the clip path of a shape that has one, and gives
+    the opacity of a group to each shape in it, which then show through each other.
     """
 
     def __init__(self, *args, **options):
@@ -297,6 +333,7 @@ class Renderer(SvgRenderer):
             return apply_style(shape, node, *more, **options)
 
         self.shape_converter.applyStyleOnShape = remember_node
+        self.attrConverter.findOpacity = self._opacity_of_shape
 
     def _check_effects(self, node):
         self.attrConverter.findAttr(node, "display")    # applies the style sheet to the node
@@ -310,14 +347,50 @@ class Renderer(SvgRenderer):
                 continue
             raise ValueError(f"the PDF cannot show this SVG's {name} correctly. Use vector.render.raster for a picture instead")
 
+    def _own_opacity(self, node):
+        try:
+            return self.attrConverter.convertOpacity(node.attrib.get("opacity", "").strip() or "1")
+        except ValueError:
+            return 1
+
+    def _drawn_as_one(self, node):
+        """Whether the opacity of this node is for the finished picture of it, and not for each shape."""
+        find = self.attrConverter.findAttr
+        find(node, "opacity")    # applies the style sheet to the node
+        if not 0 < self._own_opacity(node) < 1:
+            return False
+        name, parent = svglib.node_name(node), node.parent and svglib.node_name(node.parent)
+        if name == "svg":
+            return parent != "use"    # svglib renders that one on its own
+        if name in ("g", "a", "switch", "use"):
+            return True
+        # an outline covers half of its own width of the inside
+        return name in self.handled_shapes and find(node, "stroke") not in ("", "none") and find(node, "fill") != "none"
+
+    def _opacity_of_shape(self, node):
+        opacity = 1
+        while node is not None:
+            if not self._drawn_as_one(node):
+                opacity *= self._own_opacity(node)
+            node = node.parent
+        return opacity
+
     def renderSvg(self, node, outermost=False):
         if outermost:    # svglib bypasses renderNode for the root
             self._check_effects(node)
-        return super().renderSvg(node, outermost)
+        group = super().renderSvg(node, outermost)
+        if outermost and self._drawn_as_one(node):
+            group._opacity = self._own_opacity(node)
+        return group
 
     def renderNode(self, node, parent=None):
         self._check_effects(node)
+        before = len(parent.contents) if parent is not None else 0
         super().renderNode(node, parent)
+        if parent is not None and len(parent.contents) > before and self._drawn_as_one(node):
+            group = Group(*parent.contents[before:])
+            group._opacity = self._own_opacity(node)
+            parent.contents[before:] = [group]
 
     def _is_hidden(self, node):
         return node is not None and (node.attrib.get("display") == "none" or self._is_hidden(node.parent))

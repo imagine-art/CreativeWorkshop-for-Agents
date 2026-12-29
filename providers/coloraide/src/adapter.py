@@ -620,10 +620,95 @@ def generate_pattern(params):
     return {"outputs": {"vector": {"path": path, "format": "svg", "props": props}}}
 
 
+def _grade(ratio):
+    return next((name for name, wanted in (("strict", 7.0), ("text", 4.5), ("large-text", 3.0)) if ratio >= wanted), "none")
+
+
+def accessibility_contrast_grid(params):
+    """Every colour as text on every other one, as a table to look at and as data."""
+    names, colors = [], []
+    for color, item in _load_palette(params["inputs"]["palette"]["path"]):
+        solid = Color.layer([color, "white"]) if color.alpha(nans=False) < 1 else color
+        code = _hex(_rgb8(_to_srgb(solid)))
+        if code not in colors:              # the same colour twice would only repeat a row
+            colors.append(code)
+            names.append(str((item or {}).get("name") or "").strip())
+    for code in ("#ffffff", "#000000") if params["settings"].get("add_black_and_white", True) else ():
+        if code not in colors:
+            colors.append(code)
+            names.append({"#ffffff": "White", "#000000": "Black"}[code])
+    if not 2 <= len(colors) <= 40:
+        raise ValueError(f"a grid needs 2 to 40 different colours, and this palette has {len(colors)}")
+    values = [Color(code) for code in colors]
+    pairs, cell, side, top = [], 96, 190, 96
+    width, height = side + cell * len(colors), top + cell * len(colors) + 58
+    svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width=str(width), height=str(height),
+                     viewBox=f"0 0 {width} {height}", attrib={"font-family": "DejaVu Sans, Segoe UI, Arial, sans-serif"})
+    ET.SubElement(svg, "title").text = f"Contrast of {len(colors)} colours"
+    ET.SubElement(svg, "rect", width="100%", height="100%", fill="#ffffff")
+
+    def write(x, y, text, size=13, **more):
+        more = {key.replace("_", "-"): value for key, value in more.items()}
+        ET.SubElement(svg, "text", x=str(x), y=str(y), attrib={"font-size": str(size), "fill": "#222222", **more}).text = text
+
+    def short(text):
+        return text if len(text) <= 20 else text[:19] + "\u2026"
+
+    write(16, 34, "Background \u2192", 13)
+    write(16, 54, "Text \u2193", 13)
+    for i, (code, name) in enumerate(zip(colors, names)):
+        x, y = side + i * cell, top + i * cell
+        ET.SubElement(svg, "rect", x=str(x + 4), y="16", width=str(cell - 8), height="44", rx="6", fill=code,
+                      stroke="#000000", attrib={"stroke-opacity": "0.15"})
+        write(x + cell / 2, 80, code.upper(), 12, text_anchor="middle")
+        ET.SubElement(svg, "rect", x="16", y=str(y + 26), width="36", height="44", rx="6", fill=code,
+                      stroke="#000000", attrib={"stroke-opacity": "0.15"})
+        write(62, y + 46, short(name) or code.upper(), 13)
+        if name:
+            write(62, y + 63, code.upper(), 12)
+    for row, front in enumerate(values):
+        for column, back in enumerate(values):
+            x, y = side + column * cell, top + row * cell
+            if row == column:
+                ET.SubElement(svg, "rect", x=str(x + 4), y=str(y + 4), width=str(cell - 8), height=str(cell - 8), rx="8",
+                              fill="none", stroke="#cccccc")
+                continue
+            ratio = front.contrast(back)
+            grade, shown = _grade(ratio), math.floor(ratio * 100 + 1e-9) / 100      # 4.499 must not read as 4.5
+            pairs.append({"text": colors[row], "background": colors[column], "ratio": shown, "use": grade})
+            tile = ET.SubElement(svg, "g", id=f"pair-{row + 1}-{column + 1}")
+            ET.SubElement(tile, "rect", x=str(x + 4), y=str(y + 4), width=str(cell - 8), height=str(cell - 8), rx="8",
+                          fill=colors[column], stroke="#000000", attrib={"stroke-opacity": "0.15"})
+            ET.SubElement(tile, "text", x=str(x + cell / 2), y=str(y + 46), fill=colors[row],
+                          attrib={"font-size": "26", "font-weight": "bold", "text-anchor": "middle"}).text = "Aa"
+            # The verdict has to be readable on every tile, so it does not use the colours it judges.
+            ET.SubElement(tile, "rect", x=str(x + 12), y=str(y + 60), width=str(cell - 24), height="22", rx="11", fill="#ffffff")
+            mark = {"strict": "AAA", "text": "AA", "large-text": "large", "none": "no"}[grade]
+            ET.SubElement(tile, "text", x=str(x + cell / 2), y=str(y + 75), fill="#222222",
+                          attrib={"font-size": "12", "text-anchor": "middle"}).text = f"{shown:g} {mark}"
+    write(16, height - 34, "AAA for all text. AA for ordinary text.", 12)
+    write(16, height - 16, "Large for 24 px headings, icons and borders. No for decoration.", 11)
+    path = os.path.join(params["output_dir"], "contrast-grid.svg")
+    ET.indent(svg)
+    ET.ElementTree(svg).write(path, encoding="utf-8")
+    best = {}
+    for pair in pairs:
+        if pair["ratio"] > best.get(pair["background"], {"ratio": 0})["ratio"]:
+            best[pair["background"]] = pair
+    report = {"colors": [{"hex": code, **({"name": name} if name else {})} for code, name in zip(colors, names)],
+              "pairs": pairs, "best_text": [{"background": code, "text": best[code]["text"], "ratio": best[code]["ratio"]}
+                                            for code in colors]}
+    readable = sum(pair["ratio"] >= 4.5 for pair in pairs)
+    return {"outputs": {"vector": {"path": path, "format": "svg", "props": {"width": width, "height": height, "colors": len(colors)}},
+                        "report": _write_json(params["output_dir"], "contrast-grid", report,
+                                              {"pairs": len(pairs), "readable_pairs": readable})}}
+
+
 CAPABILITIES = {
     "color.generate.pattern": generate_pattern,
     "color.convert.values": convert_values,
     "color.accessibility.contrast": accessibility_contrast,
+    "color.accessibility.contrast-grid": accessibility_contrast_grid,
     "color.accessibility.fix-contrast": accessibility_fix_contrast,
     "color.accessibility.simulate-cvd": accessibility_simulate_cvd,
     "color.palette.harmony": palette_harmony,

@@ -1,0 +1,11 @@
+capability: color.accessibility.contrast-grid
+version: 1.0.0
+summary: Show which colours of a palette are readable on which, as a table for a brand guide and as data.
+inputs:
+  palette: { type: Palette, primary: true }
+outputs:
+  vector: { type: Vector, primary: true, description: "a table with a sample, the contrast and the verdict for every pair" }
+  report: { type: Data, description: "every pair with its contrast, and the best text colour for each background" }
+settings:
+  add_black_and_white: { type: boolean, default: true, description: "also test white and black, which most brands use for text" }
+deterministic: true

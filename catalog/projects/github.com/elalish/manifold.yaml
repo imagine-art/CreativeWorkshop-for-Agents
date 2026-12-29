@@ -17,6 +17,7 @@ activity:
 status: integrated
 selected_for:
 - vector.convert.mesh
+- vector.convert.shadow-sculpture
 could_add:
 - 3d.mesh.boolean
 notes: '3d-animation: Used as trimesh''s boolean engine; used directly to turn flat artwork

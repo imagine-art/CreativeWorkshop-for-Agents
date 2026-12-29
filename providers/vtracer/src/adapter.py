@@ -180,7 +180,57 @@ def trace(params):
     return {"outputs": {"vector": {"path": target, "format": "svg", "props": props}}}
 
 
-CAPABILITIES = {"image.vectorize.trace": trace}
+class Refused(Exception):
+    """A request that cannot be met, with a code and a way out."""
+
+    def __init__(self, code, message, fix):
+        super().__init__(message)
+        self.code, self.message, self.fix = code, message, fix
+
+
+def _own_folder():
+    """Tools run isolated, so name the folder of this file. OpenCV and fontTools load only when they are needed."""
+    folder = os.path.dirname(os.path.abspath(__file__))
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+
+
+def handwriting_sheet(params):
+    _own_folder()
+    import handwriting_sheet as sheet
+    try:
+        with open(params["inputs"]["name"]["path"], encoding="utf-8") as f:
+            name = sheet.clean_name(f.read(4096))
+    except UnicodeDecodeError as exc:
+        raise Refused("input.unreadable", "the name is not plain text", "save it as a UTF-8 text file") from exc
+    return {"outputs": {"document": sheet.write(name, params.get("settings") or {}, params["output_dir"])}}
+
+
+def handwriting_font(params):
+    _own_folder()
+    import handwriting
+    settings, folder = params.get("settings") or {}, params["output_dir"]
+    paths = [params["inputs"]["image"]["path"], *handwriting.split_paths(settings.get("extra_images"))]
+    try:
+        out, kind, report = handwriting.make(paths, settings, folder)
+    except handwriting.Unreadable as exc:
+        raise Refused("input.unreadable", str(exc), "check the path and the file") from exc
+    except handwriting.Unsuitable as exc:
+        raise Refused("input.unsuitable", str(exc),
+                      "print a sheet with font.generate.handwriting-sheet, fill it in with a dark pen and take a sharp "
+                      "photo from above that shows the whole page. Turn a scan saved as PDF into pictures with "
+                      "document.render.pages") from exc
+    listed = os.path.join(folder, "handwriting.json")
+    with open(listed, "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    font = {"format": kind, **{key: report[key] for key in ("name", "glyphs", "missing", "missing_accents", "touching")}}
+    return {"outputs": {"font": {"path": out, "format": kind, "props": font},
+                        "report": {"path": listed, "format": "json",
+                                   "props": {"characters": len(report["written"] + report["added"])}}}}
+
+
+CAPABILITIES = {"font.generate.handwriting": handwriting_font, "font.generate.handwriting-sheet": handwriting_sheet,
+                "image.vectorize.trace": trace}
 
 
 def invoke(params):
@@ -215,6 +265,8 @@ def main():
                                   "use describe or invoke")
             else:
                 response = {"jsonrpc": "2.0", "id": request_id, "result": method(request.get("params") or {})}
+        except Refused as exc:
+            response = _error(request_id, exc.code, exc.message, exc.fix)
         except LookupError as exc:
             response = _error(request_id, "provider.unsupported", f"vtracer does not implement {exc}",
                               "check the bindings in machine.yaml")

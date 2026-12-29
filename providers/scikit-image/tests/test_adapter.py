@@ -10,6 +10,9 @@ import unittest
 
 from PIL import ExifTags, Image, ImageChops, ImageCms, ImageDraw, ImageOps, ImageStat
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
+from test_screen_print import ScreenPrintTests  # noqa: E402,F401
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 IMG = os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png")
@@ -628,6 +631,154 @@ class ColorMatchTests(AdapterTestCase):
         icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
         tagged = self.picture("tagged.png", (120, 140, 160), (30, 28, 34), (60, 40), icc_profile=icc)
         self.assertEqual(Image.open(self.match(tagged, self.evening)["path"]).info["icc_profile"], icc)
+
+
+class DeblurTests(AdapterTestCase):
+    """A sharp scene that is blurred by a known lens or motion, and has to come back."""
+
+    @classmethod
+    def setUpClass(cls):
+        import numpy as np
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        import deblur
+        cls.np, cls.module, cls.spot = np, deblur, staticmethod(deblur._spot)
+        random = np.random.default_rng(6)
+        cls.scene = np.full((110, 150, 3), 0.5)
+        for _ in range(70):
+            y, x, h, w = random.integers(0, 100), random.integers(0, 140), random.integers(4, 30), random.integers(4, 30)
+            cls.scene[y:y + h, x:x + w] = random.uniform(0.1, 0.9, 3)
+
+    def blurred(self, kind, size, angle=0, noise=0.0):
+        """Blurred as light is, and saved as a photo."""
+        from scipy import ndimage
+        np, light = self.np, self.scene ** 2.2
+        spread = np.dstack([ndimage.convolve(light[..., c], self.spot(kind, size, angle), mode="reflect") for c in range(3)]) ** (1 / 2.2)
+        spread += np.random.default_rng(2).normal(0, noise, spread.shape) if noise else 0
+        path = os.path.join(self.tmp, f"{kind}{size}{angle}.png")
+        Image.fromarray(np.rint(np.clip(spread, 0, 1) * 255).astype(np.uint8)).save(path)
+        return path
+
+    def off(self, path):
+        return float(self.np.sqrt(self.np.mean((self.np.asarray(Image.open(path).convert("RGB")) / 255 - self.scene) ** 2)))
+
+    def restored(self, path, **settings):
+        reply = self.invoke("image.restore.deblur@1", settings, path)
+        return reply["result"]["outputs"]["image"]["path"] if "result" in reply else reply["error"]["message"]
+
+    def direct(self, path, **settings):
+        """Without starting the tool for every case."""
+        result = self.module.sharpen(self.np.asarray(Image.open(path).convert("RGB")) / 255, settings)
+        out = os.path.join(self.tmp, "direct%d.png" % len(os.listdir(self.tmp)))
+        Image.fromarray(self.np.rint(result * 255).astype("uint8")).save(out)
+        return out
+
+    def test_focus_and_motion_come_back(self):
+        for kind, size, angle in (("focus", 2.5, 0), ("focus", 4, 0), ("motion", 9, 0), ("motion", 9, 35), ("motion", 8, 90)):
+            with self.subTest(kind=kind, size=size, angle=angle):
+                path = self.blurred(kind, size, angle)
+                self.assertLess(self.off(self.direct(path, kind=kind, size=size, angle=angle)), self.off(path) * 0.7)
+        made = self.restored(path, kind=kind, size=size, angle=angle)
+        self.assertLess(self.off(made), self.off(path) * 0.7)
+        self.assertEqual(Image.open(made).size, (150, 110))
+
+    def test_the_direction_matters(self):
+        path = self.blurred("motion", 9, 35)
+        right, wrong = (self.off(self.direct(path, kind="motion", size=9, angle=angle)) for angle in (35, -35))
+        self.assertLess(right, wrong * 0.75)
+
+    def test_grain_is_not_blown_up(self):
+        path = self.blurred("focus", 2.5, noise=0.012)
+        rough, calm = (self.direct(path, size=2.5, grain=grain) for grain in (0, 1.5))
+        self.assertLess(self.off(calm), self.off(rough))
+        self.assertLess(self.off(calm), self.off(path))
+        flat = os.path.join(self.tmp, "flat.png")
+        Image.new("RGB", (60, 50), (120, 80, 200)).save(flat)
+        colours = Image.open(self.restored(flat)).convert("RGB").getextrema()
+        self.assertTrue(all(high - low <= 2 and abs(low - value) <= 1 for (low, high), value in zip(colours, (120, 80, 200))), colours)
+
+    def test_edges_transparency_and_sizes_that_do_not_fit(self):
+        path = self.blurred("focus", 4)
+        made = self.np.asarray(Image.open(self.restored(path, size=4)).convert("RGB")) / 255
+        rim = self.np.s_[:6]
+        before = self.np.asarray(Image.open(path)) / 255
+        self.assertLess(self.np.abs(made[rim] - self.scene[rim]).mean(), self.np.abs(before[rim] - self.scene[rim]).mean() * 1.05)
+        clear = Image.open(path).convert("RGBA")
+        clear.putalpha(Image.linear_gradient("L").resize(clear.size))
+        clear.save(path)
+        out = Image.open(self.restored(path, size=2))
+        self.assertEqual(out.getchannel("A").tobytes(), clear.getchannel("A").tobytes())
+        self.assertIn("too large for a picture of 150 x 110", self.restored(path, size=50))
+
+
+class SurfaceMapTests(AdapterTestCase):
+    """Shapes whose slopes are known, painted as height."""
+
+    def maps(self, gray, name="texture.png", **settings):
+        import numpy as np
+        path = os.path.join(self.tmp, name)
+        Image.fromarray(np.clip(np.asarray(gray) * 255, 0, 255).astype(np.uint8)).save(path)
+        reply = self.invoke("material.texture.maps@1", settings, path)
+        if "error" in reply:
+            return reply["error"]["message"]
+        return {name: np.asarray(Image.open(out["path"])) for name, out in reply["result"]["outputs"].items()}
+
+    @staticmethod
+    def dome(size=256):
+        import numpy as np
+        y, x = np.mgrid[:size, :size] / (size - 1) * 2 - 1
+        return np.exp(-(x * x + y * y) * 6) * 0.8 + 0.1
+
+    def test_a_dome_faces_outwards_on_every_side(self):
+        made = self.maps(self.dome(), strength=4)
+        normal, middle = made["normal"].astype(int), 128
+        self.assertEqual(normal.shape, (256, 256, 3))
+        self.assertGreater(made["height"].max(), 60000)            # 16 bits
+        self.assertGreater(normal[middle, 170, 0], 140)       # the right side faces right
+        self.assertLess(normal[middle, 86, 0], 115)
+        self.assertGreater(normal[86, middle, 1], 140)        # the upper side faces up
+        self.assertLess(normal[170, middle, 1], 115)
+        self.assertTrue((abs(normal[middle, middle] - (128, 128, 255)) <= 3).all())
+        length = ((normal / 127.5 - 1) ** 2).sum(axis=2) ** 0.5
+        self.assertLess(abs(length - 1).max(), 0.02)
+
+    def test_invert_strength_and_the_other_direction_of_green(self):
+        plain, dent = self.maps(self.dome(), strength=4)["normal"].astype(int), self.maps(self.dome(), strength=4, invert=True)["normal"].astype(int)
+        self.assertLess(abs(plain[..., :2] + dent[..., :2] - 255).max(), 3)
+        unreal = self.maps(self.dome(), strength=4, green="down")["normal"].astype(int)
+        self.assertLess(abs(plain[..., 1] + unreal[..., 1] - 255).max(), 2)
+        self.assertTrue((plain[..., 0] == unreal[..., 0]).all())
+        deep = self.maps(self.dome(), strength=10)["normal"].astype(int)
+        self.assertGreater(deep[128, 170, 0], plain[128, 170, 0] + 15)
+
+    def test_a_larger_photo_of_the_same_texture_looks_the_same(self):
+        small, large = self.maps(self.dome(128), smooth=0)["normal"], self.maps(self.dome(512), smooth=0)["normal"]
+        for at in ((32, 64), (64, 90), (80, 50)):
+            one, two = small[at].astype(int), large[at[0] * 4 + 2, at[1] * 4 + 2].astype(int)
+            self.assertLess(abs(one - two).max(), 8, at)
+
+    def test_a_tileable_texture_keeps_edges_that_fit(self):
+        import numpy as np
+        y, x = np.mgrid[:128, :128] / 128 * 2 * np.pi
+        waves = 0.5 + 0.3 * np.sin(3 * x + 1) * np.cos(2 * y + 0.5)
+        moved = np.roll(waves, (40, 57), axis=(0, 1))
+        first, second = self.maps(waves), self.maps(moved)
+        for name in ("normal", "height", "occlusion"):
+            shifted = np.roll(first[name], (40, 57), axis=(0, 1)).astype(int)
+            limit = 300 if name == "height" else 2
+            self.assertLessEqual(abs(shifted - second[name].astype(int)).max(), limit, name)
+
+    def test_cracks_are_shaded_and_a_plain_picture_is_refused(self):
+        import numpy as np
+        stones = np.full((256, 256), 0.7)
+        stones[:, 120:130] = stones[60:70] = 0.2
+        shade = self.maps(stones)["occlusion"].astype(int)
+        self.assertLess(shade[200, 125], shade[200, 40] - 60)
+        self.assertGreater(shade[200, 40], 240)
+        self.assertIn("one even brightness", self.maps(np.full((64, 64), 0.5)))
+        lit = np.linspace(0.2, 0.8, 256)[None].repeat(256, 0)      # light from one side is not a ramp
+        rough = lit + np.random.default_rng(1).normal(0, 0.05, (256, 256))
+        height = self.maps(rough, tileable=False)["height"].astype(float)
+        self.assertLess(abs(height[:, 64:96].mean() - height[:, 160:192].mean()), 0.06 * 65535)
 
 
 if __name__ == "__main__":
