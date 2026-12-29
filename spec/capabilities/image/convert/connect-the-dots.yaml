@@ -1,0 +1,18 @@
+capability: image.convert.connect-the-dots
+version: 1.0.0
+summary: Turn a silhouette or simple drawing into a printable numbered dot-to-dot page, with the answer.
+inputs:
+  image:
+    type: Image
+    primary: true
+    description: a silhouette or simple drawing on a plain or transparent background
+outputs:
+  archive:
+    type: Archive
+    primary: true
+    description: "ZIP with puzzle.pdf and puzzle.png (print at 100%), answer.png and dots.json (positions in millimetres)"
+settings:
+  dots: { type: integer, minimum: 10, maximum: 200, default: 40, description: "how many numbered dots to aim for" }
+  shapes: { type: integer, minimum: 1, maximum: 8, default: 1, description: "how many separate outlines to use, largest first" }
+  paper: { type: string, enum: [a4, letter], default: a4, description: "page size" }
+deterministic: true
