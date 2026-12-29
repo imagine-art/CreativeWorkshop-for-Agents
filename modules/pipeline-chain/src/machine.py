@@ -7,6 +7,8 @@ steps and wires them, so one file can become several. Both compile to the same f
 and every step carries its `wires`: which port reads the input, an earlier step, or a file.
 """
 import base64
+import html
+from html.parser import HTMLParser
 import math
 import os
 import posixpath
@@ -80,6 +82,8 @@ class Pipeline:
             hits = []
             for source, trail in zip(files, trails):
                 inputs = _gather(step, trail)
+                if inputs:
+                    inputs = self._with_linked_files(step, inputs, source)
                 hit = self.executor.lookup(_for_source(step, source), inputs) if inputs else None
                 hits.append(hit)
                 trail[index] = hit
@@ -98,7 +102,7 @@ class Pipeline:
             for source, ref, notes in zip(files, refs, warnings):
                 made, trail = {"input": ref}, []
                 for index, step in enumerate(steps):
-                    inputs = _gather(step, made)
+                    inputs = self._with_linked_files(step, _gather(step, made), source)
                     done = self.executor.execute(_for_source(step, source), inputs)
                     made[index] = done["outputs"]
                     record = _public(step, inputs[step["in_port"]]["type"])
@@ -312,6 +316,28 @@ class Pipeline:
             warnings.append(notes)
         return refs, warnings
 
+    def _with_linked_files(self, step, inputs, source):
+        """Give the page renderer the pictures and style sheets saved next to the person's document.
+
+        The page can be that document or HTML made from it, such as from Markdown. Either way the
+        renderer sees a copy in the store, from where the links lead nowhere.
+        """
+        ref = inputs.get(step["in_port"])
+        if step["block_id"] != "document.convert.html-to-pdf" or ref["format"] not in ("html", "htm"):
+            return inputs
+        folder = os.path.realpath(os.path.dirname(os.path.abspath(source)))
+        whole = _embed_page_files(ref["path"], folder, step["settings"].get("encoding") or "utf-8")
+        if whole is None:
+            return inputs
+        workspace = self.store.workspace()
+        try:
+            copy = os.path.join(workspace, f"whole.{ref['format']}")
+            with open(copy, "wb") as f:
+                f.write(whole)
+            return {**inputs, step["in_port"]: self.store.put(copy, ref["type"], ref.get("props"))}
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+
     def _put_whole(self, path):
         """Store an SVG together with the pictures saved next to it: links lead nowhere from inside the store."""
         whole, warnings = _embed_pictures(path)
@@ -442,6 +468,96 @@ def _embed_pictures(path):
     return b"".join([*parts, data[done:]]) if changes else None, warnings
 
 
+# A page is not read by an XML parser, so one picture can be larger than in an SVG.
+PAGE_PICTURE_BYTES = 25_000_000
+ALL_PAGE_BYTES = 80_000_000
+TAG_ATTRIBUTE = re.compile(r"""[\s/]*([^\s/>=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?""")
+
+
+class _PageLinks(HTMLParser):
+    """Where a page links to pictures and style sheets, as positions in its text."""
+
+    def __init__(self, text):
+        super().__init__(convert_charrefs=True)
+        self.lines = [0, *(m.end() for m in re.finditer("\n", text))]
+        self.links, self.has_base = [], False
+
+    def handle_starttag(self, tag, attributes):
+        line, column = self.getpos()
+        start, written = self.lines[line - 1] + column, self.get_starttag_text()
+        values, at = {}, len(tag) + 1
+        while found := TAG_ATTRIBUTE.match(written, at):
+            at = found.end()
+            if found[2] is not None:
+                quoted = found[2][0] in "\"'"
+                values.setdefault(found[1].lower(), (html.unescape(found[2][1:-1] if quoted else found[2]),
+                                                     start + found.start(2), start + found.end(2)))
+        if tag == "base" and "href" in values:
+            self.has_base = True
+        elif tag == "img" and "src" in values:
+            self.links.append(("picture", *values["src"]))
+        elif tag == "link" and "href" in values and "stylesheet" in values.get("rel", ("",))[0].lower().split():
+            self.links.append(("style", *values["href"]))
+
+
+def _embed_page_files(path, folder, encoding):
+    """The HTML page with its local pictures and style sheets inside it, or None when nothing changes.
+
+    Only files in `folder` or below it are read. Every other link stays as written, so the renderer
+    still refuses the page and names what it could not load.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    if b"\0" in data:           # UTF-16: the positions below need one byte per character of markup
+        return None
+    text = data.decode("latin-1")        # every byte is one character, so the rest is kept exactly
+    page = _PageLinks(text)
+    page.feed(text)
+    page.close()
+    if page.has_base:           # the links start somewhere else
+        return None
+    changes, known, room = [], {}, ALL_PAGE_BYTES
+    for kind, link, first, last in page.links:
+        try:
+            link = link.encode("latin-1").decode(encoding).strip()
+        except (UnicodeError, LookupError):
+            continue
+        if not link or link.startswith("#") or URL.match(link):
+            continue
+        try:
+            file = _linked_file(folder, _relative_picture_name(link))
+            if (kind, file) not in known:
+                known[kind, file] = (_read_picture(file, room, PAGE_PICTURE_BYTES) if kind == "picture"
+                                     else ("text/css", _read_style(file)))
+            media, body = known[kind, file]
+            if len(body) > room:
+                continue
+        except _Skipped:
+            continue
+        room -= len(body)
+        changes.append((first, last, f'"data:{media};base64,{base64.b64encode(body).decode()}"'))
+    if not changes:
+        return None
+    parts, done = [], 0
+    for first, last, value in changes:
+        parts += [text[done:first], value]
+        done = last
+    return "".join([*parts, text[done:]]).encode("latin-1")
+
+
+def _read_style(path):
+    """A style sheet that needs no other file, so nothing is followed from inside it."""
+    try:
+        with open(path, "rb") as f:
+            body = f.read(PICTURE_BYTES + 1)
+    except OSError:
+        raise _Skipped("it cannot be read") from None
+    if not path.lower().endswith(".css") or len(body) > PICTURE_BYTES or b"\0" in body \
+            or _css_needs_files(body.decode("utf-8", "replace")):
+        raise _Skipped("it is not a style sheet that can be used on its own")
+    return body
+
+
 def _shown(link):
     """A link that is safe to print: short, and without control characters."""
     link = "".join(char if char.isprintable() else "\N{REPLACEMENT CHARACTER}" for char in link)
@@ -536,15 +652,15 @@ def _raster_kind(body):
     raise _Skipped("the picture is incomplete or damaged")
 
 
-def _read_picture(path, room):
+def _read_picture(path, room, largest=PICTURE_BYTES):
     """The type and content of a picture. The type comes from the content, because files often have another type's ending."""
     try:
         with open(path, "rb") as f:
-            body = f.read(PICTURE_BYTES + 1)
+            body = f.read(largest + 1)
     except OSError:
         raise _Skipped("it cannot be read") from None
-    if len(body) > PICTURE_BYTES:
-        raise _Skipped(f"it is over {PICTURE_BYTES // 1_000_000} MB")
+    if len(body) > largest:
+        raise _Skipped(f"it is over {largest // 1_000_000} MB")
     kind = _raster_kind(body)
     if not kind:
         _check_linked_svg(body)
