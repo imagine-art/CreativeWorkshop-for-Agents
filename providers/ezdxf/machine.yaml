@@ -58,6 +58,7 @@ fusable: false
 bindings:
   - vector.convert.dxf@1
   - vector.convert.embroidery@1
+  - vector.path.offset@1
 
 version: 0.2.0
 status: experimental

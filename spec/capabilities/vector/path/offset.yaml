@@ -1,0 +1,38 @@
+capability: vector.path.offset
+version: 1.0.0
+summary: Grow or shrink SVG vector paths by a signed offset distance (outset or inset) with configurable corner joins.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  distance:
+    type: number
+    minimum: -500.0
+    maximum: 500.0
+    default: 4.0
+    description: signed offset distance in SVG user units (positive grows/outsets paths, negative shrinks/insets paths)
+  join:
+    type: string
+    enum: [round, miter, bevel]
+    default: round
+    description: corner join style for offset bends
+  miter_limit:
+    type: number
+    minimum: 1.0
+    maximum: 50.0
+    default: 4.0
+    description: maximum miter ratio before beveling sharp corners when join is miter
+  merge:
+    type: boolean
+    default: false
+    description: union all offset shapes into a single silhouette path (useful for sticker die-cut contours)
+  keep_original:
+    type: boolean
+    default: false
+    description: keep the original shapes layered above the offset paths
+  expand_viewbox:
+    type: boolean
+    default: true
+    description: expand the SVG viewBox when a positive outset extends past the original canvas bounds
+deterministic: true

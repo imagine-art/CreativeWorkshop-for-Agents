@@ -14,6 +14,7 @@ from ezdxf import units as dxf_units  # noqa: E402
 import artwork  # noqa: E402
 import cut  # noqa: E402
 import embroidery  # noqa: E402
+import path_offset  # noqa: E402
 
 PROVIDER = "ezdxf"
 NOTHING = "this SVG shows no shapes or lines that are large enough to cut"
@@ -162,7 +163,7 @@ def convert_dxf(inp, s, out_dir):
     return {"drawing": {"path": path, "format": "dxf", "props": props}}
 
 
-HANDLERS = {"vector.convert.dxf": convert_dxf, "vector.convert.embroidery": embroidery.convert}
+HANDLERS = {"vector.convert.dxf": convert_dxf, "vector.convert.embroidery": embroidery.convert, "vector.path.offset": path_offset.offset_svg}
 
 
 class Unsupported(Exception):
