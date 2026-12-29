@@ -157,20 +157,27 @@ class MCP:
             raise _BadParams(f"Unknown tool: {name!r}. Available: {', '.join(self.handlers)}")
         if not isinstance(args, dict):
             raise _BadParams("arguments must be an object")
+        created = []
         try:
             _check(args, next(t for t in TOOLS if t["name"] == name)["inputSchema"])
             with contextlib.redirect_stdout(sys.stderr):
-                data = self.handlers[name](**args)
+                data = self.handlers[name](**args, _created=created) if name == "run" else self.handlers[name](**args)
             return _tool_result(data)
-        except ToolError as exc:
-            return _tool_result(exc.error, is_error=True)
         except Exception as exc:
-            if hasattr(exc, "error"):
-                return _tool_result({"where": "", **exc.error}, is_error=True)
-            traceback.print_exc(file=sys.stderr)
-            return _tool_result({"code": "internal", "message": f"{type(exc).__name__}: {exc}", "where": "",
-                                 "fix": "this is a bug in CreativeWorkshop; please report it with the arguments you sent"},
-                                is_error=True)
+            remaining = _remove_created(created)
+            if isinstance(exc, ToolError):
+                error = exc.error
+            elif hasattr(exc, "error"):
+                error = {"where": "", **exc.error}
+            else:
+                traceback.print_exc(file=sys.stderr)
+                error = {"code": "internal", "message": f"{type(exc).__name__}: {exc}", "where": "",
+                         "fix": "this is a bug in CreativeWorkshop; please report it with the arguments you sent"}
+            if remaining:
+                fix = error.get("fix") or ""
+                paths = ", ".join(repr(path) for path in remaining)
+                error = {**error, "fix": (fix + f"\nCheck these output paths; cleanup could not remove them: {paths}").strip()}
+            return _tool_result(error, is_error=True)
 
     # ------------------------------------------------------------ the five verbs
 
@@ -210,7 +217,7 @@ class MCP:
         plan["will_run"] = sum(not s["cached"] for s in plan["steps"])
         return plan
 
-    def run(self, target, files, settings=None, explain=False, output_dir="cw-out"):
+    def run(self, target, files, settings=None, explain=False, output_dir="cw-out", _created=None):
         target, files = self._target(target), self._files(files)
         out_dir = self._inside_workspace(output_dir)
         results = self.pipeline.run(target, files, settings or None, None, {"workspace": self.workspace})
@@ -219,13 +226,16 @@ class MCP:
             several, made = len(result["outputs"]) > 1, {}
             for name, ref in result["outputs"].items():
                 try:
-                    path = self._write(ref, result["input"], name if several else target, out_dir)
+                    has_inline = ref["format"] == "json" and os.path.getsize(ref["path"]) <= MAX_INLINE_BYTES
+                    if has_inline:
+                        with open(ref["path"], encoding="utf-8") as f:
+                            inline = json.load(f)
+                    path = self._write(ref, result["input"], name if several else target, out_dir, _created)
                 except OSError as exc:
                     raise ToolError("output.write-failed", str(exc), "choose a writable directory inside the workspace")
                 made[name] = {"output": path, "format": ref["format"]}
-                if ref["format"] == "json" and os.path.getsize(ref["path"]) <= MAX_INLINE_BYTES:
-                    with open(ref["path"], encoding="utf-8") as f:
-                        made[name]["data"] = json.load(f)
+                if has_inline:
+                    made[name]["data"] = inline
             item = {"input": result["input"], **next(iter(made.values())),
                     "steps": [_step(s, explain, self.registry) for s in result["steps"]]}
             if several:
@@ -297,7 +307,7 @@ class MCP:
                             f"choose a folder inside {self.workspace}, or start the server with CW_WORKSPACE set")
         return path
 
-    def _write(self, ref, source, target, out_dir):
+    def _write(self, ref, source, target, out_dir, created=None):
         stem = os.path.splitext(os.path.basename(source))[0]
         target = os.path.basename(target)
         if target.endswith((".yaml", ".yml")):
@@ -315,16 +325,43 @@ class MCP:
                 dest = os.path.join(out_dir, f"{stem}.{name}.{n}.{ext}")
                 continue
             try:
-                with dst, open(ref["path"], "rb") as src:
-                    shutil.copyfileobj(src, dst)
+                if created is not None:
+                    index = len(created)
+                    created.append((dest, None))
+                    identity = os.fstat(dst.fileno())
+                    created[index] = (dest, (identity.st_dev, identity.st_ino))
+                with dst:
+                    with open(ref["path"], "rb") as src:
+                        shutil.copyfileobj(src, dst)
             except OSError:
-                os.remove(dest)
+                try:
+                    dst.close()
+                except OSError:
+                    pass
+                if created is None:
+                    os.remove(dest)
                 raise
             return dest
 
 
 class _BadParams(Exception):
     pass
+
+
+def _remove_created(created):
+    remaining = []
+    for path, identity in reversed(created):
+        try:
+            current = os.lstat(path)
+            if identity is None or (current.st_dev, current.st_ino) != identity:
+                remaining.append(path)
+                continue
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            remaining.append(path)
+    return remaining
 
 
 def _step(step, explain, registry):

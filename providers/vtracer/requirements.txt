@@ -1,2 +1,6 @@
 vtracer==1.0.0
 pillow==13.0.0
+opencv-python-headless==4.11.0.86
+numpy==1.26.4
+fonttools==4.69.1
+brotli==1.2.1

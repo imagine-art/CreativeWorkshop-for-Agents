@@ -12,6 +12,7 @@ from fontTools import subset as ft_subset
 from fontTools.fontBuilder import FontBuilder
 from fontTools.merge import Merger, Options as MergeOptions
 from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.filterPen import ContourFilterPen
 from fontTools.pens.qu2cuPen import Qu2CuPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
@@ -292,6 +293,19 @@ def subset_characters(inp, s, out_dir):
                                "bytes": os.path.getsize(out)}}}
 
 
+class _StartOnCurve(ContourFilterPen):
+    """TrueType allows a contour of control points alone, often a circle or a dot. Give it a point to start from:
+    halfway between two control points the curve passes through anyway."""
+
+    def filterContour(self, contour):
+        name, points = contour[0]
+        if name != "qCurveTo" or points[-1] is not None:
+            return contour
+        (x0, y0), (x1, y1) = points[-2], points[0]
+        start = ((x0 + x1) / 2, (y0 + y1) / 2)
+        return [("moveTo", (start,)), ("qCurveTo", (*points[:-1], start)), ("closePath", ())]
+
+
 def convert_outlines(inp, s, out_dir):
     target = str(s.get("target", "otf")).lower()
     tol = float(s.get("tolerance", 1.0))
@@ -326,7 +340,7 @@ def convert_outlines(inp, s, out_dir):
             charstrings = {}
             for gname in order:
                 t2 = T2CharStringPen(hmtx[gname][0], gs)
-                pen = Qu2CuPen(t2, max_err=tol, all_cubic=True)
+                pen = _StartOnCurve(Qu2CuPen(t2, max_err=tol, all_cubic=True))
                 gs[gname].draw(pen)
                 charstrings[gname] = t2.getCharString()
             family = _name(font, 1) or "Font"

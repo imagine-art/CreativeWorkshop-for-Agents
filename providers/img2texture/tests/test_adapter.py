@@ -72,6 +72,18 @@ class Img2TextureTests(unittest.TestCase):
             result.load()
             return result
 
+    def test_a_transparent_palette_colour_stays_transparent(self):
+        for index in (0, 1):
+            picture = Image.new("P", (40, 40), 1 - index)
+            picture.putpalette([255, 0, 0, 0, 0, 255])
+            picture.paste(index, (0, 0, 40, 20))
+            result = self.tile("palette.png", picture, transparency=index)
+            self.assertEqual(result.mode, "RGBA")
+            self.assertEqual(result.getchannel("A").getextrema(), (0, 255))
+            solid = (0, 0, 255) if index == 0 else (255, 0, 0)
+            shown = {pixel[:3] for pixel in result.get_flattened_data() if pixel[3] == 255}
+            self.assertEqual(shown, {solid})
+
     def test_only_a_fitting_colour_profile_is_kept(self):
         rgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
         for mode in ("RGB", "RGBA"):

@@ -336,12 +336,27 @@ def extract_annotations(inp, s, out_dir):
                             "props": {"annotation_count": len(annotations), "bytes": os.path.getsize(out)}}}
 
 
+def poster(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import sheets
+    out = os.path.join(out_dir, "poster.pdf")
+    with _open(inp) as pdf:
+        number = int(s.get("page", 1))
+        if not 1 <= number <= len(pdf.pages):
+            raise ValueError(f"page {number} does not exist, the PDF has {len(pdf.pages)}")
+        # A page can have visible annotations without any form fields.
+        pdf.flatten_annotations("all")
+        props = sheets.write(pdf.pages[number - 1], s, out)
+    return {"document": {"path": out, "format": "pdf", "props": {**props, "bytes": os.path.getsize(out)}}}
+
+
 HANDLERS = {
     "document.pdf.attach": attach,
     "document.pdf.repair": repair,
     "document.pdf.flatten": flatten,
     "document.pdf.decrypt": decrypt,
     "document.pdf.crop": crop,
+    "document.pdf.poster": poster,
     "document.pdf.letterhead": letterhead,
     "document.extract.annotations": extract_annotations,
 }

@@ -1,0 +1,22 @@
+capability: document.generate.photo-calendar
+version: 1.0.0
+summary: Make a wall calendar from your photos, one page for each month, with birthdays and events, ready to print.
+inputs:
+  photos: { type: Archive, primary: true, description: "ZIP of photos, used in the order of their names; they start again when there are fewer than months" }
+  events: { type: Document, optional: true, description: "CSV with a date and a name in each row, such as 2027-03-31,Exhibition or 05-12,Wedding day; add birthday as a third cell to show the age" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with one page for each month" }
+settings:
+  year: { type: integer, minimum: 0, maximum: 9998, default: 2027, description: "0 takes the next year" }
+  first_month: { type: integer, minimum: 1, maximum: 12, default: 1, description: "8 or 9 for a school year" }
+  months: { type: integer, minimum: 1, maximum: 36, default: 12 }
+  paper: { type: string, enum: [a4, a3, a5, letter, square], default: a4 }
+  orientation: { type: string, enum: [portrait, landscape], default: portrait, description: "on landscape paper the days stand next to the photo" }
+  language: { type: string, enum: [en, de, fr, es, it, pt, nl, tr, pl], default: en, description: "for the names of months and days" }
+  week_starts: { type: string, enum: [auto, monday, sunday, saturday], default: auto, description: "auto follows the language" }
+  week_numbers: { type: boolean, default: false, description: "show the ISO number of each week" }
+  photo_fit: { type: string, enum: [fill, whole], default: fill, description: "fill crops a photo to the space, whole shows all of it" }
+  cover: { type: boolean, default: false, description: "add a first page with the first photo and the title" }
+  title: { type: string, default: "", description: "words on the cover; empty shows the year" }
+  accent: { type: string, default: "#b3261e", description: "colour of Sundays and events" }
+deterministic: false  # year 0 depends on the current date

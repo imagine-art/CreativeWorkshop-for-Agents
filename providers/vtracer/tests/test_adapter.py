@@ -12,11 +12,14 @@ import tempfile
 import unittest
 from xml.etree import ElementTree
 
+import cv2
+import numpy as np
 from PIL import ExifTags, Image, ImageDraw, ImageOps
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADAPTER = os.path.join(HERE, "src", "adapter.py")
 FIXTURE = os.path.join(HERE, "..", "..", "conformance", "fixtures", "image", "landscape.png")
+sys.path.insert(0, os.path.dirname(ADAPTER))
 
 
 class Adapter(unittest.TestCase):
@@ -176,6 +179,228 @@ class Adapter(unittest.TestCase):
 
     def test_unsupported_capability_is_an_error_not_a_crash(self):
         self.assertEqual(self.invoke("image.adjust.invert@1", {}, self.tmp)["error"]["data"]["code"], "provider.unsupported")
+
+
+class Handwriting(unittest.TestCase):
+    """The sheet people fill in, and the font made from it."""
+    SHEET = os.path.join(os.path.dirname(FIXTURE), "handwriting.png")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = folder.name
+
+    def call(self, capability, port, path, **settings):
+        out = tempfile.mkdtemp(dir=self.dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": f"{capability}@1", "inputs": {port: {"path": path}}, "settings": settings, "output_dir": out}}
+        reply = json.loads(subprocess.run([sys.executable, "-I", ADAPTER], input=json.dumps(request) + "\n",
+                                          capture_output=True, text=True, check=True).stdout)
+        return reply["error"]["data"] if "error" in reply else reply["result"]["outputs"]
+
+    def font(self, picture=None, **settings):
+        """(the font, the report) or the error."""
+        from fontTools.ttLib import TTFont
+        path = self.SHEET if picture is None else picture
+        if not isinstance(path, str):
+            path = self.save(path)
+        made = self.call("font.generate.handwriting", "image", path, **settings)
+        if "font" not in made:
+            return made
+        font = TTFont(made["font"]["path"], lazy=False)
+        self.addCleanup(font.close)
+        with open(made["report"]["path"], encoding="utf-8") as f:
+            return font, json.load(f)
+
+    def save(self, picture):
+        handle, path = tempfile.mkstemp(suffix=".png", dir=self.dir)
+        os.close(handle)
+        cv2.imwrite(path, picture)
+        return path
+
+    def photo(self, corners, shade=1.0):
+        """The fixture as a camera sees it: at an angle, on a dark table, with light that falls off to one side."""
+        page = cv2.imread(self.SHEET)
+        height, width = page.shape[:2]
+        size = (width + 300, height + 300)
+        matrix = cv2.getPerspectiveTransform(np.float32([[0, 0], [width, 0], [width, height], [0, height]]),
+                                             np.float32(corners) + 150)
+        seen = cv2.warpPerspective(page, matrix, size, flags=cv2.INTER_CUBIC, borderValue=(50, 70, 90))
+        light = np.linspace(1, shade, size[0])[None, :, None] * np.float64([0.75, 0.9, 1.0])
+        return np.uint8(np.clip(seen * light, 0, 255))
+
+    @staticmethod
+    def drawn(font, char, size=120):
+        """The letter as a mask, scaled to a fixed square."""
+        from fontTools.pens.recordingPen import DecomposingRecordingPen
+        from fontTools.pens.basePen import decomposeQuadraticSegment
+        glyphs = font.getGlyphSet()
+        pen = DecomposingRecordingPen(glyphs)
+        glyphs[font.getBestCmap()[ord(char)]].draw(pen)
+        lines = []
+        for name, args in pen.value:
+            if name == "moveTo":
+                lines.append([args[0]])
+            elif name == "lineTo":
+                lines[-1].append(args[0])
+            elif name == "qCurveTo":
+                for control, end in decomposeQuadraticSegment(args):
+                    start = lines[-1][-1]
+                    lines[-1] += [tuple((1 - t) ** 2 * a + 2 * t * (1 - t) * b + t * t * c
+                                        for a, b, c in zip(start, control, end)) for t in (.25, .5, .75, 1)]
+        points = np.concatenate([np.float64(line) for line in lines])
+        low, span = points.min(0), np.maximum(np.ptp(points, axis=0), 1)
+        mask = np.zeros((size, size), np.uint8)
+        cv2.fillPoly(mask, [np.int32((np.float64(line) - low) / span * (size - 1)) for line in lines], 1)
+        return mask > 0
+
+    def alike(self, one, other, char):
+        a, b = self.drawn(one, char), self.drawn(other, char)
+        return (a & b).sum() / (a | b).sum()
+
+    def test_the_sheet_is_a_pdf_with_a_page_for_each_round(self):
+        import handwriting_sheet as sheet
+        name = os.path.join(self.dir, "name.txt")
+        with open(name, "w", encoding="utf-8") as f:
+            f.write("\n  Anna's   Hand \nsecond line")
+        for paper, count in (("a4", 1), ("us-letter", 3)):
+            made = self.call("font.generate.handwriting-sheet", "name", name, paper=paper, pages=count)["document"]
+            self.assertEqual((made["props"]["pages"], made["props"]["name"]), (count, "Anna's Hand"))
+            with open(made["path"], "rb") as f:
+                data = f.read()
+            self.assertEqual((data[:5], data.count(b"/Type /Page ")), (b"%PDF-", count))
+        self.assertEqual(sheet.clean_name("x" * 90), "x" * sheet.LONGEST_NAME)
+        self.assertEqual(sheet.clean_name(" \n\t\n"), "")
+
+    def test_every_box_has_a_label_that_any_viewer_can_print(self):
+        import handwriting_sheet as sheet
+        self.assertEqual(len(set(sheet.CHARACTERS)), len(sheet.CHARACTERS))
+        for char in sheet.CHARACTERS:
+            letter, _ = sheet.DRAWN.get(sheet.MARKS.get(char, char), (sheet.MARKS.get(char, char), []))
+            self.assertTrue(letter.encode("cp1252"))
+
+    def test_written_letters_become_a_font_with_the_printed_name(self):
+        font, report = self.font()
+        self.assertEqual(report["name"], "Sample Hand")
+        self.assertEqual(font["name"].getDebugName(1), "Sample Hand")
+        self.assertLessEqual(set(map(chr, range(33, 127))) - set("^`"), set(map(chr, font.getBestCmap())))
+        self.assertEqual(report["missing"], "\u20ac\u00a3\u00df\u00e6\u0153\u00f8\u0142\u0111\u00c6\u0152\u00d8\u0141\u0110")
+        self.assertEqual(report["touching"], "")
+        glyphs, characters = font["glyf"], font.getBestCmap()
+        x, capital, tail = (glyphs[characters[ord(c)]] for c in "xHp")
+        self.assertAlmostEqual(x.yMax - x.yMin, 450, delta=60)
+        self.assertGreater(capital.yMax, x.yMax * 1.3)
+        self.assertLess(tail.yMin, -80)
+        hole = self.drawn(font, "0")
+        self.assertFalse(hole[60, 60])
+
+    def test_a_tilted_photo_in_uneven_light_gives_the_same_letters(self):
+        flat, _ = self.font()
+        height, width = cv2.imread(self.SHEET).shape[:2]
+        corners = [[60, 20], [width - 10, 70], [width + 60, height - 30], [-50, height + 40]]
+        seen = self.photo(corners, shade=0.4)
+        for picture in (seen, cv2.rotate(seen, cv2.ROTATE_180), cv2.rotate(seen, cv2.ROTATE_90_CLOCKWISE)):
+            font, report = self.font(picture)
+            self.assertEqual(report["name"], "Sample Hand")
+            likeness = [self.alike(flat, font, c) for c in "abdeghknoqsABDGMRS0238"]
+            self.assertGreater(np.median(likeness), 0.85)
+            self.assertGreater(min(likeness), 0.7)
+
+    def test_the_printed_lines_and_labels_never_become_letters(self):
+        import handwriting
+        import handwriting_sheet as sheet
+        page = cv2.imread(self.SHEET)
+        scale = page.shape[1] / 210
+        for char, left, top in sheet.cells():
+            if char in sheet.MARKS:
+                break
+        x, y = round((7 + left) * scale), round((26 + top) * scale)
+        cv2.line(page, (x + 100, y + 60), (x + 110, y + 50), (40, 40, 40), 3)      # an acute accent, next to its label
+        _, report = self.font(page)
+        self.assertEqual(report["missing_accents"], "\u00e8\u00ea\u00eb\u00f1\u00e5\u010d\u0103\u00e7\u0105\u0151")
+        self.assertIn("\u00e9", report["added"])
+        for row in range(sheet.ROWS):
+            for column in range(sheet.COLUMNS):
+                a, b = round((7 + sheet.GRID_LEFT + column * sheet.CELL[0]) * scale), round((26 + row * sheet.CELL[1]) * scale)
+                page[b + 34:b + round(20 * scale) - 2, a + 3:a + round(sheet.CELL[0] * scale) - 2] = 255
+        self.assertIn("no writing", self.font(page)["message"])
+        self.assertTrue(handwriting.Unsuitable)
+
+    def test_accents_replace_the_dot_of_an_i(self):
+        import handwriting
+        square = [("moveTo", ((0, 0),)), ("lineTo", ((0, 400),)), ("lineTo", ((60, 400),)), ("lineTo", ((60, 0),)), ("closePath", ())]
+        stem = handwriting.Shape([square])
+        letter = stem + stem.moved(1, 0, 0, 0.1, 0, 500)
+        mark = stem.moved(1, 0, 0, 0.2, 500, 0)
+        made = handwriting._more({"i": letter, "\u0301": mark, "a": stem})
+        self.assertEqual(len(made["\u00ed"].contours), 2)
+        self.assertEqual(made["\u00ed"].box, (0, 0, 60, 530))
+        self.assertEqual(made["\u0131"].box, stem.box)
+        self.assertNotIn("\u00ed", handwriting._more({"i": stem, "\u0301": mark}))        # one stroke: nothing to take off
+
+    def test_letters_that_touch_are_parted_and_named(self):
+        import handwriting_sheet as sheet
+        page = cv2.imread(self.SHEET)
+        scale = page.shape[1] / 210
+        y = round((26 + sheet.BASELINE - 2) * scale)
+        left, right = (round((7 + sheet.GRID_LEFT + n * sheet.CELL[0] + 7) * scale) for n in (0, 1))
+        cv2.line(page, (left, y), (right, y), (40, 40, 40), 3)
+        _, report = self.font(page)
+        self.assertEqual(report["touching"], "ab")
+        self.assertIn("b", report["written"])
+
+    def test_more_pages_make_repeated_letters_differ(self):
+        import handwriting_sheet as sheet
+        second = cv2.imread(self.SHEET)
+        scale = second.shape[1] / 210
+        for (number, corners) in sheet.markers(1).items():
+            x, y = round((7 + corners[0][0]) * scale), round((26 + corners[0][1]) * scale)
+            size = round(sheet.MARKER * scale)
+            second[y:y + size, x:x + size] = cv2.aruco.generateImageMarker(sheet.dictionary(), number, size)[..., None]
+        path = self.save(second)
+        font, report = self.font(extra_images=path)
+        self.assertEqual([page["page"] for page in report["pages"]], [1, 2])
+        features = {record.FeatureTag for record in font["GSUB"].table.FeatureList.FeatureRecord}
+        self.assertEqual(features, {"calt", "ss01"})
+        self.assertIn("uni0061.alt1", font.getGlyphOrder())
+        self.assertIn("page 2", self.font(path, extra_images=path)["message"])
+
+    def test_kerning_tucks_letters_in_without_letting_them_touch(self):
+        import handwriting
+        def bar(x1, y1, x2, y2):
+            return [("moveTo", ((x1, y1),)), ("lineTo", ((x1, y2),)), ("lineTo", ((x2, y2),)), ("lineTo", ((x2, y1),)), ("closePath", ())]
+        upright = handwriting.Shape([bar(0, 0, 200, 450)])
+        roof = handwriting.Shape([bar(150, 0, 200, 600), bar(0, 600, 350, 700)])
+        accented = handwriting.Shape([bar(0, 0, 200, 450), bar(50, 500, 150, 690)])
+        changes = handwriting._kerning({"n": [upright], "T": [roof], "e\u0301": [accented]}, 38)
+        self.assertLess(changes["T", "n"], -60)
+        self.assertGreater(changes.get(("T", "e\u0301"), 0), changes["T", "n"])
+        self.assertNotIn(("n", "n"), changes)
+
+    def test_settings(self):
+        usual, _ = self.font()
+        wide, _ = self.font(spacing=3)
+        thick, _ = self.font(thicken=40)
+        glyph = usual.getBestCmap()[ord("l")]
+        self.assertAlmostEqual(wide["hmtx"][glyph][0] - usual["hmtx"][glyph][0], 152, delta=2)
+        self.assertGreater(self.drawn(thick, "o").sum(), self.drawn(usual, "o").sum() * 1.15)
+        web, _ = self.font(format="woff2", name="\u624b")
+        self.assertEqual((web.flavor, web["name"].getDebugName(1)), ("woff2", "\u624b"))
+        self.assertTrue(web["name"].getDebugName(6).isascii())
+
+    def test_the_same_photo_gives_the_same_file(self):
+        first, second = (self.call("font.generate.handwriting", "image", self.SHEET)["font"]["path"] for _ in range(2))
+        with open(first, "rb") as one, open(second, "rb") as two:
+            self.assertEqual(one.read(), two.read())
+
+    def test_pictures_that_cannot_be_used_are_refused(self):
+        other = self.font(os.path.join(os.path.dirname(FIXTURE), "landscape.png"))
+        self.assertEqual(other["code"], "input.unsuitable")
+        self.assertIn("handwriting-sheet", other["fix"])
+        page = cv2.imread(self.SHEET)
+        self.assertIn("too small", self.font(cv2.resize(page, None, fx=0.45, fy=0.45, interpolation=cv2.INTER_AREA))["message"])
+        self.assertIn("of the 8", self.font(page[:, :page.shape[1] // 2])["message"])
+        self.assertEqual(self.font(extra_images=os.path.join(self.dir, "gone.png"))["code"], "input.unreadable")
 
 
 if __name__ == "__main__":

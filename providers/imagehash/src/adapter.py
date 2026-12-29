@@ -38,11 +38,23 @@ def _visible_image(im):
     return im
 
 
+def _refuse_sequence(im):
+    """Hashes describe one still picture, so do not pass off the first frame of a sequence as the whole file."""
+    frames = getattr(im, "n_frames", 1)
+    # Phone and camera photos (MPO) keep a preview or depth map as a second picture; viewers show the first one.
+    if frames <= 1 or im.format == "MPO":
+        return
+    kind = "pages" if im.format == "TIFF" else "frames"
+    raise ValueError(f"this file has {frames} {kind}, and a perceptual hash describes one still picture. "
+                     "Use a single frame or page, for example one frame saved from the animation")
+
+
 def perceptual_hash(inp, s, out_dir):
     size = int(s.get("hash_size", 8))
     if size not in (4, 8, 16, 32):
         raise ValueError("hash_size must be 4, 8, 16 or 32 for wavelet hashing")
     with Image.open(inp) as im:
+        _refuse_sequence(im)
         im = _visible_image(im)
         data = {
             "hash_size": size,

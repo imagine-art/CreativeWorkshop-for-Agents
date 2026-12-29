@@ -48,8 +48,16 @@ def generate_qr(inp, s, out_dir):
                                  "width": w, "height": h, "bytes": os.path.getsize(out)}}}
 
 
+def generate_qr_batch(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import batch
+    return batch.write(_read_text(inp), s, out_dir)
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
+    if cap == "design.code.qr-batch":
+        return {"outputs": generate_qr_batch(params["inputs"]["list"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap != "design.code.qr":
         raise LookupError(cap)
     return {"outputs": generate_qr(params["inputs"]["text"]["path"],
@@ -58,7 +66,7 @@ def invoke(params):
 
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": getattr(segno, "__version__", "1.6.6"),
-            "bindings": ["design.code.qr@1"]}
+            "bindings": ["design.code.qr@1", "design.code.qr-batch@1"]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}
