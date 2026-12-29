@@ -35,6 +35,7 @@ from image_inputs import _float_to_16bit, _open, _several_frames, _text_font, _t
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
+import jigsaw  # noqa: E402
 
 PROVIDER = "pillow"
 
@@ -1620,6 +1621,25 @@ def sprite_unpack(image, atlas_path, output_dir):
             "props": {"format": "zip", "frame_count": len(frames), "bytes": os.path.getsize(out)}}
 
 
+def make_jigsaw(ref, settings, output_dir):
+    image = ImageOps.exif_transpose(_open(ref, require_single_frame=True))
+    if image.mode == "I":
+        raise jigsaw.Unsuitable("32-bit pictures cannot be printed as they are", "save it as an 8-bit PNG or JPEG first")
+    image = _to_8bit(image)
+    profile = _rgb_profile(image)      # flattening would drop it
+    if _has_alpha(image):
+        # Paper is white, so that is what shows through.
+        image = image.convert("RGBA")
+        image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
+    picture = _to_rgb(image).convert("RGB")
+    picture.info.pop("icc_profile", None)
+    if profile or _rgb_profile(picture):
+        picture.info["icc_profile"] = profile or _rgb_profile(picture)
+    out = os.path.join(output_dir, "jigsaw.zip")
+    report = jigsaw.write(picture, settings, out)
+    return {"path": out, "format": "zip", "props": {"pieces": report["pieces"], "dpi": report["dpi"]}}
+
+
 def extract_sheet_panels(ref, settings, output_dir):
     image = ImageOps.exif_transpose(_open(ref, require_single_frame=True))
     if image.info.get("png_depth_loss") or image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA"):
@@ -1845,6 +1865,7 @@ SPECIAL = (
     "image.format.convert",
     "image.geometry.slice",
     "image.composite.print-sheet",
+    "image.composite.jigsaw",
     "image.segment.sheet-panels",
     "image.web.icon-set",
     "image.animated.extract-frames",
@@ -1867,6 +1888,9 @@ def invoke(params):
     capability = params["capability"].split("@")[0]
     settings = params.get("settings", {})
     output_dir = params["output_dir"]
+
+    if capability == "image.composite.jigsaw":
+        return {"outputs": {"archive": make_jigsaw(params["inputs"]["image"], settings, output_dir)}}
 
     if capability == "image.segment.sheet-panels":
         return {"outputs": {"archive": extract_sheet_panels(params["inputs"]["image"], settings, output_dir)}}
@@ -2014,6 +2038,8 @@ def main():
         except LookupError as exc:
             response = _error(request_id, "provider.unsupported",
                               f"pillow does not implement {exc}", "check the bindings in machine.yaml")
+        except jigsaw.Unsuitable as exc:
+            response = _error(request_id, "input.unsuitable", str(exc), exc.fix)
         except WebPBudgetError as exc:
             response = _error(request_id, "provider.failed", str(exc),
                               "increase max_size_kb or reduce the image dimensions")
