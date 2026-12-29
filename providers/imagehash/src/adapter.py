@@ -43,6 +43,8 @@ def perceptual_hash(inp, s, out_dir):
     if size not in (4, 8, 16, 32):
         raise ValueError("hash_size must be 4, 8, 16 or 32 for wavelet hashing")
     with Image.open(inp) as im:
+        if getattr(im, "n_frames", 1) > 1:
+            raise ValueError("expected a single still image for perceptual hashing")
         im = _visible_image(im)
         data = {
             "hash_size": size,
