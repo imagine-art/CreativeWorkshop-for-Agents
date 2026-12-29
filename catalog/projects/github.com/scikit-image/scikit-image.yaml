@@ -16,6 +16,7 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- image.adjust.local-contrast
 - image.analyze.compare
 - image.analyze.sharpness
 - image.convert.screen-print
@@ -25,7 +26,6 @@ selected_for:
 - image.geometry.perspective
 - image.geometry.straighten
 could_add:
-- image.adjust.local-contrast
 - image.adjust.match-histogram
 notes: 'image: Reference scientific image library with numpy interop; adds the algorithms Pillow lacks:
   projective warp, real denoisers, Canny, SSIM/PSNR, blur metric.'

@@ -1422,5 +1422,170 @@ class PaintByNumbers(AdapterTestCase):
             self.assertEqual(self.draw(picture)[0], self.draw(picture)[0])
 
 
+class LocalContrastTests(AdapterTestCase):
+    """Faint squares under uneven light. A curve for the whole picture cannot bring them out everywhere."""
+    CAP = "image.adjust.local-contrast@1"
+
+    @staticmethod
+    def shaded():
+        """Squares of 12 pixels that differ by 6 gray levels, on light that grows from left to right."""
+        y, x = np.mgrid[:240, :480]
+        return np.rint(25 + 200 * x / 479 + 6 * ((x // 12 + y // 12) % 2)).astype(np.uint8)
+
+    @staticmethod
+    def detail(gray):
+        """How much neighbouring squares differ in the dark, middle and light third, without the slope of the light."""
+        cells = np.asarray(gray, float).reshape(20, 12, 40, 12)[:, 2:-2, :, 2:-2].mean((1, 3))
+        steps = np.abs(cells[:, 1:-1] - (cells[:, :-2] + cells[:, 2:]) / 2)[2:-2]
+        return [float(steps[:, at:at + 12].mean()) for at in (0, 13, 26)]
+
+    def save(self, pixels, name="flat.png", **options):
+        path = os.path.join(self.tmp, name)
+        Image.fromarray(np.asarray(pixels, np.uint8)).save(path, **options)
+        return path
+
+    def adjusted(self, path, **settings):
+        reply = self.invoke(self.CAP, settings, path)
+        self.assertIn("result", reply, reply.get("error", {}).get("message"))
+        output = reply["result"]["outputs"]["image"]
+        with Image.open(output["path"]) as image:
+            image.load()
+        self.assertEqual(image.size, (output["props"]["width"], output["props"]["height"]))
+        return image
+
+    def test_faint_detail_comes_out_in_dark_and_light_parts(self):
+        path = self.save(self.shaded())
+        before = self.detail(self.shaded())
+        full = self.adjusted(path, strength=1)
+        self.assertEqual(full.size, (480, 240))
+        usual = self.adjusted(path)
+        for third, name in enumerate(("dark", "middle", "light")):
+            with self.subTest(part=name):
+                self.assertAlmostEqual(before[third], 6, delta=0.5)
+                self.assertGreater(self.detail(full.convert("L"))[third], 15)
+                self.assertGreater(self.detail(usual.convert("L"))[third], 10)
+        # The side that was darker is still the darker one.
+        gray = np.asarray(full.convert("L"), float)
+        self.assertLess(gray[:, :160].mean() + 30, gray[:, -160:].mean())
+
+    def test_a_dark_half_and_a_light_half_both_gain(self):
+        # Height, width and side of one square. Each square differs from its neighbours by 10 gray levels.
+        cases = ((48, 96, 8), (96, 96, 8), (100, 100, 8), (120, 120, 8), (160, 160, 8), (250, 250, 8),
+                 (240, 480, 8), (240, 480, 12))
+        for h, w, side in cases:
+            y, x = np.mgrid[:h, :w]
+            odd = (x // side + y // side) % 2
+            path = self.save(np.where(x < w // 2, 30, 210) + 10 * odd)
+            halves = (("dark", np.s_[:, w // 10:4 * w // 10]), ("light", np.s_[:, 6 * w // 10:9 * w // 10]))
+            for settings in ({}, {"strength": 1}):
+                with self.subTest(size=(h, w), side=side, **settings):
+                    out = np.asarray(self.adjusted(path, **settings).convert("L"), float)
+                    self.assertEqual(out.shape, (h, w))
+                    steps = {name: round(float(out[part][odd[part] == 1].mean() - out[part][odd[part] == 0].mean()), 2)
+                             for name, part in halves}
+                    for name, step in steps.items():
+                        self.assertGreater(step, 10, f"{name} half, both steps: {steps}")
+                    self.assertLess(out[:, :w // 2].mean() + 60, out[:, w // 2:].mean())
+
+    def test_strength_sets_how_much(self):
+        path = self.save(self.shaded())
+        little, half, full = (self.detail(self.adjusted(path, strength=s).convert("L")) for s in (0.25, 0.5, 1))
+        for third in range(3):
+            self.assertGreater(little[third], 6.5)
+            self.assertGreater(half[third], little[third] + 1)
+            self.assertGreater(full[third], half[third] + 2)
+        self.assertEqual(self.adjusted(path).tobytes(), self.adjusted(path, strength=0.5).tobytes())
+
+    def test_strength_zero_changes_nothing(self):
+        pixels = np.random.default_rng(3).integers(40, 200, (48, 64, 4))
+        pixels[:16, :, 3] = 0
+        for mode, channels in (("RGB", 3), ("RGBA", 4)):
+            with self.subTest(mode=mode):
+                out = self.adjusted(self.save(pixels[..., :channels], f"{mode}.png"), strength=0)
+                self.assertEqual(out.mode, mode)
+                np.testing.assert_array_equal(np.asarray(out), pixels[..., :channels])
+
+    def test_colours_keep_their_hue(self):
+        from skimage import color
+        squares = np.rint(self.shaded()[..., None] * np.array([1.0, 0.75, 0.55])).astype(np.uint8)
+        out = np.asarray(self.adjusted(self.save(squares), strength=1).convert("RGB"))
+        before, after = (color.rgb2lab(p)[24:-24, 24:-24] for p in (squares, out))
+        hue = [np.degrees(np.arctan2(p[..., 2], p[..., 1])) for p in (before, after)]
+        self.assertLess(np.abs(hue[1] - hue[0]).mean(), 4)
+        self.assertGreater(np.abs(after[..., 0] - before[..., 0]).mean(), 2)
+
+        # Strong blue and red are where Lab and clipping move the hue most.
+        y, x = np.mgrid[:240, :320]
+        far = ((x - 160) ** 2 + (y - 120) ** 2) / 90 ** 2
+        ball = far < 1
+        lit = 0.25 + 0.75 * np.sqrt(np.clip(1 - far, 0, 1))
+        for name, rgb in (("blue", (20, 40, 230)), ("red", (225, 20, 25))):
+            pixels = np.where(ball[..., None], np.rint(lit[..., None] * np.array(rgb)), 40).astype(np.uint8)
+            path = self.save(pixels, f"{name}.png")
+            old = color.rgb2hsv(pixels)
+            # Hue means little on very dark or nearly gray pixels.
+            clear = ball & (old[..., 1] > 0.3) & (old[..., 2] > 0.25)
+            for settings in ({}, {"strength": 1}):
+                with self.subTest(colour=name, **settings):
+                    out = np.asarray(self.adjusted(path, **settings).convert("RGB"))
+                    turn = (color.rgb2hsv(out)[..., 0] - old[..., 0] + 0.5) % 1 - 0.5    # red wraps around
+                    self.assertLess(np.abs(turn[clear]).mean() * 360, 3)
+                    self.assertGreater(np.abs(out.astype(float) - pixels)[clear].mean(), 2)
+
+    def test_transparency_stays_and_hidden_colours_do_not_matter(self):
+        alpha = np.full((240, 480), 255, np.uint8)
+        alpha[:, :100] = 0
+        alpha[:, 100:200] = 128
+        results = []
+        for n, hidden in enumerate(((0, 0, 0), (255, 0, 255))):
+            pixels = np.dstack([self.shaded()] * 3 + [alpha])
+            pixels[alpha == 0, :3] = hidden
+            out = self.adjusted(self.save(pixels, f"cutout{n}.png"), strength=1)
+            self.assertEqual(out.mode, "RGBA")
+            results.append(np.asarray(out))
+            np.testing.assert_array_equal(results[-1][..., 3], alpha)
+            np.testing.assert_array_equal(results[-1][alpha == 0], pixels[alpha == 0])
+        np.testing.assert_array_equal(results[0][alpha > 0], results[1][alpha > 0])
+        self.assertGreater(self.detail(results[0][..., 0])[2], 12)
+        clear = np.zeros((20, 30, 4), np.uint8)
+        clear[..., 0] = 90
+        np.testing.assert_array_equal(np.asarray(self.adjusted(self.save(clear, "clear.png"), strength=1)), clear)
+
+    def test_plain_pictures_do_not_turn_into_noise(self):
+        for value in (0, 128, 255):
+            with self.subTest(value=value):
+                out = self.adjusted(self.save(np.full((64, 96, 3), value)), strength=1)
+                np.testing.assert_array_equal(np.asarray(out.convert("RGB")), np.full((64, 96, 3), value))
+        nearly = 100 + np.random.default_rng(5).integers(0, 2, (64, 96))
+        out = np.asarray(self.adjusted(self.save(nearly, "nearly.png"), strength=1).convert("L"), float)
+        self.assertLessEqual(np.ptp(out), 6)
+        self.assertAlmostEqual(out.mean(), 100.5, delta=10)
+
+    def test_tiny_pictures(self):
+        for size in ((1, 1), (2, 2), (1, 50), (1, 1000), (1000, 1)):
+            with self.subTest(size=size):
+                pixels = np.random.default_rng(1).integers(0, 256, (*size, 3))
+                self.assertEqual(self.adjusted(self.save(pixels), strength=1).size, size[::-1])
+
+    def test_profile_print_size_and_direction(self):
+        icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        exif = Image.Exif()
+        exif[ExifTags.Base.Orientation] = 6
+        path = self.save(np.dstack([self.shaded()] * 3), "phone.jpg", icc_profile=icc, exif=exif, dpi=(300, 150), quality=95)
+        for strength in (0, 1):
+            with self.subTest(strength=strength):
+                out = self.adjusted(path, strength=strength)
+                self.assertEqual(out.size, (240, 480))
+                self.assertEqual(out.info["icc_profile"], icc)
+                self.assertEqual(tuple(round(n) for n in out.info["dpi"]), (150, 300))
+
+    def test_a_smooth_sky_stays_smooth_at_the_usual_strength(self):
+        pixels = self.shaded().astype(int)
+        grain = np.random.default_rng(8).integers(-1, 2, (120, 480))
+        pixels[:120] = np.linspace(190, 160, 120).astype(int)[:, None] + grain
+        sky = np.asarray(self.adjusted(self.save(pixels)).convert("L"), float)[:72]
+        self.assertLess((sky - sky.mean(1, keepdims=True)).std(), 3.5)        # it was 0.8
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -447,6 +447,42 @@ def enhance_low_light(inp, s, out_dir):
     return made
 
 
+def _even_out(light):
+    """Spread the lightness inside each tile, an eighth of the picture high and wide."""
+    bins = 256
+    tile = [max(side // 8, 1) for side in light.shape]
+    # Counts are whole numbers, so a tile with few pixels for its bins reaches white too early and loses light detail.
+    # Repeating the pixels until a bin gets 32 on average prevents that. Large tiles need no repeats, so this stays small.
+    n = math.ceil(math.sqrt(32 * bins / math.prod(tile)))
+    large = light.repeat(n, axis=0).repeat(n, axis=1)
+    even = exposure.equalize_adapthist(large, kernel_size=[n * side for side in tile], clip_limit=0.02, nbins=bins)
+    return even[n // 2::n, n // 2::n]       # the middle one of the repeats
+
+
+def adjust_local_contrast(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    strength = float(s.get("strength", 0.5))
+    result = rgb
+    if strength and (alpha is None or alpha.any()):
+        shown = _spread(rgb, alpha)
+        lab = color.rgb2lab(shown)
+        light = lab[..., 0]
+        low, high = float(light.min()), float(light.max())
+        if high - low > 1e-6:       # one lightness holds no detail
+            even = _even_out(np.clip(light / 100, 0, 1))
+            # It stretches the whole picture from black to white, which would turn a nearly plain one into harsh noise.
+            span = min(3 * (high - low), 100.0)
+            start = np.clip((low + high - span) / 2, 0, 100 - span)
+            lab[..., 0] += strength * (start + span * even - light)
+            hsv = color.rgb2hsv(np.clip(color.lab2rgb(lab), 0, 1))
+            # Lab turns blue towards purple, and clipping strong colours shifts them too: put the old hue back.
+            hsv[..., 0] = color.rgb2hsv(shown)[..., 0]
+            result = color.hsv2rgb(hsv)
+            if alpha is not None:
+                result[alpha == 0] = rgb[alpha == 0]
+    return _save_png(result, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
+
+
 def analyze_compare(inp, s, out_dir):
     rgb1, alpha1 = _load_rgb(inp)
     ref_path = str(s.get("reference") or "").strip()
@@ -616,6 +652,7 @@ def convert_paint_by_numbers(inp, s, out_dir):
 
 
 HANDLERS = {
+    "image.adjust.local-contrast": adjust_local_contrast,
     "image.composite.clean-plate": composite_clean_plate,
     "image.analyze.compare": analyze_compare,
     "image.analyze.sharpness": analyze_sharpness,
