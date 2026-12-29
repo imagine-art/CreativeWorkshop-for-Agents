@@ -181,6 +181,22 @@ def remove_object(path, settings, out_dir):
                             "take a still with video.frames.thumbnail and read two corners of the box from it") from exc
 
 
+def animation_disc(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import animation_disc as disc
+    import surface
+    try:
+        return {"image": disc.make(path, settings, out_dir)}
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except disc.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "use a longer movement, fewer 'pictures', or trim the video first") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "choose a 'start' inside the video") from exc
+
+
 def stitch_panorama(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -249,6 +265,7 @@ HANDLERS = {"image.adjust.brighten-faces": ("image", brighten_faces),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.analyze.track-faces": ("video", track_faces),
             "video.composite.replace-surface": ("video", replace_surface),
+            "video.frames.to-animation-disc": ("video", animation_disc),
             "video.generate.blocking": ("plan", preview),
             "video.restore.remove-object": ("video", remove_object),
             "video.timeline.join-continuation": ("video", join_continuation)}
