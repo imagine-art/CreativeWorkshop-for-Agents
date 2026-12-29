@@ -39,6 +39,7 @@ FIXTURES = {
 CAPABILITY_FIXTURES = {
     "image.segment.sheet-panels": os.path.join(ROOT, "conformance", "fixtures", "image", "sheet-panels.png"),
     "design.code.qr-batch": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv"),
+    "image.convert.connect-the-dots": os.path.join(ROOT, "conformance", "fixtures", "image", "sheet-panels.png"),
     "video.transform.flatten-360": os.path.join(ROOT, "conformance", "fixtures", "video", "room-360.mp4"),
     "video.composite.green-screen": os.path.join(ROOT, "conformance", "fixtures", "video", "green-screen.mp4"),
     "image.organize.deduplicate": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),

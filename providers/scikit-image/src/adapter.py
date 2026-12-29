@@ -13,6 +13,7 @@ from scipy import ndimage
 from skimage import color, exposure, feature, filters, io, measure, metrics, restoration, transform, util
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # it runs isolated: name our own folder
+import connect_dots  # noqa: E402
 import low_light  # noqa: E402
 import screen_print  # noqa: E402
 
@@ -615,7 +616,14 @@ def convert_paint_by_numbers(inp, s, out_dir):
     return {"vector": paint_by_numbers.draw(picture, s, out_dir)}
 
 
+def dot_to_dot(path, settings, out_dir):
+    out = os.path.join(out_dir, "connect-the-dots.zip")
+    count = connect_dots.write(path, settings, out)
+    return {"archive": {"path": out, "format": "zip", "props": {"dots": count}}}
+
+
 HANDLERS = {
+    "image.convert.connect-the-dots": dot_to_dot,
     "image.composite.clean-plate": composite_clean_plate,
     "image.analyze.compare": analyze_compare,
     "image.analyze.sharpness": analyze_sharpness,
@@ -668,6 +676,9 @@ def main():
                 resp = _error(rid, "protocol.unknown-method", f"unknown method {req.get('method')!r}", "use describe or invoke")
             else:
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
+        except connect_dots.Unsuitable as exc:
+            resp = _error(rid, "input.unsuitable", str(exc),
+                          "use a silhouette or simple drawing on a plain or transparent background")
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"scikit-image does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
