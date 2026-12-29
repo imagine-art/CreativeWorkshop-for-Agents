@@ -72,6 +72,10 @@ class Pipeline:
         return self._link(recipe, constraints)[0]
 
     def plan(self, target, files, settings=None, constraints=None):
+        with self.store.running():       # planning stores the inputs to find cached steps
+            return self._plan(target, files, settings, constraints)
+
+    def _plan(self, target, files, settings, constraints):
         recipe, steps, outputs, refs, _ = self._prepare(target, files, settings, constraints)
         kinds = {ref["type"] for ref in refs}
         in_type = kinds.pop() if len(kinds) == 1 else "Any"
@@ -97,6 +101,10 @@ class Pipeline:
         The first file that fails stops the run, unless `on_error` is given: then it is told
         (file, error) for each file that fails, and the other files are still made.
         """
+        with self.store.running():
+            return self._run_all(target, files, settings, on_step, constraints, on_error)
+
+    def _run_all(self, target, files, settings, on_step, constraints, on_error):
         # With on_error, each file is read when its turn comes, so a bad one costs only itself.
         _, steps, outputs, refs, warnings = self._prepare(target, files, settings, constraints,
                                                           read_inputs=on_error is None)

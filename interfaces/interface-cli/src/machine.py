@@ -1,4 +1,5 @@
 """interface@1: the `cw` command line. Five verbs: search · describe · plan · run · inspect."""
+import contextlib
 import difflib
 import errno
 import glob
@@ -20,6 +21,7 @@ HELP = """{b}cw{r} · CreativeWorkshop
   {b}plan{r}     <block|recipe.yaml> <files…>         what will happen, before it happens
   {b}run{r}      <block|recipe.yaml> <files…> [-o path] [--keep-going] [--setting value …]
   {b}inspect{r}  <file>                              a file's properties
+  {b}cache{r}    [clear] [--older-than days]         how much is kept from past runs, and remove it
 
 {d}you never need to know which tool does the work. if you're curious:{r}
   --explain        show which tool did each step, its version and license
@@ -40,8 +42,8 @@ HELP = """{b}cw{r} · CreativeWorkshop
 
 
 class CLI:
-    def __init__(self, pipeline, registry, runtime):
-        self.pipeline, self.registry, self.runtime = pipeline, registry, runtime
+    def __init__(self, pipeline, registry, runtime, store=None):
+        self.pipeline, self.registry, self.runtime, self.store = pipeline, registry, runtime, store
         color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
         self.c = {k: (v if color else "") for k, v in
                   dict(b="\033[1m", d="\033[2m", r="\033[0m", g="\033[32m", red="\033[31m",
@@ -55,7 +57,7 @@ class CLI:
         handler = getattr(self, f"cmd_{verb}", None)
         if handler is None:
             return self._fail({"code": "cli.unknown-verb", "message": f"unknown command {verb!r}",
-                               "fix": "use one of: search, describe, plan, run, inspect, add"})
+                               "fix": "use one of: search, describe, plan, run, inspect, cache, add"})
         try:
             if verb == "search":
                 _check_search_flags(args)
@@ -217,7 +219,12 @@ class CLI:
                 per = f" from {len(files)} inputs" if len(files) > 1 else ""
                 raise _error("output.needs-folder", f"{target} makes {count} files{per}{names}",
                              f"give a folder: -o {os.path.splitext(output)[0]}/")
-        failed = []
+        # Held until the results are copied out, so that a clear cannot take them in between.
+        with self.store.running() if self.store else contextlib.nullcontext():
+            return self._run(target, files, settings, output, on_step, options, counts, started)
+
+    def _run(self, target, files, settings, output, on_step, options, counts, started):
+        c, failed = self.c, []
 
         def on_error(source, error):
             failed.append(source)
@@ -264,9 +271,10 @@ class CLI:
         if block is None:
             return self._fail({"code": "inspect.unsupported", "message": f"no way to inspect {kind or 'this file type'} yet",
                                "fix": "add a provider with an <domain>.analyze.properties binding"})
-        result = self.pipeline.run(block["id"], words)[0]   # inspect is just a block
-        with open(result["output"]["path"], encoding="utf-8") as f:
-            props = json.load(f)
+        with self.store.running() if self.store else contextlib.nullcontext():
+            result = self.pipeline.run(block["id"], words)[0]   # inspect is just a block
+            with open(result["output"]["path"], encoding="utf-8") as f:
+                props = json.load(f)
         if block["id"] == "media.metadata.read":
             kind = str(props.pop("kind", kind)).capitalize()
             props.pop("tags", None)
@@ -274,6 +282,25 @@ class CLI:
         print(f"{c['b']}{os.path.basename(words[0])}{c['r']}  {c['cy']}{kind}{c['r']}")
         for key, value in props.items():
             print(f"  {key:<14} {value}")
+
+    def cmd_cache(self, words, options):
+        given = dict(options.get("settings") or {})
+        days = given.pop("older_than", None)
+        if words not in ([], ["clear"]) or given or (days is not None and not words):
+            raise _error("cli.usage", "cache takes nothing, or clear with an optional --older-than",
+                         "cw cache, cw cache clear, or cw cache clear --older-than 30")
+        if not words:
+            used = self.store.usage()
+            print(f"{_size(used['bytes'])} in {_plural(used['files'], 'file')}  {self.c['d']}{used['path']}{self.c['r']}")
+            print(f"{self.c['d']}inputs and results of past runs. Installed tools and downloads are not counted.{self.c['r']}")
+            return
+        if days is not None:
+            if not NUMBER.fullmatch(str(days)) or not 0 <= float(days) <= 100_000:
+                raise _error("cli.usage", f"--older-than takes a number of days, got {days!r}",
+                             "for example: cw cache clear --older-than 30")
+            days = float(days)
+        removed = self.store.clear(days)
+        print(f"{self.c['g']}✓{self.c['r']} removed {_plural(removed['files'], 'file')}, {_size(removed['bytes'])}")
 
     def cmd_add(self, words, options):
         if not words:
@@ -537,6 +564,13 @@ def _plural(count, word):
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
+def _size(count):
+    for unit in ("B", "KB", "MB", "GB"):
+        if count < 1024 or unit == "GB":
+            return f"{count:.0f} {unit}" if unit == "B" else f"{count:.1f} {unit}"
+        count /= 1024
+
+
 def _error(code, message, fix):
     exc = RuntimeError(message)
     exc.error = {"code": code, "message": message, "fix": fix}
@@ -544,4 +578,4 @@ def _error(code, message, fix):
 
 
 def create(config, deps):
-    return CLI(deps["pipeline"], deps["registry"], deps["runtime"])
+    return CLI(deps["pipeline"], deps["registry"], deps["runtime"], deps["store"])

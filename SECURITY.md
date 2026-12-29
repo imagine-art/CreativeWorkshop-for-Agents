@@ -13,7 +13,7 @@ we received it, keep you updated, and credit you in the advisory unless you'd ra
 
 - Only run providers and recipes you trust. A provider runs under your operating system account in a separate Python environment. It can access files available to that account. The runtime blocks network access for `network: none` only when macOS `sandbox-exec` is available.
 - `CW_WORKSPACE` limits where the MCP server writes results. It can read inputs and recipe files outside that directory.
-- The content store under `.cw/` keeps copies of inputs and results, including decrypted files. Protect this directory like your original files.
+- The content store under `.cw/` keeps copies of inputs and results, including decrypted files. Protect this directory like your original files. `cw cache clear` removes them.
 - The PDF encryption defaults are public examples. Supply your own passwords. CLI arguments may appear in shell history or process listings.
 
 ## What's in scope

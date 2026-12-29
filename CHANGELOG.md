@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `cw cache` shows how much is kept from past runs, and `cw cache clear [--older-than days]` removes it. It refuses while a run is using the files.
 - `cw run --keep-going` (and `keep_going` over MCP) saves the files of a batch that work and lists the ones that fail. Errors now name your file instead of a copy in the store.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Setup works from PowerShell 7 on Windows.

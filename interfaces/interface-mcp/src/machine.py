@@ -85,8 +85,8 @@ class ToolError(Exception):
 
 
 class MCP:
-    def __init__(self, pipeline, registry, runtime, workspace=None):
-        self.pipeline, self.registry, self.runtime = pipeline, registry, runtime
+    def __init__(self, pipeline, registry, runtime, workspace=None, store=None):
+        self.pipeline, self.registry, self.runtime, self.store = pipeline, registry, runtime, store
         self.workspace = os.path.realpath(os.path.expanduser(workspace or os.environ.get("CW_WORKSPACE") or os.getcwd()))
         self.handlers = {"search": self.search, "describe": self.describe, "plan": self.plan,
                          "run": self.run, "inspect": self.inspect}
@@ -163,7 +163,9 @@ class MCP:
         created = []
         try:
             _check(args, next(t for t in TOOLS if t["name"] == name)["inputSchema"])
-            with contextlib.redirect_stdout(sys.stderr):
+            # Held until results are read back, so that `cw cache clear` cannot take them in between.
+            hold = self.store.running() if self.store and name in ("run", "inspect") else contextlib.nullcontext()
+            with contextlib.redirect_stdout(sys.stderr), hold:
                 data = self.handlers[name](**args, _created=created) if name == "run" else self.handlers[name](**args)
             return _tool_result(data)
         except Exception as exc:
@@ -448,4 +450,4 @@ def _example(rule):
 
 
 def create(config, deps):
-    return MCP(deps["pipeline"], deps["registry"], deps["runtime"])
+    return MCP(deps["pipeline"], deps["registry"], deps["runtime"], store=deps["store"])
