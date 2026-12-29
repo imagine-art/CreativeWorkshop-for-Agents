@@ -39,3 +39,11 @@ pages. It ignores metadata, invisible text and changes to link destinations.
 | `pages` | `all` | Use `changed` to skip unchanged pages. |
 | `tolerance` | `0` | Ignore a pixel if every RGB channel differs by at most this amount (0–255). Try 5 for small scan variations. |
 | `dpi` | `144` | Compare at 72–300 dpi. Lower this for large pages. The combined page must fit within 16 million pixels and 16,000 pixels on each side. |
+
+## Inserted or deleted pages
+
+Use `--align true --pages changed` when a cover or an appendix moved the rest of the document.
+The report names the old and new page numbers. A dash means the page exists in only one version.
+Matching uses small visual previews as anchors, then checks every pair at the requested resolution.
+Repeated pages can be ambiguous. Entirely rewritten sections are compared in order between anchors.
+Leave alignment off to compare strictly by position.
