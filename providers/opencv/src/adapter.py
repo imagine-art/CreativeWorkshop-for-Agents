@@ -126,6 +126,20 @@ def global_motion_report(path, settings, out_dir):
     return {"motion": {"path": out, "format": "json", "props": {"measured": data["measured"]}}}
 
 
+def flashing_report(path, _settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import flashing
+    try:
+        data = flashing.analyze(path)
+    except ValueError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check that it is a video: bin/cw inspect <file>") from exc
+    out = os.path.join(out_dir, "flashing.json")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(data, f, allow_nan=False)
+    return {"report": {"path": out, "format": "json", "props": {"passes": data["passes"]}}}
+
+
 def preview(path, settings, out_dir):
     # The isolated protocol process does not include the adapter's directory on sys.path.
     if os.path.dirname(__file__) not in sys.path:
@@ -228,6 +242,7 @@ def join_continuation(path, settings, out_dir, following):
 
 HANDLERS = {"image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
+            "video.analyze.flashing": ("video", flashing_report),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.analyze.track-faces": ("video", track_faces),
             "video.composite.replace-surface": ("video", replace_surface),
