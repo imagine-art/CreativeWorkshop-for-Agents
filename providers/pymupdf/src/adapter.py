@@ -19,6 +19,10 @@ from pathlib import PureWindowsPath
 from urllib.parse import unquote, unquote_plus
 
 import fitz
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+from html_render import render_html
 from fitz import mupdf
 from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence
 
@@ -2106,6 +2110,7 @@ HANDLERS = {
     "document.scan.cleanup": scan_cleanup,
     "vector.convert.to-svg": vector_to_svg,
     "document.extract.attachments": extract_attachments,
+    "design.layout.render-html": render_html,
 }
 
 
@@ -2161,6 +2166,8 @@ def main():
                 fix = "check the fillable PDF and match the UTF-8 CSV headers and values to its fields"
             elif capability == "document.extract.attachments":
                 fix = "use a PDF with files attached, each under its own plain file name"
+            elif (req.get("params") or {}).get("capability", "").split("@")[0] == "design.layout.render-html":
+                fix = "supply a valid UTF-8 HTML file and verify width, height, background, and format settings"
             elif (req.get("params") or {}).get("capability", "").split("@")[0] == "image.convert.pdf":
                 fix = "open the named picture in an image viewer, save it again as JPEG or PNG and retry"
             elif capability == "image.convert.cross-stitch":

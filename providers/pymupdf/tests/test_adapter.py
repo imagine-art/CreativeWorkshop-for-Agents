@@ -2495,6 +2495,144 @@ class ImagesToPdfTests(AdapterTestCase):
                 self.assertFalse(os.path.exists(os.path.join(self.tmp, "pictures.pdf")))
 
 
+class TestRenderHtml(AdapterTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sample_html = os.path.join(self.tmp, "card.html")
+        with open(self.sample_html, "w", encoding="utf-8") as fh:
+            fh.write(
+                "<!doctype html><html><head><style>"
+                "body { background: #102030; color: #ffffff; padding: 24px; }"
+                "h1 { color: #ff8800; font-size: 36px; margin: 0 0 12px 0; }"
+                "p { font-size: 18px; }"
+                "</style></head><body>"
+                "<h1>Launch Card</h1><p>Deterministic HTML layout rendering.</p>"
+                "</body></html>"
+            )
+
+    def _run(self, path, **settings):
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        return self.call({"method": "invoke", "params": {
+            "capability": "design.layout.render-html@1",
+            "inputs": {"document": {"path": path, "format": "html"}},
+            "settings": settings,
+            "output_dir": out_dir,
+        }})[0]
+
+    def test_renders_exact_png_dimensions_and_is_deterministic(self):
+        r1 = self._run(self.sample_html, width=800, height=400)
+        r2 = self._run(self.sample_html, width=800, height=400)
+        self.assertIn("result", r1)
+        out1 = r1["result"]["outputs"]["image"]
+        out2 = r2["result"]["outputs"]["image"]
+        self.assertEqual(out1["format"], "png")
+        self.assertEqual((out1["props"]["width"], out1["props"]["height"]), (800, 400))
+        with Image.open(out1["path"]) as im:
+            self.assertEqual(im.size, (800, 400))
+        with open(out1["path"], "rb") as f1, open(out2["path"], "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_supports_jpeg_webp_and_transparent_png(self):
+        jpg = self._run(self.sample_html, width=400, height=200, format="jpeg", quality=85)["result"]["outputs"]["image"]
+        self.assertEqual(jpg["format"], "jpeg")
+        with Image.open(jpg["path"]) as im:
+            self.assertEqual(im.format, "JPEG")
+            self.assertEqual(im.size, (400, 200))
+
+        webp = self._run(self.sample_html, width=360, height=180, format="webp", background="transparent")["result"]["outputs"]["image"]
+        self.assertEqual(webp["format"], "webp")
+        with Image.open(webp["path"]) as im:
+            self.assertEqual(im.format, "WEBP")
+            self.assertEqual(im.size, (360, 180))
+
+        tpng = self._run(self.sample_html, width=360, height=180, format="png", background="transparent")["result"]["outputs"]["image"]
+        with Image.open(tpng["path"]) as im:
+            self.assertEqual(im.mode, "RGBA")
+
+    def test_extra_css_and_margin_change_rendered_pixels(self):
+        base = self._run(self.sample_html, width=400, height=240, background="#ffffff")["result"]["outputs"]["image"]["path"]
+        styled = self._run(
+            self.sample_html,
+            width=400,
+            height=240,
+            background="#ffffff",
+            margin=20,
+            css="body { background-color: #00aa44; } h1 { color: #000000; }",
+        )["result"]["outputs"]["image"]["path"]
+        with open(base, "rb") as f1, open(styled, "rb") as f2:
+            self.assertNotEqual(f1.read(), f2.read())
+
+    def test_plain_text_and_fragment_inputs_render_cleanly(self):
+        frag = os.path.join(self.tmp, "frag.html")
+        with open(frag, "w", encoding="utf-8") as fh:
+            fh.write("<h2>Snippet Only</h2><p>Works without html wrapper.</p>")
+        res = self._run(frag, width=360, height=180)["result"]["outputs"]["image"]
+        self.assertEqual((res["props"]["width"], res["props"]["height"]), (360, 180))
+
+        txt = os.path.join(self.tmp, "plain.txt")
+        with open(txt, "w", encoding="utf-8") as fh:
+            fh.write("Plain text note line 1\nLine 2")
+        res_txt = self._run(txt, width=360, height=180)["result"]["outputs"]["image"]
+        self.assertEqual((res_txt["props"]["width"], res_txt["props"]["height"]), (360, 180))
+
+    def test_rejects_invalid_settings_and_empty_input(self):
+        empty = os.path.join(self.tmp, "empty.html")
+        with open(empty, "w", encoding="utf-8") as fh:
+            fh.write("   ")
+        for resp in (
+            self._run(empty),
+            self._run(self.sample_html, format="jpeg", background="transparent"),
+            self._run(self.sample_html, background="not-a-color"),
+            self._run(self.sample_html, width=16),
+            self._run(self.sample_html, width=100, height=100, margin=50),
+        ):
+            self.assertIn("error", resp)
+
+    def test_opaque_and_transparent_backgrounds_keep_requested_pixel_colours(self):
+        heading = os.path.join(self.tmp, "heading.html")
+        with open(heading, "w", encoding="utf-8") as fh:
+            fh.write("<h1>A</h1>")
+
+        opaque = self._run(heading, width=1200, height=630, margin=20, background="#aaccff")
+        self.assertIn("result", opaque)
+        with Image.open(opaque["result"]["outputs"]["image"]["path"]) as im:
+            rgb = im.convert("RGB")
+            self.assertEqual(rgb.getpixel((0, 0)), (0xAA, 0xCC, 0xFF))
+            self.assertEqual(rgb.getpixel((800, 500)), (0xAA, 0xCC, 0xFF))
+            blended = []
+            ink = (0x11, 0x11, 0x11)
+            bg = (0xAA, 0xCC, 0xFF)
+            for y in range(20, 120):
+                for x in range(20, 160):
+                    pixel = rgb.getpixel((x, y))
+                    if pixel != bg and pixel != ink:
+                        blended.append(pixel)
+            self.assertTrue(blended, "expected antialiased edge pixels between text and background")
+            self.assertTrue(any(
+                any(min(bg[i], ink[i]) < pixel[i] < max(bg[i], ink[i]) for i in range(3))
+                for pixel in blended
+            ))
+
+        transparent = self._run(heading, width=1200, height=630, margin=20, background="transparent")
+        self.assertIn("result", transparent)
+        with Image.open(transparent["result"]["outputs"]["image"]["path"]) as im:
+            rgba = im.convert("RGBA")
+            self.assertEqual(rgba.getpixel((0, 0))[3], 0)
+            self.assertEqual(rgba.getpixel((800, 500))[3], 0)
+            edge_alphas = [rgba.getpixel((x, y))[3] for y in range(20, 120) for x in range(20, 160)]
+            self.assertTrue(any(0 < alpha < 255 for alpha in edge_alphas),
+                            "expected antialiased edge pixels with partial alpha")
+
+    def test_overflowing_document_is_reported_instead_of_dropping_content(self):
+        long_doc = os.path.join(self.tmp, "long.html")
+        paragraphs = "".join(f"<p>Paragraph {i} stays in the layout.</p>" for i in range(80))
+        with open(long_doc, "w", encoding="utf-8") as fh:
+            fh.write(f"<html><body>{paragraphs}<p>LASTPARAGRAPH</p></body></html>")
+        resp = self._run(long_doc, width=400, height=200, margin=10)
+        self.assertIn("error", resp)
+        self.assertIn("does not fit", resp["error"]["message"])
+
+
 class CrossStitchTests(AdapterTestCase):
     def stitch(self, image, **settings):
         path = os.path.join(self.tmp, "picture.png")
