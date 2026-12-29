@@ -45,10 +45,13 @@ class Environments(unittest.TestCase):
         self.assertEqual(self.build(), env)
         self.assertTrue((env / mark).exists())
 
-    def test_missing_python_is_replaced(self):
+    @unittest.skipIf(os.name == "nt", "on Windows python.exe is a real file, not a link")
+    def test_a_dead_link_to_python_is_replaced(self):
         env = self.build()
         mark = self.mark(env)
-        os.remove(RUNTIME._python(str(env)))
+        python = RUNTIME._python(str(env))
+        os.remove(python)
+        os.symlink(self.folder / "gone" / "python", python)
         self.build()
         self.assertTrue(self.rebuilt(env, mark))
 

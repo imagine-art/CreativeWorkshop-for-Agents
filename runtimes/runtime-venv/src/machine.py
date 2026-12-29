@@ -219,7 +219,8 @@ def _site_packages(env):
 def _still_works(env):
     """False when a built environment points at things that are gone, as after the folder is moved
     or the Python it was made from is removed. It is then built again."""
-    if not os.path.isfile(_python(env)):              # on macOS and Linux a link to the base Python
+    python = _python(env)
+    if os.path.islink(python) and not os.path.exists(python):  # its link to the base Python is dead
         return False
     config = os.path.join(env, "pyvenv.cfg")
     if os.path.isfile(config):                        # on Windows python.exe stays, but cannot start
