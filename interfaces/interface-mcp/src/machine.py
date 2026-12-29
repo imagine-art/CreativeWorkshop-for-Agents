@@ -61,11 +61,14 @@ TOOLS = [
      "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "run", "title": "Run a utility or recipe",
      "description": "Run a block or a recipe file on one or more files. Results are written to output_dir "
-                    "(inside the workspace) and their paths are returned. Repeated runs create numbered files.",
+                    "(inside the workspace) and their paths are returned. Repeated runs create numbered files. "
+                    "With keep_going, files that fail are listed in `failed` and the others are still made.",
      "inputSchema": _obj({
          "target": _TARGET, "files": _FILES, "settings": _SETTINGS, "explain": _EXPLAIN,
          "output_dir": {"type": "string", "default": "cw-out",
-                        "description": "Folder for the results, relative to the workspace. Must stay inside it."}},
+                        "description": "Folder for the results, relative to the workspace. Must stay inside it."},
+         "keep_going": {"type": "boolean", "default": False,
+                        "description": "With several files, carry on when one fails."}},
          ["target", "files"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}},
     {"name": "inspect", "title": "Inspect a file",
@@ -217,10 +220,21 @@ class MCP:
         plan["will_run"] = sum(not s["cached"] for s in plan["steps"])
         return plan
 
-    def run(self, target, files, settings=None, explain=False, output_dir="cw-out", _created=None):
-        target, files = self._target(target), self._files(files)
+    def run(self, target, files, settings=None, explain=False, output_dir="cw-out", keep_going=False, _created=None):
+        target = self._target(target)
+        # With keep_going a missing file is one failure among the others, so the pipeline reports it.
+        files = [self._resolve(f) for f in files] if keep_going else self._files(files)
         out_dir = self._inside_workspace(output_dir)
-        results = self.pipeline.run(target, files, settings or None, None, {"workspace": self.workspace})
+        failed = []
+
+        def on_error(source, error):
+            failed.append({"input": source, **error})
+
+        results = self.pipeline.run(target, files, settings or None, None, {"workspace": self.workspace},
+                                    **({"on_error": on_error} if keep_going else {}))
+        if failed and not results:      # nothing was made, so this is an error like any other
+            first = failed[0]
+            raise ToolError(first["code"], first["message"], first.get("fix", ""), first.get("where", ""))
         outputs = []
         for result in results:
             several, made = len(result["outputs"]) > 1, {}
@@ -243,7 +257,7 @@ class MCP:
             if warnings := result.get("warnings", []):
                 item["warnings"] = warnings
             outputs.append(item)
-        return {"target": target, "results": outputs,
+        return {"target": target, "results": outputs, **({"failed": failed} if failed else {}),
                 "steps_run": sum(len(r["steps"]) for r in outputs),
                 "steps_cached": sum(s["cached"] for r in outputs for s in r["steps"])}
 

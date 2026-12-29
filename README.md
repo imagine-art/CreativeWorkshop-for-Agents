@@ -122,6 +122,15 @@ The [tool catalog](https://imagine-art.github.io/CreativeWorkshop-for-Agents/) a
 [turn a video into a GIF](https://imagine-art.github.io/CreativeWorkshop-for-Agents/jobs/convert-video-to-gif.html)
 and [convert a PDF to Word](https://imagine-art.github.io/CreativeWorkshop-for-Agents/jobs/convert-pdf-to-word.html).
 
+### Run on a whole folder
+
+Give several files and a folder for the results. With `--keep-going`, a damaged or unsupported file
+is reported at the end and the others are still saved. The exit code is 1 if any file failed.
+
+```bash
+bin/cw run image.adjust.invert photos/*.png -o out/ --keep-going
+```
+
 ### Find and preview a recipe
 
 In the terminal, use `search` to find a tool by task, `describe` to check its settings

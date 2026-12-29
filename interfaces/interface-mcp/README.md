@@ -119,6 +119,9 @@ Windows:
   export fails, the server removes files created by that call when it can and reports any it could
   not remove in the error. Existing files are left alone. This is not a multi-file transaction:
   process crashes, transport failures and external changes to output files can still leave results.
+- **Partial batches.** By default the first file that fails stops a `run` and nothing is written.
+  With `keep_going: true`, `results` holds the files that worked and `failed` lists each other file
+  with its error. If no file works, the call is an error.
 - **Clean protocol.** Only protocol messages go to stdout. Everything else goes to stderr.
 - **Same sandbox as `cw`.** Each tool runs in its own environment. Network blocking for
   `network: none` requires macOS with `sandbox-exec` available.

@@ -18,7 +18,7 @@ HELP = """{b}cw{r} · CreativeWorkshop
   {b}search{r}   [words] [--in Type] [--out Type]     find blocks
   {b}describe{r} <block>                             what it does, its inputs and settings
   {b}plan{r}     <block|recipe.yaml> <files…>         what will happen, before it happens
-  {b}run{r}      <block|recipe.yaml> <files…> [-o path] [--setting value …]
+  {b}run{r}      <block|recipe.yaml> <files…> [-o path] [--keep-going] [--setting value …]
   {b}inspect{r}  <file>                              a file's properties
 
 {d}you never need to know which tool does the work. if you're curious:{r}
@@ -27,6 +27,7 @@ HELP = """{b}cw{r} · CreativeWorkshop
                     Recipes that make several files take a folder.
                     Generated names are numbered on conflicts.
   --setting=value  for a value that begins with a dash; --port file.srt passes an extra input
+  --keep-going     with several files: one that fails does not stop the others
   {b}add{r} <tool>       prepare a tool's environment ahead of time
 
 {d}examples{r}
@@ -216,11 +217,26 @@ class CLI:
                 per = f" from {len(files)} inputs" if len(files) > 1 else ""
                 raise _error("output.needs-folder", f"{target} makes {count} files{per}{names}",
                              f"give a folder: -o {os.path.splitext(output)[0]}/")
-        results = self.pipeline.run(target, files, settings, on_step, _constraints(options))
-        if output and len(results) == 1 and len(results[0]["outputs"]) == 1 and not _is_folder(output):
+        failed = []
+
+        def on_error(source, error):
+            failed.append(source)
+            self._fail(error)
+
+        try:
+            results = self.pipeline.run(target, files, settings, on_step, _constraints(options),
+                                        **({"on_error": on_error} if options.get("keep_going") else {}))
+        except RuntimeError as exc:
+            error = getattr(exc, "error", None)
+            if error and len(files) > 1 and not options.get("keep_going") and counts["steps"]:
+                fix = error.get("fix") or ""
+                error["fix"] = (fix + ". " if fix else "") + "Add --keep-going to save the files that work"
+            raise
+        # How many files were asked for, not how many worked: -o must mean the same either way.
+        if output and len(files) == 1 and results and len(results[0]["outputs"]) == 1 and not _is_folder(output):
             self._check_name(results[0]["output"], target, output)
         try:
-            written = [path for r in results for path in self._write_all(r, target, output, len(results))]
+            written = [path for r in results for path in self._write_all(r, target, output, len(files))]
         except OSError as exc:
             raise _error("output.write-failed", str(exc), "choose a writable output path with -o")
         for path in written:
@@ -229,6 +245,10 @@ class CLI:
             for warning in result.get("warnings", []):
                 print(f"{c['y']}!{c['r']} {os.path.basename(result['input'])}: {warning}")
         print(f"{c['d']}done in {time.monotonic() - started:.2f}s · {_plural(counts['steps'], 'step')} · {counts['cached']} cached{c['r']}")
+        if failed:
+            names = ", ".join(os.path.basename(path) for path in failed)
+            print(f"{c['red']}✗{c['r']} {len(failed)} of {_plural(len(files), 'file')} failed: {names}", file=sys.stderr)
+            return 1
 
     def cmd_inspect(self, words, options):
         if len(words) != 1:
@@ -384,6 +404,8 @@ def _parse(args, registry):
             arg, inline = arg.split("=", 1)
         if arg == "--explain":
             options["explain"], i = True, i + 1
+        elif arg == "--keep-going":
+            options["keep_going"], i = True, i + 1
         elif arg in ("-o", "--output"):
             path = inline if inline is not None else (args[i + 1] if i + 1 < len(args) else "")
             if not path or path in ("-o", "-h") or path.startswith("--"):
