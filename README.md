@@ -234,7 +234,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/PeterL1n"><img src="https://github.com/PeterL1n.png?size=52" width="26" height="26" alt="PeterL1n" title="PeterL1n: RobustVideoMatting · powers 2 utilities"></a>
 <a href="https://github.com/pymupdf"><img src="https://github.com/pymupdf.png?size=52" width="26" height="26" alt="pymupdf" title="pymupdf: PyMuPDF · powers 17 utilities"></a>
 <a href="https://github.com/pypdfium2-team"><img src="https://github.com/pypdfium2-team.png?size=52" width="26" height="26" alt="pypdfium2-team" title="pypdfium2-team: pypdfium2 · powers 2 utilities"></a>
-<a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 52 utilities"></a>
+<a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 53 utilities"></a>
 <a href="https://github.com/pyvista"><img src="https://github.com/pyvista.png?size=52" width="26" height="26" alt="pyvista" title="pyvista: fast-simplification · powers 11 utilities"></a>
 <a href="https://github.com/qpdf"><img src="https://github.com/qpdf.png?size=52" width="26" height="26" alt="qpdf" title="qpdf: qpdf · powers 8 utilities"></a>
 <a href="https://github.com/RapidAI"><img src="https://github.com/RapidAI.png?size=52" width="26" height="26" alt="RapidAI" title="RapidAI: RapidOCR · powers 2 utilities"></a>
