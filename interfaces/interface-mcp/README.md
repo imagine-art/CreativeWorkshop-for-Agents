@@ -121,7 +121,8 @@ Windows:
   process crashes, transport failures and external changes to output files can still leave results.
 - **Clean protocol.** Only protocol messages go to stdout. Everything else goes to stderr.
 - **Same sandbox as `cw`.** Each tool runs in its own environment. Network blocking for
-  `network: none` requires macOS with `sandbox-exec` available.
+  `network: none` needs macOS `sandbox-exec` or a Linux system that allows `unshare`; see the
+  [runtime notes](../../runtimes/runtime-venv/README.md#network-access).
 - **Tools stay invisible.** Results name utilities, not tools. Pass `explain: true` to also see
   which tool did each step, its version and licence.
 
