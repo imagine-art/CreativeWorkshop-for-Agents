@@ -10,7 +10,9 @@ import textwrap
 import unicodedata
 from pathlib import PureWindowsPath
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pikepdf
+import split_size
 from pikepdf.form import ExtendedAppearanceStreamGenerator
 
 PROVIDER = "qpdf"
@@ -376,6 +378,11 @@ def poster(inp, s, out_dir):
     return {"document": {"path": out, "format": "pdf", "props": {**props, "bytes": os.path.getsize(out)}}}
 
 
+def split_pdf_by_size(inp, s, out_dir):
+    with _open(inp) as pdf:
+        return split_size.split_by_size(pdf, s, out_dir)
+
+
 HANDLERS = {
     "document.pdf.attach": attach,
     "document.pdf.repair": repair,
@@ -385,6 +392,7 @@ HANDLERS = {
     "document.pdf.poster": poster,
     "document.pdf.letterhead": letterhead,
     "document.extract.annotations": extract_annotations,
+    "document.pdf.split-size": split_pdf_by_size,
 }
 
 

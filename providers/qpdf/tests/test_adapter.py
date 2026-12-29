@@ -567,5 +567,8 @@ class PosterTests(unittest.TestCase):
             self.assertEqual(one.read(), two.read())
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_split_size import SplitSizeTests  # noqa: E402, F401
+
 if __name__ == "__main__":
     unittest.main()
