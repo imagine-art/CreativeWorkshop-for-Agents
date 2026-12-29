@@ -5198,17 +5198,20 @@ class TestTimelineRenderEdit(unittest.TestCase):
         )
         return path
 
-    def _run(self, video, timeline_obj, **settings):
+    def _run(self, video, timeline_obj, audio=None, **settings):
         tl_path = os.path.join(self.tmp, f"tl_{len(os.listdir(self.tmp))}.json")
         with open(tl_path, "w", encoding="utf-8") as fh:
             json.dump(timeline_obj, fh)
         out_dir = tempfile.mkdtemp(dir=self.tmp)
+        inputs = {
+            "video": {"path": video, "format": "mp4"},
+            "timeline": {"path": tl_path, "format": "json"},
+        }
+        if audio:
+            inputs["audio"] = {"path": audio, "format": "wav"}
         return adapter.invoke({
             "capability": "video.timeline.render-edit@1",
-            "inputs": {
-                "video": {"path": video, "format": "mp4"},
-                "timeline": {"path": tl_path, "format": "json"},
-            },
+            "inputs": inputs,
             "settings": settings,
             "output_dir": out_dir,
         })["outputs"]["video"]
@@ -5223,10 +5226,10 @@ class TestTimelineRenderEdit(unittest.TestCase):
                 {"text": "Multi Track Title", "start": 0.1, "end": 1.0, "position": "bottom", "font_size": 24, "color": "#ffffff"}
             ],
             "audio_tracks": [
-                {"path": self.music, "start": 0.0, "volume": 0.3, "fade_in": 0.1, "fade_out": 0.2}
+                {"input": "audio", "start": 0.0, "volume": 0.3, "fade_in": 0.1, "fade_out": 0.2}
             ],
         }
-        out = self._run(self.clip_a, tl, extra_videos=self.clip_b, width=320, height=180, fps=25)
+        out = self._run(self.clip_a, tl, audio=self.music, extra_videos=self.clip_b, width=320, height=180, fps=25)
         self.assertEqual((out["props"]["width"], out["props"]["height"]), (320, 180))
         self.assertEqual(out["props"]["clips"], 2)
         self.assertEqual(out["props"]["titles"], 1)
@@ -5255,6 +5258,43 @@ class TestTimelineRenderEdit(unittest.TestCase):
             self._run(self.clip_a, {"clips": [{"source": 3, "in": 0.0, "out": 0.5}]})
         with self.assertRaises(ValueError):
             self._run(self.clip_a, {"clips": [{"source": 0, "in": 0.0, "out": 0.5, "transition": {"type": "starwipe"}}]})
+
+    def test_cut_then_crossfade_normalizes_time_bases(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        clip = os.path.join(root, "conformance", "fixtures", "video", "clip.mp4")
+        tl = {
+            "clips": [
+                {"source": 0, "in": 0.0, "out": 0.6, "transition": {"type": "cut"}},
+                {"source": 0, "in": 0.2, "out": 0.8, "transition": {"type": "crossfade", "duration": 0.2}},
+                {"source": 0, "in": 0.4, "out": 1.0},
+            ]
+        }
+        out = self._run(clip, tl)
+        self.assertEqual(out["props"]["clips"], 3)
+        self.assertGreater(out["props"]["duration"], 1.0)
+        self.assertTrue(os.path.isfile(out["path"]))
+
+    def test_changed_declared_audio_track_produces_new_output(self):
+        track = os.path.join(self.tmp, "bed.wav")
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "sine=frequency=220:duration=1.2", "-ar", "48000", "-ac", "2", track],
+            check=True,
+        )
+        tl = {
+            "clips": [{"source": 0, "in": 0.0, "out": 0.8}],
+            "audio_tracks": [{"input": "audio", "volume": 0.8}],
+        }
+        first = self._run(self.clip_a, tl, audio=track)
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "sine=frequency=880:duration=1.2", "-ar", "48000", "-ac", "2", track],
+            check=True,
+        )
+        second = self._run(self.clip_a, tl, audio=track)
+        with open(first["path"], "rb") as f1, open(second["path"], "rb") as f2:
+            self.assertNotEqual(f1.read(), f2.read())
+
 
 class BeforeAfterTests(VideoFixture):
     """The first version is red, the second blue, so each point shows which of them is seen."""

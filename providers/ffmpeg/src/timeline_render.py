@@ -92,7 +92,7 @@ def _load_timeline(timeline_path):
     return data
 
 
-def render_edit(video_path, settings, out_dir, timeline=None, **_extra):
+def render_edit(video_path, settings, out_dir, timeline=None, audio=None, **_extra):
     if not video_path or not os.path.isfile(video_path):
         raise ValueError(f"primary video file not found: {video_path}")
     if not timeline:
@@ -207,9 +207,15 @@ def render_edit(video_path, settings, out_dir, timeline=None, **_extra):
     for idx, raw_a in enumerate(data.get("audio_tracks") or []):
         if not isinstance(raw_a, dict):
             raise ValueError(f"audio_track #{idx} must be a JSON object")
-        ap = str(raw_a.get("path", "")).strip()
-        if not ap or not os.path.isfile(ap):
-            raise ValueError(f"audio_track #{idx} file not found: {ap!r}")
+        declared = str(raw_a.get("input", "")).strip()
+        if declared:
+            if declared != "audio" or not audio or not os.path.isfile(audio):
+                raise ValueError(f"audio_track #{idx} needs the declared audio input")
+            ap = audio
+        else:
+            ap = str(raw_a.get("path", "")).strip()
+            if not ap or not os.path.isfile(ap):
+                raise ValueError(f"audio_track #{idx} file not found: {ap!r}")
         audio_tracks.append({
             "path": ap,
             "start": max(0.0, float(raw_a.get("start", 0.0))),
@@ -260,16 +266,20 @@ def render_edit(video_path, settings, out_dir, timeline=None, **_extra):
             nv, na = f"vm{idx}", f"am{idx}"
             if xf_name and t_dur >= 0.05:
                 offset = max(0.0, cur_dur - t_dur)
+                filters.append(f"[{cur_v}]settb=AVTB[{cur_v}x]")
+                filters.append(f"[v{idx}]settb=AVTB[v{idx}x]")
                 filters.append(
-                    f"[{cur_v}][v{idx}]xfade=transition={xf_name}:duration={t_dur:.6f}:offset={offset:.6f}[{nv}]"
+                    f"[{cur_v}x][v{idx}x]xfade=transition={xf_name}:duration={t_dur:.6f}:offset={offset:.6f}[{nv}]"
                 )
                 filters.append(
                     f"[{cur_a}][a{idx}]acrossfade=d={t_dur:.6f}:c1=tri:c2=tri[{na}]"
                 )
                 cur_dur = cur_dur + next_clip["eff_dur"] - t_dur
             else:
-                filters.append(f"[{cur_v}][v{idx}]concat=n=2:v=1:a=0[{nv}]")
-                filters.append(f"[{cur_a}][a{idx}]concat=n=2:v=0:a=1[{na}]")
+                filters.append(f"[{cur_v}][v{idx}]concat=n=2:v=1:a=0[{nv}c]")
+                filters.append(f"[{nv}c]settb=AVTB,fps={out_fps:.6f},setpts=PTS-STARTPTS[{nv}]")
+                filters.append(f"[{cur_a}][a{idx}]concat=n=2:v=0:a=1[{na}c]")
+                filters.append(f"[{na}c]asetpts=PTS-STARTPTS[{na}]")
                 cur_dur = cur_dur + next_clip["eff_dur"]
             cur_v, cur_a = nv, na
 

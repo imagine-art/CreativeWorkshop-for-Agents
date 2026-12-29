@@ -4,6 +4,7 @@ summary: Render a multi-track video and audio edit (clips, cuts, transitions, ti
 inputs:
   video:    { type: Video, primary: true }
   timeline: { type: Data, description: "JSON timeline describing clips, transitions, title overlays, and optional audio tracks" }
+  audio:    { type: Audio, optional: true, description: "extra soundtrack mixed from the timeline when a track names this input" }
 outputs:
   video: { type: Video, primary: true }
 settings:
