@@ -1,0 +1,21 @@
+capability: image.composite.jigsaw
+version: 1.0.0
+summary: Cut a photo or drawing into interlocking jigsaw pieces, with a cutting file for a craft or laser cutter.
+inputs:
+  image:
+    type: Image
+    primary: true
+    description: the picture the puzzle shows
+outputs:
+  archive:
+    type: Archive
+    primary: true
+    description: >-
+      ZIP with cuts.svg (cutting lines in millimetres), picture.png (print it at 100%), preview.png and
+      report.json
+settings:
+  columns: { type: integer, minimum: 2, maximum: 40, default: 6, description: "pieces across" }
+  rows: { type: integer, minimum: 2, maximum: 40, default: 4, description: "pieces down" }
+  width: { type: integer, minimum: 50, maximum: 1000, default: 270, description: "finished width in millimetres; the height follows the picture" }
+  variation: { type: integer, minimum: 0, maximum: 9999, default: 1, description: "change this to get differently shaped pieces" }
+deterministic: true
