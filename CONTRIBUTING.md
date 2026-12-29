@@ -4,18 +4,22 @@ CreativeWorkshop is about **utilities**: what you can do with a file, never whic
 Every contribution lives in a few known folders. Find what you're adding below, and you'll know
 exactly what to touch, and what to leave alone.
 
-## Daily pull request limit
+<a id="daily-pull-request-limit"></a>
 
-CreativeWorkshop has a limit of **10 new pull requests per person per day**.
-The count resets at **00:00 UTC**. Updates to an existing PR don't count.
+## Pull request guidelines
 
-On a busy day, **5–10 focused PRs** are plenty. There's no minimum. Keep related
-changes in one PR so reviewers can test them together. Once you've opened 10 PRs,
-please wait until the next UTC day.
+On a busy day, **5–10 focused PRs** is a guideline. There is no daily submission
+limit. We review each PR on its merits, including the eleventh and beyond.
 
-Your first 10 PRs follow the usual scoring rules. From your 11th PR onward that day,
-we merge accepted changes in a batch. **Those extra PRs and the batch earn zero
-OSS Hub points.** We still credit everyone whose work we use.
+Keep related work in one PR. Include a test or a reproducible example. For a
+recipe, explain what it produces and show how to check the output. Maintainers
+review tested new workflows separately from ordinary configuration edits.
+
+[OSS Hub scoring](https://github.com/imagine-art/.github/blob/main/MAINTAINERS.md)
+depends on impact and merge time across ImagineArt repositories. Small PRs earn
+150, 150, 75, 75, then 25 points each per UTC day. Trivial PRs earn 50, 50, 25,
+25, then 10 points each per UTC week starting Monday. Spam, duplicates and
+unnecessary splits can receive `no-points`. We preserve credit for work we use.
 
 ## The map
 
@@ -119,6 +123,9 @@ Contract changes (an existing utility, a media type, the engine) start with an [
 .venv/bin/python -m unittest discover -s tests  # the architecture's promises
 .cw/envs/<tool>/bin/python -I providers/<tool>/tests/test_adapter.py
 ```
+
+`.venv/bin/python conformance/tool_tests.py --jobs 4` runs the tests of every tool, four at a time.
+Prepare them first with `bin/cw add <tool>`.
 
 | Rule | Why |
 |---|---|

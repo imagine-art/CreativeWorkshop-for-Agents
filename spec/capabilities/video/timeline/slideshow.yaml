@@ -1,0 +1,21 @@
+capability: video.timeline.slideshow
+version: 1.0.0
+summary: Make a video slideshow from photos, changing the picture on the beat of a song or every few seconds.
+inputs:
+  image: { type: Image, primary: true, description: "the first picture; it sets the size of the video unless width and height are given" }
+  audio: { type: Audio, optional: true, description: "music for the video; the video lasts as long as the music and the pictures repeat in order" }
+  beats: { type: Data, optional: true, description: "beats.json from audio.analyze.beats for the same music; the pictures then change on the beat" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  extra_images:      { type: string, default: "", description: "comma-separated paths to the pictures that follow, in order" }
+  seconds:           { type: number, minimum: 0.1, maximum: 30.0, default: 1.0, description: "seconds each picture is shown when no beats are given" }
+  beats_per_picture: { type: integer, minimum: 1, maximum: 16, default: 1, description: "change the picture on every beat (1), every second beat (2), and so on" }
+  first_beat:        { type: integer, minimum: 1, maximum: 16, default: 1, description: "the beat the first change lands on; raise it when the changes sit between the strong beats" }
+  punch:             { type: number, minimum: 0.0, maximum: 0.2, default: 0.04, description: "a short zoom at each change that settles back; 0 turns it off" }
+  drift:             { type: number, minimum: 0.0, maximum: 0.2, default: 0.0, description: "a slow zoom into each picture, as the share gained every second; 0 keeps it still" }
+  fit:               { type: string, enum: [cover, contain], default: cover, description: "cover fills the frame and crops the edges; contain shows the whole picture with black bars" }
+  width:             { type: integer, minimum: 0, maximum: 3840, default: 0, description: "video width in pixels; 0 takes it from the first picture" }
+  height:            { type: integer, minimum: 0, maximum: 3840, default: 0, description: "video height in pixels; 0 takes it from the first picture" }
+  fps:               { type: integer, minimum: 10, maximum: 60, default: 30, description: "frames per second" }
+deterministic: true

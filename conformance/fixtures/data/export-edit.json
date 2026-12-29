@@ -1,0 +1,17 @@
+{
+  "kind": "edit-cut-list",
+  "version": 1,
+  "name": "Editorial handoff",
+  "frame_rate": "15",
+  "media": {
+    "camera": {"path": "Camera A/گفت‌وگو.mp4"}
+  },
+  "tracks": [
+    {
+      "kind": "video",
+      "name": "Picture",
+      "clips": [{"media": "camera", "at": 0, "in": 3, "out": 18}]
+    }
+  ],
+  "markers": [{"frame": 6, "name": "Review"}]
+}

@@ -1,0 +1,16 @@
+capability: image.filter.glitch
+version: 1.0.0
+summary: Make a picture look like a broken signal, with shifted strips, or like a frozen window dragged across the screen, leaving a trail of copies.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  style:       { type: string, enum: [slices, trail], default: slices, description: "slices moves strips of the picture sideways; trail repeats one part behind itself, like a lagging window" }
+  strength:    { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how far the strips or the copies move (0 not at all, 1 far)" }
+  color_split: { type: number, minimum: 0, maximum: 10, default: 1, description: "how far red and blue drift apart, in percent of the width; 0 keeps the colours together" }
+  box:         { type: string, default: "", description: "trail only: the part to repeat as x,y,width,height in pixels; empty takes the visible part of a cutout, or the middle of any other picture" }
+  copies:      { type: integer, minimum: 1, maximum: 40, default: 5, description: "trail only: how many copies are left behind" }
+  direction:   { type: string, enum: [left, right, up, down, up-left, up-right, down-left, down-right], default: down-right, description: "trail only: where the copies go; the part itself stays in place" }
+  seed:        { type: integer, minimum: 0, maximum: 1000000, default: 1, description: "slices only: change it for other strips; the same number gives the same picture" }
+deterministic: true

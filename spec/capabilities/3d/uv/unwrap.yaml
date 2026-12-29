@@ -1,0 +1,16 @@
+capability: 3d.uv.unwrap
+version: 1.0.0
+summary: Lay the surface of a 3D model out flat as one picture that you can paint on, and put your painting back on the model.
+inputs:
+  mesh:     { type: Mesh, primary: true, description: "GLB, glTF, OBJ, STL or PLY; bones, movements and everything else in a GLB stay as they are" }
+  painting: { type: Image, optional: true, description: "the square picture of this model after you painted on it; use the same pieces, size and gap as before" }
+outputs:
+  mesh:    { type: Mesh, primary: true, description: "a GLB whose colours all come from the one picture" }
+  picture: { type: Image, description: "the colours of the model laid out flat, to paint on" }
+  layout:  { type: Image, description: "the outlines of the pieces on a see-through picture, to lay over the painting" }
+settings:
+  look:   { type: string, enum: [keep, checker], default: keep, description: "keep draws the colours that the model has now; checker shows numbered squares that tell where the layout is stretched or cut" }
+  pieces: { type: string, enum: [few, medium, many], default: medium, description: "few pieces are easier to paint, many are stretched less" }
+  size:   { type: integer, minimum: 128, maximum: 4096, default: 2048, description: "width and height of the picture in pixels" }
+  gap:    { type: integer, minimum: 1, maximum: 64, default: 8, description: "pixels between two pieces; it gets smaller when thousands of pieces would leave no room" }
+deterministic: true

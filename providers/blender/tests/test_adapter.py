@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 import zipfile
 from unittest import mock
@@ -431,6 +432,621 @@ class RenderTests(unittest.TestCase):
             manifest = f.read()
         self.assertEqual(replies[6]["result"]["bindings"], re.findall(r"^  - (\S+@\d+)$", manifest, re.MULTILINE))
         self.assertIn(f'version: "{replies[6]["result"]["upstream_version"]}"', manifest)
+
+
+def read_glb(path):
+    """The description in a GLB and a function that reads one of its lists of numbers."""
+    with open(path, "rb") as f:
+        data = f.read()
+    length = struct.unpack("<I", data[12:16])[0]
+    model, block = json.loads(data[20:20 + length]), data[28 + length:]
+    if struct.unpack("<I", data[8:12])[0] != len(data) or length % 4:
+        raise ValueError("the sizes in the file are wrong")
+
+    def values(index):
+        accessor = model["accessors"][index]
+        view = model["bufferViews"][accessor["bufferView"]]
+        width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[accessor["type"]]
+        kind = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}[accessor["componentType"]]
+        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        return np.frombuffer(block, kind, accessor["count"] * width, start).reshape(-1, width)
+
+    return model, values
+
+
+class UnwrapTests(RenderTests):
+    """Only the helpers of the tests above are used again."""
+
+    LEFT = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    CHOICES = {"look": "keep", "pieces": "medium", "size": 128, "gap": 4}
+
+    def unwrap(self, path, painting=None, **settings):
+        out = tempfile.mkdtemp(dir=self.tmp)
+        inputs = {"mesh": {"path": path}, **({"painting": {"path": painting}} if painting else {})}
+        result = adapter.invoke({"capability": "3d.uv.unwrap@1", "inputs": inputs, "settings": {**self.CHOICES, **settings}, "output_dir": out})["outputs"]
+        self.assertEqual(sorted(os.listdir(out)), ["layout.png", "model.glb", "picture.png"])
+        return result
+
+    def stopped(self, path, code, **more):
+        out = tempfile.mkdtemp(dir=self.tmp)
+        with self.assertRaises(adapter.Stop) as caught:
+            painting = more.pop("painting", None)
+            adapter.unwrap_model(path, {**self.CHOICES, **more}, out, painting)
+        self.assertEqual(caught.exception.code, code)
+        self.assertEqual(os.listdir(out), [])
+
+    def look(self, path):
+        with Image.open(path) as picture:
+            return picture.copy()
+
+    def triangles(self, result):
+        """Places in space and in the picture (x to the right, y down, in pixels) of the corners of each triangle."""
+        model, values = read_glb(result["mesh"]["path"])
+        size, points, spots = result["layout"]["props"]["width"], [], []
+        for mesh in model["meshes"]:
+            for part in mesh["primitives"]:
+                order = values(part["indices"]).ravel()
+                points.append(values(part["attributes"]["POSITION"])[order].reshape(-1, 3, 3))
+                spots.append(values(part["attributes"]["TEXCOORD_0"])[order].reshape(-1, 3, 2) * size)
+        return np.concatenate(points), np.concatenate(spots)
+
+    def owners(self, spots, size):
+        """How many triangles cover the middle of each pixel. Each side is tested by itself."""
+        covered = np.zeros((size, size), int)
+        y, x = np.mgrid[:size, :size] + 0.5
+        for a, b, c in spots:
+            sides = [(q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) for p, q in ((a, b), (b, c), (c, a))]
+            covered += np.all([side > 1e-3 for side in sides], 0) | np.all([side < -1e-3 for side in sides], 0)
+        return covered
+
+    def ramp(self, turns=3, steps=60):
+        """A spiral ramp: seen from above, each turn lies on the one below."""
+        turn = np.linspace(0, 2 * np.pi * turns, steps)
+        inner, outer = (np.c_[r * np.cos(turn), turn * 0.05, r * np.sin(turn)] for r in (1, 2))
+        text = "".join(f"v {x} {y} {z}\n" for x, y, z in np.concatenate((inner, outer)))
+        return self.save("ramp.obj", text + "".join(f"f {n} {n + steps} {n + steps + 1} {n + 1}\n" for n in range(1, steps)))
+
+    def test_no_two_surfaces_share_a_place_and_nothing_is_lost(self):
+        twice = self.gltf([self.LEFT, self.LEFT, self.LEFT[::-1]], "twice.gltf")
+        for path, faces in ((CUBE, 12), (self.ramp(), 118), (twice, 3), (self.obj(box((0, 0, 0), (1, 1, 1)), box((0, 0, 0), (9, 9, 9))), 24)):
+            for pieces in ("few", "medium", "many"):
+                with self.subTest(path=os.path.basename(path), pieces=pieces):
+                    result = self.unwrap(path, pieces=pieces, size=256)
+                    points, spots = self.triangles(result)
+                    self.assertEqual(len(points), faces)
+                    self.assertGreaterEqual(spots.min(), 1.9)           # half a gap, or bilinear drawing takes in the other edge
+                    self.assertLessEqual(spots.max(), 254.1)
+                    covered = self.owners(spots, 256)
+                    self.assertLessEqual(covered.max(), 1)
+                    self.assertGreater(covered.mean(), 0.2)
+                    self.assertAlmostEqual(covered.mean(), result["mesh"]["props"]["used"], delta=0.03)
+
+    def test_pieces_keep_their_gap_and_their_proportions(self):
+        for gap in (2, 12):
+            result = self.unwrap(CUBE, gap=gap, size=256)
+            points, spots = self.triangles(result)
+            covered = self.owners(spots, 256) > 0
+            label = np.where(covered, np.arange(covered.size).reshape(covered.shape) + 1, 0)
+            while True:             # spread the largest number through each piece
+                wide = np.pad(label, 1)
+                grown = np.where(covered, np.max([wide[1:-1, 1:-1], wide[:-2, 1:-1], wide[2:, 1:-1], wide[1:-1, :-2], wide[1:-1, 2:],
+                                                  wide[:-2, :-2], wide[2:, 2:], wide[:-2, 2:], wide[2:, :-2]], 0), 0)
+                if np.array_equal(grown, label):
+                    break
+                label = grown
+            self.assertEqual(len(np.unique(label)) - 1, result["mesh"]["props"]["pieces"])
+            self.assertEqual(result["mesh"]["props"]["gap"], gap)
+            places = [np.argwhere(label == number) for number in np.unique(label)[1:]]
+            closest = min(np.sqrt(((a[:, None] - b[None]) ** 2).sum(-1).min()) for n, a in enumerate(places) for b in places[:n])
+            self.assertGreaterEqual(closest, gap)
+            self.assertLess(closest, gap + 3)
+            sides = [np.linalg.norm(np.roll(corners, 1, 1) - corners, axis=2) for corners in (points, spots)]
+            ratio = sides[1] / sides[0]
+            self.assertLess(ratio.max() / ratio.min(), 1.01)        # flat sides are not stretched
+
+    def test_thousands_of_pieces_get_a_smaller_gap(self):
+        loose = [np.array(self.LEFT) * 0.5 + (x, y, 0) for x in range(30) for y in range(30)]
+        props = self.unwrap(self.gltf(loose), size=256, gap=32)["mesh"]["props"]
+        self.assertEqual(props["pieces"], 900)
+        self.assertLess(props["gap"], 5)
+        self.assertGreater(props["used"], 0.1)
+        self.stopped(self.gltf([np.array(self.LEFT) * 0.5 + (x, y, 0) for x in range(140) for y in range(140)]), "model.too-many-pieces")
+
+    def test_colours_from_a_picture_reach_the_same_spots_on_the_model(self):
+        # The picture has another colour in each quarter, is used twice over and has a tint.
+        quarters = Image.fromarray(np.array([[(255, 0, 0), (0, 255, 0)], [(0, 0, 255), (255, 255, 0)]], np.uint8)).resize((64, 64), 0)
+        data = io.BytesIO()
+        quarters.save(data, "PNG")
+        square = [[(0, 0, 0), (1, 0, 0), (1, 1, 0)], [(0, 0, 0), (1, 1, 0), (0, 1, 0)]]
+        path = self.gltf(square, uvs=[(0, 2), (2, 2), (2, 0), (0, 2), (2, 0), (0, 0)], textures=[{"source": 0}],
+                         material={"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "baseColorFactor": [1, 0.2140411, 1, 1]}},
+                         images=[{"uri": "data:image/png;base64," + base64.b64encode(data.getvalue()).decode()}])
+        result = self.unwrap(path, size=512)
+        points, spots = self.triangles(result)
+        picture = self.look(result["picture"]["path"])
+        self.assertEqual(picture.mode, "RGB")
+        for x in (0.1, 0.4, 0.6, 0.9):
+            for y in (0.15, 0.35, 0.65, 0.85):
+                corner = 1 if x > y else 0          # the triangle that holds this point
+                own = next(n for n in range(2) if any(np.allclose(p[:2], (corner, 1 - corner)) for p in points[n]))
+                shares = np.linalg.solve(np.c_[points[own][:, :2], np.ones(3)].T, (x, y, 1))
+                spot = shares @ spots[own]
+                want = [(0, 0, 255), (255, 128, 0), (255, 0, 0), (0, 128, 0)][2 * (y % 0.5 > 0.25) + (x % 0.5 > 0.25)]
+                np.testing.assert_allclose(picture.getpixel(tuple(np.floor(spot).astype(int).tolist())), want, atol=2, err_msg=f"{x} {y}")
+
+    def test_corner_colours_are_drawn_once_and_then_removed(self):
+        result = self.unwrap(self.gltf([self.LEFT], colours=[(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)],
+                                       material={"pbrMetallicRoughness": {}}), size=256)
+        points, spots = self.triangles(result)
+        picture = np.asarray(self.look(result["picture"]["path"]).convert("RGB")).astype(int)
+        middle = np.floor(spots[0].mean(0)).astype(int)
+        np.testing.assert_allclose(picture[middle[1], middle[0]], 156, atol=4)      # a third of each colour of light
+        self.assertNotIn("COLOR_0", read_glb(result["mesh"]["path"])[0]["meshes"][0]["primitives"][0]["attributes"])
+
+    def test_the_colours_reach_past_the_edge_of_a_piece(self):
+        result = self.unwrap(self.gltf([self.LEFT], material={"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}), size=128, gap=16)
+        spots = self.triangles(result)[1]
+        covered = self.owners(spots, 128) > 0
+        grown = covered.copy()
+        for step in range(1, 7):        # half the gap, less one for the rounding
+            grown[step:] |= covered[:-step]
+            grown[:-step] |= covered[step:]
+        picture = np.asarray(self.look(result["picture"]["path"]).convert("RGB"))
+        self.assertTrue((picture[grown] == (255, 0, 0)).all())
+
+    def test_see_through_parts_keep_their_kind(self):
+        data = io.BytesIO()
+        Image.fromarray(np.array([[(255, 0, 0, 0), (0, 255, 0, 255)]] * 2, np.uint8), "RGBA").resize((64, 64), 0).save(data, "PNG")
+        for extra in ({}, {"extensions": {"KHR_materials_unlit": {}}}):
+            for mode in ("OPAQUE", "BLEND", "MASK"):
+                with self.subTest(mode=mode, extra=extra):
+                    path = self.gltf([self.LEFT], uvs=[(0, 1), (1, 1), (0, 0)], textures=[{"source": 0}],
+                                     material={"alphaMode": mode, **({"alphaCutoff": 0.3} if mode == "MASK" else {}), **extra,
+                                               "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+                                     extensionsUsed=list(extra.get("extensions", {})),
+                                     images=[{"uri": "data:image/png;base64," + base64.b64encode(data.getvalue()).decode()}])
+                    result = self.unwrap(path)
+                    material = read_glb(result["mesh"]["path"])[0]["materials"][0]
+                    self.assertEqual(material.get("alphaMode", "OPAQUE"), mode)
+                    self.assertEqual(material.get("extensions"), extra.get("extensions"))
+                    self.assertAlmostEqual(material.get("alphaCutoff", 0.3), 0.3, places=5)
+                    spots = self.triangles(result)[1][0]
+                    picture = self.look(result["picture"]["path"])
+                    self.assertEqual(picture.mode, "RGB" if mode == "OPAQUE" else "RGBA")
+                    if mode != "OPAQUE":
+                        seen = {picture.getpixel(tuple(np.floor(share @ spots).astype(int).tolist()))
+                                for share in np.array([(0.8, 0.1, 0.1), (0.1, 0.8, 0.1)])}
+                        self.assertEqual(seen, {(255, 0, 0, 0), (0, 255, 0, 255)})      # the colour under a clear part is kept too
+
+    def test_other_pictures_stay_where_they_were(self):
+        bumps = "data:image/png;base64," + base64.b64encode(png((128, 128, 255))).decode()
+        red = "data:image/png;base64," + base64.b64encode(png("red")).decode()
+        uvs = [(0.1, 0.9), (0.8, 0.9), (0.1, 0.3)]
+        path = self.gltf([self.LEFT], uvs=uvs, textures=[{"source": 0}, {"source": 1}], images=[{"uri": red}, {"uri": bumps}],
+                         material={"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": {"index": 1}})
+        model, values = read_glb(self.unwrap(path)["mesh"]["path"])
+        part, material = model["meshes"][0]["primitives"][0], model["materials"][0]
+        self.assertEqual(material["normalTexture"]["texCoord"], 1)
+        self.assertEqual(material["pbrMetallicRoughness"]["baseColorTexture"].get("texCoord", 0), 0)
+        kept = {tuple(np.round((*p, *q), 4).tolist()) for p, q in zip(values(part["attributes"]["POSITION"]), values(part["attributes"]["TEXCOORD_1"]))}
+        self.assertEqual(kept, {tuple(np.round((*p, *q), 4).tolist()) for p, q in zip(np.float32(self.LEFT), np.float32(uvs))})
+
+    def test_a_painting_goes_back_onto_the_same_places(self):
+        path = self.obj(box((0, 0, 0), (1, 2, 3)))
+        first = self.unwrap(path, size=128)
+        painting = os.path.join(self.tmp, "painted.png")
+        Image.effect_noise((256, 256), 90).convert("RGB").save(painting)       # at twice the size, which is fine
+        second = self.unwrap(path, painting=painting, size=128)
+        for old, new in zip(self.triangles(first), self.triangles(second)):
+            np.testing.assert_array_equal(old, new)
+        np.testing.assert_array_equal(np.asarray(self.look(second["picture"]["path"])), np.asarray(self.look(painting)))
+        self.assertEqual((second["picture"]["props"]["width"], second["layout"]["props"]["width"]), (256, 128))
+        model, _ = read_glb(second["mesh"]["path"])
+        with open(second["mesh"]["path"], "rb") as f, open(second["picture"]["path"], "rb") as g:
+            self.assertIn(g.read(), f.read())
+        self.assertEqual(len(model["images"]), 1)
+        Image.new("RGB", (60, 50)).save(painting)
+        self.stopped(path, "picture.not-square", painting=painting)
+        self.stopped(path, "picture.unreadable", painting=self.save("broken.png", b"no picture"))
+
+    def test_the_layout_shows_the_outlines_and_the_checker_its_squares(self):
+        result = self.unwrap(self.gltf([self.LEFT]), look="checker", size=256)
+        spots = self.triangles(result)[1][0]
+        guide = np.asarray(self.look(result["layout"]["path"]))[:, :, 3] > 200
+        rows, columns = np.nonzero(guide)
+        lines = [(np.abs((b[0] - a[0]) * (rows + 0.5 - a[1]) - (b[1] - a[1]) * (columns + 0.5 - a[0])) / np.linalg.norm(b - a)) for a, b in zip(spots, np.roll(spots, 1, 0))]
+        self.assertLess(np.min(lines, 0).max(), 1.5)
+        self.assertGreater(len(rows), np.linalg.norm(spots - np.roll(spots, 1, 0), axis=1).max())
+        colours = self.look(result["picture"]["path"]).convert("RGB").getcolors(10 ** 6)
+        self.assertGreater(len(colours), 60)
+
+    def test_parts_and_movements_stay_in_their_order(self):
+        times = base64.b64encode(np.array([0, 1], "<f4").tobytes() + np.array([(0, 0, 0), (1, 2, 3)], "<f4").tobytes()).decode()
+        path = self.gltf([self.LEFT], nodes=[{"mesh": 0, "name": "one"}, {"mesh": 0, "name": "two", "translation": [3, 0, 0]}], scenes=[{"nodes": [0, 1]}])
+        with open(path, encoding="utf-8") as f:
+            model = json.load(f)
+        model["buffers"].append({"byteLength": 32, "uri": "data:application/octet-stream;base64," + times})
+        model["bufferViews"] += [{"buffer": 1, "byteLength": 8}, {"buffer": 1, "byteOffset": 8, "byteLength": 24}]
+        model["accessors"] += [{"bufferView": 1, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1]},
+                               {"bufferView": 2, "componentType": 5126, "count": 2, "type": "VEC3"}]
+        model["animations"] = [{"name": name, "channels": [{"sampler": 0, "target": {"node": node, "path": "translation"}}],
+                                "samplers": [{"input": 1, "output": 2}]} for name, node in (("wave é", 0), ("jump", 0), ("run", 1))]
+        written, values = read_glb(self.unwrap(self.save("moving.gltf", json.dumps(model)))["mesh"]["path"])
+        self.assertEqual([movement["name"] for movement in written["animations"]], ["wave é", "jump", "run"])
+        for movement in written["animations"]:
+            moved = next(c for c in movement["channels"] if c["target"]["path"] == "translation")
+            np.testing.assert_allclose(values(movement["samplers"][moved["sampler"]]["output"])[-1], (1, 2, 3), atol=1e-5)
+        self.assertEqual({node["name"] for node in written["nodes"]}, {"one", "two"})
+        self.assertEqual(len(written["meshes"]), 1)         # both copies still share one shape
+
+    def rich(self):
+        """A file with something of everything: two scenes, bones, a changing shape, lines, a camera and notes."""
+        blob, views, accessors = b"", [], []
+
+        def add(rows, kind="<f4", **more):
+            nonlocal blob
+            rows = np.asarray(rows, kind)
+            rows = rows if rows.ndim > 1 else rows[:, None]
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": rows.nbytes})
+            accessors.append({"bufferView": len(views) - 1, "count": len(rows), "componentType": {"<f4": 5126, "<u2": 5123, "u1": 5121}[kind],
+                              "type": {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4", 16: "MAT4"}[rows.shape[1]],
+                              "min": rows.min(0).tolist(), "max": rows.max(0).tolist(), **more})
+            blob += rows.tobytes() + b"\0" * (-rows.nbytes % 4)
+            return len(accessors) - 1
+
+        square = add([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (9, 9, 9)])
+        skin = {"JOINTS_0": add([(0, 1, 0, 1)] * 5, "u1"), "JOINTS_1": add([(1, 0, 1, 0)] * 5, "u1"),
+                "WEIGHTS_0": add([(0.1, 0.2, 0.1, 0.1)] * 5), "WEIGHTS_1": add([(0.2, 0.1, 0.1, 0.1)] * 5)}
+        body = {"attributes": {"POSITION": square, "NORMAL": add([(0, 0, 1)] * 5), "TANGENT": add([(1, 0, 0, 1)] * 5), "_NUMBER": add([1, 2, 3, 4, 5]),
+                               "TEXCOORD_0": add([(0, 0)] * 5), "TEXCOORD_1": add([(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]),
+                               "TEXCOORD_2": add([(0.5, 0)] * 5), **skin},
+                "indices": add([0, 1, 2, 0, 2, 3], "u1"), "material": 0, "targets": [{"POSITION": add([(0, 0, n) for n in range(5)])}]}
+        wires = {"attributes": {"POSITION": square}, "mode": 1, "material": 0}
+        bare = {"attributes": {"POSITION": square, "COLOR_0": add([(0, 255, 0)] * 5, "u1", normalized=True)}, "indices": add([0, 1, 3, 2], "<u2"), "mode": 5}
+        times, moves = add([0, 0.51]), add([(1, 0, 0), (2, 0, 0)])
+        red = "data:image/png;base64," + base64.b64encode(png("red")).decode()
+        model = {
+            "asset": {"version": "2.0"}, "scene": 1, "scenes": [{"name": "first", "nodes": [0, 3, 4]}, {"name": "second", "nodes": [1, 2]}],
+            "nodes": [{"name": "body", "mesh": 0, "skin": 0}, {"name": "same", "mesh": 1, "translation": [5, 0, 0]}, {"name": "same", "mesh": 1, "scale": [-2, 2, 2]},
+                      {"name": "bone", "children": [5], "translation": [7, 0, 0]}, {"name": "eye", "camera": 0}, {"name": "tip", "translation": [0, 1, 0]}],
+            "meshes": [{"primitives": [body, wires], "weights": [1], "extras": {"targetNames": ["up"]}}, {"primitives": [bare]}],
+            "skins": [{"joints": [3, 5], "inverseBindMatrices": add([np.eye(4).ravel()] * 2)}],
+            "cameras": [{"type": "perspective", "perspective": {"yfov": 1, "znear": 0.1, "aspectRatio": 1.5}}],
+            "animations": [{"channels": [{"sampler": 0, "target": {"node": 3, "path": "translation"}}], "samplers": [{"input": times, "output": moves}]},
+                           *({"name": name, "channels": [{"sampler": 0, "target": {"node": node, "path": "translation"}}],
+                              "samplers": [{"input": times, "output": moves, "interpolation": "STEP"}]} for name, node in (("run", 1), ("run", 2), ("a", 4)))],
+            "materials": [{"name": "paint", "extras": {"note": {"bufferView": "mine"}}, "normalTexture": {"index": 0, "texCoord": 1},
+                           "pbrMetallicRoughness": {"baseColorTexture": {"index": 1, "texCoord": 2}, "roughnessFactor": 0.25}}],
+            "textures": [{"source": 0}, {"source": 1}], "images": [{"uri": "data:image/png;base64," + base64.b64encode(png((128, 128, 255))).decode()}, {"uri": red}],
+            "accessors": accessors, "bufferViews": views, "extras": {"made by": "hand ✓"},
+            "buffers": [{"byteLength": len(blob), "uri": "data:application/octet-stream;base64," + base64.b64encode(blob).decode()}]}
+        return self.save("rich.gltf", json.dumps(model)), json.loads(json.dumps(model))
+
+    def test_everything_else_in_the_file_stays_as_it_was(self):
+        path, before = self.rich()
+        result = self.unwrap(path)
+        after, values = read_glb(result["mesh"]["path"])
+        for key in ("scene", "scenes", "nodes", "skins", "cameras", "animations", "extras"):
+            self.assertEqual(after[key], before[key], key)
+        body, wires = after["meshes"][0]["primitives"]
+        self.assertEqual({key: after["meshes"][0][key] for key in ("weights", "extras")}, {key: before["meshes"][0][key] for key in ("weights", "extras")})
+        order = values(body["indices"]).ravel()
+        for name, want in (("POSITION", [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 0, 0), (1, 1, 0), (0, 1, 0)]), ("TANGENT", [(1, 0, 0, 1)] * 6),
+                           ("JOINTS_1", [(1, 0, 1, 0)] * 6), ("_NUMBER", [[1], [2], [3], [1], [3], [4]]), ("TEXCOORD_1", [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)])):
+            np.testing.assert_allclose(self.elements(result, body["attributes"][name])[order], want, err_msg=name)
+        np.testing.assert_allclose(self.elements(result, body["targets"][0]["POSITION"])[order][:, 2], (0, 1, 2, 0, 2, 3))
+        self.assertEqual(sorted(name for name in body["attributes"] if name.startswith("TEXCOORD")), ["TEXCOORD_0", "TEXCOORD_1"])     # only what is still in use
+        limits = after["accessors"][body["attributes"]["POSITION"]]
+        self.assertEqual((limits["min"], limits["max"]), ([0, 0, 0], [1, 1, 0]))        # the unused point is gone
+        # The lines keep a material of their own, with the old colour.
+        self.assertEqual(wires["mode"], 1)
+        np.testing.assert_array_equal(values(wires["attributes"]["POSITION"]), [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (9, 9, 9)])
+        self.assertNotEqual(wires["material"], body["material"])
+        self.assertEqual(after["materials"][wires["material"]]["pbrMetallicRoughness"], {**before["materials"][0]["pbrMetallicRoughness"], "baseColorTexture": {
+            "index": after["materials"][wires["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"], "texCoord": 2}})
+        painted = after["materials"][body["material"]]
+        self.assertEqual((painted["name"], painted["extras"], painted["normalTexture"]["texCoord"]), ("paint", before["materials"][0]["extras"], 1))
+        self.assertEqual(painted["pbrMetallicRoughness"]["roughnessFactor"], 0.25)
+        # Each part shows its own colour: a red picture, and green corners without a material.
+        bare = after["meshes"][1]["primitives"][0]
+        self.assertNotIn("COLOR_0", bare["attributes"])
+        picture = self.look(result["picture"]["path"])
+        for part, want in ((body, (255, 0, 0)), (bare, (0, 255, 0))):
+            spots = self.elements(result, part["attributes"]["TEXCOORD_0"])[values(part["indices"]).ravel()].reshape(-1, 3, 2) * 128
+            for spot in spots.mean(1):
+                self.assertEqual(picture.getpixel(tuple(np.floor(spot).astype(int).tolist())), want)
+        for view in after["bufferViews"]:
+            self.assertEqual(view["byteOffset"] % 4, 0)
+            self.assertLessEqual(view["byteOffset"] + view["byteLength"], after["buffers"][0]["byteLength"])
+
+    def elements(self, result, number):
+        """Rows of an accessor in which each element may be followed by empty bytes."""
+        model, _ = read_glb(result["mesh"]["path"])
+        with open(result["mesh"]["path"], "rb") as f:
+            block = f.read()[28 + struct.unpack("<I", f.seek(12) and f.read(4))[0]:]
+        accessor = model["accessors"][number]
+        view = model["bufferViews"][accessor["bufferView"]]
+        kind, width = {5121: "u1", 5122: "<i2", 5123: "<u2", 5126: "<f4"}[accessor["componentType"]], {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[accessor["type"]]
+        self.assertEqual(view["byteStride"] % 4, 0)
+        return np.array([np.frombuffer(block, kind, width, view["byteOffset"] + n * view["byteStride"]) for n in range(accessor["count"])])
+
+    def packed(self, rows, kind="<f4", step=0, **more):
+        """An accessor with its own piece of data, in which each element may be followed by rubbish."""
+        rows = np.asarray(rows, kind)
+        rows = rows if rows.ndim > 1 else rows[:, None]
+        size = rows.dtype.itemsize * rows.shape[1]
+        data = np.full((len(rows), max(size, step)), 77, np.uint8)
+        data[:, :size] = np.ascontiguousarray(rows).view(np.uint8).reshape(len(rows), size)
+        numbers = {"<f4": 5126, "<u4": 5125, "<u2": 5123, "<i2": 5122, "u1": 5121}
+        return data.tobytes(), {**({"byteStride": step} if step else {})}, {
+            "count": len(rows), "componentType": numbers[kind], "type": {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4"}[rows.shape[1]],
+            "min": rows.min(0).tolist(), "max": rows.max(0).tolist(), **more}
+
+    def assemble(self, name, lists, primitives, **more):
+        """A GLTF from packed lists; primitives name the lists they use."""
+        blob, views, accessors, numbers = b"", [], [], {}
+        for key, (data, view, accessor) in lists.items():
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data), **view})
+            numbers[key] = len(accessors)
+            accessors.append({"bufferView": len(views) - 1, **accessor})
+            blob += data + b"\0" * (-len(data) % 4)
+        for primitive in primitives:
+            primitive["attributes"] = {key: numbers[value] for key, value in primitive["attributes"].items()}
+            if "indices" in primitive:
+                primitive["indices"] = numbers[primitive["indices"]]
+        model = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}], "meshes": [{"primitives": primitives}],
+                 "accessors": accessors, "bufferViews": views,
+                 "buffers": [{"byteLength": len(blob), "uri": "data:application/octet-stream;base64," + base64.b64encode(blob).decode()}], **more}
+        return self.save(name, json.dumps(model))
+
+    def test_every_way_to_store_a_surface_gives_the_same_surface(self):
+        data = io.BytesIO()
+        Image.fromarray(np.uint8([[(255, 0, 0), (0, 255, 0)], [(0, 0, 255), (255, 255, 255)]])).resize((64, 64), 0).save(data, "WEBP", lossless=True)
+        image = "data:image/webp;base64," + base64.b64encode(data.getvalue()).decode()
+        points = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], float)
+        spots = points[:, :2]
+        floats = {"P": self.packed(points), "U": self.packed(spots), "I": self.packed([0, 1, 2, 0, 2, 3], "<u2")}
+        sparse = self.packed(points * 0, **{"sparse": {"count": 3, "indices": {"bufferView": 3, "componentType": 5121}, "values": {"bufferView": 4}}})
+        plain = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
+        ways = {
+            "stride": ({**floats, "P": self.packed(points, step=20), "U": self.packed(spots, step=16)}, {}, plain),
+            "whole numbers": ({**floats, "P": self.packed(points * 32767, "<i2", 8, normalized=True), "U": self.packed(spots * 255, "u1", 4, normalized=True)}, {}, plain),
+            "sparse": ({**floats, "P": sparse, "where": self.packed([1, 2, 3], "u1"), "what": self.packed(points[1:])}, {}, plain),
+            "strip": ({**floats, "I": self.packed([0, 1, 3, 2], "u1")}, {"mode": 5}, plain),
+            "fan": ({"P": floats["P"], "U": floats["U"]}, {"mode": 6}, plain),
+            "other layout": ({**floats, "O": self.packed(spots * 0)}, {}, {"pbrMetallicRoughness": {"baseColorTexture": {
+                "index": 0, "extensions": {"KHR_texture_transform": {"texCoord": 1}}}}}),
+            "old kind": (floats, {}, {"extensions": {"KHR_materials_pbrSpecularGlossiness": {"diffuseTexture": {"index": 0}}}}),
+        }
+        for name, (lists, more, material) in ways.items():
+            with self.subTest(way=name):
+                attributes = {"POSITION": "P", "TEXCOORD_0": "U"} if "O" not in lists else {"POSITION": "P", "TEXCOORD_0": "O", "TEXCOORD_1": "U"}
+                primitive = {"attributes": attributes, "material": 0, **({"indices": "I"} if "I" in lists else {}), **more}
+                result = self.unwrap(self.assemble("way.gltf", lists, [primitive], materials=[material], images=[{"uri": image}],
+                                                   textures=[{"extensions": {"EXT_texture_webp": {"source": 0}}}], extensionsUsed=["EXT_texture_webp"]), size=256)
+                model, values = read_glb(result["mesh"]["path"])
+                part = model["meshes"][0]["primitives"][0]
+                scale = 32767 if name == "whole numbers" else 1
+                order = values(part["indices"]).ravel()
+                corners = (self.elements(result, part["attributes"]["POSITION"])[order] / scale).reshape(-1, 3, 3)
+                places = self.elements(result, part["attributes"]["TEXCOORD_0"])[order].reshape(-1, 3, 2) * 256
+                self.assertEqual(sorted(map(sorted, np.round(corners).astype(int).tolist())),
+                                 sorted(map(sorted, points[[[0, 1, 2], [0, 2, 3]] if name != "strip" else [[0, 1, 3], [1, 2, 3]]].astype(int).tolist())))
+                self.assertTrue((np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, 2] > 0).all())       # still seen from the front
+                picture = self.look(result["picture"]["path"])
+                for corner, place in zip(corners.reshape(-1, 3), places.reshape(-1, 2)):
+                    middle = places.reshape(-1, 3, 2)[[np.array_equal(place, p) for t in places for p in t].index(True) // 3].mean(0)
+                    spot = np.floor(place + (middle - place) * 0.1).astype(int)
+                    want = {(0, 0): (255, 0, 0), (1, 0): (0, 255, 0), (0, 1): (0, 0, 255), (1, 1): (255, 255, 255)}[tuple(np.round(corner[:2]).astype(int).tolist())]
+                    np.testing.assert_allclose(picture.getpixel(tuple(spot.tolist())), want, atol=3)
+
+    def test_a_large_surface_and_many_parts_that_share_its_points(self):
+        side = 300
+        y, x = np.mgrid[:side, :side]
+        points = np.c_[x.ravel(), y.ravel(), np.zeros(side * side)]
+        first = (y[:-1, :-1] * side + x[:-1, :-1]).ravel()
+        faces = np.concatenate((np.c_[first, first + 1, first + side + 1], np.c_[first, first + side + 1, first + side]))
+        lists = {"P": self.packed(points), "I": self.packed(faces.ravel(), "<u4")}
+        result = self.unwrap(self.assemble("large.gltf", lists, [{"attributes": {"POSITION": "P"}, "indices": "I"}]))
+        corners, _ = self.triangles(result)
+        np.testing.assert_array_equal(corners.reshape(-1, 3), points[faces.ravel()])
+        few = faces[np.random.default_rng(2).choice(len(faces), 400, replace=False)]
+        lists = {"P": lists["P"], **{str(n): self.packed(row, "<u4") for n, row in enumerate(few)}}
+        path = self.assemble("shared.gltf", lists, [{"attributes": {"POSITION": "P"}, "indices": str(n)} for n in range(len(few))])
+        tracemalloc.start()
+        try:
+            corners, _ = self.triangles(self.unwrap(path, size=256))
+            self.assertLess(tracemalloc.get_traced_memory()[1], 300e6)      # a copy of the list for each part takes 860 MB
+        finally:
+            tracemalloc.stop()
+        np.testing.assert_array_equal(corners, points[few])
+
+    def test_many_layers_need_little_memory(self):
+        path = self.ramp(turns=80, steps=2000)
+        tracemalloc.start()
+        try:
+            self.assertGreaterEqual(self.unwrap(path, size=512)["mesh"]["props"]["pieces"], 80)
+            self.assertLess(tracemalloc.get_traced_memory()[1], 500e6)      # without a limit for all layers together it takes gigabytes
+        finally:
+            tracemalloc.stop()
+
+    def test_the_size_of_a_part_in_the_scene_counts(self):
+        def model(**node):
+            nodes = [{"mesh": 0, **node}, {"mesh": 1, "scale": [3, 3, 3]}]
+            lists = {"P": self.packed(self.LEFT), "J": self.packed([(0, 0, 0, 0)] * 3, "u1"), "W": self.packed([(1, 0, 0, 0)] * 3)}
+            bones = {"JOINTS_0": "J", "WEIGHTS_0": "W"} if "skin" in node else {}
+            path = self.assemble("sizes.gltf", lists, [{"attributes": {"POSITION": "P", **bones}}, {"attributes": {"POSITION": "P"}}],
+                                 nodes=[*nodes, {"children": [0, 1], "scale": [2, 2, 2]}, {}], scenes=[{"nodes": [2, 3]}], skins=[{"joints": [3]}])
+            with open(path, encoding="utf-8") as f:
+                described = json.load(f)
+            described["meshes"] = [{"primitives": [primitive]} for primitive in described["meshes"][0]["primitives"]]
+            _, spots = self.triangles(self.unwrap(self.save("sizes.gltf", json.dumps(described)), size=512))
+            one, two = spots[:, 1] - spots[:, 0], spots[:, 2] - spots[:, 0]
+            area = np.abs(one[:, 0] * two[:, 1] - one[:, 1] * two[:, 0])
+            return area[1] / area[0]
+        self.assertAlmostEqual(model(), 9, delta=0.1)
+        self.assertAlmostEqual(model(scale=[2, 2, 2]), 9 / 4, delta=0.1)
+        self.assertAlmostEqual(model(scale=[2, 2, 2], skin=0), 36, delta=0.5)        # bones place it, not the node
+
+    def test_small_drawings_keep_sharp_pixels(self):
+        tiny = io.BytesIO()
+        Image.fromarray(np.uint8([[(255, 0, 0), (0, 0, 255)]] * 2)).save(tiny, "PNG")
+        for filter, mixed in ((9728, False), (9729, True)):
+            path = self.gltf([self.LEFT], uvs=[(0, 1), (1, 1), (0, 0)], textures=[{"source": 0, "sampler": 0}], samplers=[{"magFilter": filter}],
+                             material={"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+                             images=[{"uri": "data:image/png;base64," + base64.b64encode(tiny.getvalue()).decode()}])
+            colours = self.look(self.unwrap(path)["picture"]["path"]).getcolors(10 ** 6)
+            blended = sum(count for count, (red, _, blue) in colours if 60 < red < 195 and 60 < blue < 195)
+            self.assertEqual(blended > 300, mixed)
+
+    def test_numbers_that_an_unknown_extension_uses_stay_right(self):
+        path, _ = self.rich()
+        with open(path, encoding="utf-8") as f:
+            model = json.load(f)
+        model.update(extensionsUsed=["VENDOR_table"], extensions={"VENDOR_table": {"values": 2, "thumbnail": 2}})
+        model["images"].append({"name": "only for the extension", "uri": model["images"][0]["uri"]})
+        wanted, was = model["bufferViews"][2], base64.b64decode(model["buffers"][0]["uri"].split(",")[1])
+        wanted = was[wanted["byteOffset"]:wanted["byteOffset"] + wanted["byteLength"]]
+        result = self.unwrap(self.save("vendor.gltf", json.dumps(model)))["mesh"]["path"]
+        after, _ = read_glb(result)
+        with open(result, "rb") as f:
+            block = f.read()
+        block, view = block[28 + struct.unpack("<I", block[12:16])[0]:], after["bufferViews"][2]
+        self.assertEqual(block[view["byteOffset"]:view["byteOffset"] + view["byteLength"]], wanted)
+        self.assertEqual(after["images"][2], model["images"][2])
+        self.assertEqual(after["accessors"][2], model["accessors"][2])  # the extension reads the original values
+
+    def test_unwrapping_again_and_again_leaves_nothing_behind(self):
+        path = self.gltf([self.LEFT], material={"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}})
+        for _ in range(3):
+            path = self.unwrap(path)["mesh"]["path"]
+            model, _ = read_glb(path)
+            self.assertEqual((len(model["images"]), len(model["textures"]), len(model["materials"])), (1, 1, 1))
+            self.assertEqual(sorted(model["meshes"][0]["primitives"][0]["attributes"]), ["POSITION", "TEXCOORD_0"])
+
+    def test_another_look_of_the_model_keeps_its_own_colours(self):
+        red, blue = ("data:image/png;base64," + base64.b64encode(png(name)).decode() for name in ("red", "blue"))
+        path = self.gltf([self.LEFT], uvs=[(0, 0), (1, 0), (0, 1)], material={}, extensionsUsed=["KHR_materials_variants"], textures=[{"source": 0}, {"source": 1}],
+                         images=[{"uri": red}, {"uri": blue}], extensions={"KHR_materials_variants": {"variants": [{"name": "red"}, {"name": "blue"}]}})
+        with open(path, encoding="utf-8") as f:
+            model = json.load(f)
+        model["materials"] = [{"pbrMetallicRoughness": {"baseColorTexture": {"index": n}}} for n in range(2)]
+        model["meshes"][0]["primitives"][0]["material"] = 0
+        model["meshes"][0]["primitives"][0]["extensions"] = {"KHR_materials_variants": {"mappings": [{"material": n, "variants": [n]} for n in range(2)]}}
+        after, _ = read_glb(self.unwrap(self.save("looks.gltf", json.dumps(model)))["mesh"]["path"])
+        part = after["meshes"][0]["primitives"][0]
+        looks = [after["materials"][m["material"]]["pbrMetallicRoughness"]["baseColorTexture"] for m in part["extensions"]["KHR_materials_variants"]["mappings"]]
+        self.assertEqual([look.get("texCoord", 0) for look in looks], [0, 1])       # the red one is the look it opens with
+        self.assertIn("TEXCOORD_1", part["attributes"])
+        self.assertEqual(looks[0], after["materials"][part["material"]]["pbrMetallicRoughness"]["baseColorTexture"])
+        self.assertEqual(len(after["images"]), 2)
+
+    def test_pictures_go_on_past_their_edges_in_their_own_way(self):
+        data = io.BytesIO()
+        Image.fromarray(np.uint8([[(255, 0, 0), (0, 255, 0)], [(0, 0, 255), (255, 255, 255)]])).resize((64, 64), 0).save(data, "PNG")
+        square = [[(0, 0, 0), (1, 0, 0), (1, 1, 0)], [(0, 0, 0), (1, 1, 0), (0, 1, 0)]]
+        spots = np.array([(-1, -1), (2, -1), (2, 2), (-1, -1), (2, 2), (-1, 2)], float)
+        pixels = np.uint8([[(255, 0, 0), (0, 255, 0)], [(0, 0, 255), (255, 255, 255)]])
+        ways = {10497: lambda v: v % 1, 33071: lambda v: np.clip(v, 0.1, 0.9), 33648: lambda v: 1 - abs(v % 2 - 1)}
+        for across, down, turn in ((10497, 10497, {}), (33071, 33071, {}), (33648, 33648, {}), (10497, 33071, {}), (33648, 10497, {}), (33071, 33648, {}),
+                                   (10497, 10497, {"offset": [0.25, 0.5], "rotation": 0.5, "scale": [0.8, 1.3]})):
+            with self.subTest(across=across, down=down, turn=turn):
+                path = self.gltf(square, uvs=spots, textures=[{"source": 0, "sampler": 0}], samplers=[{"wrapS": across, "wrapT": down}],
+                                 material={"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "extensions": {"KHR_texture_transform": turn}}}},
+                                 images=[{"uri": "data:image/png;base64," + base64.b64encode(data.getvalue()).decode()}], extensionsUsed=["KHR_texture_transform"])
+                result = self.unwrap(path, size=512)
+                points, places = self.triangles(result)
+                picture, checked = self.look(result["picture"]["path"]), 0
+                for x, y in np.random.default_rng(1).random((60, 2)):
+                    own = next(n for n in range(2) if any(np.allclose(p[:2], (1, 0) if x > y else (0, 1)) for p in points[n]))
+                    shares = np.linalg.solve(np.c_[points[own][:, :2], np.ones(3)].T, (x, y, 1))
+                    u, v = np.array((3 * x - 1, 3 * y - 1)) * turn.get("scale", 1)
+                    angle = turn.get("rotation", 0)
+                    u, v = np.array((np.cos(angle) * u + np.sin(angle) * v, -np.sin(angle) * u + np.cos(angle) * v)) + turn.get("offset", 0)
+                    u, v = ways[across](u), ways[down](v)
+                    if min(abs(u * 2 - round(u * 2)), abs(v * 2 - round(v * 2))) < 0.08:
+                        continue        # too close to where two colours meet
+                    checked += 1
+                    np.testing.assert_allclose(picture.getpixel(tuple(np.floor(shares @ places[own]).astype(int).tolist())), pixels[int(v * 2), int(u * 2)], atol=3)
+                self.assertGreater(checked, 25)
+
+    def test_a_smooth_coin_does_not_take_minutes(self):
+        import time
+        turn = np.linspace(0, 2 * np.pi, 3000, endpoint=False)
+        text = "".join(f"v {x} {y} 0\n" for x, y in zip(np.cos(turn), np.sin(turn)))
+        path = self.save("coin.obj", text + "".join(f"f 1 {n} {n + 1}\n" for n in range(2, 3000)))
+        began = time.monotonic()
+        props = self.unwrap(path, size=512)["mesh"]["props"]
+        self.assertLess(time.monotonic() - began, 30)           # it took 80 seconds when long thin triangles were searched as whole boxes
+        self.assertEqual(props["pieces"], 1)
+
+    def test_the_grid_points_inside_a_triangle_are_found(self):
+        adapter._load_blender()
+        import unwrap
+        corners = np.random.default_rng(3).random((200, 3, 2)) * 40
+        corners[:50] = np.round(corners[:50])          # with points right on the corners and sides
+        corners[50:100, 2] = corners[50:100, 1] + 0.3       # and with slivers
+        with mock.patch.object(unwrap, "_batches", lambda sizes, most, real=unwrap._batches: real(sizes, 700)):
+            found = {(int(n), int(x), int(y)) for batch in unwrap._cover(corners) for n, x, y in zip(*batch)}
+        y, x = np.mgrid[:41, :41]
+        for number, (a, b, c) in enumerate(corners):
+            sides = np.array([(q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) for p, q in ((a, b), (b, c), (c, a))])
+            sure, never = (sides > 1e-3).all(0) | (sides < -1e-3).all(0), (sides.max(0) > 1e-3) & (sides.min(0) < -1e-3)
+            own = np.zeros((41, 41), bool)
+            for n, column, row in found:
+                if n == number:
+                    own[row, column] = True
+            self.assertTrue(own[sure].all(), number)
+            self.assertFalse(own[never].any(), number)
+            self.assertFalse(own[np.abs(sides).min(0) < 1e-9].any(), number)
+
+    def test_paintings_of_all_kinds_look_as_they_do_elsewhere(self):
+        path = self.gltf([self.LEFT], material={"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}})
+        painting = os.path.join(self.tmp, "painted.png")
+        Image.fromarray(np.full((64, 64), 32896, np.uint16)).save(painting)         # 16 bits of grey
+        self.assertEqual(self.look(self.unwrap(path, painting=painting)["picture"]["path"]).getpixel((5, 5)), (128, 128, 128))
+        turned, exif = Image.new("RGB", (64, 64)), Image.Exif()
+        turned.paste("white", (0, 0, 64, 32))
+        exif[0x0112] = 3
+        turned.save(painting[:-3] + "jpg", exif=exif)
+        result = self.look(self.unwrap(path, painting=painting[:-3] + "jpg")["picture"]["path"])
+        self.assertLess(result.getpixel((30, 5))[0], 20)
+        self.assertGreater(result.getpixel((30, 60))[0], 235)
+        clear = Image.new("RGBA", (128, 128))
+        clear.paste("yellow", (0, 0, 128, 64))
+        clear.save(painting)
+        result = self.unwrap(path, painting=painting)
+        seen, picture = self.owners(self.triangles(result)[1], 128) > 0, self.look(result["picture"]["path"])
+        self.assertEqual(picture.mode, "RGB")
+        self.assertEqual({tuple(c) for c in np.asarray(picture)[64:][seen[64:]].tolist()}, {(0, 0, 255)})      # nothing painted: the old colour
+        self.assertEqual({tuple(c) for c in np.asarray(picture)[:64][seen[:64]].tolist()} | {(255, 255, 0)}, {(255, 255, 0)})
+        with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
+            self.stopped(path, "picture.too-large", painting=painting)
+
+    def test_models_of_printers_stand_up_and_become_grey(self):
+        corners = np.array([(0, 0, 0), (1, 0, 0), (0, 0, 2)], "<f4")            # two units high
+        data = b"\0" * 80 + struct.pack("<I", 1) + struct.pack("<12fH", 0, 1, 0, *corners.ravel(), 0)
+        result = self.unwrap(self.save("part.stl", data))
+        points, spots = self.triangles(result)
+        self.assertAlmostEqual(np.ptp(points[0][:, 1]), 2, places=5)
+        middle = tuple(np.floor(spots[0].mean(0)).astype(int).tolist())
+        np.testing.assert_allclose(self.look(result["picture"]["path"]).getpixel(middle), (231, 231, 231), atol=1)
+
+    def test_what_cannot_be_unwrapped_is_refused(self):
+        self.stopped(self.save("points.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\n"), "model.nothing-to-draw")
+        self.stopped(self.save("cut.stl", b"\0" * 80 + struct.pack("<I", 9)), "model.unreadable")
+        self.stopped(self.save("outside.gltf", json.dumps({"asset": {"version": "2.0"}, "buffers": [{"uri": "model.bin", "byteLength": 9}]})), "model.missing-files")
+        self.stopped(self.row("packed.gltf", PACKED), "model.compressed")
+        self.stopped(self.gltf([self.LEFT], images=[{"uri": "bumps.png"}], textures=[{"source": 0}], material={"normalTexture": {"index": 0}}), "model.missing-files")
+        for name, text in (("numbers.gltf", b'{"meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], "accessors": [3]}'), ("text.glb", b"glTF"), ("list.gltf", b"[]"), ("half.gltf", b'{"meshes": [{"primitives": [{"attributes": {"POSITION": 4}}]}]}')):
+            self.stopped(self.save(name, text), "model.unreadable")
+        with mock.patch.object(adapter, "MOST_FACES", 5):
+            self.stopped(CUBE, "model.too-large")
+
+
+# The helpers above come with their tests; run those once.
+for name in [name for name in dir(RenderTests) if name.startswith("test_")]:
+    setattr(UnwrapTests, name, None)
 
 
 if __name__ == "__main__":

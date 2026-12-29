@@ -876,6 +876,136 @@ class PyMuPdfTests(AdapterTestCase):
             self.assertIn("document.pdf.decrypt", reply["error"]["message"])
 
 
+class PreflightTests(AdapterTestCase):
+    def request(self, path, **settings):
+        return {"method": "invoke", "params": {
+            "capability": "document.pdf.preflight@1", "settings": settings,
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp,
+        }}
+
+    def report(self, path, **settings):
+        result = self.call(self.request(path, **settings))[0]
+        self.assertIn("result", result)
+        out = result["result"]["outputs"]["report"]
+        self.assertEqual(out["format"], "json")
+        with open(out["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(out["props"]["pages"], len(report["pages"]))
+        self.assertEqual(out["props"]["pages_with_issues"], len(report["pages_with_issues"]))
+        return report
+
+    def test_print_proof_flags_only_the_wider_sheet_and_reports_each_reason(self):
+        path = os.path.join(os.path.dirname(__file__), "fixtures", "preflight.pdf")
+        report = self.report(path, min_bleed_mm=3)
+        self.assertEqual(report["pages_with_issues"], [2])
+        first, second = report["pages"]
+        self.assertEqual(first["issues"], [])
+        self.assertEqual({issue["code"] for issue in second["issues"]},
+                         {"font_not_embedded", "insufficient_bleed", "low_image_dpi", "page_size_mismatch"})
+
+    def test_checks_each_placement_including_a_rotated_stretched_copy(self):
+        path = os.path.join(self.tmp, "placements.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page()
+            picture = io.BytesIO()
+            Image.new("RGB", (300, 150), "green").save(picture, "PNG")
+            ref = page.insert_image((0, 0, 72, 36), stream=picture.getvalue())
+            page.insert_image((100, 0, 172, 72), xref=ref, rotate=90, keep_proportion=False)
+            doc.save(path)
+        page = self.report(path)["pages"][0]
+        self.assertEqual(page["image_count"], 2)
+        self.assertEqual(len(page["issues"]), 1)
+        issue = page["issues"][0]
+        self.assertEqual((issue["code"], issue["image"]), ("low_image_dpi", 2))
+        self.assertEqual(issue["dpi"], [300, 150])
+        self.assertEqual(self.report(path, min_dpi=150)["pages_with_issues"], [])
+
+    def test_distinguishes_embedded_fonts_and_keeps_the_source_unchanged(self):
+        path = os.path.join(self.tmp, "fonts.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page()
+            page.insert_text((30, 60), "embedded", fontname="sample",
+                             fontfile=os.path.join(ROOT, "conformance", "fixtures", "font", "sample.ttf"))
+            page = doc.new_page()
+            page.insert_text((30, 60), "Standard font", fontname="helv")
+            doc.save(path)
+        with open(path, "rb") as stream:
+            original = stream.read()
+        report = self.report(path)
+        self.assertEqual(report["pages_with_issues"], [2])
+        one, two = report["pages"]
+        self.assertTrue(one["fonts"][0]["embedded"])
+        self.assertEqual(two["issues"], [{"code": "font_not_embedded", "font": "Helvetica"}])
+        self.assertEqual(report, self.report(path))
+        with open(path, "rb") as stream:
+            self.assertEqual(stream.read(), original)
+
+    def test_checks_each_edge_and_compares_finished_page_sizes(self):
+        path = os.path.join(self.tmp, "flyer.pdf")
+        with fitz.open() as doc:
+            for left in (0, 8):
+                page = doc.new_page(width=220, height=320)
+                page.set_trimbox(fitz.Rect(10, 10, 210, 310))
+                page.set_bleedbox(fitz.Rect(left, 0, 220, 320))
+            doc.new_page(width=200, height=300)
+            doc.new_page(width=250, height=300)
+            doc.save(path)
+        self.assertEqual(self.report(path)["pages_with_issues"], [4])
+        report = self.report(path, min_bleed_mm=3)
+        self.assertEqual(report["pages_with_issues"], [2, 3, 4])
+        first, second, third, last = report["pages"]
+        self.assertEqual(first["trim_size_mm"], third["trim_size_mm"])
+        self.assertEqual(second["issues"], [{"code": "insufficient_bleed", "edges": ["left"]}])
+        self.assertAlmostEqual(second["bleed_mm"]["left"], 0.706, places=3)
+        self.assertEqual({i["code"] for i in third["issues"]}, {"missing_trim_box", "missing_bleed_box"})
+        self.assertIn("page_size_mismatch", [i["code"] for i in last["issues"]])
+
+    def test_rotation_user_units_and_crop_origin_are_respected(self):
+        path = os.path.join(self.tmp, "scaled.pdf")
+        with fitz.open() as doc:
+            doc.new_page(width=680, height=540)
+            page = doc.new_page()
+            for key, value in (("MediaBox", "[10 10 310 410]"), ("CropBox", "[20 60 290 400]"),
+                               ("UserUnit", "2"), ("Rotate", "90")):
+                doc.xref_set_key(page.xref, key, value)
+            doc.save(path)
+        report = self.report(path)
+        self.assertEqual(report["pages_with_issues"], [])
+        first, rotated = report["pages"]
+        self.assertEqual(first["trim_size_mm"], rotated["trim_size_mm"])
+
+    def test_invalid_and_crossed_boxes_are_reported_even_without_a_bleed_target(self):
+        path = os.path.join(self.tmp, "bad-boxes.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page(width=200, height=300)
+            doc.xref_set_key(page.xref, "TrimBox", "[10 10 190 290]")
+            doc.xref_set_key(page.xref, "BleedBox", "[-1 0 200 275]")
+            page = doc.new_page()
+            doc.xref_set_key(page.xref, "TrimBox", "[20 20 20 90]")
+            doc.xref_set_key(page.xref, "BleedBox", "[20 20]")
+            doc.save(path)
+        first, second = self.report(path)["pages"]
+        self.assertIn({"code": "box_outside_media", "box": "BleedBox"}, first["issues"])
+        self.assertIn({"code": "trim_outside_bleed", "edges": ["top"]}, first["issues"])
+        self.assertIsNone(second["trim_size_mm"])
+        self.assertEqual(second["issues"], [{"code": "invalid_box", "box": "TrimBox"},
+                                             {"code": "invalid_box", "box": "BleedBox"}])
+
+    def test_rejects_invalid_inputs_and_can_continue_after_errors(self):
+        locked = os.path.join(self.tmp, "locked.pdf")
+        with fitz.open(PDF) as doc:
+            doc.save(locked, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="test", owner_pw="owner")
+        bad = os.path.join(self.tmp, "bad.pdf")
+        with open(bad, "wb") as stream:
+            stream.write(b"not a PDF")
+        replies = self.call(self.request(locked), self.request(bad), self.request(PDF, min_dpi=0),
+                            self.request(PDF, min_bleed_mm=-1), self.request(PDF))
+        self.assertIn("document.pdf.decrypt", replies[0]["error"]["message"])
+        for reply in replies[:-1]:
+            self.assertEqual(reply["error"]["data"]["code"], "provider.failed")
+        self.assertIn("result", replies[-1])
+
+
 class ImposeTests(AdapterTestCase):
     def request(self, source, *, out_dir=None, **settings):
         return {"method": "invoke", "params": {
@@ -2363,6 +2493,115 @@ class ImagesToPdfTests(AdapterTestCase):
             with self.subTest(bad=os.path.basename(bad)):
                 self.assertIn(os.path.basename(bad), self.convert(good, bad)["error"]["message"])
                 self.assertFalse(os.path.exists(os.path.join(self.tmp, "pictures.pdf")))
+
+
+class CrossStitchTests(AdapterTestCase):
+    def stitch(self, image, **settings):
+        path = os.path.join(self.tmp, "picture.png")
+        image.save(path)
+        reply = self.call({"method": "invoke", "params": {"capability": "image.convert.cross-stitch@1", "settings": settings,
+                           "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+        return reply["result"]["outputs"] if "result" in reply else reply["error"]["message"]
+
+    def flag(self):
+        image = Image.new("RGB", (400, 200), "#cc2222")
+        image.paste("#2233bb", (200, 0, 400, 200))
+        image.paste("#ffffff", (0, 100, 200, 200))
+        return image
+
+    def test_every_stitch_is_on_the_chart_and_in_the_list(self):
+        out = self.stitch(self.flag(), width_stitches=40, colors=5)
+        props = out["document"]["props"]
+        self.assertEqual((props["stitches"], props["stitches_total"], props["colors"]), ([40, 20], 800, 3))
+        self.assertEqual(props["finished_cm"], [7.3, 3.6])
+        with fitz.open(out["document"]["path"]) as doc:
+            self.assertEqual(len(doc), 3)
+            listed, chart = doc[1].get_text(), doc[2]
+            self.assertIn("#2233bb", listed)
+            self.assertIn("400", listed)
+            signs = [span["text"].replace(" ", "") for block in chart.get_text("dict")["blocks"] for line in block.get("lines", [])
+                     for span in line["spans"] if span["size"] > 7 and "Bold" in span["font"]]
+            letters = "".join(signs)
+            self.assertEqual({sign: letters.count(sign) for sign in "XO+"}, {"X": 400, "O": 200, "+": 200})
+            fills = {tuple(round(value * 255) for value in item["fill"]) for item in chart.get_drawings() if item.get("fill")}
+            self.assertTrue({(204, 34, 34), (34, 51, 187), (255, 255, 255)} <= fills)
+        with Image.open(out["preview"]["path"]) as preview:
+            self.assertEqual(preview.size, (out["preview"]["props"]["width"], out["preview"]["props"]["height"]))
+        again = self.stitch(self.flag(), width_stitches=40, colors=5)
+        with open(out["document"]["path"], "rb") as one, open(again["document"]["path"], "rb") as two:
+            self.assertEqual(one.read(), two.read())
+
+    def test_a_wide_chart_goes_over_pages_that_share_stitches(self):
+        out = self.stitch(self.flag(), width_stitches=150, colors=3, chart="black-and-white", paper="letter")
+        with fitz.open(out["document"]["path"]) as doc:
+            self.assertEqual(round(doc[0].rect.width), 612)
+            names = [page.get_text().split("\n")[0] for page in doc][2:]
+            spans = sorted({tuple(map(int, re.search(r"columns (\d+) to (\d+)", name).groups())) for name in names})
+            self.assertEqual((spans[0][0], spans[-1][1]), (1, 150))
+            for (_, last), (first, _) in zip(spans, spans[1:]):
+                self.assertEqual(last - first + 1, 2)
+            colored = [item for item in doc[2].get_drawings() if item.get("fill") and max(item["rect"].width, item["rect"].height) > 7]
+            self.assertEqual(colored, [])
+
+    def test_see_through_parts_and_the_background_get_no_stitches(self):
+        cutout = Image.new("RGBA", (100, 100), (0, 255, 0, 0))          # green hides where nothing is seen
+        cutout.paste((200, 30, 30, 255), (25, 25, 75, 75))
+        props = self.stitch(cutout, width_stitches=20)["document"]["props"]
+        self.assertEqual((props["stitches_total"], props["colors"]), (100, 1))
+        logo = Image.new("RGB", (100, 100), "white")
+        logo.paste("#102080", (20, 20, 80, 80))
+        logo.paste("white", (40, 40, 60, 60))           # white inside the logo is part of it
+        props = self.stitch(logo, width_stitches=20, leave_background=True)["document"]["props"]
+        self.assertEqual((props["stitches_total"], props["colors"]), (144, 2))
+        self.assertIn("nothing to stitch", self.stitch(Image.new("RGBA", (9, 9))))
+        self.assertIn("leave_background", self.stitch(Image.new("RGB", (50, 50), "red"), leave_background=True))
+        self.assertIn("stitches high", self.stitch(Image.new("RGB", (10, 900)), width_stitches=50))
+
+    def test_single_stitches_and_colours_that_look_alike(self):
+        image = Image.new("RGB", (40, 40), "#3060a0")
+        image.putpixel((20, 20), (250, 240, 20))
+        image.paste("#fafafa", (0, 30, 40, 40))
+        image.paste("#3264a2", (0, 0, 40, 5))           # a shade that nobody can tell apart in thread
+        tidy = self.stitch(image, width_stitches=40)["document"]["props"]
+        self.assertEqual((tidy["colors"], tidy["tidied"]), (2, 1))
+        self.assertEqual(self.stitch(image, width_stitches=40, tidy=False)["document"]["props"]["colors"], 3)
+
+    def test_sixteen_bit_grays_keep_their_shades(self):
+        deep = Image.new("I;16", (256, 64))
+        deep.putdata([x * 257 for _ in range(64) for x in range(256)])
+        plain = Image.new("L", (256, 64))
+        plain.putdata([x for _ in range(64) for x in range(256)])
+        one, two = (self.stitch(image, width_stitches=40, colors=6)["preview"]["path"] for image in (deep, plain))
+        with Image.open(one) as first, Image.open(two) as second:
+            self.assertEqual(first.tobytes(), second.tobytes())
+
+    def test_an_animation_is_refused_and_a_phone_photo_is_not(self):
+        frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]
+        for name, save in (("moving.gif", {"save_all": True}), ("phone.jpg", {"format": "MPO", "save_all": True})):
+            path = os.path.join(self.tmp, name)
+            frames[0].save(path, append_images=frames[1:], **save)
+            reply = self.call({"method": "invoke", "params": {"capability": "image.convert.cross-stitch@1", "settings": {},
+                               "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            if name == "moving.gif":
+                self.assertIn("several frames", reply["error"]["message"])
+            else:
+                self.assertIn("result", reply)
+
+    def test_the_look_on_the_first_page_keeps_its_shape(self):
+        for size in ((200, 200), (400, 100), (100, 300)):
+            out = self.stitch(Image.new("RGB", size, "#3060a0"), width_stitches=20)
+            with fitz.open(out["document"]["path"]) as doc:
+                x0, y0, x1, y1 = doc[0].get_image_info()[0]["bbox"]
+                self.assertAlmostEqual((x1 - x0) / (y1 - y0), size[0] / size[1], delta=0.02)
+                self.assertTrue(doc[0].rect.contains(fitz.Rect(x0, y0, x1, y1)))
+
+    def test_thread_to_buy(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        import cross_stitch
+        # A cross on 14 count takes 8.76 mm of doubled thread, and a fifth is lost at the ends.
+        self.assertEqual([cross_stitch.skeins(n, 14, 2) for n in (1, 2282, 2284)], [1, 1, 2])
+        self.assertEqual(len(set(cross_stitch.SIGNS)), len(cross_stitch.SIGNS))
+        self.assertGreaterEqual(len(cross_stitch.SIGNS), 40)
 
 
 if __name__ == "__main__":

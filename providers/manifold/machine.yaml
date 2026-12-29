@@ -54,6 +54,7 @@ fusable: false
 
 bindings:
   - vector.convert.mesh@1
+  - vector.convert.shadow-sculpture@1
 
 version: 0.1.0
 status: experimental

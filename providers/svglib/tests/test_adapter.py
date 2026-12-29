@@ -126,6 +126,27 @@ class SvglibTests(unittest.TestCase):
         page, _ = self.drawn('<rect width="50" height="50" stroke="url(#g)" stroke-width="0"/>')
         self.assertNotIn("SCN", page)
 
+    def test_shapes_in_a_faded_group_do_not_show_through_each_other(self):
+        two = '<rect width="50" height="50" fill="teal"/><rect x="20" y="20" width="50" height="50" fill="navy"/>'
+        for artwork in (f'<g opacity=".5">{two}</g>', f'<style>.a{{opacity:50%}}</style><g class="a" transform="rotate(9)">{two}</g>',
+                        f'<defs><g id="u">{two}</g></defs><use xlink:href="#u" opacity=".5"/>',
+                        f'<svg width="50" height="50" opacity=".5">{two}</svg>',
+                        '<rect x="9" y="9" width="50" height="50" fill="red" stroke="blue" stroke-width="9" opacity=".5"/>'):
+            with self.subTest(artwork=artwork):
+                page, pdf = self.drawn(artwork)
+                self.assertRegex(page, r"/Own\d+ gs /Own\d+ Do")
+                self.assertNotRegex(page, r"(?m)^f|\bre [fB]", "a shape is painted outside of the group")
+                self.assertEqual(pdf.count("/S /Transparency"), 1)
+                self.assertRegex(pdf, r"/CA \.5 /ca \.5")
+                self.assertNotIn("gRLs", pdf, "a shape in the group is transparent as well")
+
+    def test_groups_in_groups_and_single_shapes_keep_their_opacity(self):
+        _, pdf = self.drawn('<g opacity=".6"><rect width="9" height="9"/><g opacity=".3"><rect width="50" height="50" fill="url(#g)"/></g></g>')
+        self.assertEqual(sorted(re.findall(r"/CA (\S+) /ca", pdf)), [".3", ".6"])
+        page, pdf = self.drawn('<rect width="50" height="50" fill="red" opacity=".5"/><g opacity="0"><rect width="9" height="9"/></g>')
+        self.assertNotIn(" Do", page)    # one shape in one colour needs no group
+        self.assertRegex(pdf, r"/ca \.5\b")
+
     def test_the_gradient_of_a_line_does_not_depend_on_where_the_line_starts(self):
         ends = [re.findall(r"/Coords \[(.*?)\]", self.drawn(f'<line {line} stroke="url(#g)"/>')[1], re.S)
                 for line in ('x1="10" y1="10" x2="90" y2="80"', 'x1="90" y1="80" x2="10" y2="10"')]

@@ -31,6 +31,7 @@ claims:
   - image.filter.blur
   - image.filter.sharpen
   - image.filter.pixelate
+  - image.filter.glitch
   - image.filter.vignette
   - image.color.convert-profile
   - image.composite.border

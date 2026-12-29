@@ -1,7 +1,7 @@
 machine: vtracer
 kind: provider
 implements: provider-protocol@1
-summary: Raster-to-vector tracing (Rust core).
+summary: Trace pictures into vectors, and handwriting into fonts (Rust core).
 
 upstream:
   repo: https://github.com/visioncortex/vtracer
@@ -9,6 +9,13 @@ upstream:
   version: "1.0.0"
   license: MIT
   forms: [cli, library]
+  also:
+    - repo: https://github.com/opencv/opencv-python
+      version: "4.11.0.86"
+      license: Apache-2.0
+    - repo: https://github.com/fonttools/fonttools
+      version: "4.69.1"
+      license: MIT
 integration: library
 
 runtime:
@@ -20,9 +27,11 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - font.generate.handwriting@1
+  - font.generate.handwriting-sheet@1
   - image.vectorize.trace@1
 
-version: 0.1.2
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

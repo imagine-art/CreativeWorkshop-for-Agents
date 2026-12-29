@@ -81,6 +81,7 @@ selected_for:
 - video.timeline.apply-edit-blueprint
 - video.timeline.change-speed
 - video.timeline.loop
+- video.timeline.slideshow
 - video.timeline.speed-ramp
 - video.timeline.concat
 - video.timeline.cut-out

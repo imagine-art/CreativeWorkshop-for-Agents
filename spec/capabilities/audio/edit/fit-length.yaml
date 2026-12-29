@@ -1,0 +1,14 @@
+capability: audio.edit.fit-length
+version: 1.0.0
+summary: Make a song or background music shorter or longer to fit an exact length, such as the length of a video, with joins on the beat that are hard to hear and the song's own ending.
+inputs:
+  audio: { type: Audio, primary: true, description: "music with a beat, up to 15 minutes long" }
+outputs:
+  audio:  { type: Audio, primary: true, description: "the music at exactly the wanted length" }
+  report: { type: Data, description: "JSON with every join: when it is heard, which part of the original it leaves and where it continues" }
+settings:
+  length:     { type: number, minimum: 5, maximum: 3600, default: 30, description: "how long the music should be, in seconds" }
+  ending:     { type: string, enum: [song, fade], default: song, description: "song finishes with the music's own ending; fade turns it down over the last 3 seconds" }
+  keep_start: { type: number, minimum: 0, maximum: 600, default: 0, description: "seconds at the start of the music that must stay as they are, such as an intro" }
+  keep_end:   { type: number, minimum: 0, maximum: 600, default: 0, description: "seconds of the original ending to keep with ending set to song" }
+deterministic: true

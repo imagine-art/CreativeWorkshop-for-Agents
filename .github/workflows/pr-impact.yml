@@ -28,4 +28,4 @@ concurrency:
 jobs:
   oss-pr-bot:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'))
-    uses: imagine-art/.github/.github/workflows/oss-pr-bot.yml@2fa1db1a066800d1c0803ecd35e51411aebd40c0
+    uses: imagine-art/.github/.github/workflows/oss-pr-bot.yml@35e34341bb475f1816574317254bc1ded22a94e7
