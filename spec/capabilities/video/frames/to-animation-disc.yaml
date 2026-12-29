@@ -1,0 +1,51 @@
+capability: video.frames.to-animation-disc
+version: 1.0.0
+summary: Turn a short movement into a printable spinning animation disc (phenakistoscope) with viewing slits.
+inputs:
+  video:
+    type: Video
+    primary: true
+    description: a short movement, ideally one that repeats, up to 60 seconds
+outputs:
+  image:
+    type: Image
+    primary: true
+    description: >-
+      Square PNG at print size. Print at 100%, cut the outer circle and the black slits, pin the centre, hold the
+      printed side to a mirror, look through the slits and turn the disc clockwise as seen from the back.
+settings:
+  pictures:
+    type: integer
+    minimum: 8
+    maximum: 20
+    default: 12
+    description: how many pictures, and slits, go around the disc
+  start:
+    type: number
+    minimum: 0
+    maximum: 60
+    default: 0
+    description: where the movement starts, in seconds
+  duration:
+    type: number
+    minimum: 0
+    maximum: 60
+    default: 0
+    description: how long the movement lasts, in seconds; 0 uses the rest of the video
+  diameter:
+    type: integer
+    minimum: 150
+    maximum: 400
+    default: 190
+    description: width of the printed disc in millimetres
+  dpi:
+    type: integer
+    minimum: 150
+    maximum: 300
+    default: 300
+    description: print resolution in dots per inch
+  for_mirror:
+    type: boolean
+    default: true
+    description: flip each picture so that it looks the right way round in the mirror
+deterministic: true
