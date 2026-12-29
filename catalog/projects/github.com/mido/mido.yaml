@@ -1,0 +1,20 @@
+source: github.com/mido/mido
+name: mido
+discovered: '2026-12-28'
+via:
+- contributor
+language: Python
+license: MIT
+forms:
+- library
+integration: library
+install: pip install mido
+activity:
+  stars: 1673
+  last_push: '2026-11-09'
+  latest_release: 1.3.3
+  archived: false
+status: integrated
+selected_for:
+- audio.synthesize.midi
+notes: 'audio: Reads and writes Standard MIDI files so a score can be synthesized without treating the file as JSON data.'

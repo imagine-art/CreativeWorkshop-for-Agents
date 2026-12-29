@@ -1,0 +1,15 @@
+capability: audio.synthesize.midi
+version: 1.0.0
+summary: Synthesize a Standard MIDI file or JSON note sequence into stereo WAV audio.
+inputs:
+  midi:  { type: Midi, primary: true }
+  score: { type: Data, optional: true, description: "JSON note sequence used instead of a MIDI file" }
+outputs:
+  audio: { type: Audio, primary: true }
+settings:
+  sample_rate: { type: integer, enum: [22050, 44100, 48000], default: 44100, description: "output sample rate in Hz" }
+  gain:        { type: number, minimum: 0.1, maximum: 2.0, default: 0.85, description: "master output gain before soft limiting" }
+  instrument:  { type: string, enum: [auto, piano, organ, guitar, bass, strings, brass, synth, pad], default: auto, description: "timbre family override (auto maps General MIDI program numbers)" }
+  tempo_scale: { type: number, minimum: 0.25, maximum: 4.0, default: 1.0, description: "playback tempo multiplier (values above 1 play faster)" }
+  reverb:      { type: number, minimum: 0.0, maximum: 1.0, default: 0.15, description: "stereo room reverb wet mix" }
+deterministic: true

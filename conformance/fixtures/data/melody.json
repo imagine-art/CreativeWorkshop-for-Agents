@@ -1,0 +1,66 @@
+{
+  "bpm": 120,
+  "notes": [
+    {
+      "note": 60,
+      "start": 0,
+      "duration": 0.45,
+      "velocity": 100,
+      "channel": 0,
+      "program": 0
+    },
+    {
+      "note": 64,
+      "start": 0.25,
+      "duration": 0.45,
+      "velocity": 95,
+      "channel": 0,
+      "program": 0
+    },
+    {
+      "note": 67,
+      "start": 0.5,
+      "duration": 0.45,
+      "velocity": 95,
+      "channel": 0,
+      "program": 0
+    },
+    {
+      "note": 72,
+      "start": 0.75,
+      "duration": 0.75,
+      "velocity": 105,
+      "channel": 0,
+      "program": 0
+    },
+    {
+      "note": 48,
+      "start": 0,
+      "duration": 1.5,
+      "velocity": 90,
+      "channel": 1,
+      "program": 33
+    },
+    {
+      "note": 36,
+      "start": 0,
+      "duration": 0.2,
+      "velocity": 110,
+      "channel": 9
+    },
+    {
+      "note": 42,
+      "start": 0.5,
+      "duration": 0.12,
+      "velocity": 80,
+      "channel": 9
+    },
+    {
+      "note": 38,
+      "start": 1,
+      "duration": 0.2,
+      "velocity": 100,
+      "channel": 9
+    }
+  ]
+}

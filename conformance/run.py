@@ -25,6 +25,7 @@ FIXTURES = {
     "Vector": os.path.join(ROOT, "conformance", "fixtures", "vector", "mark.svg"),
     "Video": os.path.join(ROOT, "conformance", "fixtures", "video", "clip.mp4"),
     "Audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "tone.wav"),
+    "Midi": os.path.join(ROOT, "conformance", "fixtures", "midi", "melody.mid"),
     "Subtitle": os.path.join(ROOT, "conformance", "fixtures", "subtitle", "sample.srt"),
     "Document": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf"),
     "Font": os.path.join(ROOT, "conformance", "fixtures", "font", "sample.ttf"),
@@ -55,6 +56,7 @@ CAPABILITY_FIXTURES = {
     "image.layers.to-psd": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.ai"),
     "audio.edit.fit-length": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "audio.restore.enhance-speech": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
+    "audio.synthesize.midi": os.path.join(ROOT, "conformance", "fixtures", "midi", "melody.mid"),
     "document.convert.markup": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
     "document.convert.office-format": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.xlsx"),
@@ -90,6 +92,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "document.pdf.mail-merge": {"data": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv")},
     "video.color.match-look": {"reference": FIXTURES["Video"]},
     "video.audio.match-mix": {"reference": FIXTURES["Video"]},
+    "audio.synthesize.midi": {"score": os.path.join(ROOT, "conformance", "fixtures", "data", "melody.json")},
     "video.audio.sync": {"audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.timeline.export-edit": {
         "media_archive": os.path.join(ROOT, "conformance", "fixtures", "archive", "export-edit.zip"),
