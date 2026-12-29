@@ -1,5 +1,6 @@
 """PyMuPDF provider: speaks provider-protocol@1 for permanent PDF redaction."""
 import csv
+import difflib
 import functools
 import hashlib
 import html
@@ -1930,6 +1931,27 @@ def _comparison_page(report, number, before, after, dpi, tolerance, changed_only
     return status != "Unchanged"
 
 
+def _page_signature(page):
+    # Bound the matching pass independently of the requested report resolution.
+    scale = 192 / max(page.rect.width, page.rect.height)
+    thumb = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+    return (page.rect.width, page.rect.height, hashlib.sha256(thumb.samples).digest())
+
+
+def _page_pairs(original, revised, align):
+    if align:
+        old = [_page_signature(page) for page in original]
+        new = [_page_signature(page) for page in revised]
+        spans = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    else:
+        spans = [("replace", 0, len(original), 0, len(revised))]
+    # Between matching runs, compare edits in order and account for any surplus.
+    for _, a, b, c, d in spans:
+        for offset in range(max(b - a, d - c)):
+            yield (a + offset if a + offset < b else None,
+                   c + offset if c + offset < d else None)
+
+
 def pdf_compare(inp, s, out_dir, revised):
     pages, dpi, tolerance = s.get("pages", "all"), s.get("dpi", 144), s.get("tolerance", 0)
     if pages not in ("all", "changed"):
@@ -1943,19 +1965,24 @@ def pdf_compare(inp, s, out_dir, revised):
             _require_unlocked(doc)
             if not doc.is_pdf or not len(doc):
                 raise ValueError("both inputs must be PDFs with at least one page")
-        count = max(len(original), len(updated))
-        changed = 0
-        for i in range(count):
-            before = original[i] if i < len(original) else None
-            after = updated[i] if i < len(updated) else None
-            changed += _comparison_page(report, i + 1, before, after, dpi, tolerance, pages == "changed")
+        align = s.get("align", False)
+        count = changed = added = removed = 0
+        for left, right in _page_pairs(original, updated, align):
+            count += 1
+            added += left is None
+            removed += right is None
+            before = original[left] if left is not None else None
+            after = updated[right] if right is not None else None
+            number = count
+            if align:
+                number = f"old {left + 1 if left is not None else '-'} / new {right + 1 if right is not None else '-'}"
+            changed += _comparison_page(report, number, before, after, dpi, tolerance, pages == "changed")
         if not len(report):
             page = report.new_page(width=560, height=90)
             subject = "1 page" if count == 1 else f"{count} pages"
             page.insert_text((12, 30), f"No visual differences across {subject}.", fontsize=12)
         props = {"format": "pdf", "pages": len(report), "compared_pages": count, "changed_pages": changed,
-                 "added_pages": max(0, len(updated) - len(original)),
-                 "removed_pages": max(0, len(original) - len(updated))}
+                 "added_pages": added, "removed_pages": removed}
         report.save(out, deflate=True, garbage=3, no_new_id=True)
     props["bytes"] = os.path.getsize(out)
     return {"document": {"path": out, "format": "pdf", "props": props}}

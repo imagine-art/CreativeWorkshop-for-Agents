@@ -7,6 +7,7 @@ inputs:
 outputs:
   document: { type: Document, primary: true }
 settings:
+  align: { type: boolean, default: false, description: Match unchanged pages before comparing revisions with inserted or deleted pages. }
   pages:
     type: string
     enum: [all, changed]
