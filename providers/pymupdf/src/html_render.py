@@ -109,7 +109,13 @@ def _render_story_to_pdf(doc_html, user_css, page_w_pt, page_h_pt, margin_pt, ba
     writer = fitz.DocumentWriter(buf)
     try:
         device = writer.begin_page(mediabox)
-        story.place(where)
+        placed = story.place(where)
+        more = placed[0] if isinstance(placed, tuple) else placed
+        if more:
+            raise ValueError(
+                "the HTML layout does not fit in the requested canvas; "
+                "increase height or width, reduce margin, or shorten the document"
+            )
         story.draw(device)
         writer.end_page()
     finally:
@@ -160,29 +166,25 @@ def render_html(inp, settings, out_dir):
         page = pdf[0]
         zoom_x = width / page.rect.width
         zoom_y = height / page.rect.height
-        pix = page.get_pixmap(matrix=fitz.Matrix(zoom_x, zoom_y), alpha=is_transparent)
+        # Always keep alpha so unpainted PDF areas stay clear and the requested
+        # background can be composited afterwards. An opaque pixmap fills those
+        # areas with white and drops the background colour.
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom_x, zoom_y), alpha=True)
     finally:
         pdf.close()
 
-    mode = "RGBA" if pix.alpha else "RGB"
-    img = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+    img = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
 
     if img.size != (width, height):
         img = img.resize((width, height), Image.Resampling.LANCZOS)
 
+    canvas = Image.new("RGBA", (width, height), bg_rgba)
+    canvas = Image.alpha_composite(canvas, img)
     if is_transparent:
-        canvas = Image.new("RGBA", (width, height), bg_rgba)
-        if img.mode != "RGBA":
-            img = img.convert("RGBA")
-        canvas = Image.alpha_composite(canvas, img)
         final_img = canvas
     else:
-        if img.mode == "RGBA":
-            canvas = Image.new("RGB", (width, height), bg_rgba[:3])
-            canvas.paste(img, (0, 0), img.split()[3])
-            final_img = canvas
-        else:
-            final_img = img.convert("RGB")
+        final_img = Image.new("RGB", (width, height), bg_rgba[:3])
+        final_img.paste(canvas, (0, 0), canvas.split()[3])
 
     ext = "jpg" if fmt == "jpeg" else fmt
     out_path = os.path.join(out_dir, f"layout.{ext}")

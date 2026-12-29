@@ -2539,13 +2539,13 @@ class TestRenderHtml(AdapterTestCase):
             self.assertEqual(im.format, "JPEG")
             self.assertEqual(im.size, (400, 200))
 
-        webp = self._run(self.sample_html, width=320, height=180, format="webp", background="transparent")["result"]["outputs"]["image"]
+        webp = self._run(self.sample_html, width=360, height=180, format="webp", background="transparent")["result"]["outputs"]["image"]
         self.assertEqual(webp["format"], "webp")
         with Image.open(webp["path"]) as im:
             self.assertEqual(im.format, "WEBP")
-            self.assertEqual(im.size, (320, 180))
+            self.assertEqual(im.size, (360, 180))
 
-        tpng = self._run(self.sample_html, width=256, height=128, format="png", background="transparent")["result"]["outputs"]["image"]
+        tpng = self._run(self.sample_html, width=360, height=180, format="png", background="transparent")["result"]["outputs"]["image"]
         with Image.open(tpng["path"]) as im:
             self.assertEqual(im.mode, "RGBA")
 
@@ -2587,6 +2587,50 @@ class TestRenderHtml(AdapterTestCase):
             self._run(self.sample_html, width=100, height=100, margin=50),
         ):
             self.assertIn("error", resp)
+
+    def test_opaque_and_transparent_backgrounds_keep_requested_pixel_colours(self):
+        heading = os.path.join(self.tmp, "heading.html")
+        with open(heading, "w", encoding="utf-8") as fh:
+            fh.write("<h1>A</h1>")
+
+        opaque = self._run(heading, width=1200, height=630, margin=20, background="#aaccff")
+        self.assertIn("result", opaque)
+        with Image.open(opaque["result"]["outputs"]["image"]["path"]) as im:
+            rgb = im.convert("RGB")
+            self.assertEqual(rgb.getpixel((0, 0)), (0xAA, 0xCC, 0xFF))
+            self.assertEqual(rgb.getpixel((800, 500)), (0xAA, 0xCC, 0xFF))
+            blended = []
+            ink = (0x11, 0x11, 0x11)
+            bg = (0xAA, 0xCC, 0xFF)
+            for y in range(20, 120):
+                for x in range(20, 160):
+                    pixel = rgb.getpixel((x, y))
+                    if pixel != bg and pixel != ink:
+                        blended.append(pixel)
+            self.assertTrue(blended, "expected antialiased edge pixels between text and background")
+            self.assertTrue(any(
+                any(min(bg[i], ink[i]) < pixel[i] < max(bg[i], ink[i]) for i in range(3))
+                for pixel in blended
+            ))
+
+        transparent = self._run(heading, width=1200, height=630, margin=20, background="transparent")
+        self.assertIn("result", transparent)
+        with Image.open(transparent["result"]["outputs"]["image"]["path"]) as im:
+            rgba = im.convert("RGBA")
+            self.assertEqual(rgba.getpixel((0, 0))[3], 0)
+            self.assertEqual(rgba.getpixel((800, 500))[3], 0)
+            edge_alphas = [rgba.getpixel((x, y))[3] for y in range(20, 120) for x in range(20, 160)]
+            self.assertTrue(any(0 < alpha < 255 for alpha in edge_alphas),
+                            "expected antialiased edge pixels with partial alpha")
+
+    def test_overflowing_document_is_reported_instead_of_dropping_content(self):
+        long_doc = os.path.join(self.tmp, "long.html")
+        paragraphs = "".join(f"<p>Paragraph {i} stays in the layout.</p>" for i in range(80))
+        with open(long_doc, "w", encoding="utf-8") as fh:
+            fh.write(f"<html><body>{paragraphs}<p>LASTPARAGRAPH</p></body></html>")
+        resp = self._run(long_doc, width=400, height=200, margin=10)
+        self.assertIn("error", resp)
+        self.assertIn("does not fit", resp["error"]["message"])
 
 
 class CrossStitchTests(AdapterTestCase):
