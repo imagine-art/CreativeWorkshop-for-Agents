@@ -9,5 +9,6 @@ torchvision==0.29.1 ; sys_platform != "linux"
 spandrel==0.4.2
 safetensors==0.8.0
 einops==0.8.2
+imageio-ffmpeg==0.8.2
 numpy==2.5.5
 pillow==13.0.0

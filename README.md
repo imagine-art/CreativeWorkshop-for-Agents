@@ -190,7 +190,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/adefossez"><img src="https://github.com/adefossez.png?size=52" width="26" height="26" alt="adefossez" title="adefossez: demucs · powers 2 utilities"></a>
 <a href="https://github.com/ArtifexSoftware"><img src="https://github.com/ArtifexSoftware.png?size=52" width="26" height="26" alt="ArtifexSoftware" title="ArtifexSoftware: pdf2docx · powers 1 utility"></a>
 <a href="https://github.com/blender"><img src="https://github.com/blender.png?size=52" width="26" height="26" alt="blender" title="blender: blender · powers 3 utilities"></a>
-<a href="https://github.com/chaiNNer-org"><img src="https://github.com/chaiNNer-org.png?size=52" width="26" height="26" alt="chaiNNer-org" title="chaiNNer-org: spandrel · powers 1 utility"></a>
+<a href="https://github.com/chaiNNer-org"><img src="https://github.com/chaiNNer-org.png?size=52" width="26" height="26" alt="chaiNNer-org" title="chaiNNer-org: spandrel · powers 2 utilities"></a>
 <a href="https://github.com/colour-science"><img src="https://github.com/colour-science.png?size=52" width="26" height="26" alt="colour-science" title="colour-science: colour · powers 3 utilities"></a>
 <a href="https://github.com/contentauth"><img src="https://github.com/contentauth.png?size=52" width="26" height="26" alt="contentauth" title="contentauth: c2pa-python · powers 2 utilities"></a>
 <a href="https://github.com/danielgatis"><img src="https://github.com/danielgatis.png?size=52" width="26" height="26" alt="danielgatis" title="danielgatis: rembg · powers 3 utilities"></a>

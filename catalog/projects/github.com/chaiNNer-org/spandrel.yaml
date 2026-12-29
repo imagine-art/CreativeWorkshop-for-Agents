@@ -26,6 +26,7 @@ selected_for:
 - image.restore.denoise
 - image.restore.face
 - image.restore.remove-object
+- video.enhance.upscale
 notes: 'image-ai: One loader for 40+ image-to-image architectures (ESRGAN, SCUNet, NAFNet, FBCNN, LaMa,
   GFPGAN, DDColor, HVI-CIDNet); used by ComfyUI and A1111; permissive archs separated from non-commercial
   ones.'

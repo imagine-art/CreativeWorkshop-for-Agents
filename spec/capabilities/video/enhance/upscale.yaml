@@ -1,0 +1,11 @@
+capability: video.enhance.upscale
+version: 1.0.0
+summary: Upscale a video 2 to 4 times to a higher resolution with an AI model that adds plausible detail, so every frame comes out sharper than an ordinary resize; the sound, length and frame rate stay the same.
+inputs:
+  video: { type: Video, primary: true, description: "up to 5 minutes and up to 4096 pixels a side once upscaled; about 2 seconds a frame for 480 x 270 on four processor cores, so short clips work best" }
+outputs:
+  video: { type: Video, primary: true, description: "an MP4 with the same sound, length and frame rate, every frame at its own time; up to 240 frames a second and 18000 frames, and faster or longer videos are refused before any upscaling; transparency is not kept" }
+settings:
+  scale:   { type: integer, minimum: 2, maximum: 4, default: 2, description: "how many times wider and taller: 2, 3 or 4" }
+  quality: { type: string, enum: [fast, best], default: fast, description: "fast uses a small model made for video; best uses the larger picture model for finer detail, about 15 times slower" }
+deterministic: true

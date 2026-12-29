@@ -1,4 +1,4 @@
-"""spandrel provider: speaks provider-protocol@1 to upscale pictures with Real-ESRGAN x4plus on the CPU."""
+"""spandrel provider: speaks provider-protocol@1 to upscale pictures and videos with Real-ESRGAN on the CPU."""
 import json
 import os
 import sys
@@ -14,36 +14,36 @@ import torch
 from PIL import Image, ImageOps
 
 MODEL = "RealESRGAN_x4plus.safetensors"
+VIDEO_MODEL = "realesr-general-x4v3.safetensors"   # 14 times smaller and about 15 times faster, made for video
 TILE, PAD = 256, 48           # tiles of 256 pixels, each seen with 48 more on every side so the seams match
 MAX_SIDE, MAX_PIXELS = 16384, 64_000_000
 SAVE = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp", "TIFF": "tiff", "BMP": "bmp"}
 DEEP = ("I;16", "I;16L", "I;16B", "I")
-_MODEL = None
+_MODELS = {}
 
 
 class Refusal(ValueError):
-    def __init__(self, message, fix):
+    def __init__(self, message, fix, code="input.unsupported"):
         super().__init__(message)
-        self.fix = fix
+        self.fix, self.code = fix, code
 
 
-def _model():
-    global _MODEL
-    if _MODEL is None:
+def _model(name=MODEL):
+    if name not in _MODELS:
         folder = os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files")
-        path = os.path.join(folder, "model", MODEL)
+        path = os.path.join(folder, "model", name)
         if not os.path.isfile(path):
             raise RuntimeError(f"the model file {path} is missing; rebuild the tool with: cw add spandrel")
         model = spandrel.ModelLoader(device="cpu").load_from_file(path)
         if not isinstance(model, spandrel.ImageModelDescriptor) or model.scale != 4:
-            raise RuntimeError(f"{MODEL} did not load as a 4x image model")
-        _MODEL = model.eval()
-    return _MODEL
+            raise RuntimeError(f"{name} did not load as a 4x image model")
+        _MODELS[name] = model.eval()
+    return _MODELS[name]
 
 
-def _upscale(rgb, tile=TILE, pad=PAD, scale=4):
+def _upscale(rgb, tile=TILE, pad=PAD, scale=4, name=MODEL):
     """rgb: height x width x 3, floats from 0 to 1. Downsample each padded tile before cropping."""
-    model = _model()
+    model = _model(name)
     height, width, _ = rgb.shape
     out = np.empty((height * scale, width * scale, 3), dtype=np.float32)
     picture = torch.from_numpy(np.ascontiguousarray(rgb.transpose(2, 0, 1)))[None]
@@ -158,7 +158,34 @@ def upscale(params):
                                             "scale": scale, "mode": picture.mode}}}}
 
 
-HANDLERS = {"image.enhance.upscale@1": upscale}
+def upscale_video(params):
+    settings = params.get("settings") or {}
+    scale, quality = int(settings.get("scale", 2)), settings.get("quality", "fast")
+    if scale not in (2, 3, 4):
+        raise ValueError("Choose an upscale factor of 2, 3 or 4")
+    if quality not in ("fast", "best"):
+        raise ValueError("Choose a quality of fast or best")
+    # The small model sees a whole 480 x 270 frame at once; its tiles need far less memory than the picture model's.
+    name, tile = (VIDEO_MODEL, 512) if quality == "fast" else (MODEL, TILE)
+
+    def bigger(frame):
+        result = _upscale(frame.astype(np.float32) / 255, tile=tile, scale=scale, name=name)
+        return np.round(np.clip(result, 0, 1) * 255).astype(np.uint8)
+
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import video
+    try:
+        result = video.upscale(params["inputs"]["video"]["path"], scale, bigger, params["output_dir"])
+    except video.Unreadable as exc:
+        raise Refusal(str(exc), "check the video, or export it again as an MP4", "input.unreadable") from exc
+    except video.Unsuitable as exc:
+        raise Refusal(str(exc), exc.fix) from exc
+    result["props"]["quality"] = quality
+    return {"outputs": {"video": result}}
+
+
+HANDLERS = {"image.enhance.upscale@1": upscale, "video.enhance.upscale@1": upscale_video}
 
 
 def describe(_params):
@@ -194,11 +221,11 @@ def main():
             else:
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
         except Refusal as exc:
-            resp = _error(rid, "input.unsupported", str(exc), exc.fix)
+            resp = _error(rid, exc.code, str(exc), exc.fix)
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"spandrel does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid picture")
+            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid picture or video")
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 
