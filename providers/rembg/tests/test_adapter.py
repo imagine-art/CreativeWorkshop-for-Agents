@@ -21,6 +21,16 @@ class TestRembgAdapter(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_animations_and_multi_page_files_are_refused(self):
+        frames = [Image.new("RGB", (160, 120), c) for c in ("red", "green", "blue")]
+        for name in ("moving.gif", "moving.png", "pages.tif"):
+            path = os.path.join(self.tmp.name, name)
+            frames[0].save(path, save_all=True, append_images=frames[1:])
+            for capability in ("image.background.remove@1", "image.segment.subject@1", "image.geometry.crop-to-subject@1"):
+                with self.assertRaisesRegex(ValueError, "single-frame", msg=(name, capability)):
+                    adapter.invoke({"capability": capability, "inputs": {"image": {"path": path}}, "settings": {},
+                                    "output_dir": self.tmp.name})
+
     def test_remove_mask_and_crop(self):
         out_dir = os.path.join(self.tmp.name, "out")
         os.makedirs(out_dir)

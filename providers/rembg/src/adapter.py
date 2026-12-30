@@ -170,6 +170,8 @@ def invoke(params):
     out_dir = params["output_dir"]
 
     with Image.open(src) as im:
+        if getattr(im, "n_frames", 1) > 1 and im.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         resolution = _resolution(im)
         im.load()
         im = _as_png_can_hold(ImageOps.exif_transpose(im), colored=cap == "image.background.remove@1")
