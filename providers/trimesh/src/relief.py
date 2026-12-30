@@ -15,7 +15,8 @@ DARKEST = 0.02      # how much light the darkest part of a lithophane lets throu
 def _brightness(path, longest, smooth):
     """Rows of brightness from 0 to 1, and how opaque each place is."""
     with Image.open(path) as picture:
-        picture.seek(0)
+        if getattr(picture, "n_frames", 1) > 1 and picture.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         picture = ImageOps.exif_transpose(picture)
         if picture.mode.startswith(("I", "F")):         # 16-bit depth maps and scans hold far finer steps
             values = np.asarray(picture, dtype=np.float32)
