@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unicodedata
 import zipfile
+from contextlib import contextmanager
 from fractions import Fraction
 
 import imageio_ffmpeg
@@ -3678,6 +3679,30 @@ def video_generate_chart_race(inp, s, out_dir):
     return {"video": result}
 
 
+@contextmanager
+def _decoded_cover(path, out_dir):
+    """Loop a decoded frame, never a damaged source that image2 would reopen forever."""
+    if not path:
+        yield path
+        return
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        picture = os.path.join(stage, "picture-1.png")
+        try:
+            _run(["-i", os.path.abspath(path), "-map", "0:V:0", "-frames:v", "2", "-fps_mode", "passthrough",
+                  "picture-%d.png"], cwd=stage)
+        except RuntimeError as exc:
+            raise Stop("video.bad-cover", "the cover picture cannot be read",
+                       "choose a picture that opens correctly, or export it as PNG or JPEG first") from exc
+        # FFmpeg can finish successfully without decoding a frame or writing a file.
+        if not os.path.isfile(picture) or not os.path.getsize(picture):
+            raise Stop("video.bad-cover", "the cover picture cannot be read",
+                       "choose a picture that opens correctly, or export it as PNG or JPEG first")
+        if os.path.isfile(os.path.join(stage, "picture-2.png")):
+            raise Stop("video.animated-picture", "the cover has more than one picture",
+                       "choose a single still picture, or extract the frame you want to use")
+        yield picture
+
+
 def video_generate_audiogram(inp, s, out_dir, cover=None):
     width = _even(int(s.get("width", 360)))
     height = _even(width / _ratio(s.get("aspect", "9:16")))
@@ -3689,31 +3714,29 @@ def video_generate_audiogram(inp, s, out_dir, cover=None):
     bars = 48
     pitch = max(4, _even(short * 0.8 / bars))       # one bar and the gap after it
     wave_w, wave_h = bars * pitch, _even(short * 0.26)
-    args = ["-i", inp]
-    if cover:
-        if not _readable_still(cover):
-            raise Stop("video.bad-cover", "the cover picture cannot be read: it may be damaged or cut off",
-                       "save the cover again as a JPEG or PNG, or leave it out")
-        side = _even(short * 0.52)
-        args += ["-loop", "1", "-framerate", "30", "-t", f"{seconds:.3f}", "-i", cover]
-        scene = (f"[1:v]split[a][b];[a]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
-                 f"gblur=sigma={short * .05:.1f},eq=brightness=-0.22:saturation=1.1,setsar=1[bg];"
-                 f"[b]scale={side}:{side}:force_original_aspect_ratio=increase,crop={side}:{side},setsar=1[art];"
-                 f"[bg][art]overlay=(W-w)/2:H*0.36-h/2[scene]")
-        middle = 0.36 + (side / 2 + short * 0.1 + wave_h / 2) / height
-    else:
-        lighter = "".join(f"{min(255, int(back[i:i + 2], 16) + 46):02X}" for i in (0, 2, 4))
-        scene = (f"gradients=s={width}x{height}:r=30:d={seconds:.3f}:c0=0x{lighter}:c1=0x{back}:x0=0:y0=0:x1={width}:y1={height}"
-                 f":speed=0.00001:n=2:seed=1[scene]")
-        middle = 0.42
-    # one column of sound per bar, enlarged without smoothing, then gaps cut between the bars
-    wave = (f"[0:a]aformat=channel_layouts=mono,dynaudnorm=f=250:g=15,showwaves=s={bars}x{wave_h}:mode=cline:rate=30:"
-            f"scale=sqrt:draw=full:colors=0x{color},format=rgba,scale={wave_w}:{wave_h}:flags=neighbor,"
-            f"drawgrid=x=0:y=-1:w={pitch}:h={wave_h * 2}:t={max(2, round(pitch * .4))}:c=black@0:replace=1[wave]")
-    out = os.path.join(out_dir, "audiogram.mp4")
-    _run(args + ["-filter_complex", f"{scene};{wave};[scene][wave]overlay=(W-w)/2:H*{middle:.4f}-h/2:shortest=1,format=yuv420p[v]",
-                 "-map", "[v]", "-map", "0:a:0", "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-c:a", "aac",
-                 "-b:a", "192k", "-ar", "48000", "-t", f"{seconds:.3f}", "-movflags", "+faststart", out])
+    with _decoded_cover(cover, out_dir) as cover:
+        args = ["-i", inp]
+        if cover:
+            side = _even(short * 0.52)
+            args += ["-loop", "1", "-framerate", "30", "-t", f"{seconds:.3f}", "-i", cover]
+            scene = (f"[1:v]split[a][b];[a]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+                     f"gblur=sigma={short * .05:.1f},eq=brightness=-0.22:saturation=1.1,setsar=1[bg];"
+                     f"[b]scale={side}:{side}:force_original_aspect_ratio=increase,crop={side}:{side},setsar=1[art];"
+                     f"[bg][art]overlay=(W-w)/2:H*0.36-h/2[scene]")
+            middle = 0.36 + (side / 2 + short * 0.1 + wave_h / 2) / height
+        else:
+            lighter = "".join(f"{min(255, int(back[i:i + 2], 16) + 46):02X}" for i in (0, 2, 4))
+            scene = (f"gradients=s={width}x{height}:r=30:d={seconds:.3f}:c0=0x{lighter}:c1=0x{back}:x0=0:y0=0:x1={width}:y1={height}"
+                     f":speed=0.00001:n=2:seed=1[scene]")
+            middle = 0.42
+        # one column of sound per bar, enlarged without smoothing, then gaps cut between the bars
+        wave = (f"[0:a]aformat=channel_layouts=mono,dynaudnorm=f=250:g=15,showwaves=s={bars}x{wave_h}:mode=cline:rate=30:"
+                f"scale=sqrt:draw=full:colors=0x{color},format=rgba,scale={wave_w}:{wave_h}:flags=neighbor,"
+                f"drawgrid=x=0:y=-1:w={pitch}:h={wave_h * 2}:t={max(2, round(pitch * .4))}:c=black@0:replace=1[wave]")
+        out = os.path.join(out_dir, "audiogram.mp4")
+        _run(args + ["-filter_complex", f"{scene};{wave};[scene][wave]overlay=(W-w)/2:H*{middle:.4f}-h/2:shortest=1,format=yuv420p[v]",
+                     "-map", "[v]", "-map", "0:a:0", "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-c:a", "aac",
+                     "-b:a", "192k", "-ar", "48000", "-t", f"{seconds:.3f}", "-movflags", "+faststart", out])
     return {"video": _video_out(out, "mp4")}
 
 
