@@ -144,7 +144,7 @@ def apply_cut(tile, parsed):
     cut_w, cut_h = tile.size
     mask = shape_mask(cut_w, cut_h, parsed)
     tile = tile.copy()
-    tile.putalpha(mask)
+    tile.putalpha(ImageChops.multiply(tile.getchannel("A"), mask))
     ring = ring_mask(cut_w, cut_h, parsed)
     if ring is None:
         return tile
@@ -160,11 +160,9 @@ def place_on_canvas(tile, parsed):
     canvas_h = tile.size[1] + pad * 2
     fill = parsed["background"] or (0, 0, 0, 0)
     canvas = Image.new("RGBA", (canvas_w, canvas_h), fill)
-    canvas.paste(tile, (pad, pad), tile)
-    if parsed["background"] is None:
-        return canvas
-    base = Image.new("RGBA", canvas.size, parsed["background"])
-    return Image.alpha_composite(base, canvas)
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    layer.paste(tile, (pad, pad))
+    return Image.alpha_composite(canvas, layer)
 
 
 def circle_crop(image, settings):

@@ -2,17 +2,48 @@
 
     .cw/envs/pillow/bin/python -I providers/pillow/tests/test_circle_crop.py
 """
+import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 from PIL import Image, ImageDraw
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_adapter import Adapter, _open_copy  # noqa: E402
+ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 
 
-class CircleCropTests(Adapter):
+def _open_copy(path):
+    with Image.open(path) as im:
+        im.load()
+        return im.copy()
+
+
+class CircleCropTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def png(self, name, image):
+        path = os.path.join(self.dir, name)
+        image.save(path, "PNG")
+        return path
+
+    def invoke(self, capability, settings=None, path=None):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": capability, "settings": settings or {},
+            "inputs": {"image": {"path": path, "format": "png"}},
+            "output_dir": self.dir,
+        }}
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                             capture_output=True, text=True, encoding="utf-8", env=env).stdout
+        return json.loads(out.splitlines()[0])
+
     def cut(self, image, settings=None, name="src.png"):
         path = self.png(name, image)
         response = self.invoke("image.geometry.circle-crop", settings or {}, path)
@@ -79,10 +110,10 @@ class CircleCropTests(Adapter):
     def test_feather_softens_the_edge(self):
         hard, _ = self.cut(Image.new("RGB", (80, 80), (90, 20, 20)), {"diameter": 80, "feather": 0}, "hard.png")
         soft, _ = self.cut(Image.new("RGB", (80, 80), (90, 20, 20)), {"diameter": 80, "feather": 8}, "soft.png")
-        self.assertLess(hard.getpixel((10, 12))[3], 10)
-        edge = soft.getpixel((10, 12))[3]
-        self.assertGreater(edge, 20)
-        self.assertLess(edge, 200)
+        self.assertEqual(hard.getpixel((3, 3))[3], 0)
+        edge = soft.getpixel((3, 3))[3]
+        self.assertGreater(edge, 5)
+        self.assertLess(edge, 80)
 
     def test_background_and_padding_fill_the_canvas(self):
         out, _ = self.cut(Image.new("RGB", (50, 50), (8, 8, 8)), {
@@ -104,6 +135,35 @@ class CircleCropTests(Adapter):
             with self.subTest(settings=settings):
                 response = self.invoke("image.geometry.circle-crop", settings, path)
                 self.assertIn("error", response)
+
+    def test_source_alpha_survives_the_cut_on_clear_and_solid_backgrounds(self):
+        clear = Image.new("RGBA", (64, 64), (200, 40, 40, 255))
+        clear.putpixel((32, 32), (200, 40, 40, 0))
+        clear.putpixel((32, 33), (200, 40, 40, 128))
+        for background in ("transparent", "#112233"):
+            with self.subTest(background=background):
+                out, _ = self.cut(clear, {"diameter": 64, "background": background}, f"alpha-{background}.png")
+                hidden = out.getpixel((32, 32))
+                half = out.getpixel((32, 33))
+                if background == "transparent":
+                    self.assertEqual(hidden[3], 0)
+                    self.assertAlmostEqual(half[3], 128, delta=2)
+                else:
+                    self.assertEqual(hidden[:3], (17, 34, 51))
+                    self.assertEqual(hidden[3], 255)
+                    self.assertGreater(half[0], 80)
+                    self.assertLess(half[0], 140)
+                feathered, _ = self.cut(clear, {
+                    "diameter": 64, "feather": 8, "background": background,
+                }, f"feather-{background}.png")
+                edge = feathered.getpixel((3, 3))
+                if background == "transparent":
+                    self.assertGreater(edge[3], 5)
+                    self.assertLess(edge[3], 80)
+                else:
+                    self.assertEqual(edge[3], 255)
+                    self.assertNotEqual(edge[:3], (200, 40, 40))
+                    self.assertNotEqual(edge[:3], (17, 34, 51))
 
     def test_is_deterministic(self):
         path = self.png("src.png", Image.new("RGB", (64, 64), (200, 40, 40)))
