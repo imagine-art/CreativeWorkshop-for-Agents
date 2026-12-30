@@ -1,0 +1,25 @@
+capability: design.chart.word-cloud
+version: 1.0.0
+summary: Make a word cloud (tag cloud) from a text or from a list of words with amounts. Fills a rectangle, circle, heart, star, cloud or the outline of your own picture.
+inputs:
+  text: { type: Any, primary: true, description: "a TXT, Markdown or CSV file with a text, whose words are counted, or with a word and an amount in each line, such as bread: 12" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words" }
+  outline: { type: Image, optional: true, description: "a dark shape on white, or a cut-out, to fill with words; it takes the place of shape" }
+outputs:
+  image: { type: Image, primary: true, description: "the cloud as PNG" }
+  vector: { type: Vector, description: "the same cloud as SVG, with its letters as outlines" }
+settings:
+  words: { type: integer, minimum: 1, maximum: 300, default: 100, description: "how many words to show, the most frequent first" }
+  leave_out: { type: string, default: "", description: "words that should not be shown, separated by commas" }
+  keep: { type: string, default: "", description: "phrases to count as one word, separated by commas, such as New York" }
+  language: { type: string, enum: [auto, en, es, fr, de, pt, it, nl, ur, none], default: auto, description: "whose little words, such as the and and, to leave out" }
+  plurals: { type: boolean, default: true, description: "count an English plural together with its singular when both are in the text" }
+  shape: { type: string, enum: [rectangle, circle, heart, star, cloud], default: rectangle }
+  scaling: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how strongly the amounts set the sizes; with 1 a word with half of the amount is half as high" }
+  vertical: { type: number, minimum: 0, maximum: 1, default: 0.1, description: "share of the words that are turned" }
+  colors: { type: string, default: "", description: "hex colours separated by commas; empty takes colours that fit the background" }
+  background: { type: string, default: "#ffffff", description: "hex colour, or transparent" }
+  width: { type: integer, minimum: 200, maximum: 6000, default: 1600, description: "in pixels" }
+  height: { type: integer, minimum: 200, maximum: 6000, default: 900, description: "in pixels" }
+  seed: { type: integer, minimum: 0, maximum: 1000000, default: 1, description: "another number places the words in another way" }
+deterministic: true

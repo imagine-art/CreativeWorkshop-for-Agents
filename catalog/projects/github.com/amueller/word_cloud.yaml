@@ -1,0 +1,20 @@
+source: github.com/amueller/word_cloud
+name: word_cloud
+discovered: '2026-12-30'
+via:
+- contributor
+language: Python
+license: MIT
+forms:
+- library
+integration: library
+install: pip install wordcloud
+activity:
+  stars: 10543
+  last_push: '2026-01-22'
+  latest_release: '1.9.6'
+  archived: false
+status: integrated
+selected_for:
+- design.chart.word-cloud
+notes: 'design: Places words by their amounts, also inside of a shape.'
