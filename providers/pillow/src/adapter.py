@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from image_inputs import _float_to_16bit, _open, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
+from circle_crop import circle_crop  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
 
 PROVIDER = "pillow"
@@ -1787,6 +1788,7 @@ IMAGE_TO_IMAGE = {
     "image.geometry.resize": resize,
     "image.geometry.rotate": rotate,
     "image.geometry.crop": crop,
+    "image.geometry.circle-crop": circle_crop,
     "image.geometry.flip": flip,
     "image.geometry.trim": trim,
     "image.geometry.auto-orient": auto_orient,

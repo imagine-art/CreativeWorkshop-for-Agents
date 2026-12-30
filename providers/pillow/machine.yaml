@@ -25,6 +25,7 @@ bindings:
   - image.geometry.resize@1
   - image.geometry.rotate@1
   - image.geometry.crop@1
+  - image.geometry.circle-crop@1
   - image.geometry.flip@1
   - image.geometry.trim@1
   - image.geometry.auto-orient@1
