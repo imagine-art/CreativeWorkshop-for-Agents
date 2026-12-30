@@ -44,6 +44,8 @@ def _load(path):
     clips 16-bit grey to white, and cannot read 32-bit grey at all.
     """
     with Image.open(path) as im:
+        if getattr(im, "n_frames", 1) > 1 and im.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         tagged = im.getexif().get(ExifTags.Base.Orientation, 1) != 1
         if tagged:
             im = ImageOps.exif_transpose(im)
