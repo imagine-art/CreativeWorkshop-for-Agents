@@ -13,6 +13,7 @@ from scipy import ndimage
 from skimage import color, exposure, feature, filters, io, measure, metrics, restoration, transform, util
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # it runs isolated: name our own folder
+import depth  # noqa: E402
 import low_light  # noqa: E402
 import screen_print  # noqa: E402
 
@@ -79,7 +80,7 @@ def _load_rgb(path):
         rgb = arr[:, :, :3]
     if turn:
         rgb, alpha = turn(rgb), None if alpha is None else turn(alpha)
-    return util.img_as_float(rgb), None if alpha is None else util.img_as_float(alpha)
+    return depth.unit(rgb), None if alpha is None else depth.unit(alpha)
 
 
 def _spread(rgb, alpha):

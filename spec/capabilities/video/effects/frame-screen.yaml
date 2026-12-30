@@ -1,0 +1,26 @@
+capability: video.effects.frame-screen
+version: 1.0.0
+summary: Polish a screen recording with a gradient background, padding, rounded corners, a shadow and smooth zooms.
+inputs:
+  video: { type: Video, primary: true, description: "a screen recording" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 of the recording on its background, as long as the input" }
+settings:
+  zooms:
+    type: array
+    default: []
+    description: >-
+      where to zoom in, in time order: a list of up to 32 zooms, or that list as JSON text. Each has at (the second
+      the zoom starts), and optionally duration (seconds until it is fully out again, default 2.5), x and y (the point
+      to look at, as shares of the recording from 0 to 1, default 0.5) and zoom (1 to 4, default 2). A zoom that starts
+      before the one before it has ended moves across to its point without zooming out. The pointer is not followed.
+  background: { type: string, default: "#6c56e8,#f0648c", description: "one colour, or two colours for a diagonal gradient" }
+  padding: { type: number, minimum: 0, maximum: 0.25, default: 0.07, description: "space around the recording, as a share of the shorter side" }
+  corner_radius: { type: number, minimum: 0, maximum: 0.2, default: 0.025, description: "roundness of the corners, as a share of the shorter side of the recording" }
+  shadow: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how dark the shadow is; 0 has none" }
+  ease: { type: number, minimum: 0.1, maximum: 3, default: 0.6, description: "seconds a zoom takes to move in, out or across" }
+  width: { type: integer, minimum: 64, maximum: 3840, description: "width of the video; by default that of the recording" }
+  height: { type: integer, minimum: 64, maximum: 3840, description: "height of the video; by default that of the recording" }
+  fps: { type: number, minimum: 1, maximum: 60, default: 30, description: "frames per second; uneven recordings are evened out to this rate" }
+  preserve_audio: { type: boolean, default: true, description: "keep the first sound track of the recording" }
+deterministic: true

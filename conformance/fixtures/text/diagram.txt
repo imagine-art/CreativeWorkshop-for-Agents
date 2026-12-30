@@ -1,0 +1,9 @@
+direction: right
+customer: Customer {shape: person}
+shop: Tea shop {
+  pay: Checkout
+  orders: Baskets {shape: cylinder}
+  pay -> orders: saves
+}
+customer -> shop.pay: buys
+shop.orders -> mail: sends receipt

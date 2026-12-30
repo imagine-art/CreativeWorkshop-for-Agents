@@ -1,7 +1,9 @@
 """Transformers provider: CPU relative-depth estimation with Depth Anything V2 Small."""
 import json
+import math
 import os
 import sys
+from array import array
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -118,6 +120,25 @@ def _estimate(image):
     return _normalise_depth(processed[0]["predicted_depth"])
 
 
+def _to_8bit(image):
+    """Scale deep grays to 8-bit; Pillow's own convert() clips them to white, and the model sees nothing."""
+    if image.mode == "F":
+        low, high = image.getextrema()
+        # The extrema skip values that are not a number; one of those spoils the sum.
+        if not (math.isfinite(sum(array("f", image.tobytes()))) and low >= -0.125 and high <= 2.0):
+            raise ValueError("this picture's float values are not all between -0.125 and 2: 0 is black and 1 is "
+                             "white. Save it with values from 0 to 1, or as a 16-bit TIFF")
+        return image.point(lambda value: value * 255 + 0.5).convert("L")       # the conversion clips
+    if image.mode == "I":
+        low, high = image.getextrema()
+        if low < 0 or high > 65535:
+            raise ValueError("this picture has whole-number values outside 0 to 65535, so it cannot be read as a "
+                             "16-bit gray. Save it as an unsigned 16-bit TIFF")
+    elif not image.mode.startswith("I;16"):
+        return image
+    return image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
+
+
 def invoke(params):
     capability = params["capability"]
     if capability != CAPABILITY:
@@ -128,7 +149,7 @@ def invoke(params):
     os.makedirs(output_dir, exist_ok=True)
 
     with Image.open(source) as opened:
-        image = ImageOps.exif_transpose(opened).convert("RGB")
+        image = _to_8bit(ImageOps.exif_transpose(opened)).convert("RGB")
         width, height = image.size
         depth = _estimate(image)
 

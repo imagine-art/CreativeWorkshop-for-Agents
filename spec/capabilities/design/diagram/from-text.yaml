@@ -1,0 +1,16 @@
+capability: design.diagram.from-text
+version: 1.0.0
+summary: Draw a diagram from a few lines of text. Makes flowcharts, architecture and process diagrams, mind maps, org charts, sequence diagrams and database tables, and arranges them by itself.
+inputs:
+  text: { type: Text, primary: true, description: "one thing per line: a name, name: label, or a -> b: label" }
+  font: { type: Font, optional: true, description: "TTF font for all words, such as one with the letters of your language" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the diagram, with its letters as outlines" }
+settings:
+  direction:  { type: string, enum: [auto, right, down, left, up], default: auto, description: "where the arrows lead; auto follows the text, or goes down" }
+  lines:      { type: string, enum: [curved, square], default: curved, description: "square lines have right angles and suit large diagrams" }
+  colors:     { type: string, enum: [blue, gray, colorful, colorblind, earth, green, dark], default: blue }
+  sketch:     { type: boolean, default: false, description: "look drawn by hand" }
+  background: { type: string, enum: [solid, transparent], default: solid }
+  margin:     { type: integer, minimum: 0, maximum: 400, default: 40, description: "empty space around the diagram, in pixels" }
+deterministic: true
