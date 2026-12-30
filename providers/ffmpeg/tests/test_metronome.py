@@ -65,6 +65,12 @@ class MetronomeTests(unittest.TestCase):
         end = min(len(values), int((at + window) * rate))
         return max(abs(v) for v in values[start:end])
 
+    def test_default_accent_follows_the_signature(self):
+        for signature, beats in (("3/4", 3), ("7/8", 7)):
+            with self.subTest(signature=signature):
+                out = self.audio({"signature": signature, "bars": 2, "accent_every": 0, "sound": "beep"})
+                self.assertGreater(self.peak_near(out["path"], beats / 2), self.peak_near(out["path"], 2))
+
     def test_default_track_has_eight_clicks_at_120_bpm(self):
         out = self.audio()
         hits = self.onsets(out["path"])

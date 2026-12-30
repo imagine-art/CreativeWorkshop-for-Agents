@@ -499,5 +499,153 @@ class MicSyncTests(unittest.TestCase):
         self.assertEqual(bad["error"]["data"]["code"], "video.no-picture")
 
 
+
+class DynamicRangeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cw-librosa-dr-")
+        self.counter = 0
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _invoke(self, path, settings=None):
+        self.counter += 1
+        out_dir = os.path.join(self.tmp, f"out-{self.counter}")
+        os.makedirs(out_dir, exist_ok=True)
+        req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "invoke",
+            "params": {
+                "capability": "audio.analyze.dynamic-range@1",
+                "inputs": {"audio": {"path": path}},
+                "settings": settings or {},
+                "output_dir": out_dir,
+            },
+        }
+        proc = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", ADAPTER],
+            input=json.dumps(req) + "\n",
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return json.loads(proc.stdout.strip())
+
+    def _report(self, path, settings=None):
+        resp = self._invoke(path, settings)
+        self.assertIn("result", resp, resp)
+        out = resp["result"]["outputs"]["report"]
+        with open(out["path"], encoding="utf-8") as f:
+            return json.load(f), out["props"], out["path"]
+
+    def _write_wav(self, name, data, rate=22050):
+        path = os.path.join(self.tmp, name)
+        soundfile.write(path, np.asarray(data, dtype=np.float32), rate, subtype="FLOAT")
+        return path
+
+    def test_pure_sine_wave_matches_theoretical_crest_and_dr(self):
+        rate = 22050
+        t = np.arange(rate * 6) / rate
+        sine = 0.5 * np.sin(2 * np.pi * 440 * t)
+        path = self._write_wav("sine.wav", sine, rate)
+        report, props, _ = self._report(path)
+        self.assertFalse(report["is_silent"])
+        self.assertAlmostEqual(report["peak_dbfs"], -6.02, delta=0.1)
+        self.assertAlmostEqual(report["crest_db"], 3.01, delta=0.1)
+        self.assertAlmostEqual(report["dr_score"], 3.01, delta=0.15)
+        self.assertEqual(report["dr_rating"], "heavily_compressed")
+        self.assertEqual(props["dr_score"], report["dr_score"])
+
+    def test_dynamic_recording_scores_much_higher_than_brickwall_limited(self):
+        rate = 22050
+        rng = np.random.default_rng(7)
+        t = np.arange(rate * 9) / rate
+        # Dynamic: quiet bed with short loud percussive transients
+        dynamic = 0.04 * np.sin(2 * np.pi * 220 * t)
+        for sec in range(0, 9):
+            start = sec * rate + 2000
+            burst = np.exp(-np.arange(1200) / 180) * np.sin(2 * np.pi * 880 * np.arange(1200) / rate)
+            dynamic[start:start + 1200] += 0.8 * burst
+        # Heavily limited / square-ish loudness
+        limited = np.clip(0.95 * np.tanh(8.0 * np.sin(2 * np.pi * 220 * t) + 0.1 * rng.normal(size=len(t))), -0.95, 0.95)
+
+        rep_dyn, _, _ = self._report(self._write_wav("dynamic.wav", dynamic, rate))
+        rep_lim, _, _ = self._report(self._write_wav("limited.wav", limited, rate))
+
+        self.assertGreater(rep_dyn["dr_score"], 12.0)
+        self.assertIn(rep_dyn["dr_rating"], ("dynamic", "very_dynamic"))
+        self.assertLess(rep_lim["dr_score"], 4.0)
+        self.assertEqual(rep_lim["dr_rating"], "heavily_compressed")
+        self.assertTrue(any("Heavily compressed" in w for w in rep_lim["warnings"]))
+
+    def test_sound_only_in_the_last_partial_window(self):
+        rate = 22050
+        samples = np.zeros(3 * rate + rate // 5)
+        samples[-rate // 10:] = 0.6
+        path = self._write_wav("tail.wav", samples, rate)
+        report, _, _ = self._report(path, {"include_timeline": True})
+        self.assertFalse(report["is_silent"])
+        self.assertNotEqual(report["dr_rating"], "silent")
+        self.assertTrue(report["timeline"][-1]["active"])
+        self.assertAlmostEqual(report["timeline"][-1]["time_sec"], 0.2)
+        self.assertEqual(report["timeline"][-1]["peak_dbfs"], report["peak_dbfs"])
+
+    def test_stereo_per_channel_imbalance_and_timeline(self):
+        rate = 22050
+        t = np.arange(rate * 6) / rate
+        left = 0.5 * np.sin(2 * np.pi * 330 * t)
+        right = 0.125 * np.sin(2 * np.pi * 330 * t)  # ~12 dB quieter
+        path = self._write_wav("stereo.wav", np.column_stack([left, right]), rate)
+
+        report, _, _ = self._report(path, {"window_sec": 2.0, "hop_sec": 1.0, "include_timeline": True})
+        self.assertEqual(report["channels"], 2)
+        self.assertEqual(len(report["per_channel"]), 2)
+        self.assertAlmostEqual(report["channel_imbalance_db"], 12.04, delta=0.2)
+        self.assertTrue(any("imbalance" in w for w in report["warnings"]))
+        self.assertIn("timeline", report)
+        self.assertEqual(len(report["timeline"]), report["window_count"])
+        self.assertGreaterEqual(len(report["timeline"]), 5)
+
+        report_no_ch, _, _ = self._report(path, {"per_channel": False})
+        self.assertNotIn("per_channel", report_no_ch)
+
+    def test_inter_sample_true_peak_warning(self):
+        # High-frequency full-scale signal with phase offset produces inter-sample true peak > 0 dBTP
+        rate = 44100
+        n = rate * 2
+        idx = np.arange(n)
+        # Nyquist/2 cosine shifted by pi/4: samples hit +/-0.7071, scaled to +/-0.98 -> true peak ~1.38 (> +2 dBTP)
+        sig = 0.98 * np.cos(0.5 * np.pi * idx + np.pi / 4.0) / math.cos(np.pi / 4.0)
+        sig = np.clip(sig, -0.98, 0.98)
+        path = self._write_wav("isp.wav", sig, rate)
+        report, _, _ = self._report(path, {"window_sec": 1.0, "hop_sec": 0.5})
+        self.assertLess(report["peak_dbfs"], 0.0)
+        self.assertGreater(report["true_peak_dbtp"], 0.0)
+        self.assertTrue(report["inter_sample_clipping"])
+        self.assertTrue(any("True peak exceeds 0 dBFS" in w for w in report["warnings"]))
+
+    def test_silence_short_clip_and_determinism(self):
+        silent_path = self._write_wav("silent.wav", np.zeros(22050 * 2))
+        rep_silent, _, _ = self._report(silent_path)
+        self.assertTrue(rep_silent["is_silent"])
+        self.assertIsNone(rep_silent["dr_score"])
+        self.assertEqual(rep_silent["dr_rating"], "silent")
+        self.assertTrue(any("silent" in w.lower() for w in rep_silent["warnings"]))
+
+        short_path = self._write_wav("short.wav", 0.4 * np.sin(2 * np.pi * 440 * np.arange(11025) / 22050))
+        rep_short, _, p1 = self._report(short_path, {"window_sec": 3.0, "hop_sec": 1.0})
+        _, _, p2 = self._report(short_path, {"window_sec": 3.0, "hop_sec": 1.0})
+        self.assertTrue(any("shorter than window_sec" in w for w in rep_short["warnings"]))
+        with open(p1, "rb") as f1, open(p2, "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_invalid_hop_greater_than_window_returns_fix(self):
+        resp = self._invoke(WAV, {"window_sec": 1.0, "hop_sec": 2.0})
+        self.assertIn("error", resp)
+        self.assertEqual(resp["error"]["data"]["code"], "setting.invalid")
+        self.assertIn("hop_sec", resp["error"]["data"]["fix"])
+
+
 if __name__ == "__main__":
     unittest.main()

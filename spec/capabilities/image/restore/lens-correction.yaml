@@ -1,0 +1,14 @@
+capability: image.restore.lens-correction
+version: 1.0.0
+summary: Fix lens distortion in a photo, straightening lines that bulge outward (barrel, wide-angle) or bend inward (pincushion), and remove color fringing (chromatic aberration) along edges.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  distortion:      { type: number, minimum: -0.5, maximum: 0.5, default: 0, description: "how much to straighten: positive for lines that bulge outward (barrel, wide-angle and action cameras), negative for lines that bend inward (pincushion, zoom lenses); 0 leaves the shape alone" }
+  edge_distortion: { type: number, minimum: -0.5, maximum: 0.5, default: 0, description: "extra straightening that works mostly near the corners, for wavy (moustache) lines; same signs as distortion" }
+  fit:             { type: string, enum: [fill, whole, none], default: fill, description: "fill enlarges or shrinks the result just enough to leave no empty edges, whole keeps every part of the photo and leaves transparent edges, none keeps the centre at its size" }
+  red_fringe:      { type: number, minimum: -2, maximum: 2, default: 0, description: "percent the red layer is too large: positive removes red fringes on the outer side of edges (cyan on the inner side), negative the reverse" }
+  blue_fringe:     { type: number, minimum: -2, maximum: 2, default: 0, description: "percent the blue layer is too large: positive removes blue or purple fringes on the outer side of edges (yellow on the inner side), negative the reverse" }
+deterministic: true

@@ -8,14 +8,14 @@ license: Apache-2.0
 forms:
 - cli
 - library
-integration: cli
+integration: library
 install: pip install hyperglot
 activity:
   stars: 211
   last_push: '2026-10-26'
   latest_release: 0.8.2
   archived: false
-status: triaged
-could_add:
+status: integrated
+selected_for:
 - font.inspect.languages
-notes: 'vector-design-font: Language-support detection; candidate for a later font.inspect.languages.'
+notes: 'vector-design-font: Font language coverage and shaping checks.'

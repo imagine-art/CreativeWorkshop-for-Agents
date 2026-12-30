@@ -17,10 +17,10 @@ activity:
   archived: false
 status: triaged
 selected_for:
-- animation.lottie.convert
 - vector.convert.to-lottie
 could_add:
 - animation.lottie.edit
 - animation.render.video
 notes: '3d-animation: Only maintained converter between Lottie, dotLottie, TGS and SVG with a CLI (lottie_convert.py)'
-risks: 'AGPL: separate process only; hosted on GitLab (not GitHub); small maintainer team'
+risks: 'Reads an animation into its own model and writes it back, which drops or refuses parts it does not
+  know, so animation.lottie.convert moves the JSON untouched instead. AGPL: separate process only; hosted on GitLab (not GitHub); small maintainer team'

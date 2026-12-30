@@ -11,7 +11,7 @@ settings:
   beats:          { type: integer, minimum: 0, maximum: 256, default: 8, description: "how many main beats to write; ignored when bars is set" }
   bars:           { type: integer, minimum: 0, maximum: 64, default: 0, description: "how many bars to write; 0 uses beats instead" }
   signature:      { type: string, enum: [2/4, 3/4, 4/4, 5/4, 6/8, 7/8], default: 4/4, description: "time signature that sets the bar length and default accent" }
-  accent_every:   { type: integer, minimum: 1, maximum: 16, default: 4, description: "accent every Nth beat when accent_pattern is empty" }
+  accent_every:   { type: integer, minimum: 0, maximum: 16, default: 0, description: "accent every Nth beat, or 0 to follow the time signature, when accent_pattern is empty" }
   accent_pattern: { type: string, default: "", description: "comma-separated accents for one bar, such as 1,0,0,0" }
   subdivision:    { type: integer, minimum: 1, maximum: 4, default: 1, description: "clicks inside each beat: 1 is the beat alone, 2 is eighths, 3 is triplets" }
   count_in:       { type: integer, minimum: 0, maximum: 4, default: 0, description: "bars of count-in clicks before the main pattern" }

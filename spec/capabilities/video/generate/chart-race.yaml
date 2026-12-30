@@ -1,0 +1,22 @@
+capability: video.generate.chart-race
+version: 1.0.0
+summary: Make a bar chart race video from a CSV table, with bars that grow, overtake each other and change places over time.
+inputs:
+  table: { type: Document, primary: true, description: "CSV with headings: the first column names each moment (year, month, round) and every other column is one bar; rows are in time order" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  bars:            { type: integer, minimum: 2, maximum: 20, default: 10, description: "how many bars are on screen; the rest join when they climb high enough" }
+  seconds_per_row: { type: number, minimum: 0.1, maximum: 10.0, default: 1.0, description: "seconds it takes to move from one row of the table to the next" }
+  hold:            { type: number, minimum: 0.0, maximum: 10.0, default: 1.5, description: "seconds the final standings stay on screen" }
+  title:           { type: string, default: "", description: "words above the chart" }
+  prefix:          { type: string, default: "", description: "written before every value, such as $" }
+  suffix:          { type: string, default: "", description: "written after every value, such as  users" }
+  decimals:        { type: integer, minimum: 0, maximum: 3, default: 0, description: "digits after the decimal point" }
+  colors:          { type: string, default: "", description: "comma-separated hex colours, given to the columns in order; empty uses a built-in set" }
+  background:      { type: string, default: "#10121a", description: "background colour as hex" }
+  text_color:      { type: string, default: "#ffffff", description: "colour of names, values and title as hex" }
+  width:           { type: integer, minimum: 320, maximum: 3840, default: 1280, description: "video width in pixels" }
+  height:          { type: integer, minimum: 240, maximum: 3840, default: 720, description: "video height in pixels" }
+  fps:             { type: integer, minimum: 10, maximum: 60, default: 30, description: "frames per second" }
+deterministic: true
