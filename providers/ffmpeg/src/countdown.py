@@ -88,7 +88,7 @@ def font_path(adapter):
 
 
 def filter_path(path):
-    return path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    return path.replace("\\", "/").replace(":", "\\:")
 
 
 def write_caption(work, name, text):
@@ -168,7 +168,7 @@ def concat_clips(adapter, clips, work, out):
     listing = os.path.join(work, "concat.txt")
     with open(listing, "w", encoding="utf-8") as fh:
         for clip in clips:
-            fh.write(f"file '{clip}'\n")
+            fh.write(f"file '{clip.replace('\\', '/')}'\n")
     adapter._run(["-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", out])
 
 

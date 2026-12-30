@@ -16,6 +16,7 @@ import imageio_ffmpeg
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 import adapter  # noqa: E402
+import countdown  # noqa: E402
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -191,6 +192,19 @@ class CountdownTests(unittest.TestCase):
                 self.assertGreater(self.center_delta(first, last), 4)
                 self.assertGreater(self.card_peak(out["path"], 0.0), 800)
                 self.assertGreater(self.card_peak(out["path"], 1.0, window=0.2), 800)
+
+    def test_windows_filter_paths_use_forward_slashes(self):
+        self.assertEqual(countdown.filter_path(r"C:\x\f.ttf"), r"C\:/x/f.ttf")
+        parsed = countdown.parse_settings({
+            "start": 2, "width": 320, "height": 180, "font_size": 48, "progress": True, "label": "GO",
+        })
+        vf = countdown.draw_filter(
+            parsed, r"C:\tmp\count_2.txt", r"C:\x\f.ttf", r"C:\tmp\count_label.txt",
+        ) + countdown.progress_filter(parsed, 1)
+        self.assertIn(r"C\:/x/f.ttf", vf)
+        self.assertIn(r"C\:/tmp/count_2.txt", vf)
+        self.assertIn(r"C\:/tmp/count_label.txt", vf)
+        self.assertNotIn("\\", vf.replace("\\:", ""))
 
     def test_is_deterministic(self):
         first = self.video({"start": 2, "progress": False})["path"]
