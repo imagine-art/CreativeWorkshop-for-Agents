@@ -5684,6 +5684,16 @@ class SlowMotionTests(VideoFixture):
         self.assertFalse(camera["new_pictures"])
 
 
+class ShortClipAnimationTests(VideoFixture):
+    def test_a_clip_shorter_than_one_animation_frame_still_has_a_picture(self):
+        # at 12 frames a second, 0.04 s of video rounded to no frames at all: an empty WebP, or an FFmpeg error
+        clip = self.clip("one.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25", "-frames:v", "1",
+                         "-pix_fmt", "yuv420p")
+        for fmt in ("gif", "webp", "apng"):
+            made = adapter.video_format_to_animation(clip, {"format": fmt}, tempfile.mkdtemp(dir=self.dir))["image"]
+            self.assertGreater(os.path.getsize(made["path"]), 0, fmt)
+
+
 class GreenScreenTests(VideoFixture):
     """An orange figure in front of a screen that is a little darker towards the corners."""
 
