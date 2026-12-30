@@ -1,0 +1,13 @@
+capability: video.color.hdr-to-sdr
+version: 1.0.0
+summary: Fix washed-out HDR phone and camera video by converting HDR10 or HLG to ordinary SDR colours that look right everywhere.
+inputs:
+  video: { type: Video, primary: true, description: "an HDR10 or HLG video" }
+outputs:
+  video: { type: Video, primary: true, description: "SDR BT.709 MP4 with the same size and timing" }
+settings:
+  look: { type: string, enum: [natural, bright, soft], default: natural, description: "natural keeps detail in highlights; bright keeps midtones close to the original; soft lowers contrast" }
+  peak_nits: { type: integer, minimum: 0, maximum: 10000, default: 0, description: "brightest point of the HDR picture in nits; 0 reads it from the file, or assumes 1000" }
+  saturation: { type: number, minimum: 0, maximum: 2, default: 1, description: "1 keeps colours as converted; lower is calmer, higher is stronger" }
+  crf: { type: integer, minimum: 14, maximum: 35, default: 18, description: "quality factor (lower is sharper and larger)" }
+deterministic: true

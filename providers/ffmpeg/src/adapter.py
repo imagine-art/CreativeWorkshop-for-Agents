@@ -38,6 +38,7 @@ import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
 import chart_race  # noqa: E402
 import frame_screen as framing  # noqa: E402
+import hdr_to_sdr as tones  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -3775,6 +3776,38 @@ def image_effects_before_after(inp, s, out_dir, after):
         return _comparison(*upright, s, out_dir, True)
 
 
+def video_color_hdr_to_sdr(inp, s, out_dir):
+    info = _probe(inp, exclude_cover_art=True) if os.path.isfile(inp) else None
+    if not info or not info["has_video"] or not info["width"]:
+        raise Stop("video.missing-picture", "No picture found in the input", "choose an HDR video")
+    # many files keep their brightness notes inside the pictures, so look at the first one too
+    text = _run(["-i", inp, "-map", "0:V:0", "-frames:v", "1", "-vf", "showinfo", "-f", "null", "-"])
+    line = next(row for row in text.splitlines() if " Video:" in row and "(attached pic)" not in row)
+    source = tones.kind(line)
+    if not source:
+        raise Stop("video.not-hdr", "This video is not HDR, so there is nothing to convert",
+                   "use it as it is, or check it with media.probe.info")
+    if tones.dolby_vision_only(text):
+        raise Stop("video.dolby-vision", "Dolby Vision profile 5 cannot be converted with true colours",
+                   "export the video as HDR10 or HLG first")
+    curve = str(s.get("look", "natural"))
+    if curve not in tones.CURVES:
+        raise Stop("video.bad-look", f"Unknown look: {curve}", "choose natural, bright or soft")
+    peak = int(s.get("peak_nits") or tones.peak_nits(text) or tones.USUAL_PEAK)
+    look = tones.chain(line, curve, peak, float(s.get("saturation", 1)))
+
+    out = os.path.join(out_dir, "sdr.mp4")
+    args = _picture(inp, info) + ["-map", "0:V:0", "-vf", look, "-fps_mode", "passthrough"]
+    if info["has_audio"]:       # only the first track: phones add extra ones that cannot be decoded
+        args += ["-map", "0:a:0", "-c:a"] + (["copy"] if info["audio_codec"] == "aac" else ["aac", "-b:a", "192k"])
+    _run(args + ["-c:v", "libx264", "-preset", "fast", "-crf", str(int(s.get("crf", 18))), "-pix_fmt", "yuv420p",
+                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                 "-movflags", "+faststart", out])
+    result = _video_out(out, "mp4")
+    result["props"].update(source_format=source, peak_nits=peak)
+    return {"video": result}
+
+
 def video_composite_stack(inp, s, out_dir):
     second = str(s.get("second_video") or "").strip() or inp
     if not os.path.isfile(second):
@@ -4763,6 +4796,7 @@ HANDLERS = {
     "video.composite.green-screen": ("video", video_composite_green_screen),
     "video.composite.before-after": ("video", video_composite_before_after),
     "video.composite.stack": ("video", video_composite_stack),
+    "video.color.hdr-to-sdr": ("video", video_color_hdr_to_sdr),
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),
