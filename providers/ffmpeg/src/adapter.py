@@ -29,12 +29,15 @@ import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
 import subtitle_sync  # noqa: E402
 import sound_mix  # noqa: E402
+import mono_compat  # noqa: E402
 import package_stream as streams  # noqa: E402
 import sprite_sheet as sprites  # noqa: E402
 import speed_ramp as ramps  # noqa: E402
 import camera_move as moves  # noqa: E402
 import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
+import chart_race  # noqa: E402
+import frame_screen as framing  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -330,6 +333,19 @@ def audio_analyze_loudness(inp, s, out_dir):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"loudness": {"path": path, "format": "json", "props": data}}
+
+
+def audio_analyze_mono_compatibility(inp, s, out_dir):
+    info = _probe(inp)
+    try:
+        report = mono_compat.analyze(FFMPEG, inp, info["channels"], info["sample_rate"], s)
+    except mono_compat.AnalysisError as exc:
+        raise Stop(exc.code, str(exc), exc.fix) from exc
+    path = os.path.join(out_dir, "mono-compatibility.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+    return {"report": {"path": path, "format": "json", "props": {
+        "warning_intervals": report["summary"]["warning_intervals"]}}}
 
 
 def audio_analyze_clipping(inp, s, out_dir):
@@ -1370,6 +1386,69 @@ def _area_tracks(path):
         raise Stop("video.no-areas-given", "hiding areas needs a non-negative time and a positive size for each box",
                    "give it the result of video.analyze.track-faces as areas, or a file such as "
                    '{"areas": [{"boxes": [[time, x, y, width, height]]}]} with seconds and fractions of the picture') from None
+
+
+def video_effects_frame_screen(inp, s, out_dir):
+    info = _probe(inp, exclude_cover_art=True) if os.path.isfile(inp) else None
+    if not info or not info["has_video"] or not info["width"]:
+        raise Stop("video.missing-picture", "No picture found in the input", "choose a screen recording")
+    length = info["duration"] or _measure(inp)
+    if length <= 0:
+        raise Stop("video.unknown-length", "Cannot read how long the video is", "convert the video to MP4 first")
+    source_w, source_h = _shown_width(info), info["height"]
+    largest = min(1.0, framing.WORK_EDGE / max(source_w, source_h))
+    width = _even(s.get("width") or source_w * largest)
+    height = _even(s.get("height") or source_h * largest)
+    padding, radius = float(s.get("padding", 0.07)), float(s.get("corner_radius", 0.025))
+    background = str(s.get("background", "#6c56e8,#f0648c"))
+    try:
+        framing.colours(background)
+    except ValueError as exc:
+        raise Stop("video.bad-colour", str(exc), "give one or two colours such as #6c56e8,#f0648c")
+    try:
+        zooms = framing.read_zooms(s.get("zooms", []))
+        if zooms and zooms[-1]["at"] >= length:
+            raise ValueError(f"a zoom starts after the video ends at {length:.1f} seconds")
+    except ValueError as exc:
+        raise Stop("video.bad-zooms", str(exc),
+                   'give zooms in time order, such as [{"at":2,"duration":3,"x":0.8,"y":0.2,"zoom":2}]')
+
+    inner_w = framing.layout(source_w, source_h, width, height, padding, radius)[2]
+    larger = framing.supersample(zooms, source_w, inner_w, width, height)
+    work_w, work_h = _even(width * larger), _even(height * larger)
+    place = framing.layout(source_w, source_h, work_w, work_h, padding, radius)
+    left, top, w, h, corner = place
+    fps = float(s.get("fps", 30))
+
+    matrix = "bt709" if info["bt709"] else "bt601"
+    screen = [_sdr(info).rstrip(","), _square(info).rstrip(","), f"fps={fps:.6f}", "setpts=PTS-STARTPTS",
+              f"scale={w}:{h}:flags=lanczos:in_color_matrix={matrix}", "setsar=1", "format=gbrp",
+              "tpad=stop=-1:stop_mode=clone"]        # a recording of a still screen may end early
+    move = framing.camera(zooms, float(s.get("ease", 0.6)), place, work_w, work_h, fps) if zooms else ""
+    after = [move, f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709", "format=yuv420p", "setsar=1"]
+    graph = (f"[0:V:0]{','.join(p for p in screen if p)}[screen];[screen][2:v]alphamerge[cut];"
+             f"[1:v][cut]overlay={left}:{top}:format=gbrp,format=gbrp,{','.join(p for p in after if p)}[out]")
+
+    out = os.path.join(out_dir, "frame-screen.mp4")
+    keep_audio = s.get("preserve_audio", True) and info["has_audio"]
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        back, mask, script = (os.path.join(stage, name) for name in ("back.png", "mask.png", "graph.txt"))
+        _run(["-filter_complex", framing.backdrop(work_w, work_h, background, place, float(s.get("shadow", 0.5))),
+              "-map", "[out]", "-frames:v", "1", back])
+        _run(["-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:d=1", "-vf",
+              f"format=gray,geq=lum='{framing.rounded(corner)}'", "-frames:v", "1", mask])
+        with open(script, "w", encoding="utf-8") as f:      # many zooms make a graph longer than Windows allows
+            f.write(graph)
+        still = ["-framerate", f"{fps:.6f}", "-loop", "1", "-i"]
+        args = _picture(inp, info) + still + [back] + still + [mask] + ["-/filter_complex", script, "-map", "[out]"]
+        if keep_audio:
+            args += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"]
+        _run(args + ["-t", f"{length:.6f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                     "-movflags", "+faststart", out], even_frame=False)
+    result = _video_out(out, "mp4")
+    result["props"]["zooms"] = len(zooms)
+    return {"video": result}
 
 
 def video_effects_hide_areas(inp, s, out_dir, areas):
@@ -3297,6 +3376,39 @@ def video_audio_replace(inp, s, out_dir, audio):
     return {"video": _video_out(out, "mp4")}
 
 
+def video_generate_chart_race(inp, s, out_dir):
+    width = _even(int(s.get("width", 1280)))
+    height = _even(int(s.get("height", 720)))
+    fps = int(s.get("fps", 30))
+    background = str(s.get("background", "#10121a"))
+    try:
+        names, moments, rows = chart_race.read_table(inp)
+        drawing, total = chart_race.script(
+            names, moments, rows, width=width, height=height, fps=fps, background=background,
+            bars=int(s.get("bars", 10)), seconds_per_row=float(s.get("seconds_per_row", 1.0)),
+            hold=float(s.get("hold", 1.5)), title=str(s.get("title", "")), prefix=str(s.get("prefix", "")),
+            suffix=str(s.get("suffix", "")), decimals=int(s.get("decimals", 0)), colors=str(s.get("colors", "")),
+            text_color=str(s.get("text_color", "#ffffff")), font=CAPTION_FONT)
+        chart_race.ass_color(background)
+    except ValueError as exc:
+        raise Stop("video.bad-table", str(exc),
+                   "give a CSV with the time in the first column and one column of numbers for each bar")
+    except OverflowError as exc:
+        raise Stop("video.too-long", str(exc), "use fewer rows or fewer seconds per row")
+    out = os.path.join(out_dir, "chart-race.mp4")
+    canvas = f"color=c=0x{_long_hex(background)[1:]}:size={width}x{height}:rate={fps}"
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        with open(os.path.join(stage, "race.ass"), "w", encoding="utf-8") as f:
+            f.write(drawing)
+        shutil.copyfile(os.path.join(FILES, "Poppins-ExtraBold.ttf"), os.path.join(stage, "race.ttf"))
+        # run inside the folder: relative names need no escaping on any system
+        _run(["-f", "lavfi", "-i", canvas, "-vf", "ass=race.ass:fontsdir=.", "-frames:v", str(total)]
+             + _video_encode_args("mp4", crf=19) + [out], cwd=stage)
+    result = _video_out(out, "mp4")
+    result["props"].update({"bars": len(names), "rows": len(rows)})
+    return {"video": result}
+
+
 def video_generate_audiogram(inp, s, out_dir, cover=None):
     width = _even(int(s.get("width", 360)))
     height = _even(width / _ratio(s.get("aspect", "9:16")))
@@ -4451,12 +4563,12 @@ def video_timeline_auto_clip(inp, s, out_dir):
             if not segments:
                 raise Stop("video.clip-silent", "removing pauses would leave nothing, because this window is silent",
                            "choose a window where someone is speaking")
-    width, height = info["width"], info["height"]
+    width, height = _shown_width(info), info["height"]
     filters = []
     for index, (seg_start, seg_end) in enumerate(segments):
         a, b = start + seg_start, start + seg_end
         zoom = clipping.PUNCH_ZOOM if punch_in and index % 2 == 1 else 1.0
-        picture = f"[0:v]trim=start={a:.4f}:end={b:.4f},setpts=PTS-STARTPTS"
+        picture = f"[0:v]trim=start={a:.4f}:end={b:.4f},{_square(info)}setpts=PTS-STARTPTS"
         if zoom > 1.0:
             picture += (f",scale=trunc(iw*{zoom}/2)*2:trunc(ih*{zoom}/2)*2:flags=lanczos,"
                         f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
@@ -4596,6 +4708,7 @@ def video_audio_match_mix(inp, s, out_dir, reference=None, blueprint=None):
 
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
+    "audio.analyze.mono-compatibility": ("audio", audio_analyze_mono_compatibility),
     "audio.analyze.clipping": ("audio", audio_analyze_clipping),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
     "audio.analyze.spectrogram": ("audio", audio_analyze_spectrogram),
@@ -4653,6 +4766,7 @@ HANDLERS = {
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),
+    "video.effects.frame-screen": ("video", video_effects_frame_screen),
     "video.effects.hide-areas": ("video", video_effects_hide_areas),
     "video.encode.change-frame-rate": ("video", video_encode_change_fps),
     "video.encode.package-stream": ("video", video_encode_package_stream),
@@ -4666,6 +4780,7 @@ HANDLERS = {
     "video.frames.thumbnail": ("video", video_frames_thumbnail),
     "video.frames.to-sprite-sheet": ("video", video_frames_to_sprite_sheet),
     "video.generate.audiogram": ("audio", video_generate_audiogram),
+    "video.generate.chart-race": ("table", video_generate_chart_race),
     "video.stabilize.deshake": ("video", video_stabilize_deshake),
     "video.subtitle.add-track": ("video", video_subtitle_add_track),
     "video.subtitle.burn-in": ("video", video_subtitle_burn_in),

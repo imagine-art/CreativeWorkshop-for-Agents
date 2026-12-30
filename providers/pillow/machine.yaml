@@ -50,6 +50,7 @@ bindings:
   - image.adjust.tint@1
   - image.adjust.white-balance@1
   - image.filter.blur@1
+  - image.restore.lens-correction@1
   - image.filter.sharpen@1
   - image.filter.pixelate@1
   - image.filter.glitch@1
@@ -73,7 +74,7 @@ bindings:
   - design.brand.apply-kit@1
   - material.texture.channel-pack@1
 
-version: 0.4.1
+version: 0.4.4
 status: experimental
 license: Apache-2.0           # this adapter; Pillow itself is MIT-CMU
 maintainers: []

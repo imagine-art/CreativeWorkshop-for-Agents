@@ -35,7 +35,7 @@ bindings:
   - image.geometry.straighten@1
   - image.enhance.low-light@1
 
-version: 0.10.0
+version: 0.10.1
 status: experimental
 license: Apache-2.0
 maintainers: []

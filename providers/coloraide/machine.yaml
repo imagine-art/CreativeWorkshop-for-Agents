@@ -27,7 +27,7 @@ bindings:
   - color.palette.swatches@1
   - color.palette.export-tokens@1
   - color.generate.pattern@1
-version: 0.5.0
+version: 0.5.1
 status: experimental
 license: Apache-2.0
 maintainers: []

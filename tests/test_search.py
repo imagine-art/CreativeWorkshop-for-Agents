@@ -69,6 +69,8 @@ FIRST = {
     "strip location from video": "media.metadata.strip",
     "remove gps from photo": ("media.metadata.strip", "image.privacy.clean-share"),
     "lottie to mp4": "animation.render.video",
+    "lottie to json": "animation.lottie.convert",
+    "lottie to tgs": "animation.lottie.convert",
     "export lottie frames": "animation.render.frames",
     "rig a character": ("animation.character.rig-after-effects", "animation.rig-2d.from-layers"),
     "render a 3d model": ("3d.render.still", "3d.render.turntable"),
@@ -94,12 +96,22 @@ FIRST = {
     "fix a blurry photo": "image.restore.deblur",
     "unblur a photo": "image.restore.deblur",
     "open a cut list in Premiere": "video.timeline.export-edit",
+    "fix lens distortion": "image.restore.lens-correction",
+    "fix barrel distortion": "image.restore.lens-correction",
+    "remove chromatic aberration": "image.restore.lens-correction",
+    "remove color fringes": "image.restore.lens-correction",
+    "make a zine": "document.pdf.mini-zine",
+    "fold a pdf into a mini zine": "document.pdf.mini-zine",
 }
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",
     "miniature effect": "image.filter.tilt-shift",
     "remove echo": "audio.restore.dereverb",
     "remove echo from a recording": "audio.restore.dereverb",
+    "wide angle distortion": "image.restore.lens-correction",
+    "color fringing": "image.restore.lens-correction",
+    "one page zine": "document.pdf.mini-zine",
+    "8 page zine from one sheet": "document.pdf.mini-zine",
 }
 NOT_BUILT = ("translate a pdf", "convert docx to pdf")
 

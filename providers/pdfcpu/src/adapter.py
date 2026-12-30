@@ -158,29 +158,282 @@ def _stamp_boxes(text, desc, sizes, out_dir):
         return boxes
 
 
+def _places(pdf):
+    """Every place in this PDF that has a name. The old kind of list names them with a name (kept here as text), and
+    the new kind with a string (kept here as bytes)."""
+    old = pdf.Root.get("/Dests")
+    places = {str(name): place for name, place in old.items()} if isinstance(old, pikepdf.Dictionary) else {}
+    waiting, seen = [pdf.Root.get("/Names", pikepdf.Dictionary()).get("/Dests")], set()
+    while waiting:
+        node = waiting.pop()
+        if not isinstance(node, pikepdf.Dictionary) or node.objgen in seen:
+            continue
+        if node.is_indirect:
+            seen.add(node.objgen)
+        waiting.extend(node.get("/Kids", []))
+        names = list(node.get("/Names", []))
+        places.update((bytes(name), place) for name, place in zip(names[::2], names[1::2])
+                      if isinstance(name, pikepdf.String))
+    return places
+
+
+def _page_of(place):
+    if isinstance(place, pikepdf.Dictionary):
+        place = place.get("/D")
+    if isinstance(place, pikepdf.Array) and len(place) and isinstance(place[0], pikepdf.Dictionary):
+        return place[0].objgen
+    return None
+
+
+def _landing(places, holder):
+    """The page a bookmark or a link leads to, if it leads to one in this PDF."""
+    dest, action = holder.get("/Dest"), holder.get("/A")
+    if dest is None and isinstance(action, pikepdf.Dictionary) and action.get("/S") == "/GoTo":
+        dest = action.get("/D")
+    if isinstance(dest, pikepdf.Name):
+        dest = places.get(str(dest))
+    elif isinstance(dest, pikepdf.String):
+        dest = places.get(bytes(dest))
+    return _page_of(dest)
+
+
+def _forget_places(pdf, places, gone):
+    """Take the names of places on removed pages off the lists, so no name is left that leads nowhere."""
+    leaving = {name for name, place in places.items() if _page_of(place) in gone}
+    for name in leaving:
+        if isinstance(name, str):
+            del pdf.Root.Dests[name]
+    if any(isinstance(name, bytes) for name in leaving):
+        left = sorted((name for name in places if isinstance(name, bytes) and name not in leaving))
+        if left:
+            pdf.Root.Names.Dests = pdf.make_indirect(pikepdf.Dictionary(Names=pikepdf.Array(
+                [entry for name in left for entry in (pikepdf.String(name), places[name])])))
+        else:
+            del pdf.Root.Names["/Dests"]
+            if not len(pdf.Root.Names):
+                del pdf.Root["/Names"]
+
+
+def _page_labels(pdf):
+    """How a reader numbers each page (i, ii, 1, 2, A-1): the rule it falls under and its number there. Nothing
+    when the PDF has no numbering of its own, or one that cannot be read."""
+    try:
+        rules = sorted(((int(start), rule) for start, rule in pikepdf.NumberTree(pdf.Root.PageLabels).items()
+                        if isinstance(rule, pikepdf.Dictionary)), key=lambda found: found[0])
+        labels = []
+        for index in range(len(pdf.pages)):
+            start, rule = max((found for found in rules if found[0] <= index), key=lambda found: found[0],
+                              default=(index, pikepdf.Dictionary(S=pikepdf.Name.D, St=index + 1)))
+            labels.append((rule, int(rule.get("/St", 1)) + index - start))
+        return labels
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _number_pages(pdf, labels):
+    """Number the pages that are left as they were numbered before, so page 7 is still called 7."""
+    tree, before = pikepdf.NumberTree.new(pdf), None
+    for index, (rule, number) in enumerate(labels):
+        style = (str(rule.get("/S", "")), bytes(rule.get("/P", pikepdf.String(""))))
+        if before != (style, number - 1):
+            tree[index] = pikepdf.Dictionary({**{key: rule[key] for key in ("/S", "/P") if key in rule}, "/St": number})
+        before = (style, number)
+    pdf.Root.PageLabels = tree.obj
+
+
+def _kept_bookmarks(places, items, gone):
+    kept = []
+    for item in items:
+        opened = bool(item.children)
+        item.children[:] = _kept_bookmarks(places, item.children, gone)
+        if _landing(places, item.obj) in gone:      # the bookmark of a removed page goes, and the ones below it move up
+            kept.extend(item.children)
+        elif item.children or not opened or "/Dest" in item.obj or "/A" in item.obj:
+            kept.append(item)                       # a heading that only held removed pages goes as well
+    return kept
+
+
+def _kept_fields(fields, lost, depth=0):
+    """The form fields that are still shown on a page. A field that only a removed page showed goes with its value."""
+    kept = []
+    for field in fields:
+        if not isinstance(field, pikepdf.Dictionary):
+            continue
+        boxes = field.get("/Kids")
+        if isinstance(boxes, pikepdf.Array) and depth < 32:
+            field.Kids = pikepdf.Array(_kept_fields(boxes, lost, depth + 1))
+        if field.objgen in lost or (isinstance(boxes, pikepdf.Array) and not len(field.Kids)):
+            lost.add(field.objgen)
+        else:
+            kept.append(field)
+    return kept
+
+
+def _forget_tags(element, lost, depth=0):
+    """Empty a part of the reading order that is leaving, so its alternative text does not stay behind in the file."""
+    below = element.get("/K")
+    for part in (below if isinstance(below, pikepdf.Array) else [below]):
+        if isinstance(part, pikepdf.Dictionary) and part.get("/Type") not in ("/MCR", "/OBJR") and depth < 400:
+            _forget_tags(part, lost, depth + 1)
+    for key in [key for key in element.keys() if key not in ("/Type", "/S")]:
+        del element[key]
+    lost.add(element.objgen)
+
+
+def _kept_tags(element, gone, lost, seen, page=None, depth=0):
+    """Take what the removed pages showed out of one part of the reading order (the tags that a screen reader
+    follows). True when something of the part is left, False when nothing is, and None when the part never said
+    which page it belongs to: a picture's description often does not, and then it goes where its neighbours go."""
+    own = element.get("/Pg")
+    page = own.objgen if isinstance(own, pikepdf.Dictionary) else page
+    below = element.get("/K")
+    parts = list(below) if isinstance(below, pikepdf.Array) else [] if below is None else [below]
+    found = []
+    for part in parts:
+        if not isinstance(part, pikepdf.Dictionary):        # a number: a piece of the page this part is on
+            found.append(page not in gone)
+        elif part.get("/Type") in ("/MCR", "/OBJR"):        # a piece of a named page, or a link or field on it
+            where, thing = part.get("/Pg"), part.get("/Obj")
+            where = where.objgen if isinstance(where, pikepdf.Dictionary) else page
+            found.append(where not in gone and not (isinstance(thing, pikepdf.Dictionary) and thing.objgen in lost))
+        elif part.objgen in seen or depth > 400:
+            found.append(True)
+        else:
+            if part.is_indirect:
+                seen.add(part.objgen)
+            found.append(_kept_tags(part, gone, lost, seen, page, depth + 1))
+    if isinstance(own, pikepdf.Dictionary):
+        if own.objgen in gone:
+            del element["/Pg"]
+            found.append(False)
+        else:
+            found.append(True)
+    if True not in found:
+        return False if False in found else None
+    kept = [part for part, stays in zip(parts, found) if stays or (stays is None and depth)]
+    for part, stays in zip(parts, found):
+        if not stays and part not in kept and isinstance(part, pikepdf.Dictionary) \
+                and part.get("/Type") not in ("/MCR", "/OBJR"):
+            _forget_tags(part, lost)
+    if len(kept) != len(parts):
+        element.K = pikepdf.Array(kept)
+    return True
+
+
+def _keep_tags(pdf, gone, lost, numbers):
+    tags = pdf.Root.get("/StructTreeRoot")
+    if not isinstance(tags, pikepdf.Dictionary):
+        return
+    if _kept_tags(tags, gone, lost, set()) is False:        # every page with tags has left
+        tags.K = pikepdf.Array()
+    for key, kind in (("/ParentTree", pikepdf.NumberTree), ("/IDTree", pikepdf.NameTree)):
+        if isinstance(tags.get(key), pikepdf.Dictionary):
+            tree = kind(tags[key])
+            for name, found in list(tree.items()):
+                if name in numbers or (isinstance(found, pikepdf.Dictionary) and found.objgen in lost):
+                    del tree[name]
+
+
+def _keep_pages(inp, out, numbers):
+    """Write the PDF with only these pages, counted from 1. pdfcpu builds a new document around the pages, without
+    the bookmarks, attached files, title, page numbering, reading order and form, and with every link inside it
+    leading nowhere. Here the document stays and the other pages leave it, together with what led to them."""
+    with pikepdf.open(inp) as pdf:
+        labels = _page_labels(pdf)
+        places = _places(pdf)
+        kept = set(numbers)
+        removed = [index for index in range(len(pdf.pages)) if index + 1 not in kept]
+        pages = [pdf.pages[index] for index in removed]
+        for index in reversed(removed):
+            del pdf.pages[index]
+        left = {page.objgen for page in pdf.pages}
+        pages = [page for page in pages if page.objgen not in left]     # a page can be in a PDF twice
+        gone = {page.objgen for page in pages}
+        notes = [note for page in pages for note in page.obj.get("/Annots", []) if isinstance(note, pikepdf.Dictionary)]
+        lost = {note.objgen for note in notes if note.is_indirect}
+        tagged = {holder[key] for holders, key in ((notes, "/StructParent"), ([page.obj for page in pages], "/StructParents"))
+                  for holder in holders if isinstance(holder.get(key), int)}       # their numbers in the list of tags
+        for page in pages:      # whatever else still points at the page must not keep what was on it in the file
+            for key in list(page.obj.keys()):
+                del page.obj[key]
+        if "/Outlines" in pdf.Root:
+            try:
+                with pdf.open_outline() as outline:
+                    outline.root[:] = _kept_bookmarks(places, outline.root, gone)
+            except (pikepdf.OutlineStructureError, TypeError, ValueError):
+                pass        # bookmarks that cannot be followed stay as they are
+        for page in pdf.pages:
+            notes = list(page.obj.get("/Annots", []))
+            dropped = [note for note in notes if isinstance(note, pikepdf.Dictionary) and _landing(places, note) in gone]
+            if dropped:
+                lost.update(note.objgen for note in dropped if note.is_indirect)
+                tagged.update(note.StructParent for note in dropped if isinstance(note.get("/StructParent"), int))
+                if len(dropped) < len(notes):
+                    page.obj.Annots = pikepdf.Array([note for note in notes if not (
+                        isinstance(note, pikepdf.Dictionary) and _landing(places, note) in gone)])
+                else:
+                    del page.obj["/Annots"]
+        opening = pdf.Root.get("/OpenAction")
+        if opening is not None and _landing(places, pikepdf.Dictionary(
+                {"/Dest" if isinstance(opening, pikepdf.Array) else "/A": opening})) in gone:
+            del pdf.Root.OpenAction
+        _forget_places(pdf, places, gone)
+        _keep_tags(pdf, gone, lost, tagged)
+        form = pdf.Root.get("/AcroForm")
+        if isinstance(form, pikepdf.Dictionary) and isinstance(form.get("/Fields"), pikepdf.Array):
+            form.Fields = pikepdf.Array(_kept_fields(form.Fields, lost))
+            if isinstance(form.get("/CO"), pikepdf.Array):
+                form.CO = pikepdf.Array([field for field in form.CO
+                                         if isinstance(field, pikepdf.Dictionary) and field.objgen not in lost])
+        if labels:
+            _number_pages(pdf, [labels[number - 1] for number in sorted(kept)])
+        elif "/PageLabels" in pdf.Root:
+            del pdf.Root["/PageLabels"]
+        pdf.save(out)
+
+
+def _pages_left(command, inp, pages, out_dir):
+    """The numbers of the pages a pdfcpu command leaves, and how many there were. The command is tried on empty pages
+    whose sizes tell them apart, so a selection means what it always meant."""
+    with pikepdf.open(inp) as pdf:
+        count = len(pdf.pages)
+    with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+        empty, left = os.path.join(tmp, "empty.pdf"), os.path.join(tmp, "left.pdf")
+        with pikepdf.new() as pdf:
+            for index in range(count):
+                pdf.add_blank_page(page_size=(100 + index % 1000, 100 + index // 1000))
+            pdf.save(empty)
+        _run_on_pages(command + ["--pages", pages, "--", empty, left], pages, out_dir)
+        if not os.path.getsize(left):   # pdfcpu exits 0 when no page matches
+            return [], count
+        with pikepdf.open(left) as pdf:
+            sizes = [[round(float(side)) - 100 for side in page.mediabox[2:]] for page in pdf.pages]
+        return [1 + wide + 1000 * high for wide, high in sizes], count
+
+
 def delete_pages(inp, s, out_dir):
     pages = _chosen_pages(s.get("pages", "2"))
     out = os.path.join(out_dir, "document.pdf")
     try:
-        _run_on_pages(["pages", "remove", "--pages", pages, "--", inp, out], pages, out_dir)
+        left, count = _pages_left(["pages", "remove"], inp, pages, out_dir)
     except RuntimeError as exc:
         if "no pages remaining" in str(exc):
             raise ValueError(f"page selection {pages!r} is the whole PDF, and a PDF needs at least one page. "
                              "Leave out a page that you want to keep") from exc
         raise
-    result = _doc_out(out, out_dir, source=inp)
-    remaining = result["document"]["props"].get("pages")
-    if remaining is not None and remaining == _page_count(inp, out_dir):
+    if len(left) == count:
         raise ValueError(f"page selection {pages!r} matches no page in this PDF")
-    return result
+    _keep_pages(inp, out, left)
+    return _doc_out(out, out_dir, source=inp)
 
 
 def extract_pages(inp, s, out_dir):
     pages = _chosen_pages(s.get("pages", "1"))
     out = os.path.join(out_dir, "document.pdf")
-    _run_on_pages(["trim", "--pages", pages, "--", inp, out], pages, out_dir)
-    if os.path.getsize(out) == 0:  # pdfcpu exits 0 when no page matches
+    left, _ = _pages_left(["trim"], inp, pages, out_dir)
+    if not left:
         raise ValueError(f"page selection {pages!r} matches no page in this PDF")
+    _keep_pages(inp, out, left)
     return _doc_out(out, out_dir, source=inp)
 
 

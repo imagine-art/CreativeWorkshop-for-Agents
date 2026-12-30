@@ -1,0 +1,12 @@
+capability: audio.analyze.mono-compatibility
+version: 1.0.0
+summary: Find time intervals where stereo sound loses level when played in mono.
+inputs:
+  audio: { type: Audio, primary: true }
+outputs:
+  report: { type: Data, primary: true, description: "JSON with aggregate levels and timestamped cancellation intervals" }
+settings:
+  window_seconds: { type: number, minimum: 0.1, maximum: 5, default: 1, description: "duration of each analysis window in seconds" }
+  warning_loss_db: { type: number, minimum: -30, maximum: -3.1, default: -6, description: "warn at or below this mono-versus-stereo power change in dB" }
+  silence_db: { type: number, minimum: -100, maximum: -20, default: -60, description: "ignore windows whose stereo RMS is below this level in dBFS" }
+deterministic: true

@@ -23,12 +23,16 @@ from unittest.mock import patch
 import imageio_ffmpeg
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
 import areas  # noqa: E402
 import camera  # noqa: E402
 import adapter  # noqa: E402
 import speed_ramp  # noqa: E402
 import camera_move  # noqa: E402
 import slideshow  # noqa: E402
+import chart_race  # noqa: E402
+import frame_screen  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import subtitle_sync  # noqa: E402
 
@@ -57,6 +61,118 @@ class SlideshowPlanTests(unittest.TestCase):
 
     def test_without_music_every_picture_is_shown_once(self):
         self.assertEqual(slideshow.plan(3, fps=10, seconds=1.5), [(0, 15), (1, 15), (2, 15)])
+
+
+class ChartRaceTests(unittest.TestCase):
+    def table(self, text):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        path = os.path.join(folder, "table.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def test_the_table_is_read_with_gaps_carried_forward(self):
+        names, moments, rows = chart_race.read_table(self.table('Year,A,B\n2021,"1,200",\n2022,,5\n'))
+        self.assertEqual((names, moments, rows), (["A", "B"], ["2021", "2022"], [[1200.0, 0.0], [1200.0, 5.0]]))
+
+    def test_semicolon_tables_are_read(self):
+        names, _, rows = chart_race.read_table(self.table("Year;A;B\n1;2;3\n2;4;5\n"))
+        self.assertEqual((names, rows), (["A", "B"], [[2.0, 3.0], [4.0, 5.0]]))
+
+    def test_tables_that_cannot_race_are_refused_with_the_reason(self):
+        for text, reason in (("Year,A,B\n1,2,3\n", "two rows"), ("Year,A\n1,2\n2,3\n", "two named"),
+                             ("Year,A,A\n1,2,3\n2,3,4\n", "same name"), ("Year,A,B\n1,x,3\n2,3,4\n", "not a number"),
+                             ("Year,A,B\n1,-1,3\n2,3,4\n", "zero or more"), ("Year,A,B\n1,0,0\n2,0,0\n", "zero")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                chart_race.read_table(self.table(text))
+
+    def test_values_move_evenly_and_bars_glide_past_each_other(self):
+        shots = list(chart_race.frames([[10, 0], [10, 20]], fps=10, seconds_per_row=1, hold=1))
+        self.assertEqual(len(shots), 20)
+        self.assertEqual(shots[0], (0, [10, 0], [0.0, 1.0]))
+        self.assertAlmostEqual(shots[5][1][1], 10)
+        places = [shot[2][1] for shot in shots]
+        self.assertEqual(places, sorted(places, reverse=True))
+        self.assertTrue(any(0.1 < place < 0.9 for place in places))
+        self.assertLess(places[-1], 0.01)
+
+    def test_race_reaches_the_last_row_without_a_hold(self):
+        rows = [[100, 0], [0, 100]]
+        shots = list(chart_race.frames(rows, fps=10, seconds_per_row=1, hold=0))
+        self.assertEqual(len(shots), 10)
+        self.assertEqual(shots[0][:2], (0, rows[0]))
+        self.assertEqual(shots[-1][:2], (1, rows[-1]))
+
+    def test_a_race_that_is_too_long_is_refused(self):
+        with self.assertRaises(OverflowError):
+            next(chart_race.frames([[1, 2]] * 100, fps=10, seconds_per_row=10, hold=0))
+
+    def test_grid_lines_use_round_steps(self):
+        self.assertEqual([chart_race.nice_step(n) for n in (8, 100, 1700, 0.9)], [2, 50, 500, 0.5])
+
+    def test_colours_and_words_are_safe_in_the_drawing(self):
+        self.assertEqual(chart_race.ass_color("#f80"), "&H0088FF&")
+        with self.assertRaises(ValueError):
+            chart_race.ass_color("red")
+        drawing, _ = chart_race.script(["{\\b1}A", "B"], ["1", "2"], [[1, 2], [3, 4]], width=640, height=360, fps=10)
+        self.assertNotIn("{\\b1}", drawing)
+
+    def test_only_the_leading_bars_are_drawn(self):
+        drawing, total = chart_race.script(["Ant", "Bee", "Cat"], ["1", "2"], [[3, 2, 1], [3, 2, 1]],
+                                           width=640, height=360, fps=10, bars=2, hold=0)
+        self.assertEqual(total, 10)
+        self.assertEqual((drawing.count("}Ant\n"), drawing.count("}Cat\n")), (10, 0))
+
+
+class FrameScreenPlanTests(unittest.TestCase):
+    def test_zooms_are_filled_in_and_read_from_text(self):
+        self.assertEqual(frame_screen.read_zooms('[{"at": 1}]'),
+                         [{"at": 1.0, "duration": 2.5, "x": 0.5, "y": 0.5, "zoom": 2.0}])
+        self.assertEqual(frame_screen.read_zooms(""), [])
+
+    def test_zooms_that_cannot_be_followed_are_refused_with_the_reason(self):
+        for value, reason in (("{", "JSON"), ({"at": 1}, "list"), ([{"x": 0.5}], "needs a time"),
+                              ([{"at": 1, "speed": 2}], "unknown fields: speed"), ([{"at": 1, "x": 2}], "from 0 to 1"),
+                              ([{"at": 1, "zoom": True}], "number"), ([{"at": 3}, {"at": 1}], "time order"),
+                              ([{"at": n} for n in range(33)], "at most 32")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                frame_screen.read_zooms(value)
+
+    def test_a_zoom_moves_in_holds_and_moves_out(self):
+        path = frame_screen.camera_path(frame_screen.read_zooms([{"at": 1, "duration": 3}]), 0.5)
+        self.assertEqual([(f["t"], f["zoom"]) for f in path], [(1, 1), (1.5, 2), (3.5, 2), (4, 1)])
+
+    def test_zooms_that_overlap_glide_without_zooming_out(self):
+        zooms = frame_screen.read_zooms([{"at": 1, "duration": 3, "x": 0.2}, {"at": 3, "x": 0.8, "zoom": 3}])
+        path = frame_screen.camera_path(zooms, 0.5)
+        self.assertEqual([(f["t"], f["zoom"], f["x"]) for f in path],
+                         [(1, 1, 0.2), (1.5, 2, 0.2), (3, 2, 0.2), (3.5, 3, 0.8), (5, 3, 0.8), (5.5, 1, 0.8)])
+
+    def test_times_of_the_camera_always_increase(self):
+        zooms = frame_screen.read_zooms([{"at": 1, "duration": 0.4}, {"at": 1.1}])
+        times = [f["t"] for f in frame_screen.camera_path(zooms, 3)]
+        self.assertEqual(times, sorted(set(times)))
+
+    def test_the_recording_keeps_its_shape_inside_the_padding(self):
+        self.assertEqual(frame_screen.layout(1920, 1080, 1920, 1080, 0.1, 0), (192, 108, 1536, 864, 0))
+        left, top, w, h, radius = frame_screen.layout(1920, 1080, 1080, 1920, 0, 0.1)
+        self.assertEqual((left, w, h), (0, 1080, 608))
+        self.assertEqual(top, (1920 - 608) // 2)
+        self.assertAlmostEqual(radius, 60.8)
+
+    def test_it_composes_larger_only_as_far_as_the_recording_has_detail(self):
+        zooms = frame_screen.read_zooms([{"at": 0, "zoom": 3}])
+        self.assertEqual(frame_screen.supersample([], 3840, 640, 1280, 720), 1)
+        self.assertEqual(frame_screen.supersample(zooms, 1280, 1100, 1280, 720), 1280 / 1100)
+        self.assertEqual(frame_screen.supersample(zooms, 8000, 1100, 1920, 1080), 2)
+
+    def test_one_or_two_colours(self):
+        self.assertEqual(frame_screen.colours("#ff0000"), ((255, 0, 0), (255, 0, 0)))
+        self.assertEqual(frame_screen.colours("000000, #0000ff"), ((0, 0, 0), (0, 0, 255)))
+        for bad in ("red", "#123456,#123456,#123456", ""):
+            with self.assertRaises(ValueError):
+                frame_screen.colours(bad)
 
 
 class CameraTests(unittest.TestCase):
@@ -1224,6 +1340,101 @@ class FFmpegAdapterTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"beats_sec": times}, f)
         return path
+
+    def chart_race(self, text, **settings):
+        path = os.path.join(self.tmp, "table.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return self.invoke("video.generate.chart-race@1", "table", path, settings)
+
+    def race_pixel(self, video, at, x, y):
+        raw = subprocess.run([FFMPEG, "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1", "-vf",
+                              f"format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"],
+                             check=True, capture_output=True).stdout
+        return tuple(raw)
+
+    def test_chart_race_draws_the_bars_and_swaps_their_places(self):
+        out = self.chart_race("Year,Red,Blue\n2021,100,10\n2022,100,400\n", width=640, height=360, fps=10,
+                              hold=1, colors="#ff0000,#0000ff", background="#000000")
+        self.assertIn("result", out, out)
+        out = out["result"]["outputs"]["video"]
+        self.assertEqual((out["props"]["width"], out["props"]["height"], out["props"]["bars"]), (640, 360, 2))
+        self.assertAlmostEqual(out["props"]["duration"], 2.0, delta=0.15)
+        x = 640 // 2 - 140          # just right of where the bars begin
+        first, last = self.race_pixel(out["path"], 0, x, 100), self.race_pixel(out["path"], 1.9, x, 100)
+        self.assertGreater(first[0], 180)       # red leads at the start
+        self.assertGreater(last[2], 180)        # blue has overtaken it
+        self.assertLess(last[0], 80)
+
+    def test_chart_race_refuses_a_bad_table_and_a_bad_colour(self):
+        for text, settings in (("Year,A,B\n1,x,2\n2,3,4\n", {}), ("Year,A,B\n1,1,2\n2,3,4\n", {"background": "blue"})):
+            path = os.path.join(self.tmp, "table.csv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            res = self.call({"method": "invoke", "params": {"capability": "video.generate.chart-race@1",
+                                       "inputs": {"table": {"path": path, "format": "csv"}},
+                                       "settings": settings, "output_dir": self.tmp}})[0]
+            self.assertEqual(res["error"]["data"]["code"], "video.bad-table", res)
+
+    def screen_pixel(self, video, at, point):
+        raw = subprocess.check_output([FFMPEG, "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1", "-vf",
+                                       f"format=rgb24,crop=1:1:{point[0]}:{point[1]}", "-f", "rawvideo", "-"])
+        return tuple(raw)
+
+    def screen_recording(self):
+        """Red with a blue patch near the bottom right corner, and sound."""
+        path = os.path.join(self.tmp, "screen.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=red:size=320x180:rate=15:duration=2,drawbox=x=240:y=135:w=60:h=30:color=blue:t=fill",
+                        "-f", "lavfi", "-i", "sine=duration=2", "-pix_fmt", "yuv420p", path],
+                       check=True, capture_output=True)
+        return path
+
+    def test_frame_screen_puts_the_recording_on_a_background_with_round_corners(self):
+        res = self.invoke("video.effects.frame-screen@1", "video", self.screen_recording(),
+                          {"background": "#00ff00", "padding": 0.1, "corner_radius": 0.2, "shadow": 0})
+        self.assertIn("result", res, res)
+        out = res["result"]["outputs"]["video"]
+        self.assertEqual((out["props"]["width"], out["props"]["height"], out["props"]["zooms"]), (320, 180, 0))
+        self.assertAlmostEqual(out["props"]["duration"], 2.0, delta=0.1)
+        self.assertTrue(out["props"]["has_audio"])
+        # the recording is 256x144 at (32, 18): its very corner is rounded away
+        for point, colour in (((5, 5), (0, 255, 0)), ((34, 20), (0, 255, 0)), ((160, 90), (255, 0, 0))):
+            self.assertColor(self.screen_pixel(out["path"], 0.5, point), colour)
+
+    def test_frame_screen_keeps_square_corners_opaque(self):
+        recording = self.screen_recording()
+        for radius in (0, 0.0005):
+            with self.subTest(radius=radius):
+                res = self.invoke("video.effects.frame-screen@1", "video", recording,
+                                  {"background": "#000000", "padding": 0.1, "corner_radius": radius, "shadow": 0})
+                path = res["result"]["outputs"]["video"]["path"]
+                self.assertColor(self.screen_pixel(path, 0.5, (160, 90)), (255, 0, 0))
+
+    def test_frame_screen_casts_a_shadow_below_the_recording(self):
+        res = self.invoke("video.effects.frame-screen@1", "video", self.screen_recording(),
+                          {"background": "#ffffff", "padding": 0.1, "shadow": 1})
+        path = res["result"]["outputs"]["video"]["path"]
+        below, above = self.screen_pixel(path, 0, (160, 165)), self.screen_pixel(path, 0, (160, 2))
+        self.assertLess(below[0], above[0] - 30)
+
+    def test_frame_screen_zooms_to_the_point_and_back(self):
+        res = self.invoke("video.effects.frame-screen@1", "video", self.screen_recording(),
+                          {"background": "#00ff00", "padding": 0.1, "ease": 0.2,
+                           "zooms": [{"at": 0.4, "duration": 1.2, "x": 0.85, "y": 0.83, "zoom": 4}]})
+        self.assertIn("result", res, res)
+        path = res["result"]["outputs"]["video"]["path"]
+        self.assertColor(self.screen_pixel(path, 0.1, (160, 90)), (255, 0, 0))
+        self.assertColor(self.screen_pixel(path, 1.0, (160, 90)), (0, 0, 255))     # the patch now fills the middle
+        self.assertColor(self.screen_pixel(path, 1.9, (160, 90)), (255, 0, 0))
+
+    def test_frame_screen_says_why_it_cannot_be_made(self):
+        video = self.screen_recording()
+        for settings, code in (({"background": "green"}, "video.bad-colour"),
+                               ({"zooms": "[{}]"}, "video.bad-zooms"),
+                               ({"zooms": [{"at": 30}]}, "video.bad-zooms")):
+            res = self.invoke("video.effects.frame-screen@1", "video", video, settings)
+            self.assertEqual(res["error"]["data"]["code"], code, res)
 
     def test_slideshow_shows_each_picture_for_the_given_seconds(self):
         pictures = [self.still("red.png", "red"), self.still("lime.png", "lime"), self.still("blue.png", "blue")]
@@ -4991,6 +5202,24 @@ class AutoClipTests(unittest.TestCase):
         self.assertTrue(20.0 <= loud[0]["end"] <= 23.0, loud[0])
         self.assertTrue(20.0 <= quiet[0]["start"] <= 23.0, quiet[0])
         self.assertTrue(41.0 <= quiet[0]["end"] <= 44.0, quiet[0])
+
+    def test_auto_clip_keeps_the_shape_of_widescreen_tape(self):
+        """HDV and DV store a wide picture in fewer or more pixels than players show."""
+        for stored, pixels in (("1280x360", "1/2"), ("480x360", "4/3")):
+            tape = os.path.join(self.tmp, stored + ".mp4")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.talk, "-t", "26", "-vf", f"scale={stored.replace('x', ':')},setsar={pixels}",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", tape], check=True, capture_output=True)
+            for aspect, shape in (("keep", (640, 360)), ("1:1", (360, 360)), ("9:16", (198, 352))):
+                with self.subTest(stored=stored, aspect=aspect):
+                    made = self.edited(tape, {"aspect_ratio": aspect})
+                    seen = self.probe(made["path"])
+                    self.assertEqual((seen["width"], seen["height"]), shape)
+                    facts = subprocess.run([FFMPEG, "-hide_banner", "-i", made["path"]], capture_output=True, text=True).stderr
+                    self.assertIn("SAR 1:1", facts)
+                    straight = self.edited(self.talk, {"aspect_ratio": aspect, "end": 26})
+                    compared = subprocess.run([FFMPEG, "-hide_banner", "-i", made["path"], "-i", straight["path"], "-lavfi", "ssim", "-f", "null", "-"],
+                                              capture_output=True, text=True).stderr
+                    self.assertGreater(float(re.search(r"All:([\d.]+)", compared).group(1)), 0.85)
 
     def test_find_clips_respects_length_limits_and_count(self):
         _, data = self.found({"min_duration": 15, "max_duration": 20, "max_clips": 2})

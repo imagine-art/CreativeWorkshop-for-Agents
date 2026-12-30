@@ -2,6 +2,7 @@
 
 The adapter handles the protocol and keeps image processing local to this provider.
 """
+import bisect
 import codecs
 import io
 import json
@@ -31,7 +32,7 @@ from PIL import (
 )
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from image_inputs import _float_to_16bit, _open, _several_frames, _text_font, _to_8bit  # noqa: E402
+from image_inputs import _float_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
@@ -68,6 +69,12 @@ def _props(image, fmt):
 def _for_export(image, fmt):
     if fmt == "webp" and image.mode == "RGB" and _has_alpha(image):
         return image.convert("RGBA")
+    if fmt == "tiff" and _has_alpha(image) and image.mode not in ("LA", "PA", "RGBA"):
+        # A TIFF has no transparent palette entry and no transparent colour: only a channel can say it.
+        if image.mode.startswith("I;16"):
+            raise ValueError("a TIFF cannot keep the transparent colour of a 16-bit gray picture. "
+                             "Convert it to PNG, which can")
+        return image.convert("LA" if image.mode in ("1", "L") else "RGBA")
     if fmt != "jpeg":
         return image
     # JPEG has no transparency, so lay transparent pixels on white.
@@ -740,6 +747,174 @@ def tilt_shift(image, s):
     result.info.pop("icc_profile", None)
     return result
 
+
+# ---------------------------------------------------------------- lens correction
+
+_LENS_FITS = ("fill", "whole", "none")
+
+
+class _LensCurve:
+    """The division model: a point at radius r in the photo (1 = its corner) belongs at r / (1 - k1 r^2 - k2 r^4).
+
+    Positive values push the edges outward, which straightens barrel distortion; negative values pull them in,
+    which straightens pincushion distortion. The model stays smooth for strong barrel lenses, where a polynomial
+    would fold the corners over.
+    """
+
+    SAMPLES = 4096
+
+    def __init__(self, k1, k2):
+        self.photo = [i / self.SAMPLES for i in range(self.SAMPLES + 1)]
+        self.corrected = []
+        for r in self.photo:
+            r2 = r * r
+            below = 1.0 - k1 * r2 - k2 * r2 * r2
+            rising = 1.0 + k1 * r2 + 3.0 * k2 * r2 * r2       # the slope times below squared
+            if below <= 0.05 or rising <= 0.05:
+                raise ValueError(
+                    f"distortion {k1:g} with edge_distortion {k2:g} is too strong: the corrected photo would fold "
+                    "over itself near the corners. Use smaller values")
+            self.corrected.append(r / below)
+        self.reach = self.corrected[-1]
+
+    def forward(self, r):
+        """Where a photo radius from 0 to 1 belongs once corrected."""
+        position = r * self.SAMPLES
+        i = min(int(position), self.SAMPLES - 1)
+        t = position - i
+        return self.corrected[i] + (self.corrected[i + 1] - self.corrected[i]) * t
+
+    def back(self, u):
+        """The photo radius that belongs at corrected radius u; past the photo it keeps going outward."""
+        if u >= self.reach:
+            return 1.0 + (u - self.reach)
+        i = bisect.bisect_right(self.corrected, u) - 1
+        low, high = self.corrected[i], self.corrected[i + 1]
+        return self.photo[i] + (u - low) / (high - low) / self.SAMPLES
+
+
+def _lens_border_radii(width, height, count=720):
+    """The edge of the frame all around the centre, as radii where 1 is a corner."""
+    cx, cy = width / 2.0, height / 2.0
+    half_diagonal = math.hypot(cx, cy)
+    edges = [1.0]  # The angular samples can miss the exact corners.
+    for i in range(count):
+        angle = 2.0 * math.pi * i / count
+        dx, dy = abs(math.cos(angle)), abs(math.sin(angle))
+        reach = min(cx / dx if dx > 1e-12 else float("inf"), cy / dy if dy > 1e-12 else float("inf"))
+        edges.append(min(1.0, reach / half_diagonal))
+    return edges
+
+
+def _lens_zoom(width, height, curve, fit):
+    """How much to enlarge the corrected photo: fill leaves no empty edges, whole keeps all of the photo."""
+    if fit == "none":
+        return 1.0
+    ratios = [b / curve.forward(b) for b in _lens_border_radii(width, height)]
+    return max(ratios) if fit == "fill" else min(ratios)
+
+
+def _lens_mesh(width, height, margin, curve, zoom, scale, step):
+    """Quads that take each output cell from where its corners are in the photo (with margin on each side)."""
+    cx, cy = width / 2.0, height / 2.0
+    half_diagonal = math.hypot(cx, cy)
+    xs = list(range(0, width, step)) + [width]
+    ys = list(range(0, height, step)) + [height]
+
+    def source(x, y):
+        dx, dy = (x - cx) / zoom, (y - cy) / zoom
+        u = math.hypot(dx, dy) / half_diagonal
+        f = (curve.back(u) / u if u > 1e-12 else 1.0) * scale
+        return cx + dx * f + margin, cy + dy * f + margin
+
+    rows = [[source(x, y) for x in xs] for y in ys]
+    mesh = []
+    for j in range(len(ys) - 1):
+        top, bottom = rows[j], rows[j + 1]
+        for i in range(len(xs) - 1):
+            ul, ur, ll, lr = top[i], top[i + 1], bottom[i], bottom[i + 1]
+            mesh.append(((xs[i], ys[j], xs[i + 1], ys[j + 1]),
+                         (ul[0], ul[1], ll[0], ll[1], lr[0], lr[1], ur[0], ur[1])))
+    return mesh
+
+
+def _extend_edges(band, margin):
+    """Repeat the outermost pixels outwards, so sampling just past the edge finds the edge colour."""
+    width, height = band.size
+    out = Image.new(band.mode, (width + 2 * margin, height + 2 * margin))
+    out.paste(band, (margin, margin))
+    out.paste(band.crop((0, 0, width, 1)).resize((width, margin)), (margin, 0))
+    out.paste(band.crop((0, height - 1, width, height)).resize((width, margin)), (margin, margin + height))
+    tall = height + 2 * margin
+    out.paste(out.crop((margin, 0, margin + 1, tall)).resize((margin, tall)), (0, 0))
+    out.paste(out.crop((margin + width - 1, 0, margin + width, tall)).resize((margin, tall)), (margin + width, 0))
+    return out
+
+
+def lens_correction(image, s):
+    k1 = float(s.get("distortion", 0.0))
+    k2 = float(s.get("edge_distortion", 0.0))
+    red = float(s.get("red_fringe", 0.0))
+    blue = float(s.get("blue_fringe", 0.0))
+    fit = str(s.get("fit", "fill"))
+    for name, value, limit in (("distortion", k1, 0.5), ("edge_distortion", k2, 0.5),
+                               ("red_fringe", red, 2.0), ("blue_fringe", blue, 2.0)):
+        if not math.isfinite(value) or not -limit <= value <= limit:
+            raise ValueError(f"{name} must be between {-limit:g} and {limit:g}, got {value:g}")
+    if fit not in _LENS_FITS:
+        raise ValueError(f"fit must be one of {', '.join(_LENS_FITS)}, got {fit!r}")
+
+    if image.mode not in ("L", "LA", "RGB", "RGBA"):
+        image = image.convert("RGBA" if _has_alpha(image) else "RGB")
+    elif image.mode in ("RGB", "L") and _has_alpha(image):
+        image = image.convert("RGBA" if image.mode == "RGB" else "LA")
+    gray = image.mode in ("L", "LA")
+    if gray:
+        red = blue = 0.0                     # one gray layer has no colour fringes to line up
+    if k1 == 0.0 and k2 == 0.0 and red == 0.0 and blue == 0.0:
+        return image.copy()
+
+    width, height = image.size
+    curve = _LensCurve(k1, k2)
+    zoom = _lens_zoom(width, height, curve, fit)
+    half_diagonal = math.hypot(width / 2.0, height / 2.0)
+    # Colour layers may reach a little past the edge; there they repeat the edge instead of turning black.
+    margin = 2 + math.ceil(half_diagonal * max(abs(red), abs(blue)) / 100.0 * 1.5)
+    step = max(4, math.ceil(max(width, height) / 256))
+
+    alpha_mode = image.mode in ("LA", "RGBA")
+    # Premultiplied, so colours hidden under transparent pixels do not bleed into the edges.
+    work = image.convert({"LA": "La", "RGBA": "RGBa"}.get(image.mode, image.mode))
+    bands = work.split()
+    meshes = {}
+
+    def resample(band, scale):
+        if scale not in meshes:
+            meshes[scale] = _lens_mesh(width, height, margin, curve, zoom, scale, step)
+        return _extend_edges(band, margin).transform(
+            (width, height), Image.Transform.MESH, meshes[scale], Image.Resampling.BICUBIC)
+
+    if gray:
+        scales = [1.0] * len(bands)
+    else:
+        # A layer that is too large by red_fringe percent is read that much further out, which shrinks it back.
+        scales = [1.0 + red / 100.0, 1.0, 1.0 + blue / 100.0] + [1.0] * (len(bands) - 3)
+    moved = [resample(band, scale) for band, scale in zip(bands, scales)]
+    result = Image.merge(work.mode, moved).convert(image.mode)
+
+    # Where the corrected frame reaches past the photo there is nothing to show: make it transparent.
+    inside = Image.new("L", (width, height), 255).transform(
+        (width, height), Image.Transform.MESH,
+        _lens_mesh(width, height, 0, curve, zoom, 1.0, step), Image.Resampling.NEAREST, fillcolor=0)
+    if inside.getextrema()[0] < 255:
+        if not alpha_mode:
+            result = result.convert("LA" if gray else "RGBA")
+        alpha = ImageChops.multiply(result.getchannel("A"), inside)
+        result.putalpha(alpha)
+    result.info.pop("icc_profile", None)
+    return result
+
+
 def vignette(image, s):
     strength = float(s.get("strength", 0.5))
     radius = float(s.get("radius", 0.85))
@@ -1237,7 +1412,7 @@ def animated_extract_frames(inp_path, s, output_dir):
     max_frames = int(s.get("max_frames", 0))
     out = os.path.join(output_dir, "frames.zip")
     frames = []
-    with Image.open(inp_path) as im, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with _reading(inp_path) as im, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for idx, source in enumerate(_playback_frames(im, max_frames)):
             frame = _to_8bit(ImageOps.exif_transpose(source)).convert("RGBA")
             duration = int(im.info.get("duration", 100))
@@ -1279,7 +1454,7 @@ def composite_overlay(image, s):
 
     base = image.convert("RGBA")
     if ov_path:
-        with Image.open(ov_path) as ov_im:
+        with _reading(ov_path) as ov_im:
             ov = _in_colors_of(_to_8bit(ImageOps.exif_transpose(ov_im)), image)
     else:
         ov = base.copy()
@@ -1308,7 +1483,7 @@ def composite_blend(image, s):
 
     base = image.convert("RGB")
     if top_path:
-        with Image.open(top_path) as top_im:
+        with _reading(top_path) as top_im:
             layer = _in_colors_of(_to_8bit(ImageOps.exif_transpose(top_im)), image).resize(base.size, Image.Resampling.LANCZOS)
             top = layer.convert("RGB")
     else:
@@ -1346,7 +1521,7 @@ def composite_mask(image, s):
     invert_mask = bool(s.get("invert", False))
     rgba = image.convert("RGBA")
     if mask_path:
-        with Image.open(mask_path) as m_im:
+        with _reading(mask_path) as m_im:
             mask = _to_8bit(ImageOps.exif_transpose(m_im))
             if _has_alpha(mask):  # transparent parts of the mask hide the picture, whatever colour they store
                 mask = Image.alpha_composite(Image.new("RGBA", mask.size, "black"), mask.convert("RGBA"))
@@ -1445,7 +1620,7 @@ def animated_color_adjust(inp_path, s, output_dir):
     contrast = float(s.get("contrast", 0.0))
     saturation = float(s.get("saturation", 0.0))
     frames, durations = [], []
-    with Image.open(inp_path) as im:
+    with _reading(inp_path) as im:
         src_fmt = (im.format or "").lower()
         fmt = "webp" if src_fmt == "webp" else "gif"
         loop = im.info.get("loop")  # a GIF without a loop count plays once, and 0 would repeat it forever
@@ -1622,7 +1797,7 @@ def sprite_unpack(image, atlas_path, output_dir):
 
 def extract_sheet_panels(ref, settings, output_dir):
     image = ImageOps.exif_transpose(_open(ref, require_single_frame=True))
-    if image.info.get("png_depth_loss") or image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA"):
+    if image.info.get("depth_loss") or image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA"):
         raise ValueError("Convert the sheet to an 8-bit RGB, grayscale or palette PNG before splitting")
     panels = panel_rectangles(image, settings)
     out = os.path.join(output_dir, "panels.zip")
@@ -1717,7 +1892,7 @@ def compress_web_budget(image_ref, s, output_dir):
     max_size_bytes = max_size_kb * 1024
     strict_lossless = bool(s.get("strict_lossless", False))
 
-    with Image.open(file_path) as source:
+    with _reading(file_path) as source:
         if _several_frames(source):
             raise ValueError("WebP budget compression requires a single-frame image to avoid losing frames")
         img = ImageOps.exif_transpose(source)
@@ -1803,6 +1978,7 @@ IMAGE_TO_IMAGE = {
     "image.adjust.tint": tint,
     "image.adjust.white-balance": white_balance,
     "image.filter.blur": blur,
+    "image.restore.lens-correction": lens_correction,
     "image.filter.sharpen": sharpen,
     "image.filter.pixelate": pixelate,
     "image.filter.glitch": glitch,
@@ -1832,6 +2008,7 @@ KEEPS_16_BIT = (
 
 # Resampling and filtering need real pixel values, not palette indexes or single bits.
 NEEDS_PIXELS = (
+    "image.restore.lens-correction",
     "image.geometry.scale",
     "image.geometry.resize",
     "image.geometry.rotate",
@@ -1911,13 +2088,21 @@ def invoke(params):
     keeps_depth = capability in KEEPS_16_BIT or capability == "animation.sprite.unpack" or (
         capability == "image.format.convert" and settings["format"] in ("png", "tiff")) or (
         capability == "image.geometry.slice" and settings.get("format", "png") == "png")
-    if image.info.pop("png_depth_loss", False) and keeps_depth and capability != "image.analyze.properties":
-        raise ValueError("Cannot preserve 16-bit color PNG samples. Convert to 8-bit explicitly before editing.")
+    if image.info.pop("depth_loss", False) and keeps_depth and capability != "image.analyze.properties":
+        raise ValueError(f"Cannot preserve 16-bit color {source_format.upper()} samples. "
+                         "Convert to 8-bit explicitly before editing.")
     if not keeps_depth:
         image = _to_8bit(image)
-    elif image.mode == "F" and capability != "image.analyze.properties" and settings.get("format") != "tiff":
-        # Only a TIFF can keep these as they are, and a report is about the file itself.
-        image = _float_to_16bit(image)
+    elif capability != "image.analyze.properties":      # a report is about the file itself
+        # Pillow reads signed 16-bit TIFF grays as mode I. PNG only stores unsigned samples.
+        if image.mode == "I" and settings.get("format") != "tiff":
+            low, high = image.getextrema()
+            if low < 0 or high > 65535:
+                raise ValueError("Integer grayscale values outside 0 to 65535 cannot be preserved in PNG. Save as TIFF.")
+            image = image.convert("I;16")
+        # Only a TIFF can keep float samples as they are.
+        image = (_float_to_16bit(image) if image.mode == "F" and settings.get("format") != "tiff"
+                 else _plain_16bit(image))
     if capability in NEEDS_PIXELS and image.mode in ("RGB", "L") and _has_alpha(image):
         image = image.convert("RGBA" if image.mode == "RGB" else "LA")
     if (image.mode in ("P", "PA", "1") and capability in NEEDS_PIXELS) or (image.mode == "CMYK" and (

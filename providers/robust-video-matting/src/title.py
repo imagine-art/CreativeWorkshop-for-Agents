@@ -8,8 +8,14 @@ from pathlib import Path
 import numpy as np
 import uharfbuzz as hb
 from bidi import algorithm as bidi
+from bidi.mirror import MIRRORED
 
 DEFAULTS = ("NotoSans.ttf", "Vazirmatn.ttf", "NotoSansDevanagari.ttf")
+# Each opening bracket and the bracket that closes it, as in Unicode's BidiBrackets.txt (15.0). The partner is always
+# the bracket's mirror, so python-bidi's mirror table has them, apart from four pairs that Unicode 14 added.
+CLOSING = {a: b for a, b in MIRRORED.items() if unicodedata.category(a) == "Ps"}
+CLOSING.update((chr(a), chr(a + 1)) for a in (0x2E55, 0x2E57, 0x2E59, 0x2E5B))
+EQUIVALENT = {"\u232a": "\u3009"}        # U+232A closes what U+3009 closes: they are canonical equivalents
 
 
 def fonts(path=None):
@@ -25,7 +31,56 @@ def fonts(path=None):
     return result
 
 
+def resolve_bracket_pairs(state):
+    """Give both brackets of a pair one direction: rule N0 of Unicode's bidirectional algorithm (UAX #9, with BD16),
+    which python-bidi's older module lacks. It belongs between the module's weak and neutral steps."""
+    strong = {"L": "L", "R": "R", "EN": "R", "AN": "R"}     # the rule counts numbers as right to left
+    closers = set(CLOSING.values())
+    runs = [(run["sor"], state["chars"][run["start"]:run["start"] + run["length"]]) for run in state["runs"]]
+    # Two things make the module's runs differ from Unicode's, and then what its weak step decided can differ too, so
+    # such a line is left as it was. directions() keeps zero-width characters as marks, and one alone in an embedding
+    # is a run of its own. And the module nests to level 61 where Unicode goes to 125.
+    if any(chars[0]["level"] >= 60 or all(char["orig"] == "BN" for char in chars) for _, chars in runs):
+        return
+    for start_direction, chars in runs:
+        chars = [char for char in chars if char["orig"] != "BN"]        # the rule reads a run without them
+        embedding = "LR"[chars[0]["level"] % 2]
+        types = [strong.get(char["type"]) for char in chars]
+        stack, pairs = [], []
+        for position, char in enumerate(chars):
+            if char["type"] != "ON":        # a bracket pairs only while it is neutral: an override makes it a letter
+                continue
+            if char["ch"] in CLOSING:
+                if len(stack) == 63:        # the rule keeps 63 open: with no room for one more, the run has no pairs
+                    pairs = []
+                    break
+                partner = CLOSING[char["ch"]]
+                stack.append((EQUIVALENT.get(partner, partner), position))
+            elif char["ch"] in closers:
+                for depth in range(len(stack) - 1, -1, -1):
+                    if stack[depth][0] == EQUIVALENT.get(char["ch"], char["ch"]):
+                        pairs.append((stack[depth][1], position))
+                        del stack[depth:]
+                        break
+        for opening, closing in sorted(pairs):
+            inside = {types[i] for i in range(opening + 1, closing)} - {None}
+            if embedding in inside:
+                side = embedding
+            elif inside:        # only the other direction inside: go by the text before the pair
+                side = next((types[i] for i in range(opening - 1, -1, -1) if types[i]), start_direction)
+            else:
+                continue
+            for bracket in (opening, closing):
+                types[bracket] = chars[bracket]["type"] = side
+                for mark in range(bracket + 1, len(chars)):     # the marks after a bracket go with it
+                    if chars[mark]["orig"] != "NSM":
+                        break
+                    types[mark] = chars[mark]["type"] = side
+
+
 def directions(line):
+    if any(char in "\u2066\u2067\u2068\u2069" for char in line):       # python-bidi's older module cannot order them
+        raise ValueError("Direction isolates (U+2066 to U+2069) are not supported. Remove them from the title.")
     state = bidi.get_empty_storage()
     state["base_level"] = bidi.get_base_level(line)
     state["base_dir"] = ("L", "R")[state["base_level"]]
@@ -37,6 +92,7 @@ def directions(line):
             char["type"] = "NSM"
     bidi.explicit_embed_and_overrides(state)
     bidi.resolve_weak_types(state)
+    resolve_bracket_pairs(state)
     bidi.resolve_neutral_types(state, False)
     bidi.resolve_implicit_levels(state, False)
     bidi.reorder_resolved_levels(state, False)
