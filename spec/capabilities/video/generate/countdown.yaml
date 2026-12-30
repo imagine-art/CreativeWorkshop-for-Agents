@@ -1,0 +1,23 @@
+capability: video.generate.countdown
+version: 1.0.0
+summary: Render a countdown slate video with a beep on each number and a final tone.
+inputs:
+  spec: { type: Data, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  start:      { type: integer, minimum: 1, maximum: 30, default: 5, description: "first number on the slate" }
+  width:      { type: integer, minimum: 160, maximum: 3840, default: 1280, description: "video width in pixels" }
+  height:     { type: integer, minimum: 90, maximum: 2160, default: 720, description: "video height in pixels" }
+  fps:        { type: integer, minimum: 8, maximum: 60, default: 25, description: "frames per second" }
+  font_size:  { type: integer, minimum: 0, maximum: 800, default: 0, description: "digit size in pixels; 0 scales with the frame height" }
+  background: { type: string, default: black, description: "slate background colour" }
+  color:      { type: string, default: white, description: "number and progress colour" }
+  beep_hz:    { type: number, minimum: 200, maximum: 2000, default: 880, description: "pitch of the beep on each number except the last" }
+  final_hz:   { type: number, minimum: 200, maximum: 2400, default: 1320, description: "pitch of the final tone" }
+  beep_ms:    { type: number, minimum: 40, maximum: 400, default: 120, description: "length of each beep in milliseconds" }
+  hold:       { type: number, minimum: 0.4, maximum: 3, default: 1, description: "seconds each number stays on screen" }
+  label:      { type: string, default: "", description: "optional words under the number" }
+  end_text:   { type: string, default: "", description: "optional last card after 1, such as GO" }
+  progress:   { type: boolean, default: true, description: "draw a bar that fills as the count goes down" }
+deterministic: true

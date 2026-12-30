@@ -102,6 +102,7 @@ bindings:
   - video.frames.to-sprite-sheet@1
   - video.generate.audiogram@1
   - video.generate.chart-race@1
+  - video.generate.countdown@1
   - video.stabilize.deshake@1
   - video.subtitle.add-track@1
   - video.subtitle.burn-in@1
