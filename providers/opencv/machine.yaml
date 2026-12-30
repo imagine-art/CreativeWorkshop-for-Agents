@@ -29,6 +29,7 @@ fusable: false
 
 bindings:
   - image.adjust.brighten-faces@1
+  - image.composite.long-screenshot@1
   - image.composite.merge-exposures@1
   - image.composite.panorama@1
   - video.analyze.global-motion@1

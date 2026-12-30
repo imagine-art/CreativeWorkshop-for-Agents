@@ -91,6 +91,7 @@ bindings:
   - video.effects.hide-areas@1
   - video.encode.change-frame-rate@1
   - video.encode.compress@1
+  - video.encode.fit-size@1
   - video.encode.package-stream@1
   - video.format.convert@1
   - video.format.to-animation@1
