@@ -14,6 +14,9 @@ import uuid
 import zipfile
 from urllib.parse import quote
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import tracked_changes  # noqa: E402
+
 PROVIDER = "pandoc"
 
 TO_FORMAT = {
@@ -261,17 +264,28 @@ def convert_markup(inp, s, out_dir):
                          "props": {"format": fmt, "bytes": os.path.getsize(out)}}}
 
 
+def extract_tracked_changes(inp, s, out_dir):
+    with tempfile.TemporaryDirectory(dir=os.path.abspath(out_dir)) as tmp:
+        return tracked_changes.extract(os.path.abspath(_bin()), os.path.abspath(inp), s, os.path.abspath(out_dir), tmp)
+
+
+CAPABILITIES = {
+    "document.convert.markup": convert_markup,
+    "document.extract.tracked-changes": extract_tracked_changes,
+}
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
-    if cap != "document.convert.markup":
+    if cap not in CAPABILITIES:
         raise LookupError(cap)
-    return {"outputs": convert_markup(params["inputs"]["document"]["path"],
-                                      params.get("settings") or {}, params["output_dir"])}
+    return {"outputs": CAPABILITIES[cap](params["inputs"]["document"]["path"],
+                                         params.get("settings") or {}, params["output_dir"])}
 
 
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": _version(),
-            "bindings": ["document.convert.markup@1"]}
+            "bindings": [f"{name}@1" for name in CAPABILITIES]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}
@@ -295,7 +309,7 @@ def main():
                 resp = _error(rid, "protocol.unknown-method", f"unknown method {req.get('method')!r}", "use describe or invoke")
             else:
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
-        except MissingResource as exc:
+        except (MissingResource, tracked_changes.NotReadable) as exc:
             resp = _error(rid, "provider.failed", str(exc), exc.fix)
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"pandoc does not implement {exc}", "check machine.yaml bindings")

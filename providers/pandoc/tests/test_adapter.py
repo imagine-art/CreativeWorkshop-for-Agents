@@ -16,7 +16,7 @@ ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SAMPLE_MD = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md")
 
 
-class PandocTests(unittest.TestCase):
+class AdapterCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
 
@@ -31,6 +31,8 @@ class PandocTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
+
+class PandocTests(AdapterCase):
     def test_markdown_to_html_and_docx(self):
         html = self.call({"method": "invoke", "params": {
             "capability": "document.convert.markup@1", "settings": {"format": "html", "standalone": True},
@@ -402,6 +404,231 @@ class PandocTests(unittest.TestCase):
                     with open(path, "w", encoding=encoding) as f:
                         f.write(body)
                     self.assertIn(text, self.text(path, "html"))
+
+
+W = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+     'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" '
+     'xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" '
+     'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+     'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"')
+CLIENT = 'w:id="1" w:author="Client" w:date="2026-12-01T10:00:00Z"'
+LAWYER = 'w:id="2" w:author="Lawyer" w:date="2026-12-02T11:30:00Z"'
+
+
+def run(text, tag="t", look=""):
+    return f'<w:r>{look}<w:{tag} xml:space="preserve">{text}</w:{tag}></w:r>'
+
+
+def paragraph(*parts, style=""):
+    return "<w:p>" + (f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else "") + "".join(parts) + "</w:p>"
+
+
+def added(text, who=CLIENT, tag="ins"):
+    return f"<w:{tag} {who}>{run(text)}</w:{tag}>"
+
+
+def removed(text, who=CLIENT):
+    return f"<w:del {who}>{run(text, 'delText')}</w:del>"
+
+
+def commented(number, *parts):
+    return (f'<w:commentRangeStart w:id="{number}"/>' + "".join(parts) +
+            f'<w:commentRangeEnd w:id="{number}"/><w:r><w:commentReference w:id="{number}"/></w:r>')
+
+
+def comment(number, text, who="Client"):
+    return (f'<w:comment w:id="{number}" w:author="{who}" w:date="2026-12-01T10:00:00Z">'
+            f'<w:p w14:paraId="0000000{number}">{run(text)}</w:p></w:comment>')
+
+
+def text_box(*boxes):
+    """One drawing. With several boxes it is a group of shapes."""
+    inside = "".join(f"<w:txbxContent>{box}</w:txbxContent>" for box in boxes)
+    return ('<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:txbx>' + inside + "</wps:txbx></w:drawing></mc:Choice>"
+            "<mc:Fallback><w:pict>" + inside + "</w:pict></mc:Fallback></mc:AlternateContent></w:r>")
+
+
+class TrackedChangesTests(AdapterCase):
+    """Word files are written here part by part, so that each test shows exactly what Word would have saved."""
+
+    def word(self, *body, name="contract.docx", **parts):
+        types = "http://schemas.openxmlformats.org/package/2006/content-types"
+        package = "http://schemas.openxmlformats.org/package/2006/relationships"
+        office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+        roots = {"comments": "comments", "commentsExtended": "w15:commentsEx", "footnotes": "footnotes", "header1": "hdr", "footer2": "ftr",
+                 "styles": "styles"}
+        path = os.path.join(self.tmp, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml", f'<Types xmlns="{types}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.'
+                       'relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>')
+            z.writestr("_rels/.rels", f'<Relationships xmlns="{package}"><Relationship Id="r1" Type="{office}officeDocument" '
+                       'Target="word/document.xml"/></Relationships>')
+            z.writestr("word/document.xml", f"<w:document {W}><w:body>{''.join(body)}</w:body></w:document>")
+            links = "".join(f'<Relationship Id="r{i}" Type="{office}{part.rstrip("0123456789")}" Target="{part}.xml"/>'
+                            for i, part in enumerate(parts, 2))
+            z.writestr("word/_rels/document.xml.rels", f'<Relationships xmlns="{package}">{links}</Relationships>')
+            for part, inside in parts.items():
+                tag = roots[part] if ":" in roots[part] else "w:" + roots[part]
+                z.writestr(f"word/{part}.xml", f"<{tag} {W}>{inside}</{tag}>")
+        return path
+
+    def reply(self, path, **settings):
+        return self.call({"method": "invoke", "params": {
+            "capability": "document.extract.tracked-changes@1", "settings": {"show": "all", **settings},
+            "inputs": {"document": {"path": path, "format": "docx"}}, "output_dir": self.tmp}})[0]
+
+    def changes(self, path, **settings):
+        reply = self.reply(path, **settings)
+        self.assertNotIn("error", reply)
+        outputs = reply["result"]["outputs"]
+        with open(outputs["changes"]["path"], encoding="utf-8") as f:
+            data = json.load(f)
+        with open(outputs["report"]["path"], encoding="utf-8") as f:
+            self.report = f.read()
+        self.warnings = " ".join(outputs["changes"]["props"].get("warnings", []))
+        return data
+
+    def listed(self, path, *keys, **settings):
+        return [tuple(e.get(key) for key in keys) for e in self.changes(path, **settings)["changes"]]
+
+    def test_lists_who_changed_what_and_where(self):
+        path = self.word(paragraph(run("Payment"), style="Heading1"),
+                         paragraph(run("The fee is "), removed("5,000"), added("3,000", LAWYER), run(" dollars.")),
+                         paragraph(removed("The client may cancel at any time.")),
+                         styles='<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>')
+        data = self.changes(path)
+        self.assertEqual(data["changes"][0], {
+            "number": 1, "kind": "deletion", "author": "Client", "date": "2026-12-01T10:00:00Z", "text": "5,000",
+            "before": "The fee is ", "after": "3,000 dollars.", "where": "body", "heading": "Payment"})
+        self.assertEqual([(e["kind"], e["author"], e["text"]) for e in data["changes"][1:]], [
+            ("insertion", "Lawyer", "3,000"), ("deletion", "Client", "The client may cancel at any time.")])
+        self.assertEqual(data["authors"], ["Client", "Lawyer"])
+        self.assertEqual((data["counts"]["insertions"], data["counts"]["deletions"], data["counts"]["unread_letters"]), (1, 2, 0))
+        self.assertEqual(self.warnings, "")
+        self.assertIn("The fee is <del>5,000</del><ins>3,000</ins> dollars.", self.report)
+        self.assertIn("Found: 1 insertion, 2 deletions.", self.report)
+        self.changes(path, show="comments")
+        self.assertNotIn("The fee", self.report)
+
+    def test_comments_quote_their_text_and_name_the_comment_they_answer(self):
+        extended = ('<w15:commentEx w15:paraId="00000003" w15:done="1"/>'
+                    '<w15:commentEx w15:paraId="00000004" w15:paraIdParent="00000003" w15:done="1"/>')
+        path = self.word(paragraph(run("Due in "), commented(3, commented(4, run("30 days"))), run(".")),
+                         paragraph(commented(5, removed("No refunds."))),
+                         comments=comment(3, "Make it 60?") + comment(4, "Agreed.", "Lawyer") + comment(5, "Why?") + comment(6, "Attached to nothing"),
+                         commentsExtended=extended)
+        self.assertEqual(self.listed(path, "number", "author", "text", "on", "reply_to", "resolved", show="comments"), [
+            (1, "Client", "Make it 60?", "30 days", None, True), (2, "Lawyer", "Agreed.", "30 days", 1, True),
+            (3, "Client", "Why?", "No refunds.", None, False), (5, "Client", "Attached to nothing", "", None, False)])
+        self.assertIn("Reply to 1 (resolved)", self.report)
+        self.assertIn("Due in <sup>[1]</sup><sup>[2]</sup>30 days.", self.report)
+        self.assertRegex(self.report, r"(?s)attached to no text.*Attached to nothing")
+
+    def test_a_comment_can_span_paragraphs(self):
+        start, end = commented(3, "\0").split("\0")
+        path = self.word(paragraph(run("Before. "), start, run("One")), paragraph(run("two"), end, run(" after")), comments=comment(3, "Hm"))
+        self.assertEqual(self.listed(path, "on"), [("One\ntwo",)])
+
+    def test_moved_text_is_not_shown_as_deleted(self):
+        path = self.word(paragraph(added("Clause 4", tag="moveFrom")), paragraph(run("x")), paragraph(added("Clause 4", tag="moveTo")))
+        self.assertEqual(self.listed(path, "kind", "author", "text"), [("moved-from", "Client", "Clause 4"), ("moved-to", "Client", "Clause 4")])
+        self.assertEqual(self.changes(path)["counts"]["moves"], 1)
+
+    def test_reads_tables_notes_and_page_margins(self):
+        note = '<w:footnote w:id="7">' + paragraph(removed("old note")) + "</w:footnote>"
+        path = self.word("<w:tbl><w:tr><w:tc>" + paragraph(added("cell")) + "</w:tc></w:tr></w:tbl>",
+                         paragraph(run("See"), '<w:r><w:footnoteReference w:id="7"/></w:r>'),
+                         footnotes=note, header1=paragraph(run("Draft "), added("two")), footer2=paragraph(removed("Secret")))
+        self.assertEqual(sorted(self.listed(path, "where", "kind", "text")), [
+            ("body", "insertion", "cell"), ("footer", "deletion", "Secret"), ("header", "insertion", "two"), ("note", "deletion", "old note")])
+
+    def test_a_text_box_does_not_hide_the_paragraph_it_is_attached_to(self):
+        path = self.word(paragraph(run("Start "), added("one"), text_box(paragraph(run("Box "), added("two"))), removed("three"), run(" end")),
+                         paragraph(added("four")))
+        self.assertEqual(self.listed(path, "text", "before", "after"), [
+            ("one", "Start ", " end"), ("three", "Start one", " end"), ("two", "Box ", ""), ("four", "", "")])
+        self.assertEqual(self.warnings, "")
+
+    def test_reads_every_box_of_a_group_and_a_box_inside_a_box(self):
+        inner = paragraph(run("c "), text_box(paragraph(added("three"))))
+        path = self.word(paragraph(run("a "), text_box(paragraph(added("one")), paragraph(added("two"))), text_box(inner), run("z")))
+        self.assertEqual(self.listed(path, "text"), [("one",), ("two",), ("three",)])
+        self.assertEqual(self.warnings, "")
+
+    def test_reads_titles_and_other_paragraphs_with_a_special_style(self):
+        names = ("Title", "Subtitle", "Author", "Date", "Abstract", "Source Code", "Definition Term", "Definition")
+        styles = "".join(f'<w:style w:type="paragraph" w:styleId="S{i}"><w:name w:val="{name}"/></w:style>' for i, name in enumerate(names))
+        path = self.word(*(paragraph(run("Old "), added(name), style=f"S{i}") for i, name in enumerate(names)), paragraph(run("Text")), styles=styles)
+        self.assertEqual(self.listed(path, "text"), [(name,) for name in names])
+        self.assertEqual(self.warnings, "")
+
+    def test_joins_the_pieces_of_one_edit_and_keeps_nested_edits_apart(self):
+        inside = f"<w:ins {CLIENT}>{run('kept ')}<w:del {LAWYER}>{run('struck', 'delText')}</w:del></w:ins>"
+        path = self.word(paragraph(added("one "), added("two "), added("three", LAWYER)), paragraph(inside))
+        self.assertEqual(self.listed(path, "kind", "author", "text"), [
+            ("insertion", "Client", "one two "), ("insertion", "Lawyer", "three"),
+            ("insertion", "Client", "kept "), ("deletion", "Lawyer", "struck")])
+        self.assertEqual(self.warnings, "")
+
+    def test_says_what_it_does_not_list(self):
+        look = f"<w:rPr><w:b/><w:rPrChange {CLIENT}><w:rPr/></w:rPrChange></w:rPr>"
+        split = f"<w:p><w:pPr><w:rPr><w:ins {CLIENT}/></w:rPr></w:pPr>{run('same')}</w:p>"
+        unknown = "<w:future>" + added("unseen") + "</w:future>"
+        data = self.changes(self.word(paragraph(run("bold", look=look)), split, paragraph(run("a"), unknown)))
+        self.assertEqual({k: data["counts"][k] for k in ("formatting", "paragraph_breaks")}, {"formatting": 1, "paragraph_breaks": 1})
+        self.assertIn("look of the text", self.warnings)
+        self.assertIn("a paragraph was only split", self.warnings)
+        self.assertIn("counted but not listed", self.report)
+        self.assertEqual((data["changes"], data["counts"]["unread_letters"]), ([], 6))
+        self.assertIn("6 letters of changed text could not be read", self.warnings)
+
+    def test_show_picks_changes_or_comments(self):
+        path = self.word(paragraph(commented(3, added("new"))), comments=comment(3, "Why?"))
+        self.assertEqual(self.listed(path, "kind"), [("comment",), ("insertion",)])
+        self.assertEqual(self.listed(path, "kind", show="changes"), [("insertion",)])
+        self.assertEqual(self.listed(path, "kind", show="comments"), [("comment",)])
+
+    def test_the_report_keeps_text_as_text_and_urdu_from_the_right(self):
+        urdu = "\u0646\u06cc\u0627 \u0645\u0639\u0627\u06c1\u062f\u06c1"
+        path = self.word(paragraph(added("&lt;script&gt;alert(1)&lt;/script&gt;")), paragraph(added(urdu)))
+        self.assertEqual(self.listed(path, "text"), [("<script>alert(1)</script>",), (urdu,)])
+        self.assertNotIn("<script", self.report)
+        self.assertIn(f'<p dir="auto"><ins>{urdu}</ins></p>', self.report)
+
+    def test_a_document_without_changes_gives_an_empty_list(self):
+        data = self.changes(self.word(paragraph(run("Final text"))))
+        self.assertEqual((data["changes"], data["authors"], set(data["counts"].values())), ([], [], {0}))
+        self.assertIn("Found: none.", self.report)
+
+    def test_reads_a_file_whose_folder_has_letters_outside_english(self):
+        path = self.word(paragraph(added("new")), name="\u0645\u062d\u0645\u062f \u0639\u0644\u06cc/Jos\u00e9.docx")
+        self.assertEqual(self.listed(path, "text"), [("new",)])
+
+    def test_explains_files_it_cannot_read(self):
+        def file(name, data):
+            path = os.path.join(self.tmp, name)
+            with open(path, "wb") as f:
+                f.write(data)
+            return path
+        whole = self.word(paragraph(run("x")))
+        cut = self.word(f"<w:p>{run('x')}", name="cut.docx")
+        entity = self.word(paragraph(added("x")), name="entity.docx")
+        with zipfile.ZipFile(entity) as z:
+            parts = {name: z.read(name) for name in z.namelist()}
+        parts["word/document.xml"] = b'<!DOCTYPE d [<!ENTITY a "aaaa">]>' + parts["word/document.xml"]
+        with zipfile.ZipFile(entity, "w") as z:
+            for name, data in parts.items():
+                z.writestr(name, data)
+        with open(whole, "rb") as f:
+            half = f.read()[:300]
+        for path, words in ((file("locked.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600)), "password"),
+                            (SAMPLE_MD, "only Word files"), (file("half.docx", half), "only Word files"),
+                            (cut, "damaged"), (entity, "document type")):
+            with self.subTest(words=words):
+                error = self.reply(path)["error"]["data"]
+                self.assertIn(words, error["message"])
+                self.assertNotIn("supported markup", error["fix"])
 
 
 if __name__ == "__main__":

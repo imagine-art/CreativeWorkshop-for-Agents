@@ -1,0 +1,11 @@
+capability: document.extract.tracked-changes
+version: 1.0.0
+summary: List the tracked changes and comments in a Word file (DOCX), with who made each one, when, and the text around it.
+inputs:
+  document: { type: Document, primary: true, description: "a Word file (.docx) with tracked changes or comments" }
+outputs:
+  changes: { type: Data, primary: true, description: "every insertion, deletion, moved text and comment in reading order, as JSON" }
+  report: { type: Document, description: "a page to read or print, with removed words struck through and added words underlined" }
+settings:
+  show: { type: string, enum: [all, changes, comments], default: all, description: "tracked changes and comments, or only one of them" }
+deterministic: true

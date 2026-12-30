@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- List every tracked change and comment in a Word document, with who made it, when, and the text around it.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Setup works from PowerShell 7 on Windows.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.

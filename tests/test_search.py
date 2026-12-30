@@ -61,6 +61,8 @@ FIRST = {
     "what language is spoken": "audio.transcribe.detect-language",
     "write subtitles from speech": "audio.transcribe.subtitles",
     "pdf to word": "document.convert.pdf-to-docx",
+    "tracked changes in a word document": "document.extract.tracked-changes",
+    "list the comments in a word file": "document.extract.tracked-changes",
     "unlock pdf": "document.pdf.decrypt",
     "sign a pdf": "document.sign.apply",
     "remove exif from photo": "media.metadata.strip",
