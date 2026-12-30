@@ -19,6 +19,7 @@ import coloring_page  # noqa: E402
 import depth  # noqa: E402
 import connect_dots  # noqa: E402
 import low_light  # noqa: E402
+import pencil_sketch  # noqa: E402
 import screen_print  # noqa: E402
 import string_art  # noqa: E402
 import surface_maker  # noqa: E402
@@ -658,6 +659,20 @@ def convert_coloring_page(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": props}}
 
 
+def convert_pencil_sketch(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    sketch, notes, details = pencil_sketch.draw(rgb, alpha, s)
+    out = os.path.join(out_dir, "sketch.png")
+    dpi = _resolution(inp)
+    mode = "RGB" if sketch.ndim == 3 else "L"
+    Image.fromarray(sketch, mode).save(out, **({"dpi": dpi} if dpi else {}))
+    h, w = sketch.shape[:2]
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 HANDLERS = {
     "image.composite.clean-plate": composite_clean_plate,
     "image.convert.connect-the-dots": connect_dots.make,
@@ -667,6 +682,7 @@ HANDLERS = {
     "image.composite.mockup": composite_mockup,
     "image.convert.coloring-page": convert_coloring_page,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,
+    "image.convert.pencil-sketch": convert_pencil_sketch,
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,

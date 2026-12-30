@@ -1,0 +1,14 @@
+capability: image.convert.pencil-sketch
+version: 1.0.0
+summary: Turn a photo into a realistic graphite, charcoal or coloured pencil drawing with tonal shading, directional hatching strokes and paper grain.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or illustration; transparent parts become paper, and a cutout keeps a soft pencil edge" }
+outputs:
+  image: { type: Image, primary: true, description: "an 8-bit PNG drawing (grayscale for graphite or charcoal on white paper, RGB for warm paper or colour pencil); props tell the style, paper, mean tone, dark share and any warnings" }
+settings:
+  style:          { type: string, enum: [graphite, charcoal, colored], default: graphite, description: "graphite draws fine HB/2B pencil tones; charcoal uses bolder, darker, softer strokes with deep shadows; colored keeps muted coloured-pencil pigment over the shading" }
+  stroke:         { type: number, minimum: 0, maximum: 1, default: 0.55, description: "strength of contour lines and edge accents (0 is pure tonal shading with no outlines, 1 draws dark crisp pencil lines)" }
+  shading:        { type: number, minimum: 0, maximum: 1, default: 0.55, description: "amount of tonal shading and directional cross-hatching in midtones and shadows (0 is a light outline sketch, 1 adds rich layered hatching)" }
+  paper:          { type: string, enum: [none, smooth, textured, warm], default: textured, description: "paper surface behind the drawing: none is flat white, smooth has fine grain, textured has cold-press sketchbook tooth that breaks up strokes, warm adds cream paper tint with tooth" }
+  color_strength: { type: number, minimum: 0, maximum: 1, default: 0.65, description: "saturation of coloured-pencil pigment when style is colored (ignored for graphite and charcoal)" }
+deterministic: true

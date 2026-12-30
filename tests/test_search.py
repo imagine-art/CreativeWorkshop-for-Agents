@@ -111,6 +111,10 @@ FIRST = {
     "make a coloring page from a photo": "image.convert.coloring-page",
     "colouring page": "image.convert.coloring-page",
     "photo to coloring book page": "image.convert.coloring-page",
+    "pencil sketch": "image.convert.pencil-sketch",
+    "turn a photo into a pencil drawing": "image.convert.pencil-sketch",
+    "graphite drawing from photo": "image.convert.pencil-sketch",
+    "colored pencil sketch": "image.convert.pencil-sketch",
 }
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",
@@ -123,6 +127,8 @@ NEAR_THE_TOP = {
     "8 page zine from one sheet": "document.pdf.mini-zine",
     "turn a photo into line art": "image.convert.coloring-page",
     "kids coloring sheet": "image.convert.coloring-page",
+    "charcoal sketch effect": "image.convert.pencil-sketch",
+    "sketchbook hatching drawing": "image.convert.pencil-sketch",
     "print address labels": "document.generate.labels",
     "name badges from a list": "document.generate.labels",
 }
