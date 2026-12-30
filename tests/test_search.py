@@ -33,6 +33,8 @@ FIRST = {
     "blur faces in a video": "video.effects.blur-faces",
     "transparent signature from a photo": "image.background.signature",
     "remove paper background from signature": "image.background.signature",
+    "make white background transparent": "image.background.color-to-transparent",
+    "color to alpha": "image.background.color-to-transparent",
     "caption my video": ("video.subtitle.burn-in", "video.subtitle.add-track", "video.social.post-kit"),
     "generate subtitles from a video": "video.subtitle.generate",
     "remove background": "image.background.remove",
