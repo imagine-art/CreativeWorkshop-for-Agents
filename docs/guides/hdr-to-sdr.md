@@ -23,4 +23,5 @@ contrast. The brightest point is read from the file; set `--peak_nits` if the re
 - A video that is not HDR is refused instead of being changed.
 - Dolby Vision profile 5 is refused: its colours cannot be converted this way. Profiles with an HDR10 or HLG base
   picture are converted from that base.
-- The output is 8-bit H.264 with the first sound track. Other tracks and subtitles are left out.
+- The output is 8-bit H.264 and keeps compatible sound and subtitle tracks.
+  Check the output warnings for tracks that could not be included.

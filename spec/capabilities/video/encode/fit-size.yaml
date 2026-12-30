@@ -1,0 +1,13 @@
+capability: video.encode.fit-size
+version: 1.0.0
+summary: Make a video fit under a file size limit, such as 10 MB for chat, email or an upload form.
+inputs:
+  video: { type: Video, primary: true, description: "the video that is too large" }
+outputs:
+  video: { type: Video, primary: true, description: "H.264 MP4 at or under the target size" }
+settings:
+  target_mb: { type: number, minimum: 0.1, maximum: 100000, default: 10, description: "size limit in megabytes of 1,000,000 bytes" }
+  sound: { type: string, enum: [keep, remove], default: keep, description: "remove leaves every bit for the picture" }
+  resize: { type: string, enum: [auto, keep], default: auto, description: "auto makes the picture smaller when the size limit leaves too little detail" }
+  preset: { type: string, enum: [veryfast, fast, medium, slow], default: medium, description: "encoding speed; slower looks a little better" }
+deterministic: true
