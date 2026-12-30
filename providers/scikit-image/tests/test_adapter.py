@@ -325,7 +325,7 @@ class ScikitImageTests(AdapterTestCase):
                 self.assertIsNone(edges.crop((20, 0, 80, 32)).getbbox())
                 self.assertIsNotNone(edges.crop((5, 0, 15, 32)).getbbox())
 
-    def test_animations_and_pages_are_read_by_their_first_picture(self):
+    def test_measurements_read_the_first_picture_of_animations_and_pages(self):
         with Image.open(IMG) as im:
             first = im.convert("RGB").resize((72, 48))
         other = Image.new("RGB", first.size, (255, 0, 0))
@@ -339,9 +339,30 @@ class ScikitImageTests(AdapterTestCase):
                 first.save(path, save_all=True, append_images=[other, other.rotate(90)], **options)
                 got = self.invoke("image.analyze.sharpness@1", {}, path)["result"]["outputs"]["report"]["props"]
                 self.assertAlmostEqual(got["blur_score"], want["blur_score"], delta=0.05)
-                denoised = self.pictures(("image.filter.denoise@1", {"strength": 0.02}, path))[0].convert("RGB")
-                self.assertEqual(denoised.size, first.size)
-                self.assertLess(max(ImageStat.Stat(ImageChops.difference(denoised, first)).mean), 12)
+
+    def test_tools_that_make_a_picture_refuse_animations_and_pages_before_writing(self):
+        first = Image.new("RGB", (72, 48), (40, 90, 160))
+        others = [Image.new("RGB", first.size, (255, 0, 0)), Image.new("RGB", first.size, (0, 255, 0))]
+        single = os.path.join(self.tmp, "single.png")
+        first.save(single)
+        for ext in ("png", "tiff", "webp", "gif"):
+            path = os.path.join(self.tmp, f"several.{ext}")
+            first.save(path, save_all=True, append_images=others, **({"lossless": True} if ext == "webp" else {}))
+            for cap, settings, extra in (("image.filter.denoise@1", {"strength": 0.02}, {}),
+                                         ("image.filter.edge-detect@1", {"method": "sobel"}, {}),
+                                         ("image.enhance.low-light@1", {}, {}),
+                                         ("image.convert.coloring-page@1", {}, {}),
+                                         ("material.texture.maps@1", {}, {}),
+                                         ("image.color.match@1", {}, {"reference": single}),
+                                         ("image.color.match@1", {}, {"reference": path, "image": single})):
+                with self.subTest(ext=ext, cap=cap, extra=sorted(extra)):
+                    out_dir = os.path.join(self.tmp, f"out-{ext}-{cap[:-2]}-{len(extra)}")
+                    os.makedirs(out_dir)
+                    inputs = {"image": {"path": path}, **{k: {"path": v} for k, v in extra.items()}}
+                    reply = self.call({"method": "invoke", "params": {"capability": cap, "settings": settings,
+                                                                      "inputs": inputs, "output_dir": out_dir}})[0]
+                    self.assertIn("single-frame", reply.get("error", {}).get("message", ""))
+                    self.assertEqual(os.listdir(out_dir), [])
 
     def test_a_gif_with_one_picture_is_read_like_a_png(self):
         image = Image.new("RGB", (64, 48), (250, 250, 250))

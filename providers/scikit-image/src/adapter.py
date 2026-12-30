@@ -655,10 +655,23 @@ HANDLERS = {
 }
 
 
+# These measure the first picture of an animation or a file of pages. Every other tool makes a new picture from it,
+# which would drop the rest of the frames or pages. A clean plate checks each of its three moments itself.
+READ_FIRST_PICTURE = {"image.analyze.compare", "image.analyze.sharpness"}
+OWN_CHECK = {"image.composite.clean-plate"}
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise LookupError(cap)
+    if cap not in READ_FIRST_PICTURE | OWN_CHECK:
+        for name, item in params["inputs"].items():
+            if name == "palette":       # the colours of a procedural texture, not a picture
+                continue
+            with Image.open(item["path"]) as image:
+                if _several_frames(image):
+                    raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
     first = "palette" if cap == "material.generate.procedural" else "image"
     others = {name: item["path"] for name, item in params["inputs"].items() if name != first}
     return {"outputs": HANDLERS[cap](params["inputs"][first]["path"],
