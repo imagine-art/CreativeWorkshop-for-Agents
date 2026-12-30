@@ -38,6 +38,7 @@ bindings:
   - document.pdf.split-bookmarks@1
   - document.scan.cleanup@1
   - document.extract.attachments@1
+  - document.extract.links@1
   - vector.convert.to-svg@1
 
 version: 0.12.0

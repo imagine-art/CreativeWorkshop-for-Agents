@@ -1,0 +1,22 @@
+capability: document.extract.links
+version: 1.0.0
+summary: Extract hyperlinks, internal page jumps, mailto addresses, and anchor text with bounding boxes from a PDF as structured JSON.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  links: { type: Data, primary: true, description: "JSON report of all extracted PDF links, anchor text, bounding boxes, and domain summary" }
+settings:
+  kind:
+    type: string
+    enum: [all, external, internal]
+    default: all
+    description: filter extracted links to all, external (URI/mailto/remote), or internal page jumps
+  include_anchor_text:
+    type: boolean
+    default: true
+    description: extract the visible text inside each link's bounding rectangle
+  deduplicate:
+    type: boolean
+    default: false
+    description: return each unique link target once (keeping its first occurrence)
+deterministic: true
