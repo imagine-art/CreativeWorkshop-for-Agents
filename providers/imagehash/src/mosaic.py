@@ -216,6 +216,9 @@ def build(source, photos, settings, out_dir, prepare):
     shape = SHAPES[str(settings.get("photo_shape", "square"))]
     tint = float(settings.get("tint", 0.3))
     with Image.open(source) as image:
+        if album._several_frames(image):
+            # Photos with several frames are left out of the ZIP; the picture itself cannot be left out
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         picture = prepare(image, flatten=False)
         if "icc_profile" in image.info:
             picture.info["icc_profile"] = image.info["icc_profile"]

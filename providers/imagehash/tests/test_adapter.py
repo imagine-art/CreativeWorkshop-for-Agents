@@ -615,6 +615,20 @@ class PhotoMosaic(unittest.TestCase):
         self.assertEqual((props["photos"], props["photos_skipped"]), (1, 3))
         self.assertIn("no photos", self.build(Image.new("RGB", (50, 50)), {"notes.txt": b"hello"})[1]["message"])
 
+    def test_a_picture_with_several_frames_or_pages_is_refused(self):
+        frames = [Image.new("RGB", (50, 50), c) for c in ("red", "blue", "green")]
+        for ext, kind in (("gif", "GIF"), ("webp", "WEBP"), ("png", "PNG"), ("tif", "TIFF")):
+            with self.subTest(ext=ext):
+                _, error = self.build(frames[0], self.plain("green"),
+                                      save={"format": kind, "save_all": True, "append_images": frames[1:], "duration": 100})
+                self.assertIn("single-frame", error["message"])
+                self.assertFalse(os.path.exists(os.path.join(self.tmp, "mosaic.png")))
+
+    def test_a_phone_photo_with_a_small_preview_is_still_a_picture(self):
+        _, props = self.build(Image.new("RGB", (50, 50), "red"), self.plain("green"),
+                              save={"format": "MPO", "save_all": True, "append_images": [Image.new("RGB", (8, 8), "blue")]})
+        self.assertEqual(props["photos"], 1)
+
     def test_a_damaged_file_does_not_stop_the_rest(self):
         """Each way to compress fails in its own way."""
         for method in (zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
