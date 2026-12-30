@@ -151,6 +151,9 @@ def _trace_layers(cutout, layers, target, config, folder):
 def trace(params):
     s = params.get("settings", {})
     folder = params["output_dir"]
+    with Image.open(params["inputs"]["image"]["path"]) as picture:
+        if getattr(picture, "n_frames", 1) > 1 and picture.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
     source = _readable(params["inputs"]["image"]["path"], folder)
     target = os.path.join(folder, "vector.svg")
     config = vtracer.Config(
