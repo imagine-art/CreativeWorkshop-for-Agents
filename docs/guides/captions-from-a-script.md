@@ -31,7 +31,8 @@ with `video.subtitle.add-track`, or turn them into SRT with `video.subtitle.conv
 
 **When the recording and the script differ.** Numbers and names may be heard in another
 spelling; the script wins. A sentence that was not heard is left out and named in a
-warning. Words said without being in the script get no caption. If less than a fifth of
+warning. A short line that sounds different, such as "1961", needs well-heard lines around
+it to be kept. Words said without being in the script get no caption. If less than a fifth of
 the script is heard, the run stops and says so.
 
 **What to expect.** The words are found by listening, so times are as good as the speech

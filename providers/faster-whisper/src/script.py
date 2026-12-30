@@ -14,7 +14,9 @@ SAME, SWAP, SKIP = 4, -3, -2     # lining up: the same word, another word in its
 MOST = 400_000_000               # script words times heard words that still fit in memory
 ALIKE = 0.35                     # a sentence whose letters agree less than this was not said
 PAUSE = 0.6                      # seconds of silence that keep words apart
-SHORT = 3                        # up to this many words may be heard as something else entirely ("1961")
+ALIKE_SHORT = 0.55               # the same for a short sentence, where a few letters agree by chance
+LETTERS = 3                      # a sentence of so few letters has to be heard exactly
+SHORT = 3                        # up to this many words, between good matches, may be heard as something else ("1961")
 NOTE = re.compile(r"\[[^\[\]\n]*\]")     # [Chorus], [music]: for the reader, not spoken
 SENTENCE = re.compile(r"[.?!…。？！۔؟।][\"'”’»)\]」』]*$")
 
@@ -139,6 +141,24 @@ def _join_extra(near, pairs, theirs):
                     found = None
 
 
+def _sounds_like(text, sound, short):
+    """Whether enough letters of a sentence were heard, in order. Unrelated words share a few letters by chance,
+    so a short sentence has to be like the whole sound in its place."""
+    if len(text) <= LETTERS:
+        return bool(text) and text == sound
+    same = sum(block.size for block in SequenceMatcher(None, text, sound, autojunk=False).get_matching_blocks()
+               if block.size > 1)
+    return same >= (ALIKE_SHORT * (len(text) + len(sound)) / 2 if short else ALIKE * len(text))
+
+
+def _vouched(good, n, text):
+    """Whether the sentences around a short one were heard, so that other sounds in its place must be it.
+    Speech before or after the script is common, so at its edges only a number is taken on trust."""
+    before, after = n > 0 and good[n - 1], n + 1 < len(good) and good[n + 1]
+    edge = n in (0, len(good) - 1)
+    return before and after or edge and (before or after) and any(map(str.isdigit, text))
+
+
 def place(lines, heard):
     """([[(word, start, end), ...] for every line], [sentence that was not said, ...]).
     A line nobody said comes back empty."""
@@ -156,16 +176,17 @@ def place(lines, heard):
                 near[i] = [j]
     _join_extra(near, pairs, theirs)
 
-    said, missing = [False] * len(words), []
-    for first, end in _sentences(lines):
+    parts, heard_there, good = _sentences(lines), [], []
+    for first, end in parts:
         text = "".join(ours[first:end])
         found = sorted([exact[i] for i in range(first, end) if i in exact]
                        + [j for i in range(first, end) for j in near.get(i, ())])
-        sound = "".join(theirs[j][0] for j in found)
-        same = sum(block.size for block in SequenceMatcher(None, text, sound, autojunk=False).get_matching_blocks()
-                   if block.size > 1 or min(len(text), len(sound)) < 4)
-        short = found and end - first <= SHORT
-        if text and (short or same >= ALIKE * len(text)):
+        heard_there.append(found)
+        good.append(_sounds_like(text, "".join(theirs[j][0] for j in found), end - first <= SHORT))
+
+    said, missing = [False] * len(words), []
+    for n, (first, end) in enumerate(parts):
+        if good[n] or heard_there[n] and end - first <= SHORT and _vouched(good, n, "".join(ours[first:end])):
             said[first:end] = [True] * (end - first)
         else:
             missing.append("".join(words[first:end]).strip())

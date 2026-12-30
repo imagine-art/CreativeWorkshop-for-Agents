@@ -257,6 +257,7 @@ class FromScript(unittest.TestCase):
             "extra": "[Applause]\n" + lines[0] + "\nThis paragraph was cut before anybody read it aloud.\n" + "\n".join(lines[1:]),
             "part": lines[2],
             "other": "Preheat the oven, then whisk three eggs with sugar until the mixture turns pale and thick.",
+            "unrelated": "Watch the sky", "unrelated lines": "Watch out\nLook up",
             "blank": "  \n[music]\n--\n",
         }
         file = lambda name: os.path.join(folder, name + ".txt")  # noqa: E731
@@ -273,6 +274,7 @@ class FromScript(unittest.TestCase):
             "plain": (SPEECH, SCRIPT, {"breaks": "lines", "words": False}), "short": (SPEECH, SCRIPT, {"max_chars": 20}),
             "utf-16": (SPEECH, file("utf-16"), lyrics), "names": (SPEECH, file("names"), lyrics),
             "extra": (SPEECH, file("extra"), lyrics), "part": (SPEECH, file("part"), lyrics),
+            "unrelated": (SPEECH, file("unrelated"), {}), "unrelated lines": (SPEECH, file("unrelated lines"), lyrics),
             "other": (SPEECH, file("other"), {}), "blank": (SPEECH, file("blank"), {}), "latin": (SPEECH, file("latin"), {}),
             "tone": (TONE, SCRIPT, {}), "klingon": (SPEECH, SCRIPT, {"language": "klingon"}),
         }
@@ -359,7 +361,8 @@ class FromScript(unittest.TestCase):
         self.assertEqual(self.captions("utf-16"), self.captions("lines"))
 
     def test_what_cannot_work_says_why(self):
-        for name, code in (("other", "input.other-words"), ("blank", "input.empty"), ("latin", "input.unreadable"),
+        for name, code in (("other", "input.other-words"), ("unrelated", "input.other-words"),
+                           ("unrelated lines", "input.other-words"), ("blank", "input.empty"), ("latin", "input.unreadable"),
                            ("tone", "input.no-speech"), ("klingon", "setting.invalid")):
             self.assertIn("error", self.replies[name], name)
             self.assertEqual(self.replies[name]["error"]["data"]["code"], code)
@@ -420,6 +423,36 @@ class LiningUp(unittest.TestCase):
             self.heard("good evening everyone my dog just jumped onto this big table thank you for coming"))
         self.assertEqual(missing, ["Quarterly revenue climbed by twelve percent overall."])
         self.assertEqual(self.start(placed, "Thank"), 5.5)
+
+    def test_a_short_script_that_is_not_said_is_missing(self):
+        for text, heard in (("Watch the sky", "orange chair taxi"), ("Watch out\nLook up", "orange chair taxi lamp"),
+                            ("Go", "orange"), ("Hi", "this"), ("1961", "orange chair taxi")):
+            with self.subTest(text=text):
+                placed, missing = self.place(text, self.heard(heard))
+                self.assertEqual((sum(map(len, placed)), missing), (0, text.splitlines()))
+
+    def test_unrelated_short_lines_do_not_vouch_for_each_other(self):
+        placed, missing = self.place("We begin the lesson now\nWatch out\nLook up\nThank you for listening",
+                                     self.heard("we begin the lesson now orange chair taxi lamp thank you for listening"))
+        self.assertEqual(missing, ["Watch out", "Look up"])
+        self.assertEqual([len(line) for line in placed], [5, 0, 0, 4])
+
+    def test_a_short_number_or_name_between_good_matches_is_kept(self):
+        for line, sound in (("1961", "nineteen sixty one"), ("Siobhán", "chevonne")):
+            with self.subTest(line=line):
+                placed, missing = self.place(f"The year of the wall\n{line}\nBerlin was divided",
+                                             self.heard(f"the year of the wall {sound} berlin was divided"))
+                self.assertEqual(missing, [])
+                self.assertEqual(placed[1][0][1:], (2.5, 2.5 + .5 * len(sound.split())))
+
+    def test_at_the_edge_of_a_script_a_number_is_kept_and_other_words_are_not(self):
+        said = self.heard("nineteen sixty one berlin was divided")
+        self.assertEqual(self.place("1961\nBerlin was divided", said)[1], [])
+        self.assertEqual(self.place("Watch the sky\nBerlin was divided", said)[1], ["Watch the sky"])
+
+    def test_short_lines_that_are_said_need_no_help(self):
+        for text in ("Go", "I", "Ja", "Hi\nNo", "天"):
+            self.assertEqual(self.place(text, self.heard(text.lower()))[1], [], text)
 
     def test_writing_without_spaces_is_lined_up_by_character(self):
         heard = [("今日は", 0, .9, .9), ("天気が", 1, 1.9, .9), ("いい", 2, 2.6, .9)]
