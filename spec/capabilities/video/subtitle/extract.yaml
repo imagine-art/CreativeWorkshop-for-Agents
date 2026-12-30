@@ -1,0 +1,12 @@
+capability: video.subtitle.extract
+version: 1.0.0
+summary: Extract the subtitles stored inside a video, such as an MKV or MP4, into an SRT, WebVTT or ASS file, picked by language or track number.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  subtitle: { type: Subtitle, primary: true }
+settings:
+  language: { type: string, default: "", description: "language of the subtitles, such as eng, en or urd; empty takes the main ones" }
+  track:    { type: integer, minimum: 0, maximum: 200, default: 0, description: "number of the subtitle track, counted from 1; used instead of language, and 0 leaves the choice to language" }
+  format:   { type: string, enum: [srt, vtt, ass], default: srt, description: "file type of the result; ass keeps the most styling" }
+deterministic: true
