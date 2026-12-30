@@ -22,10 +22,13 @@ class ProviderError(Exception):
 
 def _detector(size, confidence):
     import cv2
+    import numpy as np
     model = os.path.join(os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files"), "yunet.onnx")
     if not os.path.isfile(model):
         raise ProviderError("provider.missing-model", "the face model is not downloaded yet", "run: bin/cw add opencv")
-    return cv2.FaceDetectorYN.create(model, "", size, confidence, 0.3, 200)
+    # OpenCV cannot open a Windows path with letters outside English, so give it the model instead of its path.
+    return cv2.FaceDetectorYN.create("onnx", np.fromfile(model, np.uint8), np.empty(0, np.uint8),
+                                     size, confidence, 0.3, 200)
 
 
 def look(path, rate, confidence):

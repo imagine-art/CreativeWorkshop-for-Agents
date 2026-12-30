@@ -89,6 +89,49 @@ class SplitSizeTests(unittest.TestCase):
                     self.assertEqual(len(part_pdf.pages), entry["page_count"])
         self.assertEqual(total_pages, 6)
 
+    def test_documents_that_fit_are_kept_byte_for_byte(self):
+        for fixture in ("form.pdf", "attachments.pdf"):
+            with self.subTest(fixture=fixture):
+                path = os.path.join(ROOT, "conformance", "fixtures", "document", fixture)
+                out = self.invoke(path, {})["result"]["outputs"]["archive"]
+                with open(path, "rb") as src, zipfile.ZipFile(out["path"]) as parts:
+                    self.assertEqual(parts.read("part_001.pdf"), src.read())
+
+    def test_a_split_keeps_the_fields_on_their_page(self):
+        path = os.path.join(self.tmp, "long-form.pdf")
+        heavy = os.path.join(self.tmp, "heavy.pdf")
+        _make_heavy_pdf(heavy, page_count=1, payload_bytes=30000)
+        fixture = os.path.join(ROOT, "conformance", "fixtures", "document", "form.pdf")
+        with pikepdf.open(fixture) as pdf, pikepdf.open(heavy) as extra:
+            pdf.pages.append(extra.pages[0])
+            pdf.save(path)
+        out = self.invoke(path, {"max_size_kb": 16})["result"]["outputs"]["archive"]
+        with zipfile.ZipFile(out["path"]) as parts:
+            with pikepdf.open(io.BytesIO(parts.read("part_001.pdf"))) as first:
+                self.assertEqual(len(first.Root.AcroForm.Fields), 6)
+            with pikepdf.open(io.BytesIO(parts.read("part_002.pdf"))) as second:
+                self.assertFalse(second.Root.get("/AcroForm", {}).get("/Fields"))
+
+    def test_large_document_with_embedded_files_is_refused(self):
+        path = os.path.join(self.tmp, "files.pdf")
+        fixture = os.path.join(ROOT, "conformance", "fixtures", "document", "attachments.pdf")
+        with pikepdf.open(fixture) as pdf:
+            pdf.attachments["large.bin"] = os.urandom(20000)
+            pdf.save(path)
+        reply = self.invoke(path, {"max_size_kb": 16})
+        self.assertIn("attachment", reply["error"]["message"].lower())
+
+    def test_split_refuses_to_rewrite_protected_documents(self):
+        heavy = os.path.join(self.tmp, "large.pdf")
+        path = os.path.join(self.tmp, "protected.pdf")
+        _make_heavy_pdf(heavy, page_count=2, payload_bytes=30000)
+        with pikepdf.open(heavy) as pdf:
+            pdf.save(path, encryption=pikepdf.Encryption(owner="owner", user=""))
+            self.assertIn("encryption", self.invoke(path, {"max_size_kb": 16})["error"]["message"])
+            pdf.Root.Perms = pikepdf.Dictionary()
+            pdf.save(path)
+            self.assertIn("signature", self.invoke(path, {"max_size_kb": 16})["error"]["message"])
+
     def test_whole_pdf_fits_in_single_part(self):
         src = os.path.join(self.tmp, "small.pdf")
         _make_heavy_pdf(src, page_count=3, payload_bytes=2000)

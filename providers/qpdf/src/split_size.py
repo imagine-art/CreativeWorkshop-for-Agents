@@ -18,8 +18,7 @@ def _clean_prefix(raw):
 def _serialize_range(src, start, end):
     """Build a deterministic PDF containing pages [start, end) and return its bytes."""
     chunk = pikepdf.Pdf.new()
-    for idx in range(start, end):
-        chunk.pages.append(src.pages[idx])
+    chunk.add_pages_from(src, range(start, end))
     buf = io.BytesIO()
     chunk.save(
         buf,
@@ -38,7 +37,7 @@ def _write_zip_entry(zf, name, data):
     zf.writestr(info, data)
 
 
-def split_by_size(src_pdf, settings, output_dir):
+def split_by_size(src_pdf, settings, output_dir, check_splittable):
     """Split an open pikepdf.Pdf into sequential parts under max_size_kb."""
     total_pages = len(src_pdf.pages)
     if total_pages == 0:
@@ -53,11 +52,12 @@ def split_by_size(src_pdf, settings, output_dir):
     strict = bool(settings.get("strict", False))
 
     parts = []
-    # Fast path: check if the entire PDF already fits in one part.
-    whole = _serialize_range(src_pdf, 0, total_pages)
-    if len(whole) <= max_bytes:
-        parts.append((0, total_pages, whole, False))
+    # A file within budget needs no rewrite. Keep the original document and its catalog.
+    if os.path.getsize(src_pdf.filename) <= max_bytes:
+        with open(src_pdf.filename, "rb") as original:
+            parts.append((0, total_pages, original.read(), False))
     else:
+        check_splittable(src_pdf)
         pos = 0
         while pos < total_pages:
             first_bytes = _serialize_range(src_pdf, pos, pos + 1)

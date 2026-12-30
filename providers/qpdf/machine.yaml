@@ -21,6 +21,7 @@ fusable: false
 
 bindings:
   - document.pdf.attach@1
+  - document.pdf.detach-attachments@1
   - document.pdf.repair@1
   - document.pdf.flatten@1
   - document.pdf.decrypt@1

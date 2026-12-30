@@ -2,6 +2,8 @@
 
 `document.pdf.split-size` divides a PDF into sequential parts so every output file stays under a target size limit (for example email attachments or upload portals), and packages the parts into a deterministic ZIP archive with an optional `manifest.json`.
 
+A document that fits is included byte-for-byte. When a split is needed, each part keeps the form fields on its pages. Use an unsigned, unencrypted PDF without embedded files for splitting. Save attachments separately first.
+
 ## Settings
 
 | Setting | Type | Default | Description |

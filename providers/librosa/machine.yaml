@@ -1,7 +1,7 @@
 machine: librosa
 kind: provider
 implements: provider-protocol@1
-summary: "Musical audio analysis: beat tracking, onset detection, tempo (BPM), pitch (f0) tracking and musical key. Also fits music to a length and lines up a separate microphone recording with a video."
+summary: "Musical audio analysis: beat tracking, onset detection, tempo (BPM), pitch (f0) tracking, musical key and dynamic range. Also fits music to a length and lines up a separate microphone recording with a video."
 
 upstream:
   repo: https://github.com/librosa/librosa
@@ -24,12 +24,13 @@ bindings:
   - audio.analyze.tempo@1
   - audio.analyze.pitch@1
   - audio.analyze.key@1
+  - audio.analyze.dynamic-range@1
   - audio.edit.fit-length@1
   - audio.separate.melody-drums@1
   - video.audio.sync@1
   - video.timeline.multicam@1
 
-version: 0.4.0
+version: 0.5.0
 status: experimental
 license: Apache-2.0
 maintainers: []
