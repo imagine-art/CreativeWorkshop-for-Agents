@@ -1157,5 +1157,8 @@ class BrightenFaces(unittest.TestCase):
         self.assertLess(int(out[:, 32:].max()), 255)
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_motion_trails import MotionTrailsTests  # noqa: E402,F401
+
 if __name__ == "__main__":
     unittest.main()

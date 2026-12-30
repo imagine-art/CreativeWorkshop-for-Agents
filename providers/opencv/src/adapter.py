@@ -246,7 +246,14 @@ def brighten_faces(path, settings, out_dir):
                             "check the settings with: bin/cw describe image.adjust.brighten-faces") from exc
 
 
+def motion_trails(path, settings, output_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import motion_trails as motion_trails_mod
+    return motion_trails_mod.apply_motion_trails(path, settings, output_dir)
+
+
 HANDLERS = {"image.adjust.brighten-faces": ("image", brighten_faces),
+            "video.effects.motion-trails": ("video", motion_trails),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
             "video.analyze.global-motion": ("video", global_motion_report),

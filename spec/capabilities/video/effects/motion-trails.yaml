@@ -1,0 +1,38 @@
+capability: video.effects.motion-trails
+version: 1.0.0
+summary: Add decaying ghost-echo, stroboscopic, or RGB time-split motion trails to moving subjects in a video while preserving audio.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  mode:
+    type: string
+    enum: [echo, lighten, screen, rgb-split]
+    default: echo
+    description: trail blending style (echo exponential decay, lighten bright trails, screen glow trails, or rgb-split chromatic time-echo)
+  decay:
+    type: number
+    minimum: 0.1
+    maximum: 0.95
+    default: 0.72
+    description: strength kept by each older echo in echo, lighten, and screen modes (higher produces longer trails)
+  trails:
+    type: integer
+    minimum: 2
+    maximum: 16
+    default: 6
+    description: number of past frames that leave an echo in echo, lighten, and screen modes
+  stride:
+    type: integer
+    minimum: 1
+    maximum: 10
+    default: 2
+    description: frame gap between echoes, or between colour channels in rgb-split mode
+  strength:
+    type: number
+    minimum: 0.1
+    maximum: 1.0
+    default: 0.85
+    description: blend factor between the original frame and the trailed output
+deterministic: true
