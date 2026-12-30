@@ -95,6 +95,34 @@ class ImageHashTests(unittest.TestCase):
         for key in ("phash", "dhash", "ahash", "whash"):
             self.assertEqual(len(res["props"][key]), 16)
 
+    def hashes_of(self, image, name):
+        path = os.path.join(self.tmp, name)
+        image.save(path)
+        return self.call({"method": "invoke", "params": {
+            "capability": "image.analyze.perceptual-hash@1", "settings": {},
+            "inputs": {"image": {"path": path}}, "output_dir": self.tmp,
+        }})[0]
+
+    def test_32_bit_grays_hash_like_their_8_bit_copy(self):
+        with Image.open(IMG) as source:
+            gray = source.convert("L")
+        wanted = self.hashes_of(gray, "g8.png")["result"]["outputs"]["hashes"]["props"]
+        whole = gray.convert("I").point(lambda value: value * 257)
+        decimal = gray.convert("F").point(lambda value: value * (1 / 255))
+        for name, image in (("whole.tif", whole), ("float.tif", decimal)):
+            with self.subTest(name):
+                got = self.hashes_of(image, name)["result"]["outputs"]["hashes"]["props"]
+                for key in ("phash", "dhash", "ahash", "whash"):
+                    differing = (int(got[key], 16) ^ int(wanted[key], 16)).bit_count()
+                    self.assertLessEqual(differing, 2, key)        # rounding can tip a bit
+
+    def test_32_bit_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value):
+                reply = self.hashes_of(Image.new(mode, (40, 30), value), "odd.tif")
+                self.assertIn(note, reply.get("error", {}).get("message", ""))
+
     def test_transparent_images_hash_their_visible_shape(self):
         hashes = []
         for name, box in (("left", (4, 4, 28, 28)), ("right", (36, 36, 60, 60))):

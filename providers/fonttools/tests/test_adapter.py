@@ -2,7 +2,9 @@
 import io
 import json
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,10 +16,13 @@ from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTCollection, TTFont, newTable
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.ttLib.tables._k_e_r_n import KernTable_format_0
+from fontTools.ttLib.woff2 import WOFF2FlavorData
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -372,6 +377,408 @@ class FontToolsTests(unittest.TestCase):
 
         static = self.invoke("font.instance.static@1")["result"]["outputs"]["font"]
         self.assertTrue(os.path.isfile(static["path"]))
+
+    def shaping_font(self, flavor=None, full_metrics=False, without=(), extra=None, features=""):
+        """A font that joins Arabic letters, kerns T and o, and raises V, so shaping shows in the output. The code points
+        in without are left out of its character map; extra maps more code points to glyphs of their own, and features
+        adds feature code."""
+        names = [".notdef", "space", "T", "o", "V", "kaf", "kaf.init", "teh", "teh.medi", "alef", "alef.fina", "beh",
+                 "alef-hebrew", "bet-hebrew", "two", "q", "x", "one-arabic", "two-arabic", "numeral-sign", "tonos",
+                 "f", "i", "f_i", "fatha", "one-urdu", "two-urdu", "parenleft", "parenright", "exclam", "comma",
+                 "tatweel", "beh.fina", "sheva"] + list((extra or {}).values())
+        codes = {0x20: "space", 0x54: "T", 0x6F: "o", 0x56: "V", 0x06A9: "kaf", 0x062A: "teh", 0x0627: "alef",
+                 0x0628: "beh", 0x05D0: "alef-hebrew", 0x05D1: "bet-hebrew", 0x32: "two", 0x71: "q", 0x78: "x",
+                 0x0661: "one-arabic", 0x0662: "two-arabic", 0x0375: "numeral-sign", 0x0384: "tonos",
+                 0x66: "f", 0x69: "i", 0x064E: "fatha", 0x06F1: "one-urdu", 0x06F2: "two-urdu", 0x28: "parenleft",
+                 0x29: "parenright", 0x21: "exclam", 0x2C: "comma", 0x0640: "tatweel", 0x05B0: "sheva"}
+        codes = {code: name for code, name in {**codes, **(extra or {})}.items() if code not in without}
+        builder = FontBuilder(1000)
+        builder.setupGlyphOrder(names)
+        builder.setupCharacterMap(codes)
+        glyphs = {}
+        for size, name in enumerate(names, 1):        # each glyph a box of its own height, so each path tells its glyph
+            pen = TTGlyphPen(None)
+            if name in ("fatha", "sheva"):            # a small mark, set on a letter by its anchor; each its own shape
+                width, height = (200, 200) if name == "fatha" else (300, 100)
+                pen.moveTo((0, 0))
+                pen.lineTo((width, 0))
+                pen.lineTo((width, height))
+                pen.lineTo((0, height))
+                pen.closePath()
+            elif name == "q":                         # reaches left of the origin and far below the descender
+                pen.moveTo((-100, -600))
+                pen.lineTo((400, -600))
+                pen.lineTo((400, 0))
+                pen.lineTo((-100, 0))
+                pen.closePath()
+            elif name != "space":
+                pen.moveTo((0, 0))
+                pen.lineTo((500, 0))
+                pen.lineTo((500, size * 40))
+                pen.lineTo((0, size * 40))
+                pen.closePath()
+            glyphs[name] = pen.glyph()
+        builder.setupGlyf(glyphs)
+        metrics = {name: (600, -100 if name == "q" else 0) for name in names}      # the left edge of each outline
+        builder.setupHorizontalMetrics(metrics)
+        builder.setupHorizontalHeader(ascent=800, descent=-200)
+        builder.setupNameTable({"familyName": "Shaping", "styleName": "Regular"})
+        builder.setupOS2()
+        builder.setupPost()
+        addOpenTypeFeaturesFromString(builder.font, """
+            languagesystem DFLT dflt; languagesystem latn dflt; languagesystem arab dflt; languagesystem hebr dflt;
+            feature kern { pos T o -200; pos V <30 150 0 0>; } kern;
+            feature init { sub kaf by kaf.init; } init;
+            feature medi { sub teh by teh.medi; } medi;
+            feature fina { sub alef by alef.fina; sub beh by beh.fina; } fina;
+            feature ccmp { sub x by .notdef; } ccmp;
+            feature liga { sub f i by f_i; } liga;
+            markClass fatha <anchor 0 0> @ABOVE;
+            markClass sheva <anchor 0 0> @BELOW;
+            feature mark { pos base beh <anchor 250 700> mark @ABOVE; pos base beh <anchor 250 -100> mark @BELOW; } mark;
+        """ + features)
+        if full_metrics:        # every glyph's width written out, as some fonts store it, instead of the short form
+            builder.font.recalcBBoxes = False
+            builder.font["hhea"].numberOfHMetrics = len(names)
+            table = DefaultTable("hmtx")
+            table.data = struct.pack(">" + "Hh" * len(names), *[value for name in names for value in metrics[name]])
+            builder.font["hmtx"] = table
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "shaping." + (flavor or "ttf"))
+        builder.font.flavor = flavor
+        builder.save(path)
+        return path
+
+    def exported(self, font, text):
+        """The glyphs of the exported SVG from left to right, each with where it is placed."""
+        reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": text})
+        self.assertNotIn("error", reply, reply)
+        with TTFont(font) as source:
+            glyph_set = source.getGlyphSet()
+            shapes = {}
+            for name in source.getGlyphOrder():
+                pen = SVGPathPen(glyph_set)
+                glyph_set[name].draw(pen)
+                shapes.setdefault(pen.getCommands(), name)
+        with open(reply["result"]["outputs"]["vector"]["path"], encoding="utf-8") as f:
+            paths = re.findall(r'<path d="([^"]*)" transform="translate\(([-\d.]+), ([-\d.]+)\)', f.read())
+        return [(shapes[d], float(x), float(y)) for d, x, y in paths]
+
+    def test_glyph_export_joins_arabic_letters_and_reads_from_the_right(self):
+        # the Urdu word for book: kaf, teh, alef, beh. Alef never joins the letter after it, so beh stands alone
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u06a9\u062a\u0627\u0628")]
+        self.assertEqual(names, ["beh", "alef.fina", "teh.medi", "kaf.init"])
+
+    def test_glyph_export_reads_hebrew_from_the_right(self):
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u05d0\u05d1")]
+        self.assertEqual(names, ["bet-hebrew", "alef-hebrew"])
+
+    def test_glyph_export_keeps_the_kerning_and_offsets_of_the_font(self):
+        (t, tx, ty), (o, ox, oy) = self.exported(self.shaping_font(), "To")
+        self.assertEqual((t, o, tx, ox, ty, oy), ("T", "o", 0, 400, 800, 800))     # o moves 200 units under the T
+        ((v, vx, vy),) = self.exported(self.shaping_font(), "V")
+        self.assertEqual((v, vx, vy), ("V", 30, 650))                                 # V moves 30 right and 150 up
+
+    def test_glyph_export_reads_web_fonts_as_before(self):
+        for flavor in ("woff", "woff2"):
+            with self.subTest(flavor=flavor):
+                self.assertEqual(self.exported(self.shaping_font(flavor), "To"), self.exported(self.shaping_font(), "To"))
+
+    def test_glyph_export_draws_the_ligatures_of_the_font(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "fi"})
+        self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), "fi")], ["f_i"])
+        self.assertEqual((reply["result"]["outputs"]["vector"]["props"]["characters"],
+                          reply["result"]["outputs"]["vector"]["props"]["paths"]), (2, 1))
+
+    def test_glyph_export_sets_a_mark_on_its_letter_and_keeps_it_in_the_picture(self):
+        # fatha sits on beh at the anchor (250, 700); its top, at 900, is above the ascender at 800
+        placed = {name: (x, y) for name, x, y in self.exported(self.shaping_font(), "\u0628\u064e")}
+        self.assertEqual(placed, {"beh": (0, 800), "fatha": (250, 100)})
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "\u0628\u064e"})
+        self.assertEqual(reply["result"]["outputs"]["vector"]["props"]["viewBox"], "0 -100 600 1100", reply)
+
+    def test_glyph_export_takes_the_invisible_joiners_urdu_uses(self):
+        # a zero-width non-joiner keeps kaf from joining teh; it has no glyph of its own and draws nothing
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u06a9\u200c\u062a\u0627\u0628")]
+        self.assertEqual(names, ["beh", "alef.fina", "teh", "kaf"])
+        self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), "T\U000e0100")], ["T"])
+
+    def test_glyph_export_refuses_visible_characters_the_font_lacks(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "T\u0600"})
+        self.assertIn("does not have these characters: '\\u0600'", reply.get("error", {}).get("message", ""), reply)
+        # a Hangul filler may be left out of a font, but HarfBuzz draws it, so a font without one would draw a box
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "T\u3164"})
+        self.assertIn("does not have these characters: '\u3164'", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_refuses_a_letter_the_font_turns_into_an_empty_box(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "Tx"})
+        self.assertIn("empty box", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_reads_latin_with_an_arabic_digit_from_the_left(self):
+        for text, order in (("T \u0661", ["T", "one-arabic"]), ("\u0661 2", ["one-arabic", "two"])):
+            with self.subTest(text=text):
+                self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), text)], order)
+
+    def test_glyph_export_lays_every_run_of_a_right_to_left_line_from_the_right(self):
+        # two Greek signs with no direction of their own, after a Hebrew letter, follow the line's direction
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u05d0\u0375\u0384")]
+        self.assertEqual(names, ["tonos", "numeral-sign", "alef-hebrew"])
+
+    def test_glyph_export_takes_direction_marks_without_counting_them(self):
+        urdu, digits = "\u06a9\u062a\u0627\u0628", "\u0661 \u0662"
+        for text, mark in ((urdu, "\u200e"), ("To", "\u200f"), (digits, "\u200f"), ("\u061cTo", ""), ("\u180e" + urdu, "")):
+            with self.subTest(text=text + mark):
+                self.assertEqual(self.exported(self.shaping_font(), text + mark),
+                                 self.exported(self.shaping_font(), text.replace("\u061c", "").replace("\u180e", "")))
+
+    def test_glyph_export_draws_the_symbols_of_a_symbol_font(self):
+        # Wingdings keeps its symbols at U+F020 and up; U+00AD is one of them there, not a soft hyphen to hide
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0xF041, 0xF0AD], symbol=True), "A\u00ad")],
+                         ["iconf041", "iconf0ad"])
+        # some symbol fonts keep a letter where it is; that one wins, as it always has here
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0x41, 0xF041], symbol=True), "A")],
+                         ["icon41"])
+        # a symbol font draws every character it maps, even one HarfBuzz would hide in text
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0x41, 0xAD], symbol=True), "A\u00ad")],
+                         ["icon41", "iconad"])
+
+    def test_glyph_export_names_an_invisible_character_a_symbol_font_lacks(self):
+        # a symbol font draws every character it is given, so a joiner it does not map is named, as it always was
+        for text in ("A\u200c", "\u200c"):
+            with self.subTest(text=text):
+                reply = self.invoke("font.convert.glyphs-to-svg@1", self.icon_font([0x41], symbol=True), {"text": text})
+                self.assertIn("does not have these characters: '\\u200c'", reply.get("error", {}).get("message", ""),
+                              reply)
+
+    def test_glyph_export_reads_the_unicode_table_when_a_font_has_a_symbol_table_too(self):
+        path = self.icon_font([0x41, 0x42])
+        with TTFont(path) as font:
+            symbols = font["cmap"].getcmap(3, 1).__class__(4)
+            symbols.platformID, symbols.platEncID, symbols.language = 3, 0, 0
+            symbols.cmap = {0x41: "icon42", 0xF041: "icon42"}
+            font["cmap"].tables.append(symbols)
+            both = os.path.join(tempfile.mkdtemp(dir=self.tmp), "both.ttf")
+            font.save(both)
+        self.assertEqual([name for name, _, _ in self.exported(both, "A")], ["icon41"])
+
+    def test_glyph_export_draws_nothing_for_a_joiner_in_a_font_whose_space_has_ink(self):
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0x20, 0x41]), "A\u200c")], ["icon41"])
+
+    def test_glyph_export_shapes_each_script_on_its_own(self):
+        # a Hebrew word, then the Urdu word for book: both read from the right, and the Urdu letters still join
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u05d0\u05d1 \u06a9\u062a\u0627\u0628")]
+        self.assertEqual(names, ["beh", "alef.fina", "teh.medi", "kaf.init", "bet-hebrew", "alef-hebrew"])
+
+    def test_glyph_export_lays_out_a_line_of_two_directions(self):
+        font = self.shaping_font()
+        cases = {   # text: drawn glyphs from left to right, as (name, x); every advance is 600, and T o kern by -200
+            "\u06a9\u062a\u0627\u0628 \u06f1\u06f2": [("one-urdu", 0), ("two-urdu", 600), ("beh", 1800),
+                                                   ("alef.fina", 2400), ("teh.medi", 3000), ("kaf.init", 3600)],
+            "\u06a9\u062a\u0627\u0628 2": [("two", 0), ("beh", 1200), ("alef.fina", 1800), ("teh.medi", 2400),
+                                         ("kaf.init", 3000)],
+            "\u06a9\u062a\u0627\u0628 To": [("T", 0), ("o", 400), ("beh", 1600), ("alef.fina", 2200), ("teh.medi", 2800),
+                                          ("kaf.init", 3400)],
+            "To \u06a9\u062a\u0627\u0628 o": [("T", 0), ("o", 400), ("beh", 1600), ("alef.fina", 2200),
+                                            ("teh.medi", 2800), ("kaf.init", 3400), ("o", 4600)],
+            "\u06a9\u062a\u0627\u0628 To!": [("exclam", 0), ("T", 600), ("o", 1000), ("beh", 2200), ("alef.fina", 2800),
+                                           ("teh.medi", 3400), ("kaf.init", 4000)],
+            "\u06a9\u062a\u0627\u0628 (To)": [("parenleft", 0), ("T", 600), ("o", 1000), ("parenright", 1600),
+                                            ("beh", 2800), ("alef.fina", 3400), ("teh.medi", 4000), ("kaf.init", 4600)],
+            "\u06a9\u200c\u062a\u0627\u0628 2": [("two", 0), ("beh", 1200), ("alef.fina", 1800), ("teh", 2400),
+                                                ("kaf", 3000)],
+            "\u05d0\u05d1 T": [("T", 0), ("bet-hebrew", 1200), ("alef-hebrew", 1800)],
+            "\u0661\u0662 \u0661": [("one-arabic", 0), ("one-arabic", 1200), ("two-arabic", 1800)],
+            "\u06a9\u062a\u0627\u0628 \u06f1,\u06f2": [("one-urdu", 0), ("comma", 600), ("two-urdu", 1200), ("beh", 2400),
+                                                     ("alef.fina", 3000), ("teh.medi", 3600), ("kaf.init", 4200)],
+            "T\u202b\u05d0\u05d1\u202c o": [("T", 0), ("bet-hebrew", 600), ("alef-hebrew", 1200), ("o", 2400)],
+            "\u200e\u06a9\u062a\u0627\u0628": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800)],
+            "\u06a9\u062a\u0627\u0628 ": [("beh", 600), ("alef.fina", 1200), ("teh.medi", 1800), ("kaf.init", 2400)],
+            "2 \u06a9\u062a\u0627\u0628": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800),
+                                         ("two", 3000)],
+            "\u200c\u06a9\u062a\u0627\u0628": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800)],
+            "\u06a9\u062a\u0627\u0628\u200c": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800)],
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual([(name, x) for name, x, _ in self.exported(font, text)], want)
+        # a mark stays on its letter when Latin follows; fatha sits at the anchor (250, 700)
+        placed = {name: (x, y) for name, x, y in self.exported(font, "\u0628\u064e To")}
+        self.assertEqual(placed, {"T": (0, 800), "o": (400, 800), "beh": (1600, 800), "fatha": (1850, 100)})
+
+    def test_glyph_export_keeps_shaping_inside_each_direction(self):
+        # U+061C is a strong right-to-left mark: it splits the line, so nothing joins, ligates or kerns across it
+        font = self.shaping_font()
+        self.assertEqual([(name, x) for name, x, _ in self.exported(font, "f\u061ci")], [("f", 0), ("i", 600)])
+        self.assertEqual([(name, x) for name, x, _ in self.exported(font, "T\u061co")], [("T", 0), ("o", 600)])
+
+    def test_glyph_export_keeps_a_run_whole_across_characters_the_bidi_algorithm_removes(self):
+        # a soft hyphen and a zero-width joiner are removed from the bidi algorithm's view, but must not split a run
+        font = self.shaping_font()
+        self.assertEqual(self.exported(font, "T\u00ado"), self.exported(font, "To"))      # still kerned
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u0628\u200d\u0628")], ["beh.fina", "beh"])
+
+    def test_glyph_export_lets_joining_see_past_a_direction_change(self):
+        font = self.shaping_font()
+        # a zero-width joiner after Latin still makes the alef after it take its final form
+        self.assertEqual([name for name, _, _ in self.exported(font, "T\u200d\u0627")], ["T", "alef.fina"])
+        # a tatweel, which has no script, joins the beh after it even when it sits with the Hebrew
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u05d0 \u0640\u0628")],
+                         ["beh.fina", "tatweel", "alef-hebrew"])
+        # kaf joins teh across a left-to-right mark, which is transparent to joining though it splits the runs
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u06a9\u200e\u062a")], ["teh", "kaf.init"])
+        # letters on either side of embedding controls still join (UAX #9 section 6.1 shapes by original adjacency)
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u06a9\u202b\u0627\u202c\u0628")],
+                         ["beh", "alef.fina", "kaf.init"])
+
+    def test_glyph_export_keeps_a_mark_on_its_letter_past_a_hidden_character(self):
+        # fatha sits at beh's anchor (250, 700) with a joiner or the Arabic letter mark between them
+        for text in ("\u0628\u200c\u064e", "\u0628\u061c\u064e"):
+            with self.subTest(text=text):
+                placed = {name: (x, y) for name, x, y in self.exported(self.shaping_font(), text)}
+                self.assertEqual(placed, {"beh": (0, 800), "fatha": (250, 100)})
+
+    def test_glyph_export_keeps_a_mark_newer_than_its_unicode_data_on_its_letter(self):
+        # U+10EFC (Unicode 16) is an Arabic mark Python 3.12 does not know; on a Hebrew letter it is still a mark
+        font = self.shaping_font(extra={0x10EFC: "mark-new"}, features="""
+            markClass mark-new <anchor 0 0> @NEW;
+            feature mark { pos base alef-hebrew <anchor 250 700> mark @NEW; } mark;""")
+        placed = {name: (x, y) for name, x, y in self.exported(font, "\u05d0\U00010efc")}
+        self.assertEqual(placed, {"alef-hebrew": (0, 800), "mark-new": (250, 100)})
+
+    def test_glyph_export_keeps_a_mark_of_another_script_on_its_letter(self):
+        # a Hebrew point on an Arabic letter stays on it: the anchor is at (250, -100)
+        placed = {name: (x, y) for name, x, y in self.exported(self.shaping_font(), "\u0628\u05b0")}
+        self.assertEqual(placed, {"beh": (0, 800), "sheva": (250, 900)})
+
+    def test_glyph_export_refuses_what_it_cannot_order(self):
+        font, cases = self.shaping_font(), {
+            "T\u2066o\u2069": "isolates",                              # python-bidi does not know isolates
+            "(" * 64 + "T": "63",                                       # past the 63 open brackets rule BD16 pairs
+            "T\u2028o": "one line", "T\no": "one line",                  # line breaks, U+2028 included (class WS)
+            "T\vo": "one line", "T\fo": "one line",                      # vertical tab and form feed break lines too
+            "\u0628\u202e\u064e": "mark or control",                     # a mark cut off from its letter by U+202E
+            "\u05d0\u200e\u05b0": "mark or control",                     # or by a direction mark
+            "\u202b" * 31 + "\u202aTo": "nests direction controls",     # python-bidi stops at level 61, Unicode at 125
+        }
+        for text, words in cases.items():
+            with self.subTest(text=text):
+                reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": text})
+                self.assertIn(words, reply.get("error", {}).get("message", ""), reply)
+        # a spacing mark too, such as a Devanagari vowel sign (category Mc), which would get a dotted circle
+        devanagari = self.shaping_font(extra={0x0915: "ka", 0x093E: "sign-aa"})
+        for text in ("\u0915\u202e\u093e", "\u0915\u202b\u093e\u202c"):
+            with self.subTest(text=text):
+                reply = self.invoke("font.convert.glyphs-to-svg@1", devanagari, {"text": text})
+                self.assertIn("mark or control", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_places_brackets_by_the_bracket_pair_rule(self):
+        # the bracket-pair rule (UAX #9 N0), which python-bidi's older module lacks, gives both brackets of a pair one
+        # direction; a bracket in a right-to-left run is drawn mirrored, "(" as parenright
+        font, cases = self.shaping_font(), {
+            "T (\u05d0\u05d1) \u05d0": [("T", 0), ("parenleft", 1200), ("bet-hebrew", 1800), ("alef-hebrew", 2400),
+                                       ("parenright", 3000), ("alef-hebrew", 4200)],
+            "\u06a9\u062a\u0627\u0628 (To) T": [("T", 0), ("parenleft", 1200), ("T", 1800), ("o", 2200),
+                                              ("parenright", 2800), ("beh", 4000), ("alef.fina", 4600),
+                                              ("teh.medi", 5200), ("kaf.init", 5800)],
+            "\u202a\u05d0(\u05d0T\u05d0)\u0661": [("alef-hebrew", 0), ("parenleft", 600), ("alef-hebrew", 1200),
+                                                ("T", 1800), ("alef-hebrew", 2400), ("parenright", 3000),
+                                                ("one-arabic", 3600)],
+            "T)\u05d0(\u05d0T\u0628)\u05d0": [("T", 0), ("parenright", 600), ("alef-hebrew", 1200), ("parenleft", 1800),
+                                           ("alef-hebrew", 2400), ("T", 3000), ("beh", 3600), ("parenright", 4200),
+                                           ("alef-hebrew", 4800)],
+            # "(" under the override is a left-to-right letter, not a bracket (BD14), so ")" has no pair
+            "\u202d2(\u202c\u202a\u0628\u0661 )\u05d0": [("two", 0), ("parenleft", 600), ("alef-hebrew", 1200),
+                                                         ("parenleft", 1800), ("one-arabic", 3000), ("beh", 3600)],
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual([(name, x) for name, x, _ in self.exported(font, text)], want)
+        # U+2E55 and U+2E56 (Unicode 14) pair like any brackets, though python-bidi's mirror table predates them
+        newer = self.shaping_font(extra={0x2E55: "left-stroke", 0x2E56: "right-stroke"})
+        self.assertEqual([(name, x) for name, x, _ in self.exported(newer, "T \u2e55\u05d0\u2e56 \u05d1")],
+                         [("T", 0), ("left-stroke", 1200), ("alef-hebrew", 1800), ("right-stroke", 2400),
+                          ("bet-hebrew", 3600)])
+        # a mark after a bracket takes the bracket's direction, so it stays on its bracket
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u0661( \u0661)\u064e")],
+                         ["parenleft", "fatha", "one-arabic", "parenright", "one-arabic"])
+
+    def test_glyph_export_pairs_brackets_by_their_canonical_equivalents(self):
+        # U+2329 is canonically U+3008, so U+2329 and U+3009 are a pair (UAX #9 BD16), here around text of the other
+        # direction, which the bracket-pair rule decides; mirrored, U+3009 is drawn as U+3008 and U+2329 as U+232A
+        font = self.shaping_font(extra={0x2329: "angle-left", 0x232A: "angle-right", 0x3008: "ideo-left",
+                                        0x3009: "ideo-right"})
+        self.assertEqual([(name, x) for name, x, _ in self.exported(font, "\u06a9\u062a\u0627\u0628 \u2329To\u3009 T")],
+                         [("T", 0), ("ideo-left", 1200), ("T", 1800), ("o", 2200), ("angle-right", 2800), ("beh", 4000),
+                          ("alef.fina", 4600), ("teh.medi", 5200), ("kaf.init", 5800)])
+
+    def test_glyph_export_draws_brackets_that_take_the_direction_of_the_text_before_them(self):
+        # the brackets hold only Hebrew, and Hebrew comes before them, so the bracket-pair rule (UAX #9 N0) sets them
+        # right to left, where python-bidi's older module puts them too: drawn, mirrored, reading from the right
+        self.assertEqual([(name, x) for name, x, _ in self.exported(self.shaping_font(), "T \u05d0(\u05d1)\u05d0")],
+                         [("T", 0), ("alef-hebrew", 1200), ("parenleft", 1800), ("bet-hebrew", 2400),
+                          ("parenright", 3000), ("alef-hebrew", 3600)])
+
+    def test_glyph_export_refuses_a_bracket_the_font_cannot_mirror(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(without=(0x29,)), {"text": "\u0628("})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+        # with both brackets in the font the "(" of a right-to-left line is drawn mirrored, as ")"
+        self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), "\u0628(")], ["parenright", "beh"])
+
+    def test_glyph_export_mirrors_only_what_the_fonts_own_mirroring_covers(self):
+        # the font has no ")", but its rtlm feature mirrors "(" itself, so "(" is drawn mirrored
+        font = self.shaping_font(without=(0x29,), extra={0xE000: "parenleft-mirrored", 0x5B: "bracketleft"},
+                                 features="feature rtlm { sub parenleft by parenleft-mirrored; } rtlm;")
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u0628(")], ["parenleft-mirrored", "beh"])
+        # rtlm leaves "[" as it is and the font has no "]", so "[" would face the wrong way
+        reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": "\u0628["})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+        # an invisible mark before the bracket does not hide it from the check
+        plain = self.shaping_font(without=(0x29,))
+        reply = self.invoke("font.convert.glyphs-to-svg@1", plain, {"text": "\u0628\u200f("})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+        # U+221F mirrors to U+2BFE (Unicode 11), which python-bidi's table lacks and this font does not have
+        angle = self.shaping_font(extra={0x221F: "right-angle"})
+        reply = self.invoke("font.convert.glyphs-to-svg@1", angle, {"text": "\u05d0\u221f"})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_orders_code_points_newer_than_its_unicode_data(self):
+        # U+10EC2 is a Unicode 16 Arabic letter: Python 3.12 does not know it, HarfBuzz does
+        font = self.shaping_font(extra={0x10EC2: "dal-new"})
+        self.assertEqual([name for name, _, _ in self.exported(font, "T \U00010ec2\u0628")], ["T", "beh", "dal-new"])
+        # Garay digits (Unicode 16) are numbers to Unicode, not letters, so a Garay number keeps its order
+        font = self.shaping_font(extra={0x10D41: "garay-one", 0x10D42: "garay-two"})
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u05d0 \U00010d41\U00010d42")],
+                         ["garay-one", "garay-two", "alef-hebrew"])
+        # an unassigned hidden code point stays hidden, and the line keeps its kerning
+        self.assertEqual(self.exported(self.shaping_font(), "T\u2065o"), self.exported(self.shaping_font(), "To"))
+
+    def test_glyph_export_orders_hebrew_a_symbol_font_maps_directly(self):
+        # symbol fonts go through the bidi library too, so Hebrew they map directly still reads from the right
+        font = self.icon_font([0x41, 0x05D0, 0x05D1], symbol=True)
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u05d0\u05d1")], ["icon5d1", "icon5d0"])
+
+    def test_glyph_export_reads_the_widths_the_font_file_holds(self):
+        self.assertEqual(self.exported(self.shaping_font(full_metrics=True), "To"), self.exported(self.shaping_font(), "To"))
+
+    def test_glyph_export_reads_a_woff2_that_stores_its_widths_in_short_form(self):
+        # WOFF2 may store hmtx in a short form of its own. fontTools 4.69.1 unpacks it into the short form of a font
+        # file and leaves the count of widths in hhea as it was, so HarfBuzz would read the wrong widths
+        path = self.shaping_font(full_metrics=True)
+        packed = path[:-len("ttf")] + "woff2"
+        with TTFont(path) as font:
+            font.flavor = "woff2"
+            font.flavorData = WOFF2FlavorData(transformedTables={"glyf", "loca", "hmtx"})
+            font.save(packed)
+        svgs = []
+        for font in (path, packed):
+            reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": "To"})
+            self.assertNotIn("error", reply, reply)
+            with open(reply["result"]["outputs"]["vector"]["path"], encoding="utf-8") as f:
+                svgs.append(f.read())
+        self.assertEqual(svgs[0], svgs[1])
+
+    def test_glyph_export_keeps_every_drawn_line_inside_the_picture(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "q"})
+        self.assertEqual(reply["result"]["outputs"]["vector"]["props"]["viewBox"], "-100 0 700 1400", reply)
 
     def build(self, icons, settings=None, codes=None):
         path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "icons.zip")

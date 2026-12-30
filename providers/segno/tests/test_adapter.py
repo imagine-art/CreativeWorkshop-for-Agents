@@ -86,6 +86,11 @@ class SegnoTests(unittest.TestCase):
         self.assertIn('class="qrline"', self.make(dark="#ffffff", light="#224488"))
         self.assertIn('class="qrline"', self.make(dark="#ffffff", light="transparent"))
 
+    def test_alpha_is_part_of_the_code_colour(self):
+        self.assertIn('class="qrline"', self.make(dark="#000", light="#0000"))
+        self.assertIn("blank square", self.make(dark="#00000000", light="#ffffff00"))
+        self.assertIn("blank square", self.make(dark="#0008", light="#000"))
+
     def test_text_that_is_too_long_says_what_to_do(self):
         text = "a" * 2000
         self.assertIn("(2000 characters). Shorten it, choose L", self.make(text, error_correction="H"))
@@ -165,6 +170,28 @@ class BatchTests(unittest.TestCase):
         first = dict(self.files)
         self.codes("name,url\nA/B,x\na b,y\na-b,y\ncon,z\nMüller,q\n,r\n")
         self.assertEqual(first, self.files)
+
+    def test_codes_nobody_could_see_are_refused(self):
+        for dark, light in (("white", "#ffffff"), ("#fff", "white"), ("#224488", "224488")):
+            with self.subTest(dark=dark, light=light):
+                self.assertIn("blank square", self.codes("https://a.example\n", dark=dark, light=light)[0])
+        for light in ("#224488", "transparent"):
+            with self.subTest(light=light):
+                self.assertEqual(self.codes("https://a.example\n", dark="white", light=light)[1]["codes"], 1)
+
+    def test_batch_preserves_black_on_transparent_and_refuses_invisible_ink(self):
+        for fmt in ("svg", "png"):
+            with self.subTest(format=fmt):
+                self.assertEqual(self.codes("text\nhello", dark="#000000", light="#00000000", format=fmt)[1]["codes"], 1)
+                self.assertIn("blank square", self.codes("text\nhello", dark="#0000", light="#fff0", format=fmt)[0])
+
+    def test_rows_that_a_spreadsheet_leaves_empty_are_skipped(self):
+        for text in ("name,url\na,x\n,\n,,\nb,y\n,\n", "name;url\r\na;x\r\n ; \r\nb;y\r\n;\r\n", "name,url\ra,x\r,\rb,y\r,,,\r"):
+            with self.subTest(text=text):
+                listed, props = self.codes(text, label="{row} {name}")
+                self.assertEqual([row["file"] for row in listed], ["1-a.svg", "2-b.svg"])
+        self.assertIn("entry 2 is empty", self.codes("name,url\na,x\nb,\n,\n")[0])        # half a row is a mistake
+        self.assertIn("no rows", self.codes("name,url\n,\n,\n")[0])
 
     def test_mistakes_in_the_list_are_named(self):
         for text, settings, words in (("a,b\n1,2\n", {"content": "{c}"}, "no column named c. The list has: a, b"),

@@ -1,0 +1,9 @@
+hyperglot==0.8.2
+brotli==1.2.1
+click==8.5.1
+colorlog==6.12.0
+fonttools==4.69.1
+packaging==26.4
+pyyaml==6.0.5
+uharfbuzz==0.57.0
+zopfli==0.4.3

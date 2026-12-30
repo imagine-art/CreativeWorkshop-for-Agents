@@ -4,8 +4,10 @@ import json
 import logging.handlers
 import math
 import os
+import struct
 import sys
 import tempfile
+import urllib.parse
 import zipfile
 
 # Blender writes its progress to standard output, where only replies belong.
@@ -231,8 +233,76 @@ def _load_blender():
                    "on a bare Linux server, install the system library it names") from None
 
 
+def _within(base, ref):
+    """Whether a file a model names stays inside the model's own folder."""
+    ref = urllib.parse.unquote(ref).replace("\\", "/")
+    if ref.startswith("data:"):
+        return True     # the data is carried in the model itself
+    if "://" in ref or ref.startswith("/") or (len(ref) > 1 and ref[1] == ":"):
+        return False    # a URL, a POSIX absolute path, or a Windows drive or UNC path
+    base = os.path.realpath(base)
+    target = os.path.realpath(os.path.join(base, ref))
+    return target == base or target.startswith(base + os.sep)
+
+
+def _glb_json(path):
+    with open(path, "rb") as f:
+        if f.read(4) != b"glTF":
+            return {}
+        f.read(8)       # version and total length
+        length, kind = struct.unpack("<II", f.read(8))
+        return json.loads(f.read(length)) if kind == 0x4E4F534A else {}      # the first chunk, 'JSON'
+
+
+def _gltf_refs(doc):
+    return [item["uri"] for part in ("images", "buffers") for item in doc.get(part, []) or []
+            if isinstance(item, dict) and item.get("uri")]
+
+
+def _obj_refs(path):
+    """An OBJ names its colours in a .mtl, and the .mtl names its pictures."""
+    base, refs, libraries = os.path.dirname(path), [], []
+    with open(path, "rb") as f:
+        for raw in f:
+            words = raw.split(b"#")[0].split()
+            if words and words[0] == b"mtllib":
+                name = raw.split(None, 1)[1].strip().strip(b'"').decode("utf-8", "replace")
+                refs.append(name)
+                libraries.append(name)
+    for name in libraries:
+        library = os.path.join(base, name)
+        if os.path.isfile(library):
+            with open(library, "rb") as f:
+                for raw in f:
+                    words = raw.split(b"#")[0].split()
+                    if words and (words[0].lower().startswith(b"map_") or words[0].lower() in (b"bump", b"refl", b"disp", b"decal")):
+                        refs.append(words[-1].strip(b'"').decode("utf-8", "replace"))
+    return refs
+
+
+def _check_refs(path):
+    """A model can name a picture or a buffer by an absolute path or one with '..', which would pull a file from
+    outside its own folder into the picture. The engine hands over the model alone, so refuse anything outside it."""
+    kind = os.path.splitext(path)[1].lower()
+    if kind == ".gltf":
+        with open(path, "rb") as f:
+            refs = _gltf_refs(json.load(f))
+    elif kind == ".glb":
+        refs = _gltf_refs(_glb_json(path))
+    elif kind == ".obj":
+        refs = _obj_refs(path)
+    else:
+        return
+    base = os.path.dirname(path)
+    outside = sorted({ref for ref in refs if not _within(base, ref)})
+    if outside:
+        raise Stop("model.outside-files", f"this model points to files outside its own folder: {', '.join(outside)}",
+                   "export it as glb, which carries its pictures inside")
+
+
 def _open(path, up):
     kind = os.path.splitext(path)[1].lower()
+    _check_refs(path)
     if up == "auto":
         up = "z" if kind in Z_UP else "y"
     axes = {"up_axis": "Y", "forward_axis": "NEGATIVE_Z"} if up == "y" else {"up_axis": "Z", "forward_axis": "Y"}

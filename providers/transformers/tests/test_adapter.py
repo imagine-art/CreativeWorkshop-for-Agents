@@ -97,6 +97,29 @@ class TestDepthAdapter(unittest.TestCase):
         with Image.open(result["outputs"]["depth"]["path"]) as output:
             self.assertEqual(output.size, (40, 80))
 
+    def test_deep_grays_reach_the_model_with_their_brightness(self):
+        seen = []
+
+        def estimate(image):
+            seen.append(image.getpixel((5, 5)))
+            return Image.new("L", image.size, 0)
+
+        cases = (("g16.png", "I;16", 32768), ("whole.tif", "I", 32768), ("float.tif", "F", 0.5))
+        for name, mode, value in cases:
+            with self.subTest(mode=mode), mock.patch.object(adapter, "_estimate", estimate):
+                path = os.path.join(self.tmp.name, name)
+                Image.new(mode, (48, 32), value).save(path)
+                self._invoke(path=path)
+                self.assertEqual(seen[-1], (128, 128, 128))
+
+    def test_deep_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value), self.assertRaisesRegex(ValueError, note):
+                path = os.path.join(self.tmp.name, "deep.tif")
+                Image.new(mode, (48, 32), value).save(path)
+                self._invoke(path=path)
+
     def test_windows_username_fallback_uses_user_profile(self):
         for env, expected in (({"USERPROFILE": r"C:\Users\runneradmin"}, "runneradmin"),
                               ({"USERNAME": "existing"}, "existing"), ({}, "creativeworkshop")):
