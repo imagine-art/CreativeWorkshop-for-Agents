@@ -811,6 +811,95 @@ class Panorama(unittest.TestCase):
             self.assertEqual(photos.profile(f.read()), icc)
 
 
+class LongScreenshot(unittest.TestCase):
+    """A page of lines seen through a phone: a bar with a clock on top, a bar at the bottom and a round button over the page."""
+    WIDE, HIGH, TOP, BOTTOM = 300, 500, 50, 40
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir, random = tmp.name, np.random.default_rng(8)
+        cls.page = np.full((1600, cls.WIDE, 3), 240, np.uint8)
+        for y in range(20, 1590, 26):
+            words = "".join(chr(97 + n) for n in random.integers(0, 26, int(random.integers(4, 22))))
+            cv2.putText(cls.page, words, (12, y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (30, 30, 30), 1, cv2.LINE_AA)
+        cls.screens = [cls.screen(y, n) for n, y in enumerate((0, 270, 560, 850))]
+
+    @classmethod
+    def save(cls, name, picture):
+        path = os.path.join(cls.dir, name)
+        cv2.imwrite(path, picture)
+        return path
+
+    @classmethod
+    def screen(cls, y, minute, kind="png", bars=True, page=None):
+        page = cls.page if page is None else page
+        if not bars:
+            return cls.save(f"plain{y}.{kind}", page[y:y + cls.HIGH])
+        view = np.full((cls.HIGH, cls.WIDE, 3), 90, np.uint8)
+        view[cls.TOP:-cls.BOTTOM] = page[y:y + cls.HIGH - cls.TOP - cls.BOTTOM]
+        cv2.putText(view, f"9:4{minute}", (8, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+        cv2.putText(view, "Title", (8, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 1)
+        cv2.putText(view, "Message", (8, cls.HIGH - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+        cv2.circle(view, (cls.WIDE - 40, cls.HIGH - 80), 18, (60, 160, 60), -1)
+        return cls.save(f"screen{y}-{minute}.{kind}", view)
+
+    def join(self, first, following, *more, **settings):
+        return Panorama.call(self, "image.composite.long-screenshot@1", first, {"extra_images": ",".join(more), **settings},
+                             following=following)
+
+    def picture(self, reply):
+        self.assertIn("image", reply, reply)
+        page = cv2.imread(reply["image"]["path"])
+        self.assertEqual(page.shape[:2], (reply["image"]["props"]["height"], reply["image"]["props"]["width"]))
+        return page
+
+    def test_every_line_is_there_once(self):
+        made = self.picture(self.join(*self.screens))
+        end = 850 + self.HIGH - self.TOP - self.BOTTOM
+        self.assertEqual(made.shape[0], self.TOP + end + self.BOTTOM)
+        body, true = made[self.TOP:-self.BOTTOM], self.page[:end]
+        self.assertTrue(np.array_equal(body[:end - 70], true[:end - 70]))         # the button is left only at the very end
+        self.assertTrue(np.array_equal(made[:self.TOP], cv2.imread(self.screens[0])[:self.TOP]))
+        self.assertTrue(np.array_equal(made[-self.BOTTOM:], cv2.imread(self.screens[-1])[-self.BOTTOM:]))
+
+    def test_bars_can_be_left_out_without_losing_a_line(self):
+        for screens in (self.screens, self.screens[:2]):
+            made = self.picture(self.join(*screens, bars="remove"))
+            end = {4: 850, 2: 270}[len(screens)] + self.HIGH - self.TOP - self.BOTTOM
+            lines = np.flatnonzero((self.page[:end - 70] < 200).any(axis=(1, 2)))
+            above = end - made.shape[0]             # only empty rows may go with the bar
+            self.assertTrue(0 <= above <= lines[0], above)
+            self.assertTrue(np.array_equal(made[:-70], self.page[above:end - 70]))
+
+    def test_last_screen_first(self):
+        there, back = self.join(*self.screens), self.join(*self.screens[::-1])
+        self.assertTrue(np.array_equal(self.picture(there), self.picture(back)))
+
+    def test_jpeg_screenshots_without_bars(self):
+        made = self.picture(self.join(*(self.screen(y, 0, "jpg", bars=False) for y in (0, 333, 700))))
+        self.assertEqual(made.shape[0], 700 + self.HIGH)
+        self.assertLess(np.abs(made.astype(int) - self.page[:len(made)]).mean(), 3)
+
+    def test_the_same_screen_twice_adds_nothing(self):
+        again = self.screen(270, 7)
+        reply = self.join(self.screens[0], self.screens[1], again, self.screens[2])
+        self.assertEqual((reply["image"]["props"]["used"], reply["image"]["props"]["screenshots"]), (3, 4))
+        self.assertEqual(self.picture(reply).shape, self.picture(self.join(*self.screens[:3])).shape)
+        self.assertIn("same part", self.join(self.screens[1], again)["message"])
+
+    def test_what_does_not_fit_is_explained(self):
+        gap = self.join(self.screens[0], self.screens[1], self.screens[3])
+        self.assertEqual(gap["code"], "input.unsuitable")
+        self.assertIn("screen270-1.png and screen850-3.png", gap["message"])
+        narrow = self.save("narrow.png", self.page[:400, :200])
+        self.assertIn("narrow.png 200", self.join(self.screens[0], narrow)["message"])
+        same = np.tile(self.page[:52], (20, 1, 1))
+        repeats = [self.screen(y, n, page=same) for n, y in enumerate((0, 110))]
+        self.assertIn("more than one way", self.join(*repeats)["message"])
+
+
 class MergeExposures(unittest.TestCase):
     """A room and a window: the left half is far darker than the right, so no single photo shows both."""
 

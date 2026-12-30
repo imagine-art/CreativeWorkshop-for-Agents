@@ -468,6 +468,87 @@ def encrypt(inp, s, out_dir):
     return _doc_out(out, out_dir, {"encrypted": True})
 
 
+class LabelSectionError(ValueError):
+    """Invalid label settings in an otherwise readable PDF."""
+
+
+LABEL_STYLES = {"decimal": "/D", "roman": "/r", "upper-roman": "/R",
+                "letters": "/a", "upper-letters": "/A"}
+
+
+def _label_rules(sections, count):
+    """Convert physical page numbers to zero-based section starts, one entry per run."""
+    if isinstance(sections, str):
+        try:
+            sections = json.loads(sections)
+        except ValueError as exc:
+            raise LabelSectionError('use a JSON list of sections, for example [{"page": 1}]') from exc
+    if not isinstance(sections, list) or not sections:
+        raise LabelSectionError("supply a nonempty list of sections beginning on page 1")
+    rules = []
+    for index, section in enumerate(sections, 1):
+        if not isinstance(section, dict) or section.keys() - {"page", "style", "prefix", "start"}:
+            raise LabelSectionError(f"section {index} accepts only page, style, prefix and start")
+        page = section.get("page")
+        if type(page) is not int or not 1 <= page <= count:
+            raise LabelSectionError(f"section {index} needs a whole page number from 1 to {count}")
+        if not rules and page != 1:
+            raise LabelSectionError("the first section must begin on page 1")
+        if rules and page - 1 <= rules[-1][0]:
+            raise LabelSectionError(f"section {index} must begin after the previous section")
+        style = section.get("style", "decimal")
+        if not isinstance(style, str) or style not in LABEL_STYLES:
+            raise LabelSectionError(f"section {index} style must be one of " + ", ".join(LABEL_STYLES))
+        start = section.get("start", 1)
+        if type(start) is not int or not 1 <= start <= 9999:
+            raise LabelSectionError(f"section {index} needs a whole starting number from 1 to 9999")
+        prefix = section.get("prefix", "")
+        if not isinstance(prefix, str) or any(ord(c) < 32 for c in prefix):
+            raise LabelSectionError(f"section {index} prefix must be a single line of text")
+        rule = pikepdf.Dictionary(S=pikepdf.Name(LABEL_STYLES[style]), St=start)
+        if prefix:
+            rule.P = pikepdf.String(prefix)
+        rules.append((page - 1, rule))
+    return rules
+
+
+def _has_signature(pdf):
+    # A signature value may be a direct dictionary inside a field. Empty signature
+    # fields can still be filled later and should not block labeling.
+    if "/Perms" in pdf.Root:
+        return True
+    for obj in pdf.objects:
+        if not isinstance(obj, pikepdf.Dictionary):
+            continue
+        if "/ByteRange" in obj and "/Contents" in obj:
+            return True
+        if obj.get("/FT") == "/Sig" and obj.get("/V") is not None:
+            return True
+    return False
+
+
+def page_labels(inp, s, out_dir):
+    out = os.path.join(out_dir, "document.pdf")
+    with pikepdf.open(inp) as pdf:
+        count = len(pdf.pages)
+        if not count:
+            raise ValueError("this PDF has no pages to label")
+        if _has_signature(pdf):
+            raise ValueError("changing labels would invalidate a digital signature. Use an unsigned PDF")
+        rules = _label_rules(s.get("sections", [{"page": 1}]), count)
+        tree = pikepdf.NumberTree.new(pdf)
+        for i, (first, rule) in enumerate(rules):
+            end = rules[i + 1][0] if i + 1 < len(rules) else count
+            if rule.S in ("/r", "/R") and rule.St + end - first - 1 > 5000:
+                raise LabelSectionError(f"section {i + 1} exceeds the Roman numeral limit of 5000")
+            tree[first] = rule
+        pdf.Root.PageLabels = tree.obj
+        # Leave encoded image and content streams alone, including their filter chains.
+        pdf.save(out, min_version="1.3", deterministic_id=True, compress_streams=False,
+                 stream_decode_level=pikepdf.StreamDecodeLevel.none)
+    return _doc_out(out, out_dir, {"pages": count, "sections": len(rules)})
+
+
 def page_numbers(inp, s, out_dir):
     fmt = str(s.get("format", "Page %p of %P"))
     pos = str(s.get("position", "bc"))
@@ -751,6 +832,7 @@ HANDLERS = {
     "document.pdf.split": pdf_split,
     "document.pdf.encrypt": encrypt,
     "document.pdf.page-numbers": page_numbers,
+    "document.pdf.page-labels": page_labels,
     "document.pdf.watermark": watermark,
     "document.pdf.read-form": read_form,
 }
@@ -793,6 +875,9 @@ def main():
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"pdfcpu does not implement {exc}", "check machine.yaml bindings")
+        except LabelSectionError as exc:
+            resp = _error(rid, "provider.failed", str(exc),
+                          'check sections, for example [{"page": 1, "style": "roman"}]')
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid PDF")
         sys.stdout.write(json.dumps(resp) + "\n")

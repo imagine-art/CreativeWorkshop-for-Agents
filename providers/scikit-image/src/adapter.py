@@ -13,6 +13,7 @@ from scipy import ndimage
 from skimage import color, exposure, feature, filters, io, measure, metrics, restoration, transform, util
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # it runs isolated: name our own folder
+import coloring_page  # noqa: E402
 import connect_dots  # noqa: E402
 import depth  # noqa: E402
 import low_light  # noqa: E402
@@ -623,6 +624,19 @@ def dot_to_dot(path, settings, out_dir):
     return {"archive": {"path": out, "format": "zip", "props": {"dots": count}}}
 
 
+def convert_coloring_page(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    page, dpi, notes, details = coloring_page.draw(rgb, alpha, s)
+    out = os.path.join(out_dir, "page.png")
+    dpi = dpi or _resolution(inp)
+    Image.fromarray(page, "L").save(out, **({"dpi": dpi} if dpi else {}))
+    h, w = page.shape
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 HANDLERS = {
     "image.convert.connect-the-dots": dot_to_dot,
     "image.composite.clean-plate": composite_clean_plate,
@@ -630,6 +644,7 @@ HANDLERS = {
     "image.analyze.sharpness": analyze_sharpness,
     "image.color.match": color_match,
     "image.composite.mockup": composite_mockup,
+    "image.convert.coloring-page": convert_coloring_page,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,

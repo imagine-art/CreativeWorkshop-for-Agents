@@ -155,6 +155,12 @@ def flipbook(inp, s, out_dir):
     return leaves.write(inp, s, out_dir, UNDATED)
 
 
+def crossword(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import crossword as puzzles
+    return puzzles.write(_read_text(inp), s, out_dir, UNDATED, _language)
+
+
 def invoke(params):
     if params["capability"].split("@")[0] == "document.generate.photo-calendar":
         inputs = params["inputs"]
@@ -163,6 +169,8 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap == "document.generate.flipbook":
         return {"outputs": flipbook(params["inputs"]["frames"]["path"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "document.generate.crossword":
+        return {"outputs": crossword(params["inputs"]["words"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap not in HANDLERS:
         raise LookupError(cap)
     port = "text" if cap == "document.generate.typeset" else "data"
