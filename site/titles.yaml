@@ -59,6 +59,7 @@ image.enhance.low-light: Brighten a low-light photo
 image.filter.edge-detect: Detect image edges
 image.filter.vignette: Add a vignette
 image.format.convert: Convert image formats (PNG, JPEG, WebP, TIFF)
+image.format.reference: Check and prepare a reference image
 image.generate.inpaint: Fill a masked area
 image.generate.outpaint: Extend image borders
 image.generate.relight: Change image lighting
@@ -85,6 +86,7 @@ vector.render.raster: Convert SVG to PNG
 video.audio.soundtrack-audit-kit: Check audio levels in a video
 video.composite.green-screen: Replace a green or blue screen
 video.composite.text-overlay: Add text to video
+video.format.reference: Check and prepare a reference video
 video.format.to-animation: Convert video to GIF, WebP or APNG
 video.frames.contact-sheet: Create a video contact sheet
 video.reference.director-kit: Analyze a video’s editing, color and sound

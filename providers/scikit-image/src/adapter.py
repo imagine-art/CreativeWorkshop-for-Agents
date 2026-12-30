@@ -14,6 +14,7 @@ from skimage import color, exposure, feature, filters, io, measure, metrics, res
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # it runs isolated: name our own folder
 import depth  # noqa: E402
+import reference_image  # noqa: E402
 import low_light  # noqa: E402
 import screen_print  # noqa: E402
 
@@ -620,6 +621,7 @@ HANDLERS = {
     "image.composite.clean-plate": composite_clean_plate,
     "image.analyze.compare": analyze_compare,
     "image.analyze.sharpness": analyze_sharpness,
+    "image.format.reference": reference_image.run,
     "image.color.match": color_match,
     "image.composite.mockup": composite_mockup,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,

@@ -100,6 +100,8 @@ FIRST = {
     "remove color fringes": "image.restore.lens-correction",
     "make a zine": "document.pdf.mini-zine",
     "fold a pdf into a mini zine": "document.pdf.mini-zine",
+    "prepare a reference image for ai generation": "image.format.reference",
+    "prepare a reference video for motion control": "video.format.reference",
 }
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",

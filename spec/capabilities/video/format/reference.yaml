@@ -1,0 +1,31 @@
+capability: video.format.reference
+version: 1.0.0
+summary: "Check a reference or motion control video before uploading it for AI video generation, and optionally write a prepared copy."
+inputs:
+  video: {"type": "Video", "primary": true}
+outputs:
+  package: {"type": "Archive", "primary": true, "description": "ZIP containing report.json and, only when action is prepare, the prepared reference file"}
+settings:
+  action: {"type": "string", "enum": ["check", "prepare"], "default": "check", "description": "check writes only a report; prepare also writes a prepared copy into the same ZIP"}
+  preset: {"type": "string", "enum": ["generic", "imagineart-reference", "imagineart-motion-control", "imagineart-api"], "default": "generic", "description": "generic uses compatibility recommendations; ImagineArt presets use the upload formats and file sizes published by ImagineArt, with generic rules for everything not published"}
+  max_file_mb: {"type": "number", "minimum": -1, "maximum": 10000, "default": -1, "description": "maximum file size in MB, where 1 MB is 1,000,000 bytes; -1 uses the preset and 0 disables this limit"}
+  min_side: {"type": "integer", "minimum": -1, "maximum": 8192, "default": -1, "description": "minimum shorter side in displayed pixels; -1 gives a warning below a generic 256 pixels, 0 disables this check"}
+  max_side: {"type": "integer", "minimum": -1, "maximum": 8192, "default": -1, "description": "maximum longer side in displayed pixels; -1 uses the preset (no limit) and 0 disables this limit"}
+  aspect: {"type": "string", "default": "keep", "description": "keep preserves the shape; a comma-separated list such as 1:1,16:9,9:16 accepts those ratios and fits other files to the closest one"}
+  fit: {"type": "string", "enum": ["pad", "crop"], "default": "pad", "description": "pad keeps the whole picture and adds borders; crop cuts the centre"}
+  upscale: {"type": "boolean", "default": false, "description": "allow enlarging a file to meet min_side; enlarging does not restore detail"}
+  transparency: {"type": "string", "enum": ["flatten", "stop"], "default": "flatten", "description": "flatten lays transparent pixels on background; stop refuses to prepare a video that would lose transparency"}
+  background: {"type": "string", "default": "#ffffff", "description": "opaque background and padding colour, written as #rrggbb"}
+  output_format: {"type": "string", "enum": ["auto", "mp4", "mov"], "default": "auto", "description": "auto keeps a compliant original and otherwise writes MP4; choose another format to force that format"}
+  min_seconds: {"type": "number", "minimum": 0, "maximum": 86400, "default": 0, "description": "minimum video duration in seconds; 0 disables this check"}
+  max_seconds: {"type": "number", "minimum": 0, "maximum": 86400, "default": 0, "description": "maximum video duration in seconds; 0 disables this check"}
+  trim: {"type": "string", "enum": ["stop", "start", "end"], "default": "stop", "description": "when preparing a video longer than max_seconds: stop refuses to cut it, start keeps the beginning, end keeps the end"}
+  min_fps: {"type": "number", "minimum": 0, "maximum": 240, "default": 0, "description": "minimum frames per second, at least 1; 0 disables this check"}
+  max_fps: {"type": "number", "minimum": 0, "maximum": 240, "default": 0, "description": "maximum frames per second, at least 1; 0 disables this check"}
+  blur_threshold: {"type": "number", "minimum": 0, "maximum": 1000000, "default": 30, "description": "warn when the variance of the detail filter is below this value; 0 disables the blur check; the tool never sharpens"}
+  samples: {"type": "integer", "minimum": 2, "maximum": 30, "default": 5, "description": "number of frames to measure for blur, including the first and last frame"}
+  sound: {"type": "string", "enum": ["keep", "remove"], "default": "keep", "description": "keep all sound tracks or remove sound from the prepared copy"}
+  extra_streams: {"type": "string", "enum": ["stop", "remove"], "default": "stop", "description": "stop refuses to rewrite a video with subtitles, extra video tracks or attached pictures; remove allows leaving them out"}
+  strip_metadata: {"type": "boolean", "default": false, "description": "force a rewritten copy without descriptive metadata such as camera and location data"}
+  on_fail: {"type": "string", "enum": ["report", "stop"], "default": "report", "description": "report writes the findings; stop ends a check with an error when the file has errors"}
+deterministic: true

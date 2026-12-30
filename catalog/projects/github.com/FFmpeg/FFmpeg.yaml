@@ -71,6 +71,7 @@ selected_for:
 - video.format.to-animation
 - video.frames.assemble
 - video.frames.contact-sheet
+- video.format.reference
 - video.frames.extract
 - video.frames.thumbnail
 - video.frames.to-sprite-sheet

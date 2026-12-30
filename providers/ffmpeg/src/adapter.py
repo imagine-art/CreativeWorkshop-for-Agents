@@ -38,6 +38,7 @@ import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
 import chart_race  # noqa: E402
 import frame_screen as framing  # noqa: E402
+import reference_video  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -4773,6 +4774,7 @@ HANDLERS = {
     "video.analyze.shot-overlap": ("video", video_analyze_shot_overlap),
     "video.analyze.sound-blueprint": ("video", video_analyze_sound_blueprint),
     "video.analyze.social-ready": ("video", video_analyze_social_ready),
+    "video.format.reference": ("video", lambda inp, s, out_dir: reference_video.run(FFMPEG, inp, s, out_dir)),
     "video.audio.extract": ("video", video_audio_extract),
     "video.audio.mix-in": ("video", video_audio_mix_in),
     "video.audio.mute": ("video", video_audio_mute),

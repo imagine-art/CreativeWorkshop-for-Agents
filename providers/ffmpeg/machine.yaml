@@ -70,6 +70,7 @@ bindings:
   - video.analyze.review-flags@1
   - video.analyze.shot-overlap@1
   - video.analyze.social-ready@1
+  - video.format.reference@1
   - video.analyze.sound-blueprint@1
   - video.audio.extract@1
   - video.audio.match-mix@1
