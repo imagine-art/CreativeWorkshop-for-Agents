@@ -115,6 +115,24 @@ def track_faces(path, settings, out_dir):
     return {"faces": {"path": out, "format": "json", "props": {"count": len(faces)}}}
 
 
+def follow_area(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import surface
+    import track_area
+    try:
+        return track_area.track(path, settings, out_dir)
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except track_area.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "draw the box around the whole thing with its edges, or mark it in a sharper frame "
+                            "with 'at'") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "take a still with video.frames.thumbnail and read two corners of the box from it") from exc
+
+
 def global_motion_report(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -429,6 +447,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),
+            "video.analyze.track-area": ("video", follow_area),
             "video.composite.replace-surface": ("video", replace_surface),
             "video.effects.motion-blur": ("video", add_motion_blur),
             "video.composite.twin-takes": ("video", twin_takes),
