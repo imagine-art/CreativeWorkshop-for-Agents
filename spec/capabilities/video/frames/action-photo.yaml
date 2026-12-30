@@ -1,0 +1,15 @@
+capability: video.frames.action-photo
+version: 1.0.0
+summary: Make an action sequence photo that shows a jump, trick or throw at several moments in one picture, from a video taken with a still camera.
+inputs:
+  video: { type: Video, primary: true, description: "one subject moving across a still scene, filmed without moving the camera" }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  moments:   { type: integer, minimum: 2, maximum: 12, default: 5, description: "how many times the subject appears" }
+  spacing:   { type: string, enum: [distance, time], default: distance, description: "distance spreads the moments evenly along the path; time takes them at equal intervals" }
+  start:     { type: number, minimum: 0.0, default: 0.0, description: "seconds into the video where the action begins" }
+  end:       { type: number, minimum: 0.0, default: 0.0, description: "seconds into the video where the action ends; 0 means the end" }
+  threshold: { type: number, minimum: 0.02, maximum: 0.5, default: 0.1, description: "how different from the background something must be to count; raise it if shadows or leaves show up, lower it if parts of the subject are missing" }
+  fade:      { type: number, minimum: 0.0, maximum: 0.9, default: 0.0, description: "make earlier moments see-through, so the order can be read; 0 keeps every moment solid" }
+deterministic: true

@@ -14,7 +14,11 @@ import numpy as np
 from PIL import ExifTags, Image, ImageChops, ImageCms, ImageDraw, ImageOps, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
+from test_coloring_page import ColoringPageTests  # noqa: E402,F401
 from test_screen_print import ScreenPrintTests  # noqa: E402,F401
+from test_surface_maker import SurfaceMakerTests  # noqa: E402,F401
+from test_connect_dots import ConnectDots  # noqa: E402,F401
+from test_string_art import StringArt  # noqa: E402,F401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -396,6 +400,39 @@ class ScikitImageTests(AdapterTestCase):
             with open(report["path"], encoding="utf-8") as f:
                 self.assertIs(json.load(f)["identical"], identical)
             self.assertEqual((report["props"]["identical"], report["props"]["ssim"]), (identical, 1.0))
+
+
+class DeepGrayTests(AdapterTestCase):
+    """32-bit grays: whole numbers read as 16-bit, decimals from 0 (black) to 1 (white)."""
+
+    def saved(self, mode, value):
+        path = os.path.join(self.tmp, "deep.tif")
+        Image.new(mode, (64, 48), value).save(path)
+        return path
+
+    def test_a_mid_gray_stays_mid_gray(self):
+        for mode, value in (("I", 32768), ("F", 0.5)):
+            for capability in ("image.filter.denoise@1", "image.restore.deblur@1", "image.geometry.straighten@1"):
+                with self.subTest(mode=mode, capability=capability):
+                    reply = self.invoke(capability, path=self.saved(mode, value))
+                    with Image.open(reply["result"]["outputs"]["image"]["path"]) as made:
+                        self.assertAlmostEqual(float(np.asarray(made.convert("L")).mean()), 128, delta=2)
+
+    def test_screen_print_reads_the_same_depths(self):
+        ramp = np.tile(np.linspace(0, 1, 300, dtype=np.float32), (100, 1))
+        for name, values in (("float", ramp), ("whole", (ramp * 65535).astype(np.int32))):
+            with self.subTest(name):
+                path = os.path.join(self.tmp, f"{name}.tif")
+                Image.fromarray(values).save(path)
+                reply = self.invoke("image.convert.screen-print@1", path=path)
+                self.assertIn("result", reply, reply.get("error"))
+
+    def test_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value):
+                reply = self.invoke("image.filter.denoise@1", path=self.saved(mode, value))
+                self.assertIn(note, reply.get("error", {}).get("message", ""))
 
 
 class LowLightTests(AdapterTestCase):

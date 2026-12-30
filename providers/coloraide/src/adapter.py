@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 
 import coloraide
 from coloraide import Color
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dark_mode  # noqa: E402
 
 PROVIDER = "coloraide"
 
@@ -448,12 +450,35 @@ def accessibility_simulate_cvd(params):
     return {"outputs": {"palette": out}}
 
 
+def _tints_and_shades(base, space, count):
+    """The shades and tints of a colour, from dark to light.
+
+    In HSL the saturation of white is nothing divided by nothing, and ColorAide gets a half out of the rounding. Its
+    tints drifted towards that half, so a grey turned pink and a pale colour turned strong. Mixing a colour with white
+    leaves its HSL saturation as it is, so a tint keeps the saturation of its colour here.
+    """
+    colors = base.harmony("mono", space=space, count=count)
+    if space == "hsl":
+        own = base.convert("hsl")
+        light, strength = own.get("lightness", nans=False), own.get("saturation", nans=False)
+        for color in colors:
+            if color.get("lightness", nans=False) > light:
+                color.set("saturation", strength)
+    if base.is_achromatic():
+        # A grey has only greys beside it, also where the three channels of one would round apart.
+        colors = [Color("srgb", [sum(color.convert("srgb").coords(nans=False)) / 3] * 3, color.alpha())
+                  for color in colors]
+    return colors
+
+
 def palette_harmony(params):
     s = params["settings"]
     text = _color_string(_read_json(params["inputs"]["color"]["path"]))
     base = _color(text)
-    options = {"count": s["count"]} if s["harmony"] == "mono" else {}
-    colors = base.harmony(s["harmony"], space=s["space"], **options)
+    if s["harmony"] == "mono":
+        colors = _tints_and_shades(base, s["space"], s["count"])
+    else:
+        colors = base.harmony(s["harmony"], space=s["space"])
     swatches = [_swatch(color) for color in colors]
     out = _write_palette(params["output_dir"], swatches, {"harmony": s["harmony"]})
     return {"outputs": {"palette": out}}
@@ -704,6 +729,22 @@ def accessibility_contrast_grid(params):
                                               {"pairs": len(pairs), "readable_pairs": readable})}}
 
 
+
+def palette_dark_mode(params):
+    settings = params.get("settings") or {}
+    entries = _load_palette(params["inputs"]["palette"]["path"])
+    swatches, surface_hex = dark_mode.convert_palette(
+        entries,
+        direction=str(settings.get("direction", "to-dark")),
+        surface_lightness=float(settings.get("surface_lightness", 0.16)),
+        min_contrast=float(settings.get("min_contrast", 4.5)),
+        desaturate=float(settings.get("desaturate", 0.15)),
+        preserve_names=bool(settings.get("preserve_names", True)),
+    )
+    return {"outputs": {"palette": _write_palette(
+        params["output_dir"], swatches, {"direction": str(settings.get("direction", "to-dark")), "surface": surface_hex}
+    )}}
+
 CAPABILITIES = {
     "color.generate.pattern": generate_pattern,
     "color.convert.values": convert_values,
@@ -715,6 +756,7 @@ CAPABILITIES = {
     "color.palette.scale": palette_scale,
     "color.palette.swatches": palette_swatches,
     "color.palette.export-tokens": palette_export_tokens,
+    "color.palette.dark-mode": palette_dark_mode,
 }
 
 

@@ -19,12 +19,14 @@ selected_for:
 - image.adjust.local-contrast
 - image.analyze.compare
 - image.analyze.sharpness
+- image.convert.coloring-page
 - image.convert.screen-print
 - image.enhance.low-light
 - image.filter.denoise
 - image.filter.edge-detect
 - image.geometry.perspective
 - image.geometry.straighten
+- material.generate.procedural
 could_add:
 - image.adjust.match-histogram
 notes: 'image: Reference scientific image library with numpy interop; adds the algorithms Pillow lacks:

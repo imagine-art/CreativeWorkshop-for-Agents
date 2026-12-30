@@ -7,7 +7,7 @@ outputs:
   document: { type: Document, primary: true }
 settings:
   terms: { type: string, default: "Confidential", description: "comma-separated words or phrases to permanently redact across all pages" }
-  box:   { type: string, default: "", description: "optional rectangle x0,y0,x1,y1 in points to redact on matching pages" }
+  box:   { type: string, default: "", description: "optional rectangle x0,y0,x1,y1 in points to redact on matching pages, from the top left corner of the page as it is shown" }
   page:  { type: integer, minimum: 0, maximum: 10000, default: 0, description: "1-based page for box redaction (0 applies box to all pages)" }
   fill:  { type: string, default: "#000000", description: "fill hex color for redacted areas" }
 deterministic: true

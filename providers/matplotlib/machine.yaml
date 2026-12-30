@@ -1,0 +1,28 @@
+machine: matplotlib
+kind: provider
+implements: provider-protocol@1
+summary: Draws charts from tables with Matplotlib.
+
+upstream:
+  repo: https://github.com/matplotlib/matplotlib
+  package: pypi:matplotlib
+  version: "3.11.2"
+  license: PSF-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.chart.from-table@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

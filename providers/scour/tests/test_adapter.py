@@ -740,11 +740,11 @@ class TestScourAdapter(unittest.TestCase):
         self.assertIn("https://example.com", self.optimize(text))
         ET.fromstring(self.optimize(text).encode())
 
-    def run_on(self, capability, svg):
+    def run_on(self, capability, svg, settings=None):
         with open(self.svg, "w", encoding="utf-8") as f:
             f.write(svg)
         out = adapter.invoke({"capability": capability, "inputs": {"vector": {"path": self.svg}},
-                              "settings": {}, "output_dir": self.tmp.name})["outputs"]["vector"]["path"]
+                              "settings": settings or {}, "output_dir": self.tmp.name})["outputs"]["vector"]["path"]
         return ET.parse(out).getroot()
 
     def test_optimize_keeps_the_size_of_the_drawing(self):
@@ -783,6 +783,49 @@ class TestScourAdapter(unittest.TestCase):
                 self.assertEqual(out.get("viewBox"), "20 30 100 50")
                 for name, size in zip(("width", "height"), expected):
                     self.assertAlmostEqual(float(out.get(name)), size, places=3)
+
+    def test_crop_fits_small_and_thin_artwork(self):
+        # The canvas was never smaller than one unit each way, so small artwork sat in a corner of it.
+        for root, body, padding, box, size in (
+                ('viewBox="0 0 1 1"', '<rect x="0.2" y="0.3" width="0.4" height="0.2"/>', 0, "0.2 0.3 0.4 0.2", (0.4, 0.2)),
+                ('viewBox="0 0 1 1"', '<rect x="0.2" y="0.3" width="0.4" height="0.2"/>', 0.05, "0.15 0.25 0.5 0.3", (0.5, 0.3)),
+                # A page in inches with a small mark on it: half an inch is 48 pixels.
+                ('width="8.5in" height="11in" viewBox="0 0 8.5 11"', '<circle cx="4" cy="5" r="0.25"/>', 0,
+                 "3.75 4.75 0.5 0.5", (48, 48)),
+                ('viewBox="0 0 100 100"', '<rect x="20" y="30" width="60" height="0.5"/>', 0, "20 30 60 0.5", (60, 0.5)),
+                ('viewBox="0 0 100 100"', '<path d="M20 30H80" stroke="black" stroke-width="0.2"/>', 0,
+                 "20 29.9 60 0.2", (60, 0.2)),
+                ('viewBox="0 0 11000 100"', '<rect x="20" y="30" width="10000" height="2"/>', 0,
+                 "20 30 10000 2", (10000, 2)),
+                ('viewBox="0 0 100 11000"', '<rect x="20" y="30" width="2" height="10000"/>', 0,
+                 "20 30 2 10000", (2, 10000)),
+                # A map in degrees: the numbers keep the digits that artwork of this size needs.
+                ('viewBox="-180 -90 360 180"', '<path d="M12.345678 45.678901l0.004 0 0 0.003z"/>', 0,
+                 "12.345678 45.678901 0.004 0.003", (0.004, 0.003)),
+                ('viewBox="0 0 2000 2000"', '<rect x="333.33333" y="100.123456" width="700.5" height="300.25"/>', 0,
+                 "333.333 100.123 700.5 300.25", (700.5, 300.25))):
+            with self.subTest(root=root, body=body, padding=padding):
+                out = self.run_on("vector.svg.crop-to-content@1", f'<svg xmlns="http://www.w3.org/2000/svg" {root}>{body}</svg>',
+                                  {"padding": padding})
+                self.assertEqual(out.get("viewBox"), box)
+                for name, wanted in zip(("width", "height"), size):
+                    self.assertAlmostEqual(float(out.get(name)), wanted, places=6)
+
+    def test_crop_gives_artwork_without_a_size_a_canvas_around_it(self):
+        # A canvas with no width or no height shows nothing, so a line with no width gets a little room on both
+        # sides of it, and a single point gets one unit around it.
+        for body, padding, box in (('<path d="M20 30H80"/>', 0, (20, 29.97, 60, 0.06)),
+                                   ('<path d="M20 30V130"/>', 0, (19.95, 30, 0.1, 100)),
+                                   ('<path d="M20 30H80"/>', 2, (18, 28, 64, 4)),
+                                   ('<path d="M20 30z"/>', 0, (19.5, 29.5, 1, 1)),
+                                   ('<path d="M20 30z"/>', 0.25, (19.75, 29.75, 0.5, 0.5))):
+            with self.subTest(body=body, padding=padding):
+                out = self.run_on("vector.svg.crop-to-content@1",
+                                  f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">{body}</svg>', {"padding": padding})
+                made = [float(number) for number in out.get("viewBox").split()]
+                for number, wanted in zip(made, box):
+                    self.assertAlmostEqual(number, wanted, places=6)
+                self.assertTrue(made[2] > 0 and made[3] > 0)
 
     def test_optimize_opens_no_other_file(self):
         photo = os.path.join(self.tmp.name, "photo.png")
@@ -1036,6 +1079,9 @@ class TestScourAdapter(unittest.TestCase):
         props = result["outputs"]["properties"]["props"]
         self.assertEqual((props["width"], props["elements"], props["colors"]), ("200", 2, 2))
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_svg_validate import SvgValidateTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()

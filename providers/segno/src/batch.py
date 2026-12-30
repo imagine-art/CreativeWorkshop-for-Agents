@@ -36,6 +36,8 @@ def _rows(text, templates):
         raise ValueError("every column needs a heading of its own in the first row")
     rows = []
     for number, cells in enumerate(reader, 2):
+        if not any(cell.strip() for cell in cells):
+            continue            # spreadsheets leave rows of nothing but commas behind
         if len(cells) > len(head) and any(cell.strip() for cell in cells[len(head):]):
             raise ValueError(f"row {number} has {len(cells)} cells, but there are {len(head)} headings")
         rows.append({name: cell.strip() for name, cell in zip(head, cells + [""] * len(head))})
@@ -69,6 +71,19 @@ def _column(head, *wanted):
     return next((name for want in wanted for name in head if name.lower() == want), None)
 
 
+def colours(s):
+    dark = str(s.get("dark", "#000000"))
+    light = str(s.get("light", "#ffffff"))
+    if light.strip().lower() in ("transparent", "none"):
+        light = None
+    # Compare the colours as Segno interprets them, including the opacity omitted from SVG colour attributes.
+    ink = segno.writers._color_to_rgba(dark, alpha_float=False)
+    paper = segno.writers._color_to_rgba(light, alpha_float=False) if light is not None else None
+    if not ink[3] or ink == paper or (paper and paper[3] == 255 and ink[:3] == paper[:3]):
+        raise ValueError("choose visible, distinct dark and light colours to avoid a blank square")
+    return dark, light
+
+
 def write(text, s, out_dir):
     head, rows = _rows(text, str(s.get("content", "")) + " " + str(s.get("label", "")))
     if not rows:
@@ -79,8 +94,8 @@ def write(text, s, out_dir):
     content = str(s.get("content", "")).strip() or "{" + source + "}"
     title = _column(head, "name", "title", "label", "id", "number") or (head[0] if len(head) > 1 else None)
     label = str(s.get("label", "")).strip() or ("{" + title + "}" if title else "")
-    err, dark, light = str(s.get("error_correction", "M")), str(s.get("dark", "#000000")), str(s.get("light", "#ffffff"))
-    light = None if light.lower() in ("transparent", "none") else light
+    err = str(s.get("error_correction", "M"))
+    dark, light = colours(s)
     fmt, border = str(s.get("format", "svg")), int(s.get("border", 4))
     codes, used, seen, twice = [], set(), {}, []
     for number, row in enumerate(rows, 1):

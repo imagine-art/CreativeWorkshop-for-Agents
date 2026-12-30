@@ -13,8 +13,13 @@ from scipy import ndimage
 from skimage import color, exposure, feature, filters, io, measure, metrics, restoration, transform, util
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # it runs isolated: name our own folder
+import coloring_page  # noqa: E402
+import depth  # noqa: E402
+import connect_dots  # noqa: E402
 import low_light  # noqa: E402
 import screen_print  # noqa: E402
+import string_art  # noqa: E402
+import surface_maker  # noqa: E402
 
 PROVIDER = "scikit-image"
 # Phones often store a photo sideways with an EXIF orientation tag; these turn it the way viewers show it.
@@ -79,7 +84,7 @@ def _load_rgb(path):
         rgb = arr[:, :, :3]
     if turn:
         rgb, alpha = turn(rgb), None if alpha is None else turn(alpha)
-    return util.img_as_float(rgb), None if alpha is None else util.img_as_float(alpha)
+    return depth.unit(rgb), None if alpha is None else depth.unit(alpha)
 
 
 def _spread(rgb, alpha):
@@ -651,21 +656,38 @@ def convert_paint_by_numbers(inp, s, out_dir):
     return {"vector": paint_by_numbers.draw(picture, s, out_dir)}
 
 
+def convert_coloring_page(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    page, dpi, notes, details = coloring_page.draw(rgb, alpha, s)
+    out = os.path.join(out_dir, "page.png")
+    dpi = dpi or _resolution(inp)
+    Image.fromarray(page, "L").save(out, **({"dpi": dpi} if dpi else {}))
+    h, w = page.shape
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 HANDLERS = {
     "image.adjust.local-contrast": adjust_local_contrast,
     "image.composite.clean-plate": composite_clean_plate,
+    "image.convert.connect-the-dots": connect_dots.make,
     "image.analyze.compare": analyze_compare,
     "image.analyze.sharpness": analyze_sharpness,
     "image.color.match": color_match,
     "image.composite.mockup": composite_mockup,
+    "image.convert.coloring-page": convert_coloring_page,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
+    "image.convert.string-art": string_art.make,
     "image.filter.edge-detect": filter_edge_detect,
     "image.geometry.perspective": geometry_perspective,
     "image.geometry.straighten": geometry_straighten,
     "material.texture.maps": texture_maps,
+    "material.generate.procedural": surface_maker.make,
     "image.enhance.low-light": enhance_low_light,
 }
 
@@ -674,8 +696,9 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise LookupError(cap)
-    others = {name: item["path"] for name, item in params["inputs"].items() if name != "image"}
-    return {"outputs": HANDLERS[cap](params["inputs"]["image"]["path"],
+    first = "palette" if cap == "material.generate.procedural" else "image"
+    others = {name: item["path"] for name, item in params["inputs"].items() if name != first}
+    return {"outputs": HANDLERS[cap](params["inputs"][first]["path"],
                                      params.get("settings") or {}, params["output_dir"], **others)}
 
 

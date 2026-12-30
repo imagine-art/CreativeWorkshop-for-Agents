@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="55mm" viewBox="0 0 900 550">
+  <rect width="900" height="550" fill="#f7f3ea"/>
+  <rect width="900" height="120" fill="#0b6e4f"/>
+  <text x="40" y="80" font-family="Arial" font-weight="bold" font-size="54" fill="white">OPEN DAY 2027</text>
+  <circle id="{photo}" cx="190" cy="330" r="140" fill="#d9d4c7" stroke="#0b6e4f" stroke-width="10"/>
+  <rect id="{name} box" x="370" y="210" width="490" height="130" opacity="0"/>
+  <text x="370" y="310" font-family="Arial" font-weight="bold" font-size="76" fill="#1d2b26">{name}</text>
+  <text x="370" y="390" font-family="Arial" font-size="40" fill="#0b6e4f">{role}</text>
+</svg>

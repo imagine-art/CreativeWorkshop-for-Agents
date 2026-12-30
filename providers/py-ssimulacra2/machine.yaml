@@ -1,0 +1,28 @@
+machine: py-ssimulacra2
+kind: provider
+implements: provider-protocol@1
+summary: Python version of SSIMULACRA 2, a score of how alike people find two pictures. It decides how far a picture can be compressed.
+
+upstream:
+  repo: https://github.com/Pacidus/py-ssimulacra2
+  package: pypi:ssimulacra2
+  version: "0.3.0"
+  license: BSD-3-Clause
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.compress.visually-lossless@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

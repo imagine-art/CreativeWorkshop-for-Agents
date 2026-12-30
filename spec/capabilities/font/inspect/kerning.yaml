@@ -1,0 +1,14 @@
+capability: font.inspect.kerning
+version: 1.0.0
+summary: Inspect a font's kerning pairs, script coverage, adjustment extremes, and common Latin kerning pair audit.
+inputs:
+  font: { type: Font, primary: true, description: "a desktop or web font file to inspect" }
+outputs:
+  kerning: { type: Data, primary: true, description: "JSON report with kerning pair counts, overall and per-direction summary statistics, tightest and widest pairs, script coverage, common pair audit, and warnings; each reported pair includes its horizontal or vertical direction, and counts treat each glyph pair and direction separately" }
+settings:
+  top_pairs: { type: integer, minimum: 0, maximum: 500, default: 20, description: "number of tightest and widest kerning pairs to list in the report" }
+  audit_pairs: { type: string, default: "", description: "optional space- or comma-separated two-character pairs to audit instead of the default common Latin set" }
+  script: { type: string, default: "", description: "optional script tag such as latn or DFLT to filter OpenType kerning lookups; leave empty to inspect all scripts" }
+  direction: { type: string, enum: [horizontal, vertical, both], default: horizontal, description: "which kerning direction to inspect; both reports horizontal and vertical adjustments separately without combining them" }
+  include_all_pairs: { type: boolean, default: false, description: "include every resolved kerning pair in the JSON report" }
+deterministic: true

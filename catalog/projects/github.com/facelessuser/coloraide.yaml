@@ -24,6 +24,7 @@ claims:
 - color.palette.scale
 - color.palette.swatches
 - color.palette.export-tokens
+- color.palette.dark-mode
 adds:
 - color.accessibility.contrast
 - color.accessibility.simulate-cvd
