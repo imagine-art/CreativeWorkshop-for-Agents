@@ -28,6 +28,7 @@ import color_scopes  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
 import subtitle_sync  # noqa: E402
+import waveform_overlay as waveform_overlay_mod  # noqa: E402
 import sound_mix  # noqa: E402
 import mono_compat  # noqa: E402
 import package_stream as streams  # noqa: E402
@@ -2651,6 +2652,10 @@ def _ass_title(text, asked, size, font, color, box_color, position, margin, fram
         *events, ""])
 
 
+def video_composite_waveform(inp, s, out_dir, audio=None):
+    return waveform_overlay_mod.waveform_overlay(sys.modules[__name__], inp, s, out_dir, audio=audio)
+
+
 def video_composite_text_overlay(inp, s, out_dir):
     # FFmpeg would draw a Windows line break as two
     text = re.sub("\r\n|[\r\v\f\x85\u2028\u2029]", "\n", str(s.get("text", "Sample Title")))
@@ -4666,6 +4671,7 @@ HANDLERS = {
     "video.composite.before-after": ("video", video_composite_before_after),
     "video.composite.stack": ("video", video_composite_stack),
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
+    "video.composite.waveform": ("video", video_composite_waveform),
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),
     "video.effects.hide-areas": ("video", video_effects_hide_areas),
