@@ -856,7 +856,17 @@ def video_analyze_compare_quality(inp, s, out_dir):
         log = _run(["-xerror", "-i", video, "-i", reference, "-filter_complex", graph,
                     "-map", "[vmaf]", "-map", "[psnr]", "-map", "[ssim]",
                     "-fps_mode", "passthrough", "-f", "null", "-"], cwd=work)
-        with open(os.path.join(work, "vmaf.json"), encoding="utf-8") as stream:
+        scores = os.path.join(work, "vmaf.json")
+        if not os.path.isfile(scores) or not os.path.getsize(scores):
+            # libvmaf can refuse the pictures while FFmpeg still exits with status 0. The one in the macOS build
+            # refuses a side of 32 pixels, as libvmaf 3.0 and 3.1 do.
+            if re.search(rf"^libvmaf ERROR \w+: invalid size \({width}x{height}\)", log, re.M):
+                raise Stop("video.reference-too-small",
+                           f"This FFmpeg cannot score a reference of {width} by {height} pixels",
+                           "Use a reference more than 32 pixels wide and more than 32 pixels high, or resize the "
+                           "input before comparing it with itself")
+            raise RuntimeError("libvmaf wrote no report: " + "\n".join(log.strip().splitlines()[-8:]))
+        with open(scores, encoding="utf-8") as stream:
             vmaf = json.load(stream)
         frames = vmaf["frames"]
         if not frames:

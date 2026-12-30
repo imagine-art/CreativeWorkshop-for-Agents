@@ -191,5 +191,32 @@ class TestRapidOcrAdapter(unittest.TestCase):
                 self.assertIn("HELLO", f.read().upper(), path)
 
 
+    def test_32_bit_grey_images_are_read(self):
+        with Image.open(self.img) as im:
+            grey = np.asarray(im.convert("L"))
+        for mode, samples in (("I", grey.astype(np.int32) * 257), ("F", grey.astype(np.float32) / 255)):
+            with self.subTest(mode=mode):
+                path = os.path.join(self.tmp.name, "grey32.tif")
+                Image.fromarray(samples, mode).save(path)
+                result = adapter.invoke({
+                    "capability": "image.analyze.text@1",
+                    "inputs": {"image": {"path": path}},
+                    "settings": {"format": "txt"},
+                    "output_dir": self.tmp.name,
+                })
+                with open(result["outputs"]["result"]["path"], encoding="utf-8") as f:
+                    self.assertIn("HELLO", f.read().upper())
+
+    def test_32_bit_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value):
+                path = os.path.join(self.tmp.name, "grey32.tif")
+                Image.new(mode, (40, 30), value).save(path)
+                with self.assertRaisesRegex(ValueError, note):
+                    adapter.invoke({"capability": "image.analyze.text@1", "inputs": {"image": {"path": path}},
+                                    "settings": {}, "output_dir": self.tmp.name})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,11 @@ ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 # The macOS build writes DASH but cannot read it
 DASH_READER = re.search(r"^ D\S* +dash ", subprocess.run([FFMPEG, "-hide_banner", "-demuxers"], capture_output=True, text=True).stdout, re.M)
+# The libvmaf in the macOS build refuses a picture with a side of 32 pixels. Asked with the tool's n_threads=1.
+TINY = ["-f", "lavfi", "-i", "testsrc2=size=32x32:duration=0.1"]
+VMAF_SCORES_32 = b"invalid size (32x32)" not in subprocess.run(
+    [FFMPEG, "-v", "error", *TINY, *TINY, "-lavfi", "libvmaf=n_threads=1", "-f", "null", "-"],
+    capture_output=True).stderr
 
 
 def face(path, start=0.0, end=4.0, size=60):
@@ -343,7 +348,7 @@ class FFmpegAdapterTests(unittest.TestCase):
                     self.assertIn(f"{label} has no readable video stream", error["message"])
 
     def test_compare_quality_requires_a_32_pixel_reference_on_each_axis(self):
-        for width, height in ((16, 32), (32, 16)):
+        for width, height in ((16, 32), (32, 16), (31, 48), (48, 31)):
             with self.subTest(width=width, height=height):
                 tiny = self.quality_encode(f"quality-{width}x{height}.mkv",
                                            "-vf", f"scale={width}:{height}", "-c:v", "ffv1")
@@ -353,7 +358,56 @@ class FFmpegAdapterTests(unittest.TestCase):
                     self.assertIn("The reference must be at least 32 by 32 pixels", error["message"])
                 self.assertGreater(self.quality_report(tiny, reference=self.video)["frame_count"], 0)
         minimum = self.quality_encode("quality-32x32.mkv", "-vf", "scale=32:32", "-c:v", "ffv1")
-        self.assertGreater(self.quality_report(minimum)["frame_count"], 0)
+        if VMAF_SCORES_32:
+            self.assertGreater(self.quality_report(minimum)["frame_count"], 0)
+        else:
+            error = self.invoke("video.analyze.compare-quality@1", "video", minimum)["error"]
+            self.assertEqual(error["data"]["code"], "video.reference-too-small")
+            self.assertIn("This FFmpeg cannot score a reference of 32 by 32 pixels", error["message"])
+        larger = self.quality_encode("quality-33x33.mkv", "-vf", "scale=33:33", "-c:v", "ffv1")
+        self.assertGreater(self.quality_report(larger)["frame_count"], 0)
+
+    def test_compare_quality_says_why_when_libvmaf_leaves_no_report(self):
+        # libvmaf can refuse the pictures while FFmpeg still exits with status 0, as the macOS build does for a side
+        # of 32 pixels. Here the comparison is not run: the tool is handed FFmpeg's log, and no report is written.
+        advice = ("Use a reference more than 32 pixels wide and more than 32 pixels high, or resize the input "
+                  "before comparing it with itself")
+        for width, height in ((32, 32), (48, 32), (32, 48)):
+            small = self.quality_encode(f"refused-{width}x{height}.mkv",
+                                        "-vf", f"scale={width}:{height}", "-c:v", "ffv1")
+            log = ("Input #0, matroska,webm, from 'small.mkv':\n"
+                   f"libvmaf ERROR adm: invalid size ({width}x{height}), width/height must be greater than 32\n"
+                   "libvmaf ERROR vmaf_predict_score_at_index(): no feature at index 0\n")
+            for video, reference in ((small, ""), (self.video, small)):     # its own reference, or a larger video's
+                with self.subTest(width=width, height=height, video=os.path.basename(video)):
+                    with patch.object(adapter, "_run", return_value=log), self.assertRaises(adapter.Stop) as stop:
+                        adapter.video_analyze_compare_quality(video, {"reference": reference},
+                                                              tempfile.mkdtemp(dir=self.tmp))
+                    self.assertEqual(stop.exception.code, "video.reference-too-small")
+                    self.assertEqual(str(stop.exception),
+                                     f"This FFmpeg cannot score a reference of {width} by {height} pixels")
+                    self.assertEqual(stop.exception.fix, advice)
+
+        def leaves_an_empty_report(args, cwd=None):
+            open(os.path.join(cwd, "vmaf.json"), "w").close()
+            return log
+        with patch.object(adapter, "_run", side_effect=leaves_an_empty_report), self.assertRaises(adapter.Stop) as stop:
+            adapter.video_analyze_compare_quality(small, {}, tempfile.mkdtemp(dir=self.tmp))
+        self.assertEqual((stop.exception.code, str(stop.exception)),
+                         ("video.reference-too-small", "This FFmpeg cannot score a reference of 32 by 48 pixels"))
+        # Another reason for a missing report is not blamed on the reference: not by the indented lines FFmpeg prints
+        # for a file's metadata, not when libvmaf names another size, and not by libvmaf's other words. FFmpeg's last
+        # eight lines say what happened. Tried with a reference that is fine and with one 32 pixels wide.
+        for video, size in ((self.video, "160x120"), (small, "32x48")):
+            refusal = "libvmaf ERROR adm: invalid size ({}), width/height must be greater than 32"
+            lines = ["    title           : " + refusal.format(size)]
+            lines += [refusal.format(other) for other in ("31x31", "160x32", "32x120")]
+            lines += ["libvmaf ERROR vmaf_predict_score_at_index(): no feature at index 0"]
+            lines += [f"frame={n}" for n in range(4)] + ["[out#0/null @ 0x0] Output file is empty, nothing was encoded"]
+            with self.subTest(size=size), patch.object(adapter, "_run", return_value="\n".join(lines) + "\n"), \
+                    self.assertRaises(RuntimeError) as failure:
+                adapter.video_analyze_compare_quality(video, {}, tempfile.mkdtemp(dir=self.tmp))
+            self.assertEqual(str(failure.exception), "libvmaf wrote no report: " + "\n".join(lines[-8:]))
 
     def test_frames_in_different_formats_all_reach_the_video(self):
         archive = os.path.join(self.tmp, "mixed.zip")
