@@ -9,6 +9,10 @@ upstream:
   version: "0.15.2"
   license: Apache-2.0
   forms: [library, cli]
+  also:
+    - repo: https://github.com/latofonts/lato-source
+      version: Regular and Bold, storyboard font
+      license: OFL-1.1
 integration: library
 
 runtime:
@@ -16,6 +20,13 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none
+  files:       # the font of storyboards (Latin); other scripts use a font from the computer
+    - path: Lato-Regular.ttf
+      url: https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/lato/Lato-Regular.ttf
+      sha256: d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251
+    - path: Lato-Bold.ttf
+      url: https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/lato/Lato-Bold.ttf
+      sha256: 8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1
 entry: src/adapter.py
 fusable: false
 
@@ -24,8 +35,9 @@ bindings:
   - document.generate.from-template@1
   - document.generate.photo-calendar@1
   - document.generate.flipbook@1
+  - document.generate.storyboard@1
 
-version: 0.2.0
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []
