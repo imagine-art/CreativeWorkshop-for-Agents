@@ -118,6 +118,7 @@ bindings:
   - video.timeline.slideshow@1
   - video.timeline.slow-motion@1
   - video.timeline.cut-out@1
+  - video.timeline.edit-by-text@1
   - video.timeline.freeze-frame@1
   - video.timeline.split@1
   - video.timeline.split-scenes@1

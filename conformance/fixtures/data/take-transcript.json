@@ -1,0 +1,101 @@
+{
+  "language": "en",
+  "language_name": "English",
+  "language_confidence": 0.975,
+  "duration": 9.0,
+  "text": "And so, my fellow Americans, ask not what your country can do for you.",
+  "segments": [
+    {
+      "start": 2.02,
+      "end": 8.88,
+      "text": "And so, my fellow Americans, ask not what your country can do for you.",
+      "confidence": 0.984,
+      "words": [
+        {
+          "text": "And",
+          "start": 2.02,
+          "end": 2.04,
+          "confidence": 0.867
+        },
+        {
+          "text": "so,",
+          "start": 2.04,
+          "end": 2.4,
+          "confidence": 0.996
+        },
+        {
+          "text": "my",
+          "start": 2.6,
+          "end": 2.72,
+          "confidence": 0.999
+        },
+        {
+          "text": "fellow",
+          "start": 2.72,
+          "end": 3.08,
+          "confidence": 1.0
+        },
+        {
+          "text": "Americans,",
+          "start": 3.08,
+          "end": 3.774,
+          "confidence": 0.974
+        },
+        {
+          "text": "ask",
+          "start": 4.802,
+          "end": 5.278,
+          "confidence": 0.995
+        },
+        {
+          "text": "not",
+          "start": 5.538,
+          "end": 5.854,
+          "confidence": 0.955
+        },
+        {
+          "text": "what",
+          "start": 6.914,
+          "end": 7.08,
+          "confidence": 0.992
+        },
+        {
+          "text": "your",
+          "start": 7.08,
+          "end": 7.32,
+          "confidence": 0.996
+        },
+        {
+          "text": "country",
+          "start": 7.32,
+          "end": 7.78,
+          "confidence": 0.999
+        },
+        {
+          "text": "can",
+          "start": 7.78,
+          "end": 8.14,
+          "confidence": 0.999
+        },
+        {
+          "text": "do",
+          "start": 8.14,
+          "end": 8.34,
+          "confidence": 1.0
+        },
+        {
+          "text": "for",
+          "start": 8.34,
+          "end": 8.6,
+          "confidence": 0.999
+        },
+        {
+          "text": "you.",
+          "start": 8.6,
+          "end": 8.88,
+          "confidence": 1.0
+        }
+      ]
+    }
+  ]
+}
