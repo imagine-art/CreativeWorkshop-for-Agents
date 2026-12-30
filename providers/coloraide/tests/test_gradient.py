@@ -51,6 +51,20 @@ class PaletteGradientTests(unittest.TestCase):
         self.assertEqual(data["colors"][-1]["hex"], "#93c5fd")
         self.assertTrue(data["css"].startswith("linear-gradient(90deg, "))
 
+    def test_last_stop_survives_long_and_mixed_palettes(self):
+        for colors in (["#ff0000"] * 16 + ["#0000ff"], ["#ff0000", {"rgb": [0, 0, 255]}]):
+            with self.subTest(length=len(colors)):
+                with open(self.pal_path, "w", encoding="utf-8") as f:
+                    json.dump({"colors": colors}, f)
+                result = self._invoke(self.pal_path)
+                with open(result["result"]["outputs"]["palette"]["path"], encoding="utf-8") as f:
+                    self.assertEqual(json.load(f)["colors"][-1]["hex"], "#0000ff")
+
+    def test_invalid_middle_stop_is_not_silently_skipped(self):
+        with open(self.pal_path, "w", encoding="utf-8") as f:
+            json.dump(["#ff0000", {}, "#0000ff"], f)
+        self.assertIn("error", self._invoke(self.pal_path))
+
     def test_rejects_single_color_palette(self):
         one = os.path.join(self.tmp.name, "one.palette")
         with open(one, "w", encoding="utf-8") as f:

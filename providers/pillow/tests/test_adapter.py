@@ -2882,5 +2882,8 @@ class Adapter(unittest.TestCase):
         self.assertEqual(out.getchannel("G").getextrema()[0] < 100, True)
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_dither import DitherTests  # noqa: E402, F401
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,27 +5,6 @@ import os
 from coloraide import Color
 
 
-def _extract_stops(palette_path):
-    with open(palette_path, encoding="utf-8") as f:
-        data = json.load(f)
-    raw_colors = []
-    if isinstance(data, dict) and isinstance(data.get("colors"), list):
-        for item in data["colors"]:
-            if isinstance(item, str):
-                raw_colors.append(item)
-            elif isinstance(item, dict) and item.get("hex"):
-                raw_colors.append(str(item["hex"]))
-    elif isinstance(data, list):
-        for item in data:
-            if isinstance(item, str):
-                raw_colors.append(item)
-            elif isinstance(item, dict) and item.get("hex"):
-                raw_colors.append(str(item["hex"]))
-    if len(raw_colors) < 2:
-        raise ValueError("input palette must contain at least 2 colours to build a gradient")
-    return [Color(c) for c in raw_colors[:16]]
-
-
 def _ease(t, mode):
     if mode == "linear":
         return t
@@ -38,7 +17,7 @@ def _ease(t, mode):
     raise ValueError(f"unsupported easing curve: {mode!r}")
 
 
-def build_gradient(inp_path, settings, out_dir):
+def build_gradient(stops, settings, out_dir):
     steps = max(3, min(64, int(settings.get("steps", 9))))
     space = str(settings.get("space", "oklch")).strip().lower()
     if space not in ("oklch", "oklab", "lab", "lch", "hsl", "srgb"):
@@ -49,7 +28,8 @@ def build_gradient(inp_path, settings, out_dir):
     easing = str(settings.get("easing", "linear")).strip().lower()
     include_css = bool(settings.get("include_css", True))
 
-    stops = _extract_stops(inp_path)
+    if len(stops) < 2:
+        raise ValueError("input palette must contain at least 2 colours to build a gradient")
     interp = Color.interpolate(stops, space=space, hue=hue_method)
 
     swatches = []

@@ -121,11 +121,13 @@ def _swatch_color(item):
     return color, item
 
 
-def _load_palette(path):
+def _load_palette(path, *, allow_list=False):
     items = _read_gpl(path)
     if items is None:
         payload = _read_json(path)
         items = payload.get("colors") if isinstance(payload, dict) else None
+        if allow_list and isinstance(payload, list):
+            items = payload
     if not isinstance(items, list) or not items:
         raise ValueError("palette must contain a non-empty 'colors' list")
     return [_swatch_color(item) for item in items]
@@ -729,6 +731,12 @@ def accessibility_contrast_grid(params):
                                               {"pairs": len(pairs), "readable_pairs": readable})}}
 
 
+def palette_gradient(params):
+    entries = _load_palette(params["inputs"]["palette"]["path"], allow_list=True)
+    stops = [color for color, _ in entries]
+    return {"outputs": gradient_mod.build_gradient(stops, params.get("settings") or {}, params["output_dir"])}
+
+
 CAPABILITIES = {
     "color.generate.pattern": generate_pattern,
     "color.convert.values": convert_values,
@@ -737,7 +745,7 @@ CAPABILITIES = {
     "color.accessibility.fix-contrast": accessibility_fix_contrast,
     "color.accessibility.simulate-cvd": accessibility_simulate_cvd,
     "color.palette.harmony": palette_harmony,
-    "color.palette.gradient": lambda p: {"outputs": gradient_mod.build_gradient(p["inputs"]["palette"]["path"], p.get("settings") or {}, p["output_dir"])},
+    "color.palette.gradient": palette_gradient,
     "color.palette.scale": palette_scale,
     "color.palette.swatches": palette_swatches,
     "color.palette.export-tokens": palette_export_tokens,
