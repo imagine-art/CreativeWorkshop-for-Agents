@@ -66,6 +66,7 @@ selected_for:
 - video.effects.fade
 - video.encode.change-frame-rate
 - video.encode.compress
+- video.encode.fit-size
 - video.encode.package-stream
 - video.format.convert
 - video.format.to-animation

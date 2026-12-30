@@ -200,6 +200,22 @@ def stitch_panorama(path, settings, out_dir, following):
                             "'kind'") from exc
 
 
+def long_screenshot(path, settings, out_dir, following):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import long_screenshot as pages
+    import photos
+    try:
+        return {"image": pages.join([path, following, *photos.split_paths(settings.get("extra_images"))],
+                                    settings, out_dir)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except pages.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "take the screenshots on one device, scroll less than a full screen each time and give "
+                            "them in the order they were taken") from exc
+
+
 def merge_exposures(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -247,6 +263,7 @@ def brighten_faces(path, settings, out_dir):
 
 
 HANDLERS = {"image.adjust.brighten-faces": ("image", brighten_faces),
+            "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
             "video.analyze.global-motion": ("video", global_motion_report),

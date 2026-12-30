@@ -180,7 +180,7 @@ class _Reader:
         self.inlines(inlines, None, paragraph, notes)
         for comment in self.open.values():
             comment["on"] += "\n"
-        self.breaks += paragraph["break"] and not any(p["edit"] and p["text"].strip() for p in paragraph["pieces"])
+        self.breaks += paragraph["break"] and not any(p["edit"] and p["text"] for p in paragraph["pieces"])
         if heading:
             self.heading = " ".join("".join(p["text"] for p in paragraph["pieces"]
                                             if not (p["edit"] and p["edit"]["kind"] in REMOVED)).split())
@@ -192,7 +192,7 @@ class _Reader:
     def text(self, text, edit, paragraph):
         pieces = paragraph["pieces"]
         same = pieces and (pieces[-1]["edit"] is edit or edit and pieces[-1]["edit"] and all(
-            pieces[-1]["edit"][key] == edit[key] for key in ("kind", "author")))
+            pieces[-1]["edit"][key] == edit[key] for key in ("kind", "author", "date")))
         if same:            # Word splits one edit into many when the person pauses
             pieces[-1]["text"] += text
         else:
@@ -322,7 +322,7 @@ def _entries(reader, threads):
         kept = ["" if p["edit"] and p["edit"]["kind"] in REMOVED else p["text"] for p in pieces]
         for i, piece in enumerate(pieces):
             edit = piece["edit"]
-            if not edit or edit["kind"] != "comment" and not piece["text"].strip():
+            if not edit or edit["kind"] != "comment" and not piece["text"]:
                 continue
             entry = {"number": len(entries) + 1, "kind": edit["kind"], "author": edit["author"], "date": edit["date"]}
             if edit["kind"] == "comment":

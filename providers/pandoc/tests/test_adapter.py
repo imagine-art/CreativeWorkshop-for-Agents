@@ -571,6 +571,18 @@ class TrackedChangesTests(AdapterCase):
             ("insertion", "Client", "kept "), ("deletion", "Lawyer", "struck")])
         self.assertEqual(self.warnings, "")
 
+    def test_keeps_adjacent_edits_by_one_author_on_different_dates(self):
+        later = CLIENT.replace('id="1"', 'id="2"').replace("12-01", "12-18")
+        path = self.word(paragraph(added("Total "), added("amount", later)))
+        self.assertEqual(self.listed(path, "text", "date"), [
+            ("Total ", "2026-12-01T10:00:00Z"), ("amount", "2026-12-18T10:00:00Z")])
+
+    def test_shows_a_space_added_or_removed_between_words(self):
+        path = self.word(paragraph(run("New"), added(" "), run("York")),
+                         paragraph(run("New"), removed(" "), run("York")))
+        self.assertEqual(self.listed(path, "kind", "text", "before", "after"), [
+            ("insertion", " ", "New", "York"), ("deletion", " ", "New", "York")])
+
     def test_says_what_it_does_not_list(self):
         look = f"<w:rPr><w:b/><w:rPrChange {CLIENT}><w:rPr/></w:rPrChange></w:rPr>"
         split = f"<w:p><w:pPr><w:rPr><w:ins {CLIENT}/></w:rPr></w:pPr>{run('same')}</w:p>"

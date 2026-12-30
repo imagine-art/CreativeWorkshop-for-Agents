@@ -1,0 +1,12 @@
+capability: image.composite.long-screenshot
+version: 1.0.0
+summary: Join screenshots taken while scrolling, such as a chat, a web page or a recipe, into one long picture without repeated parts.
+inputs:
+  image: { type: Image, primary: true, description: "the first screenshot" }
+  following: { type: Image, description: "the next screenshot, which still shows a few lines of the first" }
+outputs:
+  image: { type: Image, primary: true, description: "one long picture at the resolution of the screenshots" }
+settings:
+  extra_images: { type: string, default: "", description: "comma-separated paths to the other screenshots, in the order they were taken" }
+  bars: { type: string, enum: [keep, remove], default: keep, description: "bars that stay in place while the page moves: keep shows the top one once at the start and the bottom one once at the end, remove leaves both out" }
+deterministic: true
