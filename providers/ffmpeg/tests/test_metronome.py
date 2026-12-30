@@ -124,8 +124,17 @@ class MetronomeTests(unittest.TestCase):
         self.assertGreater(self.peak_near(out["path"], hits[0]), self.peak_near(out["path"], hits[1]) + 1500)
         self.assertGreater(self.peak_near(out["path"], hits[2]), self.peak_near(out["path"], hits[3]) + 1500)
 
+    def test_longest_bar_track_writes_every_beat(self):
+        out = self.audio({"signature": "7/8", "bars": 64, "bpm": 240, "sample_rate": 22050})
+        self.assertEqual(out["props"]["beats"], 448)
+        rate, values = self.samples(out["path"])
+        self.assertEqual(rate, 22050)
+        self.assertGreater(len(values), 22050)
+        hits = self.onsets(out["path"])
+        self.assertEqual(len(hits), 448)
+
     def test_rejects_bad_settings(self):
-        for settings in ({"bpm": 10}, {"signature": "9/8"}, {"sound": "clap"}, {"subdivision": 9}):
+        for settings in ({"bpm": 10}, {"signature": "9/8"}, {"sound": "clap"}, {"subdivision": 9}, {"beats": 257}):
             with self.subTest(settings=settings):
                 with self.assertRaises(Exception):
                     self.invoke(settings)

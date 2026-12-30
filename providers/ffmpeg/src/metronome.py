@@ -1,8 +1,8 @@
 """Make a metronome click track with accents, subdivisions, and an optional tempo ramp."""
+import array
 import json
 import math
 import os
-import struct
 import wave
 
 SIGNATURES = {
@@ -96,7 +96,7 @@ def parse_settings(settings):
         parsed["beats"] = 8
     if parsed["bars"]:
         parsed["beats"] = parsed["bars"] * beats_per_bar
-    if parsed["beats"] < 1 or parsed["beats"] > 256:
+    elif parsed["beats"] < 1 or parsed["beats"] > 256:
         raise ValueError("beats must be between 1 and 256")
     return parsed
 
@@ -116,7 +116,7 @@ def click_samples(sr, freq, length, accent, sound):
     amp = 0.88 if accent else 0.52
     decay = voice["decay"] * (1.15 if accent else 1.0)
     noise = voice["noise"]
-    samples = []
+    samples = array.array("h")
     for i in range(n):
         env = math.exp(-i / (sr * decay))
         tone = math.sin(2 * math.pi * freq * i / sr)
@@ -178,7 +178,7 @@ def render_buffer(parsed):
     events, duration = schedule(parsed)
     sr = parsed["sample_rate"]
     total = max(1, int(round(duration * sr)))
-    buf = [0] * total
+    buf = array.array("h", [0]) * total
     length = parsed["click_ms"] / 1000.0
     voice = SOUNDS[parsed["sound"]]
     onsets = []
@@ -199,11 +199,13 @@ def render_buffer(parsed):
 
 
 def write_wav(path, buf, sr):
+    chunk = 4096
     with wave.open(path, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sr)
-        wf.writeframes(b"".join(struct.pack("<h", value) for value in buf))
+        for start in range(0, len(buf), chunk):
+            wf.writeframes(buf[start:start + chunk].tobytes())
 
 
 def metronome(adapter, spec_path, settings, out_dir):
