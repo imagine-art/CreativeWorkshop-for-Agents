@@ -1,6 +1,8 @@
 """Render a countdown slate with a beep on each number and a final tone."""
 import json
 import os
+import shutil
+import tempfile
 
 BACKGROUNDS = ("black", "white", "#101018", "#1B2430")
 
@@ -95,7 +97,7 @@ def write_caption(work, name, text):
     path = os.path.join(work, name)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
-    return path
+    return name
 
 
 def draw_filter(parsed, caption_path, font, label_path=None):
@@ -160,7 +162,7 @@ def render_slate(adapter, parsed, number, font, work, text=None):
         "-af", f"apad=whole_dur={hold:.3f}",
         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-t", f"{hold:.3f}", clip,
-    ])
+    ], cwd=work)
     return clip
 
 
@@ -168,7 +170,7 @@ def concat_clips(adapter, clips, work, out):
     listing = os.path.join(work, "concat.txt")
     with open(listing, "w", encoding="utf-8") as fh:
         for clip in clips:
-            fh.write(f"file '{clip.replace('\\', '/')}'\n")
+            fh.write(f"file '{os.path.basename(clip)}'\n")
     adapter._run(["-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", out])
 
 
@@ -177,13 +179,17 @@ def countdown(adapter, spec_path, settings, out_dir):
     merged.update(read_spec(spec_path))
     parsed = parse_settings(merged)
     font = font_path(adapter)
-    clips = []
-    for number in range(parsed["start"], 0, -1):
-        clips.append(render_slate(adapter, parsed, number, font, out_dir))
-    if parsed["end_text"]:
-        clips.append(render_slate(adapter, parsed, 0, font, out_dir, text=parsed["end_text"]))
     out = os.path.join(out_dir, "countdown.mp4")
-    concat_clips(adapter, clips, out_dir, out)
+    with tempfile.TemporaryDirectory(dir=os.path.abspath(out_dir)) as work:
+        # Relative filter and concat paths also work inside folders containing quotes.
+        if font:
+            shutil.copyfile(font, os.path.join(work, "face.ttf"))
+            font = "face.ttf"
+        clips = [render_slate(adapter, parsed, number, font, work)
+                 for number in range(parsed["start"], 0, -1)]
+        if parsed["end_text"]:
+            clips.append(render_slate(adapter, parsed, 0, font, work, text=parsed["end_text"]))
+        concat_clips(adapter, clips, work, out)
     result = adapter._video_out(out, "mp4")
     cards = parsed["start"] + (1 if parsed["end_text"] else 0)
     result["props"].update({

@@ -28,7 +28,7 @@ class CountdownTests(unittest.TestCase):
     }
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="cw-count-")
+        self.tmp = tempfile.mkdtemp(prefix="artist's countdown ")
         self.spec = os.path.join(self.tmp, "count.json")
         with open(self.spec, "w", encoding="utf-8") as fh:
             json.dump({"title": "slate"}, fh)

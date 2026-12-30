@@ -1,0 +1,10 @@
+capability: document.pdf.grayscale
+version: 1.0.0
+summary: Remove the colour from a PDF, turning it into grayscale (black and white) for cheaper printing while text, links, bookmarks and form fields are kept.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  pages: { type: string, default: '', description: "pages to convert (e.g. 1, 2-3, odd); blank converts every page, and pages left out keep their colour" }
+deterministic: true

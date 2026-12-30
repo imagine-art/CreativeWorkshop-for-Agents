@@ -69,6 +69,9 @@ def make_tileable(inp, s, out_dir):
         im.load()
         src, icc = _to_rgb(_to_8bit(ImageOps.exif_transpose(im)), im.info.get("icc_profile"))
         dpi = im.info.get("dpi")
+    if int(min(src.size) * overlap) < 1:        # the library blends a strip this wide, and fails on an empty one
+        raise ValueError(f"the picture is {src.width} x {src.height} pixels, too small to blend with an overlap of "
+                         f"{overlap:g}: each side needs at least {math.ceil(1 / overlap)} pixels at this overlap")
     if src.has_transparency_data:
         # the library returns RGB only, so blend premultiplied colour and alpha separately
         pre = src.convert("RGBA").convert("RGBa")

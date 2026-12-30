@@ -1,0 +1,11 @@
+capability: font.inspect.languages
+version: 1.0.0
+summary: List the living languages a font can write, and say what it lacks for the ones you name.
+inputs:
+  font: { type: Font, primary: true }
+outputs:
+  report: { type: Data, primary: true, description: "supported languages by script, and an answer for each language named" }
+settings:
+  languages: { type: string, default: "", description: "languages to explain, by ISO 639-3 code or English name, separated by commas, such as urd, Vietnamese" }
+  face:      { type: integer, minimum: 0, default: 0, description: "which font to read from a .ttc collection" }
+deterministic: true
