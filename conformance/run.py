@@ -66,12 +66,14 @@ CAPABILITY_FIXTURES = {
     "document.convert.markdown-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "video.analyze.track-faces": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.audio.sync": os.path.join(ROOT, "conformance", "fixtures", "video", "take.mp4"),
+    "video.timeline.multicam": os.path.join(ROOT, "conformance", "fixtures", "archive", "multicam.zip"),
     "video.timeline.export-edit": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit.json"),
     "video.composite.replace-surface": os.path.join(ROOT, "conformance", "fixtures", "video", "sign.mp4"),
     "video.restore.remove-object": os.path.join(ROOT, "conformance", "fixtures", "video", "passer-by.mp4"),
     "video.effects.blur-faces": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.effects.hide-areas": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.segment.remove-background": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
+    "video.effects.text-behind-subject": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.transform.reframe-smart": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "image.analyze.text": os.path.join(ROOT, "conformance", "fixtures", "image", "text-sample.png"),
     "image.animated.optimize": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
@@ -91,6 +93,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.color.match-look": {"reference": FIXTURES["Video"]},
     "video.audio.match-mix": {"reference": FIXTURES["Video"]},
     "video.audio.sync": {"audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
+    "video.timeline.multicam": {"audio": None, "edit": None},
     "video.timeline.export-edit": {
         "media_archive": os.path.join(ROOT, "conformance", "fixtures", "archive", "export-edit.zip"),
         "media_map": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit-media.json"),
@@ -121,7 +124,10 @@ for block in registry.blocks():
         try:
             fixture = CAPABILITY_FIXTURES.get(block["id"], FIXTURES[in_type])
             extra = {name: FIXTURES[p["type"]] for name, p in block["inputs"].items() if not p.get("primary")}
+            if block["id"] == "video.effects.text-behind-subject":
+                extra.pop("font")  # Exercise the default fonts. The tiny sample font lacks letters in TITLE.
             extra.update(EXTRA_FIXTURES.get(block["id"], {}))
+            extra = {name: path for name, path in extra.items() if path is not None}
             result = pipeline.run(block["id"], [fixture], extra)[0]
             assert list(result["outputs"]) == list(block["outputs"]) or impl["kind"] == "recipe", "outputs differ from the contract"
             for name, promise in block["outputs"].items():

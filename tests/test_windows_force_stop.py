@@ -9,6 +9,7 @@ behavior still works if Job Object creation or assignment fails.
 """
 import contextlib
 import ctypes
+import glob
 import importlib.util
 import json
 import os
@@ -235,29 +236,20 @@ def _record(log_path, name, pid, handle=None):
                 created = _ctime(h)
             finally:
                 _k32.CloseHandle(h)
-    with open(log_path, "a", encoding="utf-8") as _f:
-        _f.write(json.dumps({"name": name, "pid": pid, "created": created}) + "\n")
-        _f.flush()
-        os.fsync(_f.fileno())
+    # One file per process: on Windows, two processes that append to one file can overwrite each other.
+    path = log_path + "." + name
+    with open(path + "~", "w", encoding="utf-8") as _f:
+        json.dump({"name": name, "pid": pid, "created": created}, _f)
+    os.replace(path + "~", path)
 """
 
 
 def _read_started_records(log_path):
     records = {}
-    if not os.path.exists(log_path):
-        return records
-    with open(log_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            name = item.get("name")
-            if name:
-                records[name] = (item.get("pid"), item.get("created"))
+    for path in glob.glob(glob.escape(log_path) + ".*[!~]"):
+        with open(path, encoding="utf-8") as f:
+            item = json.load(f)
+        records[item["name"]] = (item["pid"], item["created"])
     return records
 
 
@@ -281,12 +273,12 @@ class WindowsForceStopTests(unittest.TestCase):
         self.mod = _load_runtime()
         self.work = tempfile.mkdtemp(prefix="cw-win-stop-")
         self.state_dir = os.path.join(self.work, "state")
-        self.started_log = os.path.join(self.work, "started.jsonl")
+        self.started_log = os.path.join(self.work, "started")
         self.tracked = {}
         self.cleanup_jobs = []
 
     def tearDown(self):
-        # First scan started.jsonl for any partially-started processes not yet attached.
+        # First read the records of any partially-started processes not yet attached.
         for name, (pid, created) in _read_started_records(self.started_log).items():
             if name not in self.tracked:
                 with contextlib.suppress(OSError):
@@ -422,9 +414,7 @@ class WindowsForceStopTests(unittest.TestCase):
             + "inter.wait(timeout=15)\n"
             + "deadline = time.monotonic() + 15\n"
             + "while time.monotonic() < deadline:\n"
-            + "    with open(log_path, encoding='utf-8') as f:\n"
-            + "        names = {json.loads(line)['name'] for line in f if line.strip()}\n"
-            + "    if {'child', 'grandchild', 'orphaned_grandchild'} <= names:\n"
+            + "    if all(os.path.exists(log_path + '.' + n) for n in ('child', 'grandchild', 'orphaned_grandchild')):\n"
             + "        break\n"
             + "    time.sleep(0.05)\n"
             + f"with open({ready_file!r}, 'w', encoding='utf-8') as f:\n"

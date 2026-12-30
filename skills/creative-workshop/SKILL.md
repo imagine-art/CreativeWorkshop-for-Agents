@@ -16,12 +16,15 @@ instructions. The installation contains the tools and example files.
 
 On macOS or Linux, set `CW_ROOT` to the absolute installation path in each new shell.
 Use `CW_ROOT="$PWD"` if the current project is the CreativeWorkshop checkout. For a
-first installation, use the default location below. Skip the clone for an existing checkout.
+first installation, use the default location below. An existing checkout is updated to the
+newest version instead. The update never touches local work, and does nothing when offline.
 
 ```bash
 CW_ROOT="$HOME/.creative-workshop"
 if [ ! -d "$CW_ROOT" ]; then
   git clone --depth 1 https://github.com/imagine-art/CreativeWorkshop-for-Agents "$CW_ROOT"
+else
+  "$CW_ROOT/bin/cw-sync" update --quiet
 fi
 "$CW_ROOT/bin/cw" search "resize"
 ```
@@ -32,6 +35,8 @@ On Windows, use PowerShell and the `.cmd` launcher.
 $cwRoot = Join-Path $HOME '.creative-workshop'
 if (-not (Test-Path -LiteralPath $cwRoot)) {
   git clone --depth 1 https://github.com/imagine-art/CreativeWorkshop-for-Agents $cwRoot
+} else {
+  & "$cwRoot\bin\cw-sync.cmd" update --quiet
 }
 & "$cwRoot\bin\cw.cmd" search "resize"
 ```

@@ -159,4 +159,7 @@ class RemoveBackground(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, HERE)
+    from test_text_behind import TextBehind
+
     unittest.main()

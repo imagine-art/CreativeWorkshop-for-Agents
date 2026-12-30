@@ -240,7 +240,25 @@ def join_continuation(path, settings, out_dir, following):
         raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
 
 
-HANDLERS = {"image.composite.merge-exposures": ("image", merge_exposures),
+def brighten_faces(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import photos
+    import portrait
+    try:
+        return {"image": portrait.brighten(path, settings, out_dir, _detector)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "save the photo as an 8-bit or 16-bit PNG, JPEG or TIFF first") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "check the settings with: bin/cw describe image.adjust.brighten-faces") from exc
+
+
+HANDLERS = {"image.adjust.brighten-faces": ("image", brighten_faces),
+            "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
             "video.analyze.flashing": ("video", flashing_report),
             "video.analyze.global-motion": ("video", global_motion_report),

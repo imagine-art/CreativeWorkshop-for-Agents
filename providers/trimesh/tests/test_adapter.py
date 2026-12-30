@@ -18,6 +18,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 CUBE = os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj")
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_papercraft import PapercraftTests, PatternTests  # noqa: E402,F401
+
 
 class TrimeshTests(unittest.TestCase):
     def setUp(self):

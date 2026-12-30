@@ -1,0 +1,18 @@
+capability: image.filter.tilt-shift
+version: 1.0.0
+summary: Give a picture a miniature effect (tilt-shift) or selective focus, with one band or spot sharp and everything away from it gradually blurred.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  shape:       { type: string, enum: [linear, radial], default: linear, description: "linear keeps a straight strip in focus (classic miniature look); radial keeps a circular or oval spot in focus" }
+  focus_x:     { type: number, minimum: 0, maximum: 1, default: 0.5, description: "horizontal centre of the sharp area, from 0 (left edge) to 1 (right edge)" }
+  focus_y:     { type: number, minimum: 0, maximum: 1, default: 0.5, description: "vertical centre of the sharp area, from 0 (top edge) to 1 (bottom edge)" }
+  angle:       { type: number, minimum: -180, maximum: 180, default: 0, description: "linear only: tilt of the sharp strip in degrees (0 is horizontal, 90 is vertical)" }
+  band_width:  { type: number, minimum: 0, maximum: 1, default: 0.2, description: "how wide the sharp strip or spot is, as a fraction of the picture size" }
+  falloff:     { type: number, minimum: 0.01, maximum: 1, default: 0.3, description: "how gradually sharpness fades into full blur, as a fraction of the picture size" }
+  blur_radius: { type: number, minimum: 0, maximum: 100, default: 8, description: "maximum blur strength in pixels away from the focus area" }
+  saturation:  { type: number, minimum: 0, maximum: 2, default: 1.2, description: "colour richness (1 leaves colours unchanged; above 1 adds the vivid toy-model look)" }
+  contrast:    { type: number, minimum: 0, maximum: 2, default: 1.05, description: "light-to-dark contrast (1 leaves contrast unchanged; above 1 adds crispness)" }
+deterministic: true

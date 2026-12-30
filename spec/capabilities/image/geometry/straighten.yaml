@@ -1,0 +1,12 @@
+capability: image.geometry.straighten
+version: 1.0.0
+summary: Level a crooked photo or scan by finding its horizon, walls or lines of text and turning it straight.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "the levelled picture; it reports how far it was turned, and comes back unchanged when no clear lines were found" }
+settings:
+  max_tilt: { type: number, minimum: 1, maximum: 45, default: 15, description: "largest tilt in degrees to look for; lines that lean further are taken as part of the subject" }
+  lines: { type: string, enum: [both, level, upright], default: both, description: "which lines to trust: level ones such as a horizon or lines of text, upright ones such as walls and door frames, or both" }
+  corners: { type: string, enum: [crop, mirror, transparent], default: crop, description: "what to do with the empty corners after turning: crop them away keeping the shape of the picture, fill them with the mirrored picture keeping its size, or leave them transparent on a larger canvas" }
+deterministic: true

@@ -8,9 +8,12 @@ import fast_simplification
 import manifold3d
 import numpy as np
 import trimesh
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loose_parts  # noqa: E402
+import papercraft  # noqa: E402
+import papersheets  # noqa: E402
 import relief  # noqa: E402
 import slices  # noqa: E402
 
@@ -424,16 +427,112 @@ def format_convert(inp, s, out_dir):
     return _export_mesh(mesh, out_dir, fmt)
 
 
+def _up(inp, s):
+    """The upward axis. Printing formats stand on z, animation formats on y."""
+    up = str(s.get("up", "auto"))
+    if up != "auto":
+        return up
+    return "z" if os.path.splitext(inp)[1].lower() in (".stl", ".3mf", ".ply") else "y"
+
+
 def format_slices(inp, s, out_dir):
     mesh = _welded(_load_mesh(inp))
     if not mesh.is_watertight:
         raise ValueError("the model has gaps, so its layers would have open outlines. Run 3d.mesh.repair on it first")
-    up = str(s.get("up", "auto"))
-    if up == "auto":        # printing formats stand on z, animation formats on y
-        up = "z" if os.path.splitext(inp)[1].lower() in (".stl", ".3mf", ".ply") else "y"
     out = os.path.join(out_dir, "layers.svg")
-    props = slices.write(mesh, "xyz".index(up), s, out)
+    props = slices.write(mesh, "xyz".index(_up(inp, s)), s, out)
     return {"vector": {"path": out, "format": "svg", "props": props}}
+
+
+def _look(mesh):
+    """The colour of every triangle from 0 to 1, and the texture with its positions when there is one."""
+    if mesh.visual.kind != "texture":
+        colors = mesh.visual.vertex_colors[mesh.faces] if mesh.visual.kind else np.full((len(mesh.faces), 3, 4), 255)
+        return _on_white(colors).mean(axis=1), None, None
+    plain = _on_white(_corner_colors(mesh)[mesh.faces]).mean(axis=1)
+    if not _has_picture(mesh):
+        return plain, None, None
+    material = mesh.visual.material
+    pbr = isinstance(material, trimesh.visual.material.PBRMaterial)
+    picture = material.baseColorTexture if pbr else getattr(material, "image", None)
+    if picture is None:         # only a relief or gloss picture, which paper cannot show
+        return plain, None, None
+    picture = picture.convert("RGBA")
+    picture.thumbnail((3000, 3000))
+    tint = np.asarray(material.baseColorFactor) / 255 if pbr and material.baseColorFactor is not None else 1
+    picture = Image.fromarray(np.rint(_on_white(np.asarray(picture) * tint) * 255).astype(np.uint8), "RGB")
+    uv = np.asarray(mesh.visual.uv, float)[mesh.faces]
+    pixels, total = np.asarray(picture) / 255, 0
+    weights = [np.array([a, b, 7 - a - b]) / 7 for a in range(1, 6) for b in range(1, 7 - a)]
+    for weight in weights:
+        u, v = np.einsum("nij,i->jn", uv, weight)
+        total = total + pixels[((1 - v % 1) * picture.height).astype(int) % picture.height,
+                               (u % 1 * picture.width).astype(int) % picture.width]
+    return total / len(weights), picture, uv[..., 0] + 1j * uv[..., 1]
+
+
+def _on_white(colors):
+    """See-through colours as they look on paper."""
+    colors = np.asarray(colors, float) / 255
+    return colors[..., :3] * colors[..., 3:] + 1 - colors[..., 3:]
+
+
+def _simplify_for_paper(shape, colors, detail):
+    """Fewer triangles, each in the average colour of the part of the model that it replaces."""
+    for keep_borders in (True, False):      # open edges can hold so many triangles that the goal is out of reach
+        points, faces = fast_simplification.simplify(shape.vertices, shape.faces, target_count=detail,
+                                                     preserve_border=keep_borders)
+        if len(faces) <= 1.1 * detail:
+            break
+    small = trimesh.Trimesh(points, faces, process=False)
+    small.update_faces(small.nondegenerate_faces())
+    if len(small.faces) == 0:
+        raise ValueError("nothing would be left of this model: ask for more detail")
+    old, spread = shape.triangles_center, small.triangles
+    total = np.zeros((len(small.faces), 3))
+    for weights in ((1, 1, 1), (4, 1, 1), (1, 4, 1), (1, 1, 4)):
+        spots = np.einsum("nij,i->nj", spread, np.array(weights) / sum(weights))
+        for i in range(0, len(spots), 100):
+            near = ((spots[i:i + 100, None] - old[None]) ** 2).sum(axis=2).argmin(axis=1)
+            total[i:i + 100] += colors[near] / 4
+    return np.asarray(small.vertices), np.asarray(small.faces), total
+
+
+def format_papercraft(inp, s, out_dir):
+    mesh = _load_mesh(inp)
+    colors, picture, skin = _look(mesh)
+    shape = _welded(mesh)
+    keep = shape.nondegenerate_faces()
+    if not keep.any():
+        raise ValueError("the model has no surface to unfold")
+    shape.update_faces(keep)
+    before = shape.faces.copy()
+    trimesh.repair.fix_normals(shape, multibody=True)       # the printed side has to be the outside
+    order = (shape.faces[:, :, None] == before[:, None, :]).argmax(axis=2)
+    colors = colors[keep]
+    skin = None if skin is None else np.take_along_axis(skin[keep], order, axis=1)
+    detail = int(s.get("detail", 300))
+    if len(shape.faces) > detail:
+        points, faces, colors = _simplify_for_paper(shape, colors, detail)
+        picture = skin = None
+    else:
+        points, faces = np.asarray(shape.vertices), np.asarray(shape.faces)
+    # Simplification can move the outer vertices. Size the actual pattern.
+    scale = float(s.get("size", 150)) / float(np.ptp(points, axis=0).max())
+    model = papercraft.Model((points - points.min(axis=0)) * scale, faces, colors, skin)
+
+    paper, margin = papersheets.PAPER[str(s.get("paper", "a4"))], float(s.get("margin", 10))
+    pattern = papercraft.Pattern(model, float(s.get("tab", 7)), paper[0] - 2 * margin, paper[1] - 2 * margin,
+                                 bool(s.get("numbers", True)))
+    pages = pattern.arrange()
+    colored = bool(s.get("colors", True)) and (picture is not None or bool((colors < 0.999).any()))
+    out = os.path.join(out_dir, "papercraft.pdf")
+    papersheets.write(pattern, pages, _up(inp, s), colored, picture if colored else None, paper, margin, out)
+    return {"document": {"path": out, "format": "pdf", "props": {
+        "pages": pages + 1, "pieces": len(pattern.members), "triangles": int(len(model.faces)),
+        "simplified_from": int(len(before)) if len(before) > detail else None,
+        "tabs": len(pattern.tabs), "edges_without_tab": pattern.untabbed if pattern.tab else len(pattern.cuts),
+        "size_mm": [round(float(v), 1) for v in np.ptp(model.points, axis=0)]}}}
 
 
 def _offset(value):
@@ -517,6 +616,7 @@ HANDLERS = {
     "3d.analyze.inspect": analyze_inspect,
     "3d.analyze.measure": analyze_measure,
     "3d.format.convert": format_convert,
+    "3d.format.papercraft": format_papercraft,
     "3d.format.slices": format_slices,
     "3d.mesh.boolean": mesh_boolean,
     "3d.mesh.decimate": mesh_decimate,

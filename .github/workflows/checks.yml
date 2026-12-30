@@ -35,8 +35,8 @@ jobs:
   checks:
     # The tool tests have a machine of their own: together with the other checks they do not finish in time.
     name: ${{ matrix.part }} (${{ matrix.os }})
-    # Allow the Ubuntu and Windows provider suites enough time to finish.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || matrix.os == 'ubuntu-latest' && 30 || 20 }}
+    # Allow every suite enough time to finish. The macOS machines are the slowest.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || matrix.os == 'windows-latest' && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +45,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"     # so that a log that ends early shows how far it came
     defaults:
       run:
         shell: bash
@@ -81,6 +82,19 @@ jobs:
             Write-Error "bin\cw-mcp.cmd failed: $reply"
             exit 1
           }
+
+      - name: Set up as a new Windows user, who has no uv yet
+        if: runner.os == 'Windows' && matrix.part == 'checks'
+        shell: pwsh
+        run: |
+          $fresh = "$env:RUNNER_TEMP\fresh"
+          git clone -q . $fresh
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'uv.exe')) }) -join ';'
+          & "$fresh\bin\cw-sync.cmd" update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$fresh\bin\cw.cmd" search resize
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$fresh\.cw\bin\uv.exe")) { Write-Error 'uv was not fetched into the folder'; exit 1 }
 
       - name: Prepare every tool, each in its own environment
         run: |

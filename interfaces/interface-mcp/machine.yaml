@@ -5,7 +5,7 @@ summary: MCP server for AI agents - the same five verbs as `cw`, as tools (searc
 entry: src/machine.py
 requires: [pipeline@1, registry@1, runtime@1]
 requirements: []
-version: 0.1.0
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -389,15 +389,52 @@ class VenvRuntime:
         except BaseException:
             log.close()
             raise
-        return Session(manifest["machine"], process, log, bool(sandboxed), timeout, job=job)
+        try:
+            watch, watcher = _watch_parent_death(process)
+        except OSError:
+            _kill_tool(process)
+            log.close()
+            raise
+        return Session(manifest["machine"], process, log, bool(sandboxed), timeout, job, watch, watcher)
+
+
+def _kill_tool(process):
+    if os.name == "nt":
+        process.kill()
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _watch_parent_death(process):
+    """Keep a pipe whose close tells a watcher that cw is gone, including after SIGKILL."""
+    if os.name == "nt":
+        return None, None
+    death_r, death_w = os.pipe()
+    watcher = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watch_parent.py")
+    try:
+        watcher_proc = subprocess.Popen(
+            [sys.executable, watcher, str(process.pid), str(death_r)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            pass_fds=(death_r,), start_new_session=True)
+    except OSError:
+        os.close(death_r)
+        os.close(death_w)
+        raise
+    os.close(death_r)
+    return death_w, watcher_proc
 
 
 class Session:
-    def __init__(self, name, process, log, sandboxed, timeout, job=None):
+    def __init__(self, name, process, log, sandboxed, timeout, job=None, watch=None, watcher=None):
         self.name, self.process, self.log, self.sandboxed = name, process, log, sandboxed
         self._job = job
         self.next_id = 0
         self.timeout = timeout
+        self.watch = watch
+        self.watcher = watcher
 
     def _stop(self):
         if os.name == "nt":
@@ -499,6 +536,19 @@ class Session:
                 except OSError:
                     pass
             self.log.close()
+            if self.watch is not None:
+                try:
+                    os.close(self.watch)
+                except OSError:
+                    pass
+                self.watch = None
+            if self.watcher is not None:
+                try:
+                    self.watcher.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.watcher.kill()
+                    self.watcher.wait()
+                self.watcher = None
 
 
 _WIN_CREATE_SUSPENDED = 0x00000004

@@ -1,0 +1,18 @@
+capability: 3d.format.papercraft
+version: 1.0.0
+title: Turn a 3D model into a paper model
+summary: Turn a 3D model into a paper model (papercraft), a PDF to print, cut out, fold and glue, with glue tabs and matching edge numbers.
+inputs:
+  mesh: { type: Mesh, primary: true }
+outputs:
+  document: { type: Document, primary: true, description: "PDF at actual size: a first page that explains the lines, then the pages to cut" }
+settings:
+  size:    { type: number, minimum: 10, maximum: 5000, default: 150, description: "longest side of the finished model in millimetres" }
+  detail:  { type: integer, minimum: 4, maximum: 2000, default: 300, description: "most triangles to keep; a model with more is simplified first. Fewer make it quicker to build, more make it rounder" }
+  paper:   { type: string, enum: [a4, a3, letter, legal, tabloid], default: a4 }
+  margin:  { type: number, minimum: 0, maximum: 50, default: 10, description: "empty border of every page in millimetres; most printers need 5 or more" }
+  tab:     { type: number, minimum: 0, maximum: 30, default: 7, description: "depth of the glue tabs in millimetres; 0 leaves them out, for joining with tape" }
+  numbers: { type: boolean, default: true, description: "print the same number on both edges that belong together" }
+  colors:  { type: boolean, default: true, description: "print the colours or texture of the model; false leaves the paper white" }
+  up:      { type: string, enum: [auto, x, y, z], default: auto, description: "the direction that points up in the picture on the first page; auto takes z for STL, 3MF and PLY, and y for GLB and OBJ" }
+deterministic: true

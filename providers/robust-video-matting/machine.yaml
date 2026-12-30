@@ -8,6 +8,16 @@ upstream:
   version: "1.0.0"
   license: GPL-3.0-only
   forms: [library]
+  also:
+    - repo: https://github.com/notofonts/latin-greek-cyrillic
+      version: Noto Sans 2.015, title font
+      license: OFL-1.1
+    - repo: https://github.com/notofonts/devanagari
+      version: Noto Sans Devanagari 2.007, title font
+      license: OFL-1.1
+    - repo: https://github.com/rastikerdar/vazirmatn
+      version: "33.003, title font"
+      license: OFL-1.1
 integration: library
 
 runtime:
@@ -19,11 +29,22 @@ runtime:
     - path: rvm_mobilenetv3_fp32.onnx
       url: https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx
       sha256: 88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828
+    # SIL Open Font License 1.1 in each upstream font directory
+    - path: NotoSans.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf
+      sha256: bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d
+    - path: Vazirmatn.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf
+      sha256: 696249a2c74b39ffdef55de4df2809c5b639d3ff80d618d8160a095d2fd49dca
+    - path: NotoSansDevanagari.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf
+      sha256: 14ec4af41f27482216d1c2229f417ff9b1425e1babb014e57d1d40d03229853e
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - video.segment.remove-background@1
+  - video.effects.text-behind-subject@1
 
 version: 0.1.0
 status: experimental

@@ -14,6 +14,8 @@ from compose import compose  # noqa: E402
 FIRST = {
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
+    "brighten a dark photo": "image.enhance.low-light",
+    "photo too dark": "image.enhance.low-light",
     "convert nef to png": "image.format.develop-raw",
     "develop raw photo": "image.format.develop-raw",
     "make image smaller": ("image.geometry.resize", "image.compress.optimize", "image.compress.lossy",
@@ -82,6 +84,20 @@ FIRST = {
     "black and white photo": ("image.adjust.grayscale", "image.adjust.threshold"),
     "image.filter.blur": "image.filter.blur",
     "seamless background pattern": "color.generate.pattern",
+    "make a paper model": "3d.format.papercraft",
+    "edit several cameras": "video.timeline.multicam",
+    "title behind a person": "video.effects.text-behind-subject",
+    "straighten a crooked photo": "image.geometry.straighten",
+    "brighten faces": "image.adjust.brighten-faces",
+    "fix a blurry photo": "image.restore.deblur",
+    "unblur a photo": "image.restore.deblur",
+    "open a cut list in Premiere": "video.timeline.export-edit",
+}
+NEAR_THE_TOP = {
+    "turn a 3D model into a paper model": "3d.format.papercraft",
+    "miniature effect": "image.filter.tilt-shift",
+    "remove echo": "audio.restore.dereverb",
+    "remove echo from a recording": "audio.restore.dereverb",
 }
 NOT_BUILT = ("translate a pdf", "convert docx to pdf")
 
@@ -98,6 +114,11 @@ class Search(unittest.TestCase):
         for query, wanted in FIRST.items():
             with self.subTest(query=query):
                 self.assertIn((self.ids(query) or ["nothing"])[0], (wanted,) if isinstance(wanted, str) else wanted)
+
+    def test_everyday_words_find_the_right_utility_in_the_first_three(self):
+        for query, wanted in NEAR_THE_TOP.items():
+            with self.subTest(query=query):
+                self.assertIn(wanted, self.ids(query)[:3])
 
     def test_caption_requests_start_with_the_named_medium(self):
         for query in ("caption my clip", "subtitle my video", "caption this footage"):

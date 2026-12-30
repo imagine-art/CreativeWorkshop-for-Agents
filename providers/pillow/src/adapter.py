@@ -31,7 +31,7 @@ from PIL import (
 )
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from image_inputs import _float_to_16bit, _open, _text_font, _to_8bit  # noqa: E402
+from image_inputs import _float_to_16bit, _open, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
@@ -601,6 +601,144 @@ def glitch(image, s):
     result.info.pop("icc_profile", None)    # one for grey pictures no longer fits; invoke() puts an RGB one back
     return result
 
+
+
+def _tilt_shift_mask(size, shape, focus_x, focus_y, angle, band_width, falloff):
+    """Build a smooth 0..255 blur-weight map (0 = sharp focus, 255 = full blur)."""
+    w, h = size
+    scale = min(1.0, 256.0 / max(w, h))
+    mw, mh = max(1, round(w * scale)), max(1, round(h * scale))
+    half_band = band_width * 0.5
+    inv_falloff = 1.0 / falloff
+    buf = bytearray(mw * mh)
+
+    if shape == "linear":
+        rad = math.radians(angle)
+        nx, ny = -math.sin(rad), math.cos(rad)
+        inv_span = 1.0 / max(1.0, abs(w * nx) + abs(h * ny))
+        idx = 0
+        for y in range(mh):
+            py = (((y + 0.5) / mh) - focus_y) * h
+            py_ny = py * ny
+            for x in range(mw):
+                px = (((x + 0.5) / mw) - focus_x) * w
+                d = abs(px * nx + py_ny) * inv_span
+                t = (d - half_band) * inv_falloff
+                if t <= 0.0:
+                    buf[idx] = 0
+                elif t >= 1.0:
+                    buf[idx] = 255
+                else:
+                    buf[idx] = round((t * t * (3.0 - 2.0 * t)) * 255.0)
+                idx += 1
+    else:
+        idx = 0
+        for y in range(mh):
+            dy = ((y + 0.5) / mh) - focus_y
+            dy2 = dy * dy
+            for x in range(mw):
+                dx = ((x + 0.5) / mw) - focus_x
+                d = math.sqrt(dx * dx + dy2)
+                t = (d - half_band) * inv_falloff
+                if t <= 0.0:
+                    buf[idx] = 0
+                elif t >= 1.0:
+                    buf[idx] = 255
+                else:
+                    buf[idx] = round((t * t * (3.0 - 2.0 * t)) * 255.0)
+                idx += 1
+
+    mask = Image.frombytes("L", (mw, mh), bytes(buf))
+    if (mw, mh) != (w, h):
+        mask = mask.resize((w, h), Image.Resampling.BILINEAR)
+    return mask
+
+
+def _progressive_blur(work, blur_map, radius):
+    """Blend through progressive blur stages so focus fades naturally without double-image halos."""
+    if radius <= 0:
+        return work
+    if radius <= 1.5:
+        stops = (0.0, 1.0)
+        radii = (0.0, radius)
+    else:
+        stops = (0.0, 0.25, 0.6, 1.0)
+        radii = (0.0, radius * 0.22, radius * 0.55, radius)
+
+    current = work
+    for idx in range(len(stops) - 1):
+        s0, s1 = stops[idx], stops[idx + 1]
+        blurred = work.filter(ImageFilter.GaussianBlur(radius=radii[idx + 1]))
+        span = s1 - s0
+        lut = [
+            0 if (v / 255.0) <= s0 else (255 if (v / 255.0) >= s1 else round(((v / 255.0) - s0) / span * 255.0))
+            for v in range(256)
+        ]
+        current = Image.composite(blurred, current, blur_map.point(lut))
+    return current
+
+
+def tilt_shift(image, s):
+    shape = str(s.get("shape", "linear")).strip().lower()
+    if shape not in ("linear", "radial"):
+        raise ValueError("shape must be 'linear' or 'radial'")
+    focus_x = float(s.get("focus_x", 0.5))
+    focus_y = float(s.get("focus_y", 0.5))
+    angle = float(s.get("angle", 0.0))
+    band_width = float(s.get("band_width", 0.2))
+    falloff = float(s.get("falloff", 0.3))
+    blur_radius = float(s.get("blur_radius", 8.0))
+    saturation = float(s.get("saturation", 1.2))
+    contrast = float(s.get("contrast", 1.05))
+
+    if not (0.0 <= focus_x <= 1.0 and 0.0 <= focus_y <= 1.0):
+        raise ValueError("focus_x and focus_y must be between 0 and 1")
+    if not (-180.0 <= angle <= 180.0):
+        raise ValueError("angle must be between -180 and 180 degrees")
+    if not (0.0 <= band_width <= 1.0):
+        raise ValueError("band_width must be between 0 and 1")
+    if not (0.01 <= falloff <= 1.0):
+        raise ValueError("falloff must be between 0.01 and 1")
+    if not (0.0 <= blur_radius <= 100.0):
+        raise ValueError("blur_radius must be between 0 and 100")
+    if not (0.0 <= saturation <= 2.0):
+        raise ValueError("saturation must be between 0 and 2")
+    if not (0.0 <= contrast <= 2.0):
+        raise ValueError("contrast must be between 0 and 2")
+
+    blur_map = _tilt_shift_mask(image.size, shape, focus_x, focus_y, angle, band_width, falloff)
+
+    if _has_alpha(image):
+        rgba = image.convert("RGBA")
+        # Premultiply alpha before blurring so colours hidden behind transparent pixels cannot bleed out.
+        blurred_premul = _progressive_blur(rgba.convert("RGBa"), blur_map, blur_radius)
+        result = blurred_premul.convert("RGBA")
+        if saturation != 1.0 or contrast != 1.0:
+            alpha = result.getchannel("A")
+            rgb = result.convert("RGB")
+            if saturation != 1.0:
+                rgb = ImageEnhance.Color(rgb).enhance(saturation)
+            if contrast != 1.0:
+                rgb = ImageEnhance.Contrast(rgb).enhance(contrast)
+            result = rgb.convert("RGBA")
+            result.putalpha(alpha)
+        result.info.pop("icc_profile", None)
+        return result
+
+    if image.mode == "L":
+        result = _progressive_blur(image, blur_map, blur_radius)
+        if contrast != 1.0:
+            result = ImageEnhance.Contrast(result).enhance(contrast)
+        return result
+
+    rgb = image.convert("RGB")
+    result = _progressive_blur(rgb, blur_map, blur_radius)
+    if saturation != 1.0:
+        result = ImageEnhance.Color(result).enhance(saturation)
+    if contrast != 1.0:
+        result = ImageEnhance.Contrast(result).enhance(contrast)
+    result.info.pop("icc_profile", None)
+    return result
 
 def vignette(image, s):
     strength = float(s.get("strength", 0.5))
@@ -1580,7 +1718,7 @@ def compress_web_budget(image_ref, s, output_dir):
     strict_lossless = bool(s.get("strict_lossless", False))
 
     with Image.open(file_path) as source:
-        if getattr(source, "n_frames", 1) > 1:
+        if _several_frames(source):
             raise ValueError("WebP budget compression requires a single-frame image to avoid losing frames")
         img = ImageOps.exif_transpose(source)
     original_dimensions = img.size
@@ -1668,6 +1806,7 @@ IMAGE_TO_IMAGE = {
     "image.filter.sharpen": sharpen,
     "image.filter.pixelate": pixelate,
     "image.filter.glitch": glitch,
+    "image.filter.tilt-shift": tilt_shift,
     "image.filter.vignette": vignette,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
@@ -1698,6 +1837,7 @@ NEEDS_PIXELS = (
     "image.geometry.rotate",
     "image.filter.blur",
     "image.filter.sharpen",
+    "image.filter.tilt-shift",
 )
 
 SPECIAL = (

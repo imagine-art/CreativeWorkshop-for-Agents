@@ -69,6 +69,15 @@ class SpandrelTests(unittest.TestCase):
                 props = self.upscale(path, scale=scale)["result"]["outputs"]["image"]["props"]
                 self.assertEqual((props["width"], props["height"], props["scale"]), (30 * scale, 20 * scale, scale))
 
+    def test_a_phone_photo_with_a_second_picture_is_a_photo(self):
+        photo = Image.open(TEXT).convert("RGB").crop((0, 0, 30, 20))
+        path = self.save("phone.jpg", photo, format="MPO", save_all=True, append_images=[photo.resize((9, 6))])
+        result = self.upscale(path, scale=2)["result"]["outputs"]["image"]
+        with Image.open(result["path"]) as upscaled:
+            self.assertEqual((upscaled.format, upscaled.size), ("JPEG", (60, 40)))
+        stereo = self.save("stereo.jpg", photo, format="MPO", save_all=True, append_images=[photo.rotate(180)])
+        self.assertIn("several views", self.upscale(stereo, scale=2)["error"]["message"])
+
     def test_tiles_join_without_seams(self):
         rng = np.random.default_rng(7)
         picture = np.asarray(Image.open(TEXT).convert("RGB").crop((0, 0, 96, 64)), dtype=np.float32) / 255

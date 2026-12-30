@@ -1,6 +1,6 @@
 capability: image.restore.deblur
 version: 1.0.0
-summary: Bring back detail in a photo that is out of focus or shaken, when you know roughly how strong the blur is.
+summary: Fix a blurry photo that is out of focus or shaken (unblur), when you know roughly how strong the blur is.
 inputs:
   image: { type: Image, primary: true }
 outputs:

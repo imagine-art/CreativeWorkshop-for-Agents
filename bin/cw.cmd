@@ -16,6 +16,8 @@ if errorlevel 1 (
   echo fetching uv into .cw\bin ^(one small program, kept in this folder^) ... >&2
   if not exist "%ROOT%\.cw\bin" mkdir "%ROOT%\.cw\bin"
   set "UV_UNMANAGED_INSTALL=%ROOT%\.cw\bin"
+  rem PowerShell 7 passes on its own modules, which the older PowerShell below cannot load.
+  set "PSModulePath="
   powershell -NoProfile -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex" >&2
   set "UV_UNMANAGED_INSTALL="
   where uv >nul 2>nul

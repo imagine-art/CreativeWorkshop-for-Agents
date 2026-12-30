@@ -34,7 +34,10 @@ def _several_frames(image):
     kinds = [entry["Attribute"]["MPType"] for entry in image.mpinfo.get(0xB002, ())]
     try:
         for n in range(1, image.n_frames):
-            image.seek(n)
+            try:
+                image.seek(n)
+            except (OSError, ValueError, SyntaxError, EOFError):
+                continue                    # listed, but cut off: there is nothing to lose
             smaller = image.width < width and image.height < height
             kind = kinds[n] if n < len(kinds) else "Unknown"
             if not (kind.startswith("Large Thumbnail") or kind == "Undefined" and smaller):
@@ -48,7 +51,7 @@ def _open(ref, *, require_single_frame=False):
     with Image.open(ref["path"]) as im:
         if require_single_frame and _several_frames(im):
             raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
-        fmt = im.format
+        fmt = "JPEG" if im.format == "MPO" else im.format          # what is kept of it is an ordinary JPEG
         info = dict(im.info)
         # After loading, Pillow exposes 16-bit color PNGs as ordinary 8-bit RGB(A).
         info["png_depth_loss"] = fmt == "PNG" and any(

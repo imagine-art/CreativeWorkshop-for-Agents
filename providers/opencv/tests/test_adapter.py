@@ -39,6 +39,19 @@ def ask(path, **settings):
             return json.load(f)
 
 
+def pictures(path):
+    """Every frame, with the colours it was saved with. OpenCV's own reader darkens them, by more on ARM processors."""
+    import cv2
+    import numpy as np
+    import surface
+    video = cv2.VideoCapture(path)
+    width, height = int(video.get(cv2.CAP_PROP_FRAME_WIDTH)), int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    video.release()
+    raw = subprocess.run([surface.ffmpeg(), "-v", "error", "-i", path, *surface.EXACT, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                         capture_output=True, check=True).stdout
+    return list(np.frombuffer(raw, np.uint8).reshape(-1, height, width, 3))
+
+
 class ReplaceSurface(unittest.TestCase):
     """A sign whose wrong lettering keeps changing, on a wall seen by a moving camera, with someone walking past."""
     SIZE, COUNT, FPS = (480, 270), 30, 15
@@ -101,15 +114,7 @@ class ReplaceSurface(unittest.TestCase):
             self.assertEqual(os.listdir(out.name), [])
             return reply["error"]["data"], None
         video = reply["result"]["outputs"]["video"]
-        import cv2
-        capture, frames = cv2.VideoCapture(video["path"]), []
-        while True:
-            ok, picture = capture.read()
-            if not ok:
-                break
-            frames.append(picture)
-        capture.release()
-        return video, frames
+        return video, pictures(video["path"])
 
     def test_artwork_covers_the_sign_and_stays_behind_people(self):
         import cv2
@@ -354,11 +359,7 @@ class RemoveObject(unittest.TestCase):
             return reply["error"]["data"], []
         self.assertEqual(os.listdir(out.name), ["video.mp4"])
         result = reply["result"]["outputs"]["video"]
-        capture, frames = cv2.VideoCapture(result["path"]), []
-        while (read := capture.read())[0]:
-            frames.append(read[1])
-        capture.release()
-        return result, frames
+        return result, pictures(result["path"])
 
     def test_the_real_background_comes_back(self):
         video, empty, where, box = self.shot("walk.avi")
@@ -410,8 +411,9 @@ class RemoveObject(unittest.TestCase):
         result, frames = self.run_on(video, box=shares, at=18 / self.FPS)
         self.assertNotIn("code", result)
         self.assertTrue(result["props"]["has_audio"])
-        for i in (0, 18, 35):
-            self.assertLess(np.abs(frames[i].astype(float) - empty[i])[where[i]].mean(), 9)
+        wrong = [np.abs(frame.astype(float) - behind)[hole].mean() for frame, behind, hole in zip(frames, empty, where, strict=True)]
+        self.assertLess(np.mean(wrong), 9)
+        self.assertLess(max(wrong), 14)
 
     def test_someone_else_in_the_shot_stays(self):
         video, _, _, box = self.shot("two.avi", path=lambda u: 60 + 130 * u, other=lambda u: 300 + 130 * u)
@@ -883,6 +885,263 @@ class MergeExposures(unittest.TestCase):
         self.assertIn("same colour profile", self.merge(tagged[0], self.bright)["message"])
         with open(self.merge(*tagged)["image"]["path"], "rb") as f:
             self.assertEqual(photos.profile(f.read()), icc)
+
+
+class BrightenFaces(unittest.TestCase):
+    """Portraits built from the CC0 face fixture: single face, shadowed face, two-face group, and no-face scene."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir = tmp.name
+        cap = cv2.VideoCapture(os.path.join(FIXTURES, "video", "face.mp4"))
+        ok, frame = cap.read()
+        cap.release()
+        assert ok and frame is not None
+        # Crop tightly around the face and scale up so landmarks and skin regions have plenty of pixels.
+        crop = frame[50:140, 45:135]
+        face_big = cv2.resize(crop, (180, 180), interpolation=cv2.INTER_CUBIC)
+        face_small = cv2.resize(crop, (110, 110), interpolation=cv2.INTER_CUBIC)
+
+        canvas = np.full((320, 420, 3), (70, 80, 90), np.uint8)
+        canvas[70:250, 120:300] = face_big
+        cls.portrait = cls._save("portrait.png", canvas)
+
+        dark = np.clip(canvas.astype(np.float32) * 0.35, 0, 255).astype(np.uint8)
+        cls.dark_portrait = cls._save("dark.png", dark)
+
+        group = np.full((320, 560, 3), (70, 80, 90), np.uint8)
+        group[105:215, 50:160] = face_small
+        group[70:250, 320:500] = face_big
+        cls.group = cls._save("group.png", group)
+        cls.landscape = os.path.join(FIXTURES, "image", "landscape.png")
+
+        import portrait
+        single_faces = portrait._detect_faces(canvas, 0.65, adapter._detector)
+        group_faces = portrait._detect_faces(group, 0.65, adapter._detector)
+        assert len(single_faces) == 1 and len(group_faces) == 2
+        cls.face_box = cls._bbox(single_faces[0])
+        cls.left_box = cls._bbox(group_faces[0])
+        cls.right_box = cls._bbox(group_faces[1])
+
+    @staticmethod
+    def _bbox(face):
+        x, y, w, h = int(round(face["x"])), int(round(face["y"])), int(round(face["w"])), int(round(face["h"]))
+        return (slice(y, y + h), slice(x, x + w))
+
+    @classmethod
+    def _save(cls, name, picture):
+        path = os.path.join(cls.dir, name)
+        cv2.imwrite(path, picture)
+        return path
+
+    def run_brighten(self, path, **settings):
+        out = tempfile.mkdtemp(dir=self.dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "image.adjust.brighten-faces@1", "inputs": {"image": {"path": path}},
+            "settings": settings, "output_dir": out}}
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER],
+                                          input=json.dumps(request) + "\n",
+                                          capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        return reply["result"]["outputs"] if "result" in reply else reply["error"]["data"]
+
+    @staticmethod
+    def mean_l(picture, region):
+        rgb = picture[region][..., :3]
+        if rgb.dtype == np.uint8:
+            return float(cv2.cvtColor(rgb, cv2.COLOR_BGR2LAB)[..., 0].mean())
+        return float(cv2.cvtColor(rgb.astype(np.float32) / np.iinfo(rgb.dtype).max, cv2.COLOR_BGR2LAB)[..., 0].mean() * 2.55)
+
+    def test_face_gets_brighter_while_background_stays_unchanged(self):
+        before = cv2.imread(self.portrait)
+        out = self.run_brighten(self.portrait)["image"]
+        after = cv2.imread(out["path"])
+        self.assertEqual(out["props"]["faces"], 1)
+        self.assertEqual((out["props"]["width"], out["props"]["height"]), (before.shape[1], before.shape[0]))
+        self.assertGreater(self.mean_l(after, self.face_box) - self.mean_l(before, self.face_box), 6.0)
+        np.testing.assert_array_equal(after[:30, :30], before[:30, :30])
+
+    def test_amount_controls_strength_and_zero_leaves_photo_unchanged(self):
+        before = cv2.imread(self.portrait)
+        zero = cv2.imread(self.run_brighten(self.portrait, amount=0.0)["image"]["path"])
+        mild = cv2.imread(self.run_brighten(self.portrait, amount=0.3)["image"]["path"])
+        strong = cv2.imread(self.run_brighten(self.portrait, amount=0.85)["image"]["path"])
+        np.testing.assert_array_equal(zero, before)
+        self.assertLess(self.mean_l(before, self.face_box), self.mean_l(mild, self.face_box))
+        self.assertLess(self.mean_l(mild, self.face_box), self.mean_l(strong, self.face_box))
+
+    def test_protect_features_keeps_eyes_and_lips_less_lifted(self):
+        import portrait
+        before = cv2.imread(self.portrait)
+        faces = portrait._detect_faces(before, 0.65, adapter._detector)
+        self.assertEqual(len(faces), 1)
+        ex, ey = map(lambda v: int(round(v)), faces[0]["right_eye"])
+        eye_patch = (slice(ey - 4, ey + 5), slice(ex - 4, ex + 5))
+        protected = cv2.imread(self.run_brighten(self.portrait, amount=0.85, protect_features=True)["image"]["path"])
+        unprotected = cv2.imread(self.run_brighten(self.portrait, amount=0.85, protect_features=False)["image"]["path"])
+        self.assertLess(self.mean_l(protected, eye_patch), self.mean_l(unprotected, eye_patch))
+
+    def test_warmth_shifts_face_tone_without_tinting_background(self):
+        before = cv2.imread(self.portrait)
+        warm = cv2.imread(self.run_brighten(self.portrait, amount=0.45, warmth=0.8)["image"]["path"])
+        cool = cv2.imread(self.run_brighten(self.portrait, amount=0.45, warmth=-0.8)["image"]["path"])
+        warm_b = float(cv2.cvtColor(warm[self.face_box], cv2.COLOR_BGR2LAB)[..., 2].mean())
+        cool_b = float(cv2.cvtColor(cool[self.face_box], cv2.COLOR_BGR2LAB)[..., 2].mean())
+        self.assertGreater(warm_b, cool_b + 2.0)
+        np.testing.assert_array_equal(warm[:30, :30], before[:30, :30])
+
+    def test_face_selector_picks_all_largest_or_left_to_right_index(self):
+        before = cv2.imread(self.group)
+        all_out = self.run_brighten(self.group, amount=0.6, face="all")["image"]
+        all_img = cv2.imread(all_out["path"])
+        self.assertEqual(all_out["props"]["faces"], 2)
+        self.assertGreater(self.mean_l(all_img, self.left_box), self.mean_l(before, self.left_box) + 5.0)
+        self.assertGreater(self.mean_l(all_img, self.right_box), self.mean_l(before, self.right_box) + 5.0)
+
+        largest_out = self.run_brighten(self.group, amount=0.6, face="largest")["image"]
+        largest_img = cv2.imread(largest_out["path"])
+        self.assertEqual(largest_out["props"]["faces"], 1)
+        self.assertGreater(self.mean_l(largest_img, self.right_box), self.mean_l(before, self.right_box) + 5.0)
+        np.testing.assert_array_equal(largest_img[self.left_box], before[self.left_box])
+
+        first_out = self.run_brighten(self.group, amount=0.6, face="1")["image"]
+        first_img = cv2.imread(first_out["path"])
+        self.assertEqual(first_out["props"]["faces"], 1)
+        self.assertGreater(self.mean_l(first_img, self.left_box), self.mean_l(before, self.left_box) + 5.0)
+        np.testing.assert_array_equal(first_img[self.right_box], before[self.right_box])
+
+        second_out = self.run_brighten(self.group, amount=0.6, face="2")["image"]
+        second_img = cv2.imread(second_out["path"])
+        self.assertEqual(second_out["props"]["faces"], 1)
+        self.assertGreater(self.mean_l(second_img, self.right_box), self.mean_l(before, self.right_box) + 5.0)
+        np.testing.assert_array_equal(second_img[self.left_box], before[self.left_box])
+
+        for bad in ("0", "3", "middle"):
+            self.assertEqual(self.run_brighten(self.group, face=bad)["code"], "input.invalid")
+
+    def test_shadowed_portrait_is_still_found_and_brightened(self):
+        before = cv2.imread(self.dark_portrait)
+        out = self.run_brighten(self.dark_portrait, amount=0.6)["image"]
+        after = cv2.imread(out["path"])
+        self.assertEqual(out["props"]["faces"], 1)
+        self.assertGreater(self.mean_l(after, self.face_box), self.mean_l(before, self.face_box) + 5.0)
+
+    def test_no_faces_is_an_answer_not_an_error(self):
+        before = cv2.imread(self.landscape)
+        out = self.run_brighten(self.landscape)["image"]
+        after = cv2.imread(out["path"])
+        self.assertEqual(out["props"]["faces"], 0)
+        np.testing.assert_array_equal(after, before)
+
+    def test_the_same_photo_gives_the_same_file(self):
+        first = self.run_brighten(self.portrait)["image"]["path"]
+        second = self.run_brighten(self.portrait)["image"]["path"]
+        with open(first, "rb") as one, open(second, "rb") as two:
+            self.assertEqual(one.read(), two.read())
+
+    def test_colour_profile_and_alpha_channel_stay(self):
+        import photos
+        icc = b"\0" * 16 + b"RGB " + b"\0" * 108
+        tagged = os.path.join(self.dir, "portrait-icc.png")
+        photos.write(tagged, cv2.imread(self.portrait), icc)
+        with open(self.run_brighten(tagged)["image"]["path"], "rb") as f:
+            self.assertEqual(photos.profile(f.read()), icc)
+
+        rgba = np.dstack([cv2.imread(self.portrait), np.zeros((320, 420), np.uint8)])
+        rgba[60:260, 110:310, 3] = 255
+        cutout = self._save("cutout.png", rgba)
+        out = cv2.imread(self.run_brighten(cutout)["image"]["path"], cv2.IMREAD_UNCHANGED)
+        self.assertEqual(out.shape, rgba.shape)
+        np.testing.assert_array_equal(out[..., 3], rgba[..., 3])
+        np.testing.assert_array_equal(out[:40, :40], rgba[:40, :40])
+
+    def test_sixteen_bit_png_without_faces_stays_unchanged(self):
+        cases = (
+            ("solid-rgba16.png", np.full((64, 64, 4), (32768, 32768, 32768, 65535), np.uint16)),
+            ("partial-rgba16.png", np.full((64, 64, 4), (32768, 24576, 40960, 32768), np.uint16)),
+            ("solid-rgb16.png", np.full((64, 64, 3), (32768, 24576, 40960), np.uint16)),
+        )
+        for name, before in cases:
+            with self.subTest(name=name):
+                path = self._save(name, before)
+                out = self.run_brighten(path)["image"]
+                after = cv2.imread(out["path"], cv2.IMREAD_UNCHANGED)
+                self.assertEqual(out["props"]["faces"], 0)
+                self.assertEqual(after.dtype, np.uint16)
+                self.assertEqual(after.shape, before.shape)
+                np.testing.assert_array_equal(after, before)
+
+    def test_sixteen_bit_portrait_and_partial_transparency(self):
+        bgr8 = cv2.imread(self.portrait)
+        bgr16 = bgr8.astype(np.uint16) * 257
+
+        alpha8_full = np.zeros((320, 420), np.uint8)
+        alpha8_full[60:260, 110:310] = 255
+        alpha8_half = np.zeros((320, 420), np.uint8)
+        alpha8_half[60:260, 110:310] = 128
+
+        alpha16_full = np.zeros((320, 420), np.uint16)
+        alpha16_full[60:260, 110:310] = 65535
+        alpha16_half = np.zeros((320, 420), np.uint16)
+        alpha16_half[60:260, 110:310] = 32768
+
+        rgba8_full = np.dstack([bgr8, alpha8_full])
+        rgba8_half = np.dstack([bgr8, alpha8_half])
+        rgba16_full = np.dstack([bgr16, alpha16_full])
+        rgba16_half = np.dstack([bgr16, alpha16_half])
+
+        out8_full = cv2.imread(self.run_brighten(self._save("p8-full.png", rgba8_full), amount=0.6)["image"]["path"],
+                               cv2.IMREAD_UNCHANGED)
+        out8_half = cv2.imread(self.run_brighten(self._save("p8-half.png", rgba8_half), amount=0.6)["image"]["path"],
+                               cv2.IMREAD_UNCHANGED)
+        res16_full = self.run_brighten(self._save("p16-full.png", rgba16_full), amount=0.6)["image"]
+        res16_half = self.run_brighten(self._save("p16-half.png", rgba16_half), amount=0.6)["image"]
+        out16_full = cv2.imread(res16_full["path"], cv2.IMREAD_UNCHANGED)
+        out16_half = cv2.imread(res16_half["path"], cv2.IMREAD_UNCHANGED)
+
+        for res, before, after in ((res16_full, rgba16_full, out16_full), (res16_half, rgba16_half, out16_half)):
+            self.assertEqual(res["props"]["faces"], 1)
+            self.assertEqual(after.dtype, np.uint16)
+            self.assertEqual(after.shape, before.shape)
+            np.testing.assert_array_equal(after[..., 3], before[..., 3])
+            np.testing.assert_array_equal(after[:40, :40], before[:40, :40])
+        np.testing.assert_array_equal(out8_half[..., 3], rgba8_half[..., 3])
+        np.testing.assert_array_equal(out8_half[:40, :40], rgba8_half[:40, :40])
+
+        base_l = self.mean_l(bgr16, self.face_box)
+        l8_full = self.mean_l(out8_full, self.face_box)
+        l8_half = self.mean_l(out8_half, self.face_box)
+        l16_full = self.mean_l(out16_full, self.face_box)
+        l16_half = self.mean_l(out16_half, self.face_box)
+
+        self.assertGreater(l16_half, base_l + 2.0)
+        self.assertLess(l16_half, l16_full - 2.0)
+        self.assertGreater(l8_half, base_l + 2.0)
+        self.assertLess(l8_half, l8_full - 2.0)
+        self.assertAlmostEqual(l16_full, l8_full, delta=1.0)
+        self.assertAlmostEqual(l16_half, l8_half, delta=1.0)
+
+    def test_unsupported_bit_depth_is_rejected(self):
+        hdr = self._save("float32.tiff", np.full((64, 64, 3), 0.5, np.float32))
+        self.assertEqual(self.run_brighten(hdr)["code"], "input.unsuitable")
+
+    def test_missing_or_unreadable_file_is_reported(self):
+        self.assertEqual(self.run_brighten(os.path.join(self.dir, "gone.png"))["code"], "input.unreadable")
+        self.assertEqual(self.run_brighten(os.path.join(FIXTURES, "text", "sample.txt"))["code"], "input.unreadable")
+
+    def test_highlights_roll_off_so_bright_skin_does_not_clip(self):
+        import portrait
+        # Flat midtone vs bright specular patch under full mask: specular lifts far less and stays under 255.
+        img = np.full((32, 64, 3), (110, 120, 140), np.uint8)
+        img[:, 32:] = (242, 244, 248)
+        mask = np.ones((32, 64), np.float32)
+        out = portrait._apply_fill_light(img, mask, amount=0.85, warmth=0.0)
+        mid_lift = self.mean_l(out, (slice(None), slice(0, 32))) - self.mean_l(img, (slice(None), slice(0, 32)))
+        hi_lift = self.mean_l(out, (slice(None), slice(32, 64))) - self.mean_l(img, (slice(None), slice(32, 64)))
+        self.assertGreater(mid_lift, 15.0)
+        self.assertLess(hi_lift, mid_lift * 0.25)
+        self.assertLess(int(out[:, 32:].max()), 255)
 
 
 if __name__ == "__main__":

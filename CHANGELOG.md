@@ -1,5 +1,60 @@
 # Changelog
 
+## Unreleased
+
+- Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
+- Setup works from PowerShell 7 on Windows.
+
+## 0.2.0 (2026-12-29)
+
+129 new tools, 25 new ready-made workflows and many fixes. There are now 402 in total: 334 tools and 68 workflows.
+
+**New for video**
+
+- **Edit:** cut several cameras from one take, make smooth slow motion, speed ramps, loops, boomerangs and freeze frames, and turn photos into a slideshow on the beat.
+- **Change the picture:** cut people out without a green screen, or replace a green screen. Remove a passer-by, replace a sign or screen, and put a title behind a person.
+- **Match a reference:** copy the colour, cut rhythm or sound of a video you like.
+- **Hand over:** open a cut list in Resolve or Premiere, or package a video for streaming.
+
+**New for photos and pictures**
+
+- Upscale with AI, bring back blurred photos, merge exposures, join panoramas and develop camera RAW files.
+- Brighten dark photos or only the faces in them, level a crooked photo, and add a miniature (tilt-shift) blur.
+- Put a design on a product photo, give a set of photos one look, and find duplicates.
+- Make things to print: paint-by-numbers, cross-stitch patterns, screen printing films, passport photo sheets and photo calendars.
+
+**New for sound**
+
+- Split a song into vocals, drums, bass and the rest, or keep only the voice.
+- Read a script aloud in a natural voice, and write a transcript in 100 languages.
+- Remove background noise with AI, reduce room echo, and fit a song to an exact length.
+
+**New for documents, design and 3D**
+
+- **PDF:** fill in forms, one copy per row of a list if you like. Compare two versions, check a file before printing, and make booklets, posters and bookmarks.
+- **Design:** build a brand kit from a logo, turn your handwriting into a font, and export artwork for embroidery, laser cutting and icon fonts.
+- **3D:** render a model, join or cut solid shapes, unfold a model to paint on it or to build it from paper, and make smaller files for the web.
+
+**Fixed**
+
+- Urdu, Arabic and Hebrew read in the right order in documents and video titles.
+- Photos from phones that store a second picture are accepted.
+- Colours stay right in print (CMYK) pictures, optimised SVGs, 16-bit images and TIFFs.
+- Cropping a PDF page that is stored turned cuts the edges you see.
+- Trimming a `.ts` recording no longer freezes, and keeps its last picture.
+- Tools stop when the app that started them is closed by force.
+
+**Update:** in Claude Desktop, download `creative-workshop.mcpb` below and open it. If you set it up from GitHub, run `bin/cw-sync update`. If you added the skill with `npx`, run `npx skills update` once. From then on the skill keeps the tools up to date by itself.
+
+**Good to know**
+
+- **macOS is not fully tested yet.** All tests pass on Linux and Windows. On a Mac with Apple silicon, 54 of 57 tool test suites passed. When you remove a passer-by who crosses another moving person, check the result: the other person can vanish for a moment. Comparing the quality of very small videos can fail.
+- Setup and the first use of each tool need the internet. After that, tools run offline.
+- Some tools download a model or program the first time: 814 MB for speech to text, about 400 MB for 3D rendering, and about 300 MB each for AI upscaling, splitting songs and voice-overs.
+- The After Effects joint finder still uses a model trained on data licensed for non-commercial research. Read [NOTICE](https://github.com/imagine-art/CreativeWorkshop-for-Agents/blob/main/NOTICE) before using it commercially.
+
+Thank you to everyone who contributed. Their names are on the [pull requests](https://github.com/imagine-art/CreativeWorkshop-for-Agents/pulls?q=is%3Apr+is%3Amerged) and in the commit history.
+
 ## 0.1.0 (2026-12-23)
 
 The first release: 200+ creative tools for Claude and other AI agents, running on your own computer.

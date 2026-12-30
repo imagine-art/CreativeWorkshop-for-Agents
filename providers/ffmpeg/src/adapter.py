@@ -2116,7 +2116,10 @@ def video_timeline_trim(inp, s, out_dir):
     args = [*before, "-i", inp]
     if rest:
         args += ["-ss", f"{rest:.6f}"]
-    if end > start:
+        if end > start:     # -t here sometimes makes FFmpeg wait for itself forever, so let the filters stop
+            stop = f"{rest + end - start:.6f}"
+            args += ["-vf", f"trim=end={stop}", "-af", f"atrim=end={stop}"]
+    elif end > start:
         args += ["-t", f"{end - start:.4f}"]
     args += _video_encode_args() + [out]
     _run(args)
@@ -2548,6 +2551,92 @@ def video_timeline_split(inp, s, out_dir):
                         "props": {"format": "zip", "count": len(files), "bytes": os.path.getsize(out)}}}
 
 
+def _right_to_left(text):
+    """Whether the text has letters read from the right, as in Urdu, Arabic or Hebrew."""
+    return any(unicodedata.bidirectional(char) in ("R", "AL") for char in text)
+
+
+def _with_directions(text, asked):
+    """Start each line with a mark for the direction of its paragraph. libass decides the direction again
+    on every line, so a wrapped line of an Urdu title that begins with an English word would read from the left.
+    `text` is `asked` with some spaces turned into line breaks."""
+    if len(text) != len(asked):
+        return text
+    lines, start, mark = [], 0, ""
+    for line in text.split("\n"):
+        if start == 0 or asked[start - 1] == "\n":      # a paragraph starts here
+            paragraph = asked[start:].split("\n", 1)[0]
+            strong = next((d for d in map(unicodedata.bidirectional, paragraph) if d in ("L", "R", "AL")), "L")
+            mark = "\u200e" if strong == "L" else "\u200f"
+        lines.append(mark + line)
+        start += len(line) + 1
+    return "\n".join(lines)
+
+
+COLOUR = re.compile(r"(?:[A-Za-z]+|(?:#|0x)?[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?)(?:@(?:0x[0-9A-Fa-f]{2}|\d*\.?\d+))?")
+
+
+def _rgba(color):
+    """FFmpeg's own reading of a colour such as white, #ff8800 or black@0.5, as red, green, blue and opacity.
+    A setting that is not a colour is refused before FFmpeg reads it."""
+    color = str(color).strip()
+    if not COLOUR.fullmatch(color):
+        raise ValueError(f"{color!r} is not a colour. Use a name such as white or a hex colour such as #ffffff, "
+                         "with @0.5 after it for half opacity")
+    run = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", f"color=c={color}:s=1x1:d=0.04,format=rgba",
+                          "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"], capture_output=True, timeout=60)
+    if run.returncode or len(run.stdout) != 4:
+        raise ValueError(f"FFmpeg does not know the colour {color!r}. Use a name such as white or a hex colour such as #ffffff")
+    return tuple(run.stdout)
+
+
+def _ass_rgba(rgba):
+    red, green, blue, opacity = rgba
+    return f"&H{255 - opacity:02X}{blue:02X}{green:02X}{red:02X}"
+
+
+def _ass_title(text, asked, size, font, color, box_color, position, margin, frame, centred):
+    """A title as an ASS script, laid out the way drawtext lays out any other title.
+    libass puts right-to-left letters in reading order; drawtext here cannot."""
+    width, height = frame
+    with TTFont(font, fontNumber=0) as face:
+        family, em = face["name"].getBestFamilyName(), face["head"].unitsPerEm
+        os2 = face["OS/2"] if "OS/2" in face else None
+        tall = os2.usWinAscent + os2.usWinDescent if os2 and os2.usWinAscent + os2.usWinDescent else \
+            face["hhea"].ascent - face["hhea"].descent
+    # libass puts lines one whole font height apart, further than drawtext: get smaller the way _fit_title does
+    while (text.count("\n") + 1) * size * tall / em > height and size > 1:
+        text, size = _fit_title(asked, min(size - 1, int(size * 0.95)), font, frame, margin, centred)
+    # libass sizes a font by its whole height and drawtext by its em: this draws the same letters at the same size
+    points = size * tall / em
+    wide, high = _title_size(text, size, font)[0], (text.count("\n") + 1) * points
+    wide = wide if math.isfinite(wide) else width
+    # the margin gives way before the text does, as for drawtext
+    x = {"top-left": margin, "bottom-right": width - wide - margin}.get(position, (width - wide) / 2)
+    y = {"top": margin, "top-left": margin, "center": (height - high) / 2}.get(position, height - high - margin)
+    x, y = max(0, min(width - wide, x)), max(0, min(height - high, y))
+    anchor, left = {"top-left": (7, x), "bottom-right": (9, x + wide)}.get(position, (8, x + wide / 2))
+    words = _with_directions(text, asked).replace("\\", "\\\u2060").replace("{", "\\{").replace("}", "\\}")
+    events = [f"Dialogue: 1,0:00:00.00,999:00:00.00,Title,,0,0,0,,{{\\an{anchor}\\pos({left:.1f},{y:.1f})}}"
+              + words.replace("\n", "\\N")]
+    if box_color:     # one box around the whole title, as drawtext draws it: per-line boxes would overlap
+        red, green, blue, opacity = _rgba(box_color)
+        x0, y0, x1, y1 = (round(v) for v in (x - 8, y - 8, x + wide + 8, y + high + 8))
+        events.insert(0, f"Dialogue: 0,0:00:00.00,999:00:00.00,Title,,0,0,0,,{{\\an7\\pos(0,0)\\p1"
+                         f"\\1c&H{blue:02X}{green:02X}{red:02X}&\\1a&H{255 - opacity:02X}&}}"
+                         f"m {x0} {y0} l {x1} {y0} {x1} {y1} {x0} {y1}{{\\p0}}")
+    return "\n".join([
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}", "WrapStyle: 2",
+        "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding",
+        f"Style: Title,{family},{points:.2f},{_ass_rgba(_rgba(color))},&H00000000,&H00000000,&H00000000,0,0,0,0,"
+        "100,100,0,0,1,0,0,7,0,0,0,-1",
+        "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        *events, ""])
+
+
 def video_composite_text_overlay(inp, s, out_dir):
     # FFmpeg would draw a Windows line break as two
     text = re.sub("\r\n|[\r\v\f\x85\u2028\u2029]", "\n", str(s.get("text", "Sample Title")))
@@ -2571,6 +2660,18 @@ def video_composite_text_overlay(inp, s, out_dir):
         text, size = _fit_title(text, size, font, (_shown_width(info), info["height"]), m, centred)
         if text != asked:
             align = ["text_align=" + ("C" if centred else "L" if pos == "top-left" else "R")]
+        if _right_to_left(text):
+            out = os.path.join(os.path.abspath(out_dir), "video.mp4")
+            with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+                shutil.copyfile(font, os.path.join(stage, os.path.basename(font)))
+                script = _ass_title(text, asked, size, font, color, box_color, pos, m,
+                                       (_shown_width(info), info["height"]), centred)
+                with open(os.path.join(stage, "title.ass"), "w", encoding="utf-8") as f:
+                    f.write(script)
+                # run inside the folder: relative names need no escaping on any system
+                _run(["-i", os.path.abspath(inp), "-vf", _square(info) + "ass=title.ass:fontsdir=."]
+                     + _video_encode_args() + [out], cwd=stage)
+            return {"video": _video_out(out, "mp4")}
     # the margin gives way before the text does
     x_expr, y_expr = (f"'max(0,min({side}-text_{side},{expr}))'" for side, expr in zip("wh", coords[pos]))
     parts = [f"text='{_ff_escape(text)}'", "expansion=none", f"fontsize={size}", f"fontcolor={color}", f"x={x_expr}", f"y={y_expr}", *align]

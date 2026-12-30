@@ -17,8 +17,12 @@ import soundfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 import mic_sync  # noqa: E402
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
 from test_fit_music import FitMusicTests  # noqa: E402,F401
+from test_multicam_clock import MulticamClockTests  # noqa: E402,F401
+from test_multicam_edit import MulticamEditTests  # noqa: E402,F401
+from test_multicam_render import RenderTests  # noqa: E402,F401
+from test_multicam_speakers import SpeakerTests  # noqa: E402,F401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")

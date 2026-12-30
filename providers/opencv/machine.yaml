@@ -28,6 +28,7 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - image.adjust.brighten-faces@1
   - image.composite.merge-exposures@1
   - image.composite.panorama@1
   - video.analyze.flashing@1

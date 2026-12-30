@@ -1,7 +1,6 @@
 """Read image, audio, video and PDF metadata, and edit supported tags."""
 import base64
 import heapq
-import io
 import json
 import os
 import shutil
@@ -142,8 +141,36 @@ def _read_metadata(src):
     return info
 
 
+def _several_frames(image):
+    """Whether using only the first picture would lose a frame, a page or a view.
+
+    Many phones add previews and depth maps to a JPEG, which Pillow then calls an MPO. So it does the two views of a
+    stereo photo. An extra picture only belongs to the photo if the file calls it a preview, or says nothing about it
+    and it is smaller on both sides.
+    """
+    if getattr(image, "n_frames", 1) == 1:
+        return False
+    if image.format != "MPO":
+        return True
+    width, height = image.size
+    kinds = [entry["Attribute"]["MPType"] for entry in image.mpinfo.get(0xB002, ())]
+    try:
+        for n in range(1, image.n_frames):
+            try:
+                image.seek(n)
+            except (OSError, ValueError, SyntaxError, EOFError):
+                continue                    # listed, but cut off: there is nothing to lose
+            kind = kinds[n] if n < len(kinds) else "Unknown"
+            smaller = image.width < width and image.height < height
+            if not (kind.startswith("Large Thumbnail") or kind == "Undefined" and smaller):
+                return True
+        return False
+    finally:
+        image.seek(0)
+
+
 def _require_single_frame(im):
-    if getattr(im, "n_frames", 1) > 1:
+    if _several_frames(im):
         raise ValueError("metadata edits require a single-frame image to avoid losing frames")
 
 
@@ -399,7 +426,7 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
             if im.format == "TIFF" and im.info.get("compression") in ("tiff_lzw", "tiff_adobe_deflate", "packbits", "group3", "group4"):
                 save_kwargs["compression"] = im.info["compression"]
             # Without these, Pillow re-encodes at its default quality and visibly degrades the image.
-            if im.format == "JPEG":
+            if im.format in ("JPEG", "MPO"):
                 save_kwargs["qtables"] = im.quantization
                 save_kwargs["subsampling"] = JpegImagePlugin.get_sampling(im)
             elif im.format == "WEBP":
@@ -530,18 +557,69 @@ def _exif_with_tags(exif, tags):
     return b"Exif\0\0" + bytes(data) + listing
 
 
+def _jpeg_segments(data):
+    """(start, end, marker) of each segment before the compressed pixels of the first picture."""
+    at = 2
+    while at + 4 <= len(data) and data[at] == 0xFF:
+        if data[at + 1] == 0xFF:            # a byte of filling
+            at += 1
+            continue
+        if data[at + 1] == 0xDA:
+            return
+        end = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
+        yield at, end, data[at + 1]
+        at = end
+
+
+def _keep_later_pictures(data, grown, table_moved):
+    """Correct the table of a JPEG that holds several pictures, after its first one became longer or shorter.
+
+    The table (Multi-Picture Format) lists the length of each picture, and where it starts, counted from the table.
+    """
+    for start, _, marker in _jpeg_segments(data):
+        table = start + 8
+        if marker != 0xE2 or data[start + 4:table] != b"MPF\0":
+            continue
+        try:
+            order = {b"II*\0": "<", b"MM\0*": ">"}[bytes(data[table:table + 4])]
+            listing = table + struct.unpack_from(order + "I", data, table + 4)[0]
+            for field in range(struct.unpack_from(order + "H", data, listing)[0]):
+                tag, _, length, at = struct.unpack_from(order + "HHII", data, listing + 2 + 12 * field)
+                if tag != 0xB002:
+                    continue
+                for entry in range(table + at, table + at + length, 16):
+                    size, offset = struct.unpack_from(order + "II", data, entry + 4)
+                    if offset:
+                        offset += grown - table_moved
+                    else:                   # the first picture is where the file starts
+                        size += grown
+                    struct.pack_into(order + "II", data, entry + 4, size, offset)
+        except (KeyError, struct.error):    # damaged before we came: leave it as it is
+            pass
+        return
+
+
 def _write_jpeg_exif(src, out, exif):
-    clean = io.BytesIO()
-    piexif.remove(os.fspath(src), clean)
-    data = clean.getbuffer()
-    offset = 2
-    if data[2:4] == b"\xff\xe0":
-        offset = 4 + int.from_bytes(data[4:6], "big")
     if len(exif) > 65533:
         raise ValueError("this photo's metadata already fills the space a JPEG allows, so nothing can be added to it")
-    app1 = b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif
+    with open(src, "rb") as f:
+        data = f.read()
+    segments = list(_jpeg_segments(data))
+    # Only in the first picture: another one in the same file can have the very same block.
+    old = [(start, end) for start, end, marker in segments if marker == 0xE1 and data[start + 4:start + 10] == b"Exif\0\0"]
+    offset = segments[0][1] if segments and segments[0][2] == 0xE0 else 2
+    made = bytearray(data[:offset] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif)
+    kept = offset
+    for start, end in old:
+        made += data[kept:start]
+        kept = end
+    made += data[kept:]
+    table = next((start for start, _, marker in segments if marker == 0xE2 and data[start + 4:start + 8] == b"MPF\0"), None)
+    if table is not None:
+        moved = len(exif) + 4 - sum(end - start for start, end in old if start < table)
+        _keep_later_pictures(made, len(made) - len(data), moved)
     with open(out, "wb") as f:
-        f.writelines((data[:offset], app1, data[offset:]))
+        f.write(made)
 
 
 def _write_metadata(src, out_dir, s):
@@ -573,7 +651,8 @@ def _write_metadata(src, out_dir, s):
 
     if ext in ("jpg", "jpeg", "webp", "tif", "tiff"):
         with Image.open(src) as im:
-            _require_single_frame(im)
+            if im.format != "MPO":          # all the pictures of such a JPEG are kept
+                _require_single_frame(im)
             tags = {piexif.ImageIFD.Artist: author, piexif.ImageIFD.Copyright: copyright_str,
                     piexif.ImageIFD.ImageDescription: description, piexif.ImageIFD.DocumentName: title}
             tags = {k: v for k, v in tags.items() if v}

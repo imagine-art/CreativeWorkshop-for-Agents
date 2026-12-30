@@ -16,7 +16,7 @@ import piexif
 from mutagen.apev2 import APEv2
 from mutagen.flac import FLAC, Picture
 from mutagen.wave import RiffFile
-from PIL import ExifTags, Image, ImageCms, PngImagePlugin
+from PIL import ExifTags, Image, ImageCms, JpegImagePlugin, PngImagePlugin
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import adapter  # noqa: E402
@@ -30,6 +30,119 @@ class TestPiexifAdapter(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_phone_photos_with_a_second_picture(self):
+        """The second picture can say where it was taken too, so stripping must not leave it behind."""
+        def place(name):
+            exif = Image.Exif()
+            exif[271] = name
+            exif.get_ifd(ExifTags.IFD.GPSInfo)[29] = name
+            return exif
+
+        path = os.path.join(self.tmp.name, "phone.jpg")
+        photo = Image.radial_gradient("L").convert("RGB")
+        second = Image.new("RGB", (64, 64), "lime")
+        second.encoderinfo = {"exif": place("SecondPlace")}
+        photo.save(path, "MPO", save_all=True, append_images=[second], exif=place("FirstPlace"), quality=95)
+        with open(path, "rb") as f:
+            data = f.read()
+        self.assertIn(b"FirstPlace", data)
+        self.assertIn(b"SecondPlace", data)
+
+        out, _, _ = adapter._strip_metadata(path, self.tmp.name, True, True)
+        with open(out, "rb") as f:
+            clean = f.read()
+        self.assertNotIn(b"Place", clean)
+        with Image.open(path) as before, Image.open(out) as after:
+            self.assertEqual((after.format, after.size, getattr(after, "n_frames", 1)), ("JPEG", before.size, 1))
+            self.assertEqual(after.quantization, before.quantization)       # as good as it was
+            self.assertEqual(JpegImagePlugin.get_sampling(after), JpegImagePlugin.get_sampling(before))
+
+        out, _, _ = adapter._write_metadata(path, self.tmp.name, {"title": "Harbour"})
+        with Image.open(path) as before, Image.open(out) as after:
+            self.assertEqual(after.getexif()[piexif.ImageIFD.DocumentName], "Harbour")
+            self.assertEqual(after.getexif()[271], "FirstPlace")
+            self.assertEqual(after.tobytes(), before.tobytes())
+            self.assertEqual(after.n_frames, 2)                             # editing a title keeps all pictures
+            before.seek(1)
+            after.seek(1)
+            self.assertEqual(after.tobytes(), before.tobytes())
+
+    def test_the_two_views_of_a_stereo_photo_are_not_reduced_to_one(self):
+        path = os.path.join(self.tmp.name, "stereo.jpg")
+        view = Image.radial_gradient("L").convert("RGB")
+        view.save(path, "MPO", save_all=True, append_images=[Image.new("RGB", view.size, "lime")])
+        with self.assertRaisesRegex(ValueError, "single-frame"):
+            adapter._strip_metadata(path, self.tmp.name, True, True)
+        out, _, _ = adapter._write_metadata(path, self.tmp.name, {"title": "Both views"})
+        with Image.open(out) as made:
+            self.assertEqual((made.format, made.n_frames), ("MPO", 2))
+            made.seek(1)
+            self.assertGreater(made.convert("RGB").getpixel((9, 9))[1], 240)
+
+        # Some programs cut the second picture off and leave the note about it.
+        with Image.open(path) as image, open(path, "rb") as f:
+            image.seek(1)
+            cut = f.read(image.offset)
+        with open(path, "wb") as f:
+            f.write(cut)
+        out, _, _ = adapter._strip_metadata(path, self.tmp.name, True, True)
+        with Image.open(out) as made:
+            self.assertEqual(made.size, view.size)
+
+    def test_a_title_keeps_the_table_of_pictures_right(self):
+        """Every entry of the table has to point at one whole JPEG, wherever the old EXIF block was."""
+        exif = piexif.dump({"0th": {piexif.ImageIFD.Make: "Phone"}})
+        block = b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif
+        plain = []
+        for colour in ("red", "lime", "blue"):
+            data = io.BytesIO()
+            Image.new("RGB", (32, 32), colour).save(data, "JPEG")
+            plain.append(data.getvalue())
+
+        def table(order, sizes, offsets):
+            entries = b"".join(struct.pack(order + "IIIHH", 0, size, at, 0, 0) for size, at in zip(sizes, offsets))
+            fields = struct.pack(order + "HHI4s", 0xB000, 7, 4, b"0100") + struct.pack(
+                order + "HHII", 0xB001, 4, 1, 3) + struct.pack(order + "HHII", 0xB002, 7, 48, 50)
+            body = (b"MPF\0" + {"<": b"II*\0", ">": b"MM\0*"}[order] + struct.pack(order + "IH", 8, 3) + fields
+                    + bytes(4) + entries)
+            return b"\xff\xe2" + (len(body) + 2).to_bytes(2, "big") + body
+
+        def pictures(data):
+            at = data.index(b"MPF\0") + 4
+            order = "<" if data[at:at + 2] == b"II" else ">"
+            for n in range(3):
+                size, offset = struct.unpack_from(order + "II", data, at + 50 + 16 * n + 4)
+                yield data[at + offset:at + offset + size] if offset else data[:size]
+
+        # The same EXIF block stands in all three pictures, as with the two views of a 3D photo.
+        later = [picture[:20] + block + picture[20:] for picture in plain[1:]]
+        for order in "<>":
+            for name, layout in {"usual": "exif, table", "turned": "table, exif", "none": "table"}.items():
+                with self.subTest(name, order=order):
+                    room = len(table(order, (0,) * 3, (0,) * 3))
+                    first = len(plain[0]) + room + (len(block) if "exif" in layout else 0)
+                    start = 20 + (len(block) if layout.startswith("exif") else 0) + 8
+                    where = [0, first - start, first + len(later[0]) - start]
+                    parts = {"exif": block, "table": table(order, (first, *map(len, later)), where)}
+                    data = plain[0][:20] + b"".join(parts[p] for p in layout.split(", ")) + plain[0][20:] + b"".join(later)
+                    self.assertEqual(list(pictures(data))[1:], later)       # the test file itself is right
+                    path = os.path.join(self.tmp.name, "three.jpg")
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    for title in ("Harbour at night", "H"):                 # longer, then shorter
+                        out, _, _ = adapter._write_metadata(path, self.tmp.name, {"title": title})
+                        with open(out, "rb") as f:
+                            made = f.read()
+                        found = list(pictures(made))
+                        self.assertEqual(found[1:], later)
+                        self.assertEqual((found[0][:2], found[0][-2:]), (b"\xff\xd8", b"\xff\xd9"))
+                        self.assertEqual(b"".join(found), made)
+                        self.assertEqual(found[0].count(b"Exif\0\0"), 1)
+                        with Image.open(out) as image:
+                            self.assertEqual(image.getexif()[piexif.ImageIFD.DocumentName], title)
+                            self.assertEqual(image.getexif().get(271), "Phone" if "exif" in layout else None)
+                        os.replace(out, path)
 
     def test_mp4_properties_follow_the_tracks(self):
         clip = Path(__file__).resolve().parents[3] / "conformance" / "fixtures" / "video" / "clip.mp4"
