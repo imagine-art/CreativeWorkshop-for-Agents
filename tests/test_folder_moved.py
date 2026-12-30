@@ -45,6 +45,14 @@ class Environments(unittest.TestCase):
         self.assertEqual(self.build(), env)
         self.assertTrue((env / mark).exists())
 
+    def test_deleted_python_is_replaced(self):
+        env = self.build()
+        mark = self.mark(env)
+        os.remove(RUNTIME._python(str(env)))        # the stamp and the base Python are still there
+        self.assertTrue((env / ".cw-stamp").is_file())
+        self.build()
+        self.assertTrue(self.rebuilt(env, mark))
+
     @unittest.skipIf(os.name == "nt", "on Windows python.exe is a real file, not a link")
     def test_a_dead_link_to_python_is_replaced(self):
         env = self.build()
