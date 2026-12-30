@@ -134,6 +134,19 @@ class CertificateTests(unittest.TestCase):
                 resp = self.run_cert(self.spec(), **settings)
                 self.assertIn("error", resp)
 
+    def test_long_and_cjk_names_survive_on_portrait_a4(self):
+        for name in ("Alexandra Elizabeth Montgomery Santiago Ramirez Chen", "Évora 李明"):
+            with self.subTest(name=name):
+                resp = self.run_cert(self.spec(name=name), paper="a4", orientation="portrait")
+                self.assertIn("result", resp, resp)
+                text = self.page(resp["result"]["outputs"]["document"]["path"]).get_text()
+                compact = "".join(text.split())
+                self.assertIn("".join(name.split()), compact)
+                for ch in name:
+                    if not ch.isspace():
+                        self.assertIn(ch, text)
+                self.assertNotIn("??", text)
+
     def test_is_deterministic(self):
         first = self.document(border="ornate")["path"]
         second = self.document(border="ornate")["path"]

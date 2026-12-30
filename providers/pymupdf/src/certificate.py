@@ -10,6 +10,12 @@ PAPERS = {
     "letter": (612.0, 792.0),
 }
 BORDERS = ("classic", "double", "ornate", "plain")
+FALLBACK_FONTS = (
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+)
 
 
 def parse_hex(value, fallback):
@@ -81,16 +87,67 @@ def draw_seal(page, width, height, accent):
     page.draw_circle(fitz.Point(cx, cy), radius - 4, color=accent, width=0.6)
 
 
+def font_covers(font, text):
+    return all(ch.isspace() or font.has_glyph(ord(ch)) for ch in text)
+
+
+def builtin_font(name):
+    return fitz.Font(name)
+
+
+def fallback_font():
+    for path in FALLBACK_FONTS:
+        if os.path.isfile(path):
+            try:
+                return path, fitz.Font(fontfile=path)
+            except Exception:
+                continue
+    return None, None
+
+
+def choose_font(text, builtin_name):
+    builtin = builtin_font(builtin_name)
+    if font_covers(builtin, text):
+        return builtin_name, None
+    path, font = fallback_font()
+    if font is not None and font_covers(font, text):
+        return "CertFallback", path
+    missing = "".join(ch for ch in text if not ch.isspace() and not builtin.has_glyph(ord(ch)))
+    raise ValueError(f"certificate font cannot draw these characters: {missing}")
+
+
+def place_text(page, rect, text, builtin_name, fontsize, color, shrink=False, min_size=10):
+    if not text:
+        return
+    fontname, fontfile = choose_font(text, builtin_name)
+    if fontfile:
+        page.insert_font(fontname=fontname, fontfile=fontfile)
+    size = fontsize
+    while True:
+        scratch = fitz.open()
+        probe = scratch.new_page(width=page.rect.width, height=page.rect.height)
+        if fontfile:
+            probe.insert_font(fontname=fontname, fontfile=fontfile)
+        leftover = probe.insert_textbox(rect, text, fontsize=size, fontname=fontname, color=color, align=1)
+        scratch.close()
+        if leftover >= 0:
+            break
+        if not shrink or size <= min_size:
+            raise ValueError("certificate text does not fit on the page")
+        size -= 1
+    leftover = page.insert_textbox(rect, text, fontsize=size, fontname=fontname, color=color, align=1)
+    if leftover < 0:
+        raise ValueError("certificate text does not fit on the page")
+
+
 def signature_block(page, width, height, ink, left_label, right_label):
     y = height - 92
     left = fitz.Rect(90, y, width / 2 - 40, y + 18)
     right = fitz.Rect(width / 2 + 40, y, width - 90, y + 18)
     page.draw_line(fitz.Point(left.x0, y), fitz.Point(left.x1, y), color=ink, width=0.8)
     page.draw_line(fitz.Point(right.x0, y), fitz.Point(right.x1, y), color=ink, width=0.8)
-    page.insert_textbox(fitz.Rect(left.x0, y + 4, left.x1, y + 24), left_label,
-                        fontsize=10, fontname="Times-Roman", color=ink, align=1)
-    page.insert_textbox(fitz.Rect(right.x0, y + 4, right.x1, y + 24), right_label,
-                        fontsize=10, fontname="Times-Roman", color=ink, align=1)
+    place_text(page, fitz.Rect(left.x0, y + 4, left.x1, y + 24), left_label, "Times-Roman", 10, ink)
+    place_text(page, fitz.Rect(right.x0, y + 4, right.x1, y + 24), right_label, "Times-Roman", 10, ink)
 
 
 def write_pdf(doc, out):
@@ -136,25 +193,19 @@ def certificate(spec_path, settings, out_dir, logo=None):
     page.draw_rect(page.rect, color=bg, fill=bg)
     draw_border(page, width, height, accent, border)
     top = 78 + place_logo(page, logo, width)
-    page.insert_textbox(fitz.Rect(80, top, width - 80, top + 70), title, fontsize=28,
-                        fontname="Times-Bold", color=accent, align=1)
-    page.insert_textbox(fitz.Rect(80, top + 90, width - 80, top + 130), "This certifies that",
-                        fontsize=14, fontname="Times-Italic", color=ink, align=1)
-    page.insert_textbox(fitz.Rect(80, top + 130, width - 80, top + 200), name, fontsize=32,
-                        fontname="Times-Bold", color=ink, align=1)
-    page.insert_textbox(fitz.Rect(100, top + 205, width - 100, top + 260), line, fontsize=16,
-                        fontname="Times-Roman", color=ink, align=1)
+    place_text(page, fitz.Rect(80, top, width - 80, top + 70), title, "Times-Bold", 28, accent, shrink=True)
+    place_text(page, fitz.Rect(80, top + 90, width - 80, top + 130), "This certifies that",
+               "Times-Italic", 14, ink)
+    place_text(page, fitz.Rect(80, top + 130, width - 80, top + 200), name, "Times-Bold", 32, ink, shrink=True)
+    place_text(page, fitz.Rect(100, top + 205, width - 100, top + 260), line, "Times-Roman", 16, ink, shrink=True)
     if issuer:
-        page.insert_textbox(fitz.Rect(100, top + 262, width - 100, top + 292), issuer, fontsize=13,
-                            fontname="Times-Italic", color=accent, align=1)
+        place_text(page, fitz.Rect(100, top + 262, width - 100, top + 292), issuer, "Times-Italic", 13, accent, shrink=True)
     if date:
-        page.insert_textbox(fitz.Rect(80, height - 150, width - 80, height - 124), date,
-                            fontsize=12, fontname="Times-Italic", color=ink, align=1)
+        place_text(page, fitz.Rect(80, height - 150, width - 80, height - 124), date, "Times-Italic", 12, ink)
     draw_seal(page, width, height, accent)
     signature_block(page, width, height, ink, left_sign, right_sign)
     if footer:
-        page.insert_textbox(fitz.Rect(80, height - 58, width - 80, height - 36), footer,
-                            fontsize=11, fontname="Times-Roman", color=ink, align=1)
+        place_text(page, fitz.Rect(80, height - 58, width - 80, height - 36), footer, "Times-Roman", 11, ink)
     out = os.path.join(out_dir, "certificate.pdf")
     pages = write_pdf(doc, out)
     return {"document": {"path": out, "format": "pdf", "props": {
