@@ -1,8 +1,11 @@
 """resvg provider: speaks provider-protocol@1 for SVG rasterization, path normalization, and text outlining."""
 import codecs
 import contextlib
+import gzip
+import io
 import json
 import os
+import posixpath
 import re
 import shutil
 import struct
@@ -10,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -17,6 +21,9 @@ import resvg_py
 
 PROVIDER = "resvg"
 MAX_PIXELS = 32768 * 32768  # 4 GiB of RGBA
+MAX_SVG_BYTES = 256 * 1024 * 1024  # of a compressed SVG, once unpacked
+SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
 
 
 def _png_size(data):
@@ -91,6 +98,64 @@ def _check_size(inp, width, height, zoom, out_dir):
         w, h = w * zoom, h * zoom
     if w * h > MAX_PIXELS:
         raise ValueError(f"output of {w:.0f}x{h:.0f} pixels is too large to render; lower zoom, width or height")
+
+
+def _read_svg(path):
+    """The drawing as the renderer will understand it. It also unpacks a gzipped file, whatever its name."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        if data.startswith(b"\x1f\x8b"):
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as packed:
+                data = packed.read(MAX_SVG_BYTES + 1)
+            if len(data) > MAX_SVG_BYTES:
+                raise ValueError("it is too large once unpacked")
+        data.decode("utf-8")
+        return ET.fromstring(data)
+    except UnicodeDecodeError:
+        raise ValueError("the SVG could not be read: it is not valid UTF-8") from None
+    except (ET.ParseError, EOFError, LookupError, OSError, ValueError, zlib.error) as exc:
+        raise ValueError(f"the SVG could not be read: {exc}") from None
+
+
+def _leads_outside(link, folder):
+    """Whether a link reaches past the SVG's own folder. Judged by name first, as only looking at a network path contacts it."""
+    path = posixpath.normpath(link.replace("\\", "/"))
+    if path.startswith("/") or path.split("/")[0] == ".." or ":" in path:
+        return True
+    try:
+        return not (folder / link).resolve().is_relative_to(folder)     # a symlink that leads out
+    except (OSError, RuntimeError, ValueError):
+        return True
+
+
+@contextlib.contextmanager
+def _contained(svg_path, out_dir, base_dir=None):
+    """An SVG that only shows pictures from its own folder, and a warning for each one that was left out.
+
+    The renderer follows any path in the file, so a drawing from a stranger could copy a private picture into the result.
+    """
+    folder = (base_dir or Path(svg_path).parent).resolve()
+    root, dropped = _read_svg(svg_path), []
+    for elem in root.iter():
+        if not isinstance(elem.tag, str) or elem.tag.rpartition("}")[2] not in ("image", "feImage"):
+            continue
+        for key in ("href", f"{{{XLINK_NS}}}href"):
+            link = elem.get(key, "").strip()
+            if link and not link.startswith("#") and link[:5].lower() != "data:" and _leads_outside(link, folder):
+                del elem.attrib[key]
+                dropped.append(link)
+    if not dropped:
+        yield svg_path, []
+        return
+    ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", XLINK_NS)
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        copy = os.path.join(work, "contained.svg")
+        ET.ElementTree(root).write(copy, encoding="utf-8", xml_declaration=True)
+        # Web addresses were never drawn, so nothing changed for them.
+        local = [link for link in dict.fromkeys(dropped) if not re.match(r"//|[a-zA-Z][a-zA-Z0-9+.-]+:", link)]
+        yield copy, [f"Left out a linked picture outside the SVG's folder: {link[:200]!r}" for link in local]
 
 
 def _find_missing_linked_images(svg_path, base_dir):
@@ -323,25 +388,27 @@ def render_raster(inp, s, out_dir):
     if width == 0 and height == 0 and zoom != 1.0:
         kwargs["zoom"] = zoom
 
-    with _readable(inp, out_dir) as drawing:
+    base_dir = Path(inp).parent.resolve()
+    with _readable(inp, out_dir) as readable, _contained(readable, out_dir, base_dir) as (drawing, warnings):
         _check_size(drawing, width, height, zoom, out_dir)
         png_bytes = resvg_py.svg_to_bytes(svg_path=drawing, **kwargs)
-        missing = _find_missing_linked_images(drawing, Path(inp).parent.resolve())
+        missing = _find_missing_linked_images(drawing, base_dir)
     out = os.path.join(out_dir, "rendered.png")
     with open(out, "wb") as f:
         f.write(png_bytes)
     w, h = _png_size(png_bytes)
     props = {"width": w, "height": h, "format": "png"}
-    if missing:
-        props["warnings"] = [f"Missing linked SVG image: {link!r}" for link in missing]
+    warnings += [f"Missing linked SVG image: {link!r}" for link in missing]
+    if warnings:
+        props["warnings"] = warnings
     return {"image": {"path": out, "format": "png", "props": props}}
 
 
 def svg_normalize(inp, s, out_dir):
     indent = int(s.get("indent", 2))
     out = os.path.join(out_dir, "normalized.svg")
-    with _readable(inp, out_dir) as drawing:
-        warnings = _outline_text(drawing, out, [*_resources(inp), "--indent", str(indent) if indent > 0 else "none"])
+    with _readable(inp, out_dir) as readable, _contained(readable, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
+        warnings += _outline_text(drawing, out, [*_resources(inp), "--indent", str(indent) if indent > 0 else "none"])
     with open(out, encoding="utf-8") as f:
         svg = f.read()
     props = {"paths": svg.count("<path"), "bytes": os.path.getsize(out), "format": "svg"}
@@ -353,8 +420,8 @@ def svg_normalize(inp, s, out_dir):
 def text_to_path(inp, s, out_dir):
     default_font = str(s.get("default_font", "sans-serif")).strip() or "sans-serif"
     out = os.path.join(out_dir, "outlined.svg")
-    with _readable(inp, out_dir) as drawing:
-        warnings = _outline_text(drawing, out, _resources(inp), default_font)
+    with _readable(inp, out_dir) as readable, _contained(readable, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
+        warnings += _outline_text(drawing, out, _resources(inp), default_font)
     with open(out, encoding="utf-8") as f:
         svg = f.read()
     props = {"paths": svg.count("<path"), "remaining_text_nodes": svg.count("<text"),

@@ -1,0 +1,10 @@
+X:1
+T:Ode to Joy
+C:Ludwig van Beethoven
+M:4/4
+L:1/4
+K:D
+"D"FFGA|"A"AGFE|"D"DDEF|"A"F>EE2|
+w:Joy-ful joy-ful we a-dore thee God of glo-ry Lord of love
+"D"FFGA|"A"AGFE|"D"DDEF|"A"E>D"D"D2|]
+w:Hearts un-fold like flowers be-fore thee open-ing to the sun a-bove

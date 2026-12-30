@@ -32,7 +32,8 @@ from PIL import (
 )
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from image_inputs import _float_to_16bit, _open, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
+import dither as dither_mod  # noqa: E402
+from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
@@ -69,6 +70,12 @@ def _props(image, fmt):
 def _for_export(image, fmt):
     if fmt == "webp" and image.mode == "RGB" and _has_alpha(image):
         return image.convert("RGBA")
+    if fmt == "tiff" and _has_alpha(image) and image.mode not in ("LA", "PA", "RGBA"):
+        # A TIFF has no transparent palette entry and no transparent colour: only a channel can say it.
+        if image.mode.startswith("I;16"):
+            raise ValueError("a TIFF cannot keep the transparent colour of a 16-bit gray picture. "
+                             "Convert it to PNG, which can")
+        return image.convert("LA" if image.mode in ("1", "L") else "RGBA")
     if fmt != "jpeg":
         return image
     # JPEG has no transparency, so lay transparent pixels on white.
@@ -1565,6 +1572,9 @@ def _load_frames_from_zip(zip_path):
             if data.startswith(b"\0\5\x16\7"):  # Finder data that macOS zips beside each picture, as "._1.png"
                 continue
             with Image.open(io.BytesIO(data)) as im:
+                if _several_frames(im):
+                    raise ValueError(f"ZIP entry {name!r} must be a single-frame image to avoid losing pages, frames or views. "
+                                     "Extract its frames into separate images before packing or assembling")
                 im.load()
                 frames.append((name, _to_8bit(ImageOps.exif_transpose(im)).convert("RGBA")))
     if not frames:
@@ -1791,7 +1801,7 @@ def sprite_unpack(image, atlas_path, output_dir):
 
 def extract_sheet_panels(ref, settings, output_dir):
     image = ImageOps.exif_transpose(_open(ref, require_single_frame=True))
-    if image.info.get("png_depth_loss") or image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA"):
+    if image.info.get("depth_loss") or image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA"):
         raise ValueError("Convert the sheet to an 8-bit RGB, grayscale or palette PNG before splitting")
     panels = panel_rectangles(image, settings)
     out = os.path.join(output_dir, "panels.zip")
@@ -1978,6 +1988,7 @@ IMAGE_TO_IMAGE = {
     "image.filter.glitch": glitch,
     "image.filter.tilt-shift": tilt_shift,
     "image.filter.vignette": vignette,
+    "image.filter.dither": dither_mod.apply_dither,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
     "image.composite.blend": composite_blend,
@@ -2009,6 +2020,7 @@ NEEDS_PIXELS = (
     "image.filter.blur",
     "image.filter.sharpen",
     "image.filter.tilt-shift",
+    "image.filter.dither",
 )
 
 SPECIAL = (
@@ -2082,13 +2094,18 @@ def invoke(params):
     keeps_depth = capability in KEEPS_16_BIT or capability == "animation.sprite.unpack" or (
         capability == "image.format.convert" and settings["format"] in ("png", "tiff")) or (
         capability == "image.geometry.slice" and settings.get("format", "png") == "png")
-    if image.info.pop("png_depth_loss", False) and keeps_depth and capability != "image.analyze.properties":
-        raise ValueError("Cannot preserve 16-bit color PNG samples. Convert to 8-bit explicitly before editing.")
+    if image.info.pop("depth_loss", False) and keeps_depth and capability != "image.analyze.properties":
+        raise ValueError(f"Cannot preserve 16-bit color {source_format.upper()} samples. "
+                         "Convert to 8-bit explicitly before editing.")
     if not keeps_depth:
         image = _to_8bit(image)
-    elif image.mode == "F" and capability != "image.analyze.properties" and settings.get("format") != "tiff":
-        # Only a TIFF can keep these as they are, and a report is about the file itself.
-        image = _float_to_16bit(image)
+    elif capability != "image.analyze.properties":      # a report is about the file itself
+        # Pillow reads signed 16-bit TIFF grays as mode I. PNG only stores unsigned samples.
+        if image.mode == "I" and settings.get("format") != "tiff":
+            image = _int_to_16bit(image)
+        # Only a TIFF can keep float samples as they are.
+        image = (_float_to_16bit(image) if image.mode == "F" and settings.get("format") != "tiff"
+                 else _plain_16bit(image))
     if capability in NEEDS_PIXELS and image.mode in ("RGB", "L") and _has_alpha(image):
         image = image.convert("RGBA" if image.mode == "RGB" else "LA")
     if (image.mode in ("P", "PA", "1") and capability in NEEDS_PIXELS) or (image.mode == "CMYK" and (
