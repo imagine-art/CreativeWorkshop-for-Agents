@@ -2,10 +2,12 @@
 import codecs
 import json
 import os
-import re
 import sys
 
 import segno
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import batch  # noqa: E402
 
 PROVIDER = "segno"
 
@@ -27,10 +29,7 @@ def generate_qr(inp, s, out_dir):
     err = str(s.get("error_correction", "M")).upper()
     scale = int(s.get("scale", 8))
     border = int(s.get("border", 4))
-    dark = str(s.get("dark", "#000000"))
-    light = str(s.get("light", "#ffffff"))
-    if light.strip().lower() in ("transparent", "none"):
-        light = None                    # draw no background at all
+    dark, light = batch.colours(s)
     try:
         qr = segno.make_qr(payload, error=err)
     except segno.DataOverflowError:
@@ -38,10 +37,6 @@ def generate_qr(inp, s, out_dir):
                          "Shorten it, choose L, or put the text online and encode its link") from None
     out = os.path.join(out_dir, "qr.svg")
     qr.save(out, scale=scale, border=border, dark=dark, light=light)
-    with open(out, encoding="utf-8") as f:
-        painted = re.findall(r'(?:fill|stroke)="([^"]*)"', f.read())      # the library writes equal colours alike
-    if light is not None and len(set(painted)) < 2:
-        raise ValueError(f"dark and light are both {dark}, so the QR code would be a blank square")
     w, h = qr.symbol_size(scale=scale, border=border)
     return {"vector": {"path": out, "format": "svg",
                        "props": {"format": "svg", "version": str(qr.version), "error": qr.error,
@@ -49,8 +44,6 @@ def generate_qr(inp, s, out_dir):
 
 
 def generate_qr_batch(inp, s, out_dir):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
-    import batch
     return batch.write(_read_text(inp), s, out_dir)
 
 

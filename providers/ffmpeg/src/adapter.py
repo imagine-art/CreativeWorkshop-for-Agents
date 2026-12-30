@@ -36,6 +36,7 @@ import speed_ramp as ramps  # noqa: E402
 import camera_move as moves  # noqa: E402
 import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
+import chart_race  # noqa: E402
 import frame_screen as framing  # noqa: E402
 
 PROVIDER = "ffmpeg"
@@ -3375,6 +3376,39 @@ def video_audio_replace(inp, s, out_dir, audio):
     return {"video": _video_out(out, "mp4")}
 
 
+def video_generate_chart_race(inp, s, out_dir):
+    width = _even(int(s.get("width", 1280)))
+    height = _even(int(s.get("height", 720)))
+    fps = int(s.get("fps", 30))
+    background = str(s.get("background", "#10121a"))
+    try:
+        names, moments, rows = chart_race.read_table(inp)
+        drawing, total = chart_race.script(
+            names, moments, rows, width=width, height=height, fps=fps, background=background,
+            bars=int(s.get("bars", 10)), seconds_per_row=float(s.get("seconds_per_row", 1.0)),
+            hold=float(s.get("hold", 1.5)), title=str(s.get("title", "")), prefix=str(s.get("prefix", "")),
+            suffix=str(s.get("suffix", "")), decimals=int(s.get("decimals", 0)), colors=str(s.get("colors", "")),
+            text_color=str(s.get("text_color", "#ffffff")), font=CAPTION_FONT)
+        chart_race.ass_color(background)
+    except ValueError as exc:
+        raise Stop("video.bad-table", str(exc),
+                   "give a CSV with the time in the first column and one column of numbers for each bar")
+    except OverflowError as exc:
+        raise Stop("video.too-long", str(exc), "use fewer rows or fewer seconds per row")
+    out = os.path.join(out_dir, "chart-race.mp4")
+    canvas = f"color=c=0x{_long_hex(background)[1:]}:size={width}x{height}:rate={fps}"
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        with open(os.path.join(stage, "race.ass"), "w", encoding="utf-8") as f:
+            f.write(drawing)
+        shutil.copyfile(os.path.join(FILES, "Poppins-ExtraBold.ttf"), os.path.join(stage, "race.ttf"))
+        # run inside the folder: relative names need no escaping on any system
+        _run(["-f", "lavfi", "-i", canvas, "-vf", "ass=race.ass:fontsdir=.", "-frames:v", str(total)]
+             + _video_encode_args("mp4", crf=19) + [out], cwd=stage)
+    result = _video_out(out, "mp4")
+    result["props"].update({"bars": len(names), "rows": len(rows)})
+    return {"video": result}
+
+
 def video_generate_audiogram(inp, s, out_dir, cover=None):
     width = _even(int(s.get("width", 360)))
     height = _even(width / _ratio(s.get("aspect", "9:16")))
@@ -4746,6 +4780,7 @@ HANDLERS = {
     "video.frames.thumbnail": ("video", video_frames_thumbnail),
     "video.frames.to-sprite-sheet": ("video", video_frames_to_sprite_sheet),
     "video.generate.audiogram": ("audio", video_generate_audiogram),
+    "video.generate.chart-race": ("table", video_generate_chart_race),
     "video.stabilize.deshake": ("video", video_stabilize_deshake),
     "video.subtitle.add-track": ("video", video_subtitle_add_track),
     "video.subtitle.burn-in": ("video", video_subtitle_burn_in),

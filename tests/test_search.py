@@ -67,6 +67,8 @@ FIRST = {
     "strip location from video": "media.metadata.strip",
     "remove gps from photo": ("media.metadata.strip", "image.privacy.clean-share"),
     "lottie to mp4": "animation.render.video",
+    "lottie to json": "animation.lottie.convert",
+    "lottie to tgs": "animation.lottie.convert",
     "export lottie frames": "animation.render.frames",
     "rig a character": ("animation.character.rig-after-effects", "animation.rig-2d.from-layers"),
     "render a 3d model": ("3d.render.still", "3d.render.turntable"),

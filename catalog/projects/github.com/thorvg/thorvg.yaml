@@ -19,6 +19,7 @@ status: integrated
 selected_for:
 - animation.render.frames
 - animation.render.video
+- animation.lottie.convert
 could_add:
 - vector.render.png
 notes: '3d-animation: Fast permissive Lottie renderer with high spec conformance; same engine as LottieFiles

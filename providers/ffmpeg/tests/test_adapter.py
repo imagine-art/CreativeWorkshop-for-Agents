@@ -31,6 +31,7 @@ import adapter  # noqa: E402
 import speed_ramp  # noqa: E402
 import camera_move  # noqa: E402
 import slideshow  # noqa: E402
+import chart_race  # noqa: E402
 import frame_screen  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import subtitle_sync  # noqa: E402
@@ -60,6 +61,68 @@ class SlideshowPlanTests(unittest.TestCase):
 
     def test_without_music_every_picture_is_shown_once(self):
         self.assertEqual(slideshow.plan(3, fps=10, seconds=1.5), [(0, 15), (1, 15), (2, 15)])
+
+
+class ChartRaceTests(unittest.TestCase):
+    def table(self, text):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        path = os.path.join(folder, "table.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def test_the_table_is_read_with_gaps_carried_forward(self):
+        names, moments, rows = chart_race.read_table(self.table('Year,A,B\n2021,"1,200",\n2022,,5\n'))
+        self.assertEqual((names, moments, rows), (["A", "B"], ["2021", "2022"], [[1200.0, 0.0], [1200.0, 5.0]]))
+
+    def test_semicolon_tables_are_read(self):
+        names, _, rows = chart_race.read_table(self.table("Year;A;B\n1;2;3\n2;4;5\n"))
+        self.assertEqual((names, rows), (["A", "B"], [[2.0, 3.0], [4.0, 5.0]]))
+
+    def test_tables_that_cannot_race_are_refused_with_the_reason(self):
+        for text, reason in (("Year,A,B\n1,2,3\n", "two rows"), ("Year,A\n1,2\n2,3\n", "two named"),
+                             ("Year,A,A\n1,2,3\n2,3,4\n", "same name"), ("Year,A,B\n1,x,3\n2,3,4\n", "not a number"),
+                             ("Year,A,B\n1,-1,3\n2,3,4\n", "zero or more"), ("Year,A,B\n1,0,0\n2,0,0\n", "zero")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                chart_race.read_table(self.table(text))
+
+    def test_values_move_evenly_and_bars_glide_past_each_other(self):
+        shots = list(chart_race.frames([[10, 0], [10, 20]], fps=10, seconds_per_row=1, hold=1))
+        self.assertEqual(len(shots), 20)
+        self.assertEqual(shots[0], (0, [10, 0], [0.0, 1.0]))
+        self.assertAlmostEqual(shots[5][1][1], 10)
+        places = [shot[2][1] for shot in shots]
+        self.assertEqual(places, sorted(places, reverse=True))
+        self.assertTrue(any(0.1 < place < 0.9 for place in places))
+        self.assertLess(places[-1], 0.01)
+
+    def test_race_reaches_the_last_row_without_a_hold(self):
+        rows = [[100, 0], [0, 100]]
+        shots = list(chart_race.frames(rows, fps=10, seconds_per_row=1, hold=0))
+        self.assertEqual(len(shots), 10)
+        self.assertEqual(shots[0][:2], (0, rows[0]))
+        self.assertEqual(shots[-1][:2], (1, rows[-1]))
+
+    def test_a_race_that_is_too_long_is_refused(self):
+        with self.assertRaises(OverflowError):
+            next(chart_race.frames([[1, 2]] * 100, fps=10, seconds_per_row=10, hold=0))
+
+    def test_grid_lines_use_round_steps(self):
+        self.assertEqual([chart_race.nice_step(n) for n in (8, 100, 1700, 0.9)], [2, 50, 500, 0.5])
+
+    def test_colours_and_words_are_safe_in_the_drawing(self):
+        self.assertEqual(chart_race.ass_color("#f80"), "&H0088FF&")
+        with self.assertRaises(ValueError):
+            chart_race.ass_color("red")
+        drawing, _ = chart_race.script(["{\\b1}A", "B"], ["1", "2"], [[1, 2], [3, 4]], width=640, height=360, fps=10)
+        self.assertNotIn("{\\b1}", drawing)
+
+    def test_only_the_leading_bars_are_drawn(self):
+        drawing, total = chart_race.script(["Ant", "Bee", "Cat"], ["1", "2"], [[3, 2, 1], [3, 2, 1]],
+                                           width=640, height=360, fps=10, bars=2, hold=0)
+        self.assertEqual(total, 10)
+        self.assertEqual((drawing.count("}Ant\n"), drawing.count("}Cat\n")), (10, 0))
 
 
 class FrameScreenPlanTests(unittest.TestCase):
@@ -1277,6 +1340,41 @@ class FFmpegAdapterTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"beats_sec": times}, f)
         return path
+
+    def chart_race(self, text, **settings):
+        path = os.path.join(self.tmp, "table.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return self.invoke("video.generate.chart-race@1", "table", path, settings)
+
+    def race_pixel(self, video, at, x, y):
+        raw = subprocess.run([FFMPEG, "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1", "-vf",
+                              f"format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"],
+                             check=True, capture_output=True).stdout
+        return tuple(raw)
+
+    def test_chart_race_draws_the_bars_and_swaps_their_places(self):
+        out = self.chart_race("Year,Red,Blue\n2021,100,10\n2022,100,400\n", width=640, height=360, fps=10,
+                              hold=1, colors="#ff0000,#0000ff", background="#000000")
+        self.assertIn("result", out, out)
+        out = out["result"]["outputs"]["video"]
+        self.assertEqual((out["props"]["width"], out["props"]["height"], out["props"]["bars"]), (640, 360, 2))
+        self.assertAlmostEqual(out["props"]["duration"], 2.0, delta=0.15)
+        x = 640 // 2 - 140          # just right of where the bars begin
+        first, last = self.race_pixel(out["path"], 0, x, 100), self.race_pixel(out["path"], 1.9, x, 100)
+        self.assertGreater(first[0], 180)       # red leads at the start
+        self.assertGreater(last[2], 180)        # blue has overtaken it
+        self.assertLess(last[0], 80)
+
+    def test_chart_race_refuses_a_bad_table_and_a_bad_colour(self):
+        for text, settings in (("Year,A,B\n1,x,2\n2,3,4\n", {}), ("Year,A,B\n1,1,2\n2,3,4\n", {"background": "blue"})):
+            path = os.path.join(self.tmp, "table.csv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            res = self.call({"method": "invoke", "params": {"capability": "video.generate.chart-race@1",
+                                       "inputs": {"table": {"path": path, "format": "csv"}},
+                                       "settings": settings, "output_dir": self.tmp}})[0]
+            self.assertEqual(res["error"]["data"]["code"], "video.bad-table", res)
 
     def screen_pixel(self, video, at, point):
         raw = subprocess.check_output([FFMPEG, "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1", "-vf",

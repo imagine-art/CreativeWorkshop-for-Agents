@@ -83,6 +83,7 @@ selected_for:
 - video.timeline.change-speed
 - video.timeline.loop
 - video.timeline.slideshow
+- video.generate.chart-race
 - video.timeline.speed-ramp
 - video.timeline.concat
 - video.timeline.cut-out
