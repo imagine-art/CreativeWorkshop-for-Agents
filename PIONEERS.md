@@ -1,4 +1,5 @@
 # Pioneers
+- `video.generate.countdown`
 
 CreativeWorkshop doesn't reinvent anything. Every utility it offers is built on the work
 below. This page is generated from the tools in `providers/` by running `.venv/bin/python tools/pioneers.py`.

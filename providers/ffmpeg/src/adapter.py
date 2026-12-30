@@ -25,6 +25,7 @@ import areas as hiding  # noqa: E402
 import camera  # noqa: E402
 import color_look  # noqa: E402
 import color_scopes  # noqa: E402
+import countdown as countdown_mod  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
 import subtitle_sync  # noqa: E402
@@ -3311,6 +3312,10 @@ def video_audio_replace(inp, s, out_dir, audio):
     return {"video": _video_out(out, "mp4")}
 
 
+def video_generate_countdown(inp, s, out_dir):
+    return countdown_mod.countdown(sys.modules[__name__], inp, s, out_dir)
+
+
 def video_generate_audiogram(inp, s, out_dir, cover=None):
     width = _even(int(s.get("width", 360)))
     height = _even(width / _ratio(s.get("aspect", "9:16")))
@@ -4681,6 +4686,7 @@ HANDLERS = {
     "video.frames.thumbnail": ("video", video_frames_thumbnail),
     "video.frames.to-sprite-sheet": ("video", video_frames_to_sprite_sheet),
     "video.generate.audiogram": ("audio", video_generate_audiogram),
+    "video.generate.countdown": ("spec", video_generate_countdown),
     "video.stabilize.deshake": ("video", video_stabilize_deshake),
     "video.subtitle.add-track": ("video", video_subtitle_add_track),
     "video.subtitle.burn-in": ("video", video_subtitle_burn_in),
