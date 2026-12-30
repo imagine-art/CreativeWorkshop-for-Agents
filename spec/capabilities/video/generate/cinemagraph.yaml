@@ -1,0 +1,18 @@
+capability: video.generate.cinemagraph
+version: 1.0.0
+summary: Make a cinemagraph, a still picture in which only water, smoke, hair or another chosen part keeps moving in an endless loop.
+inputs:
+  video: { type: Video, primary: true, description: "a short shot of one view, best from a tripod" }
+  mask: { type: Image, optional: true, description: "picture of the same shape as the video, white where it keeps moving and black where it stands still; replaces 'box'" }
+outputs:
+  video: { type: Video, primary: true, description: "silent looping MP4; it reports the length of the loop, the share of the picture that moves and whether frames had to be lined up" }
+settings:
+  box:     { type: string, default: "0.25,0.25 0.75,0.75", description: "x,y of two opposite corners of the part that keeps moving, as shares of the picture (0 to 1) or in pixels on a full-size thumbnail" }
+  at:      { type: number, minimum: -1, maximum: 86400, default: -1, description: "second of the video whose picture stands still; -1 takes the picture at 'start'" }
+  start:   { type: number, minimum: 0, maximum: 86400, default: 0, description: "second where the moving part begins" }
+  end:     { type: number, minimum: 0, maximum: 86400, default: 0, description: "second where it stops (0 goes on to the end of the video); at most 30 seconds after 'start'" }
+  style:   { type: string, enum: [blend, boomerang], default: blend, description: "blend the end of the motion into its beginning, for water and smoke, or play it forward and then backward, for hair and swaying things" }
+  overlap: { type: number, minimum: 0.1, maximum: 5, default: 0.5, description: "seconds of the end that blend into the beginning, at most a third of the chosen part; the loop is shorter by this much (blend only)" }
+  feather: { type: number, minimum: 0, maximum: 0.1, default: 0.01, description: "soft edge around the moving part, as a share of the longer side of the picture; 0 gives a hard edge" }
+  steady:  { type: boolean, default: true, description: "line up a video held by hand with the still picture; turn off for a tripod" }
+deterministic: true

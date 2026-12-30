@@ -345,8 +345,8 @@ def replace(path, art_path, settings, out_dir):
         return encode(clip, path, painted, count, tmp, out_dir)
 
 
-def encode(clip, path, pictures, count, tmp, out_dir):
-    """Write the finished pictures with the colours, pixel shape and sound of the original."""
+def encode(clip, path, pictures, count, tmp, out_dir, sound=True):
+    """Write the finished pictures with the colours, pixel shape and, unless silent, the sound of the original."""
     out, finished = os.path.join(out_dir, "video.mp4"), os.path.join(tmp, "video.mp4")
     filters, colour = [], []
     if clip.bt709:
@@ -357,8 +357,8 @@ def encode(clip, path, pictures, count, tmp, out_dir):
     filters.append(f"setsar={clip.sar}:max=65535")
     with open(os.path.join(tmp, "log"), "w+b") as log:
         args = [ffmpeg(), "-y", "-v", "error", "-xerror", "-f", "rawvideo", "-pix_fmt", "bgr24",
-                "-s", "%dx%d" % clip.size, "-r", f"{clip.fps:.6f}", "-i", "-", "-i", path,
-                "-map", "0:v:0", "-map", "1:a:0?", "-vf", ",".join(filters), *colour, *EXACT,
+                "-s", "%dx%d" % clip.size, "-r", f"{clip.fps:.6f}", "-i", "-", *(["-i", path] if sound else []),
+                "-map", "0:v:0", *(["-map", "1:a:0?"] if sound else []), "-vf", ",".join(filters), *colour, *EXACT,
                 "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", finished]
         try:

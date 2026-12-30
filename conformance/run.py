@@ -137,6 +137,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "audio.edit.bleep": {"transcript": os.path.join(ROOT, "conformance", "fixtures", "data", "transcript.json")},
     "video.generate.animatic": {"pictures": os.path.join(ROOT, "conformance", "fixtures", "archive", "animatic.zip")},
     "video.composite.titles": {"titles": os.path.join(ROOT, "conformance", "fixtures", "text", "titles.txt"), "font": None},      # the tiny sample font lacks these letters
+    "video.generate.cinemagraph": {"mask": None},      # a mask must have the shape of its video; the default box stands in
     "video.timeline.slideshow": {"beats": os.path.join(ROOT, "conformance", "fixtures", "data", "beats.json")},
     "video.timeline.apply-edit-blueprint": {
         "blueprint": os.path.join(ROOT, "conformance", "fixtures", "data", "edit-blueprint.json"),
