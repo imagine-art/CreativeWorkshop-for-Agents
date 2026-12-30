@@ -4,8 +4,10 @@ import shutil
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import adapter  # noqa: E402
@@ -47,6 +49,57 @@ class TestC2paAdapter(unittest.TestCase):
                 "inputs": {"file": {"path": self.png + ".missing"}},
                 "output_dir": self.tmp.name,
             })
+
+    def _png_with_remote_manifest(self, url):
+        """A picture without credentials of its own. Its XMP says that they are at a web address."""
+        xmp = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+               '<rdf:Description rdf:about="" xmlns:dcterms="http://purl.org/dc/terms/" '
+               f'dcterms:provenance="{url}"/></rdf:RDF></x:xmpmeta>')
+        data = b"XML:com.adobe.xmp" + bytes(5) + xmp.encode("utf-8")
+        chunk = struct.pack(">I", len(data)) + b"iTXt" + data + struct.pack(">I", zlib.crc32(b"iTXt" + data))
+        with open(self.png, "rb") as f:
+            png = f.read()
+        path = os.path.join(self.tmp.name, "remote.png")
+        with open(path, "wb") as f:
+            f.write(png[:33] + chunk + png[33:])      # after the signature and the header chunk
+        return path
+
+    def test_a_file_cannot_make_the_tool_open_a_web_address(self):
+        asked = []
+
+        class Recorder(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_error(404)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Recorder)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/manifest"
+        source = self._png_with_remote_manifest(url)
+
+        def run(capability, **settings):
+            return adapter.invoke({"capability": capability, "inputs": {"file": {"path": source}},
+                                   "settings": settings, "output_dir": self.tmp.name})["outputs"]
+
+        report = run("media.provenance.verify@1")["report"]
+        self.assertEqual(asked, [])
+        with open(report["path"], encoding="utf-8") as f:
+            payload = json.load(f)
+        self.assertEqual((payload["has_manifest"], payload["status"]), (False, "remote_manifest"))
+        self.assertEqual(payload["remote_manifest_url"], url)
+        self.assertFalse(report["props"]["has_manifest"])
+
+        for action in ("c2pa.created", "c2pa.opened", "c2pa.edited"):
+            with self.subTest(action=action):
+                signed = run("media.provenance.sign@1", action=action)["file"]["path"]
+                self.assertEqual(asked, [])
+                with adapter.c2pa.Reader(signed) as reader:
+                    self.assertTrue(json.loads(reader.json())["active_manifest"])
 
     def test_opened_action_signs_with_the_source_as_parent(self):
         signed = adapter.invoke({

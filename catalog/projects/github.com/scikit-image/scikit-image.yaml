@@ -18,6 +18,7 @@ status: integrated
 selected_for:
 - image.analyze.compare
 - image.analyze.sharpness
+- image.convert.coloring-page
 - image.convert.screen-print
 - image.enhance.low-light
 - image.filter.denoise
