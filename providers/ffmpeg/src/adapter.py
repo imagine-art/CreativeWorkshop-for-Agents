@@ -3843,6 +3843,10 @@ def video_composite_green_screen(inp, s, out_dir, background=None):
     if still and not _readable_still(background):
         raise Stop("video.no-background", "the background picture cannot be read: it may be damaged or cut off",
                    "save the picture again as a JPEG or PNG, or choose a video")
+    if not still and not _readable_still(background):
+        # -stream_loop -1 opens a video with no picture that can be decoded again and again, forever
+        raise Stop("video.no-background", "no picture can be read from the background video: it may be damaged or cut off",
+                   "download or export the video again, or choose a picture")
     # A short background starts again, and a picture stays, until the main video ends.
     source = (["-loop", "1", "-framerate", f"{fps:g}"] if still else ["-stream_loop", "-1"]) + ["-i", background]
     graph = (f"[1:V:0]{_sdr(scene)}{_square(scene)}scale={wide}:{high}:force_original_aspect_ratio=increase:flags=lanczos,"

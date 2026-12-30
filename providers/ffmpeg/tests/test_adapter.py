@@ -6084,6 +6084,15 @@ class GreenScreenTests(VideoFixture):
         with self.assertRaisesRegex(adapter.Stop, "cannot be read"):
             self.key(self.filmed(), background=cut)
 
+    def test_a_background_video_with_no_readable_picture_is_refused_at_once(self):
+        whole = self.clip("whole.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=3", "-pix_fmt", "yuv420p",
+                          "-movflags", "+faststart")
+        cut = os.path.join(self.dir, "cut.mp4")
+        with open(whole, "rb") as f, open(cut, "wb") as g:
+            g.write(f.read(3000))        # an interrupted download: the index says 3 s, but no picture arrived
+        with self.assertRaisesRegex(adapter.Stop, "no picture can be read"):
+            self.key(self.filmed(), background=cut)
+
     def test_without_a_background_it_is_transparent(self):
         video = self.key(self.filmed())
         self.assertEqual(video["format"], "webm")
