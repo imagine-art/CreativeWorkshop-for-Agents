@@ -1,0 +1,31 @@
+machine: python-pptx
+kind: provider
+implements: provider-protocol@1
+summary: Makes PowerPoint slide decks with python-pptx, from Markdown read by markdown-it-py. No office program is needed.
+
+upstream:
+  repo: https://github.com/scanny/python-pptx
+  version: "1.0.2"
+  license: MIT
+  forms: [library]
+  also:
+    - repo: https://github.com/executablebooks/markdown-it-py
+      version: "4.4.0"
+      license: MIT
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.generate.slides@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

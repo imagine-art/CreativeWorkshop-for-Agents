@@ -57,6 +57,7 @@ CAPABILITY_FIXTURES = {
     "audio.edit.fit-length": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "audio.restore.enhance-speech": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "document.convert.markup": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
+    "document.generate.slides": os.path.join(ROOT, "conformance", "fixtures", "document", "slides.md"),
     "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
     "document.convert.office-format": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.xlsx"),
     "document.generate.photo-calendar": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),
@@ -95,6 +96,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.audio.match-mix": {"reference": FIXTURES["Video"]},
     "video.audio.sync": {"audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.timeline.multicam": {"audio": None, "edit": None},
+    "document.generate.slides": {"template": None},      # a PPTX, and the sample document is a PDF
     "video.timeline.export-edit": {
         "media_archive": os.path.join(ROOT, "conformance", "fixtures", "archive", "export-edit.zip"),
         "media_map": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit-media.json"),
