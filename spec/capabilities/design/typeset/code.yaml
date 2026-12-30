@@ -1,0 +1,22 @@
+capability: design.typeset.code
+version: 1.0.0
+summary: Make a picture of source code with coloured syntax, in an editor window. For slides, posts, tutorials and videos about programming, in more than 500 languages.
+inputs:
+  source: { type: Any, primary: true, description: "a file with source code, or text" }
+  font: { type: Font, optional: true, description: "font for letters that the usual code font does not have, such as Chinese or symbols" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the picture, with its letters as outlines" }
+settings:
+  language:     { type: string, default: auto, description: "such as python, js, html or bash; auto goes by the file name, then by the text" }
+  theme:        { type: string, enum: [dark, light, night, warm, paper, contrast], default: dark }
+  title:        { type: string, default: "", description: "words in the bar at the top, such as the file name" }
+  window:       { type: boolean, default: true, description: "draw the bar of a window with three buttons" }
+  lines:        { type: string, default: "", description: "which lines to show, such as 10-25; empty shows all" }
+  highlight:    { type: string, default: "", description: "lines to point out, such as 3,7-9, by their number in the file" }
+  line_numbers: { type: boolean, default: false }
+  wrap:         { type: integer, minimum: 0, maximum: 400, default: 0, description: "longest line in letters; 0 leaves lines as they are" }
+  tab_size:     { type: integer, minimum: 1, maximum: 16, default: 4 }
+  size:         { type: integer, minimum: 6, maximum: 200, default: 24, description: "height of the letters in pixels" }
+  margin:       { type: integer, minimum: 0, maximum: 1000, default: 56, description: "space around the window, in pixels" }
+  backdrop:     { type: string, default: auto, description: "colour behind the window as hex, two colours with a comma for a gradient, or transparent; auto suits the theme" }
+deterministic: true
