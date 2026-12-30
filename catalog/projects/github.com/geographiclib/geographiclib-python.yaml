@@ -1,0 +1,15 @@
+source: github.com/geographiclib/geographiclib-python
+name: GeographicLib for Python
+discovered: '2026-12-30'
+via:
+- contributor
+language: Python
+license: MIT
+forms:
+- library
+integration: library
+install: pip install geographiclib
+status: integrated
+selected_for:
+- video.generate.travel-map
+notes: 'video: Shortest ways and distances over the globe.'

@@ -1,0 +1,15 @@
+capability: design.template.render
+version: 1.0.0
+summary: Fill a design with the rows of a list to make a name badge, certificate, place card or social post for each, with photos.
+inputs:
+  template: { type: Vector, primary: true, description: "an SVG design with the headings of the list in braces, such as {name}" }
+  list: { type: Document, description: "a CSV with headings; one row for each finished design" }
+  photos: { type: Archive, optional: true, description: "ZIP of the pictures that the list names" }
+outputs:
+  archive: { type: Archive, primary: true, description: "one file per row, and all.pdf with a page for each to print" }
+settings:
+  format: { type: string, enum: [png, pdf], default: png, description: "of the single files" }
+  width: { type: integer, minimum: 0, maximum: 20000, default: 0, description: "width of each picture in pixels; 0 takes that of the design" }
+  name: { type: string, default: "", description: "the file names, with headings in braces, such as {class}-{name}; empty takes the first column" }
+  fit_text: { type: boolean, default: true, description: "make words smaller that would run over the edge of the page or out of their box" }
+deterministic: true

@@ -11,7 +11,7 @@ upstream:
   forms: [cli]
   also:
     - repo: https://github.com/itfoundry/Poppins
-      version: ExtraBold, caption font
+      version: ExtraBold and Medium, caption and title fonts
       license: OFL-1.1
 integration: cli
 
@@ -20,10 +20,13 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none
-  files:       # the caption font (Latin and Devanagari); other scripts use a font from the computer
+  files:       # the caption and title fonts (Latin and Devanagari); other scripts use a font from the computer
     - path: Poppins-ExtraBold.ttf
       url: https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/poppins/Poppins-ExtraBold.ttf
       sha256: f2ab17c1a63a0ecc12c2461848fc8a469395e3cd2d641803e889c643d9f958e1
+    - path: Poppins-Medium.ttf
+      url: https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/poppins/Poppins-Medium.ttf
+      sha256: 90373e7d838d32468438fc3e152dca0bdb12edcab99ea639f158790b1ba1fd05
 entry: src/adapter.py
 fusable: false
 
@@ -34,11 +37,13 @@ bindings:
   - audio.analyze.silence@1
   - audio.analyze.spectrogram@1
   - audio.analyze.waveform@1
+  - audio.edit.bleep@1
   - audio.edit.concat@1
   - audio.edit.fade@1
   - audio.edit.pitch-shift@1
   - audio.edit.remove-silence@1
   - audio.edit.split@1
+  - audio.edit.split-pauses@1
   - audio.edit.tempo@1
   - audio.edit.trim@1
   - audio.effects.distort@1
@@ -85,12 +90,14 @@ bindings:
   - video.composite.before-after@1
   - video.composite.stack@1
   - video.composite.text-overlay@1
+  - video.composite.titles@1
   - video.effects.camera-move@1
   - video.effects.fade@1
   - video.effects.frame-screen@1
   - video.effects.hide-areas@1
   - video.encode.change-frame-rate@1
   - video.encode.compress@1
+  - video.encode.fit-size@1
   - video.encode.package-stream@1
   - video.format.convert@1
   - video.format.to-animation@1
@@ -100,12 +107,15 @@ bindings:
   - video.frames.extract@1
   - video.frames.thumbnail@1
   - video.frames.to-sprite-sheet@1
+  - video.frames.time-slice@1
+  - video.generate.animatic@1
   - video.generate.audiogram@1
   - video.generate.chart-race@1
   - video.stabilize.deshake@1
   - video.subtitle.add-track@1
   - video.subtitle.burn-in@1
   - video.subtitle.convert@1
+  - video.subtitle.make-readable@1
   - video.subtitle.sync@1
   - video.timeline.apply-edit-blueprint@1
   - video.timeline.auto-clip@1
@@ -130,7 +140,7 @@ bindings:
   - video.transform.scale@1
   - video.transition.crossfade@1
 
-version: 0.11.2
+version: 0.12.1
 status: experimental
 license: Apache-2.0
 maintainers: []

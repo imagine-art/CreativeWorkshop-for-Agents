@@ -1,0 +1,17 @@
+capability: audio.edit.bleep
+version: 1.0.0
+summary: Bleep out, mute or censor chosen words in a recording, such as swear words, names or phone numbers, and keep every other sample as it is.
+inputs:
+  audio: { type: Audio, primary: true }
+  transcript: { type: Data, optional: true, description: "the transcript of the same recording, as audio.transcribe.speech writes it; needed to hide words" }
+outputs:
+  audio:  { type: Audio, primary: true, description: "the recording with the words hidden, at the same length" }
+  report: { type: Data, description: "JSON with every hidden moment, the words in it, and the words that were not found" }
+settings:
+  words:  { type: string, default: "", description: "comma-separated words or phrases to hide; a star stands for any letters, so damn* also hides damned. Words that the transcript writes with stars, such as d*mn or ***, are always hidden" }
+  times:  { type: string, default: "", description: "comma-separated moments to hide as well, exactly as given, such as 12.5-13.2, 1:04-1:05.5" }
+  sound:  { type: string, enum: [beep, silence], default: beep, description: "what is heard instead of the words" }
+  pitch:  { type: integer, minimum: 200, maximum: 3000, default: 1000, description: "pitch of the beep in hertz" }
+  volume: { type: number, minimum: -40, maximum: 12, default: -3, description: "how loud the beep is next to the hidden words, in decibels; 0 is just as loud" }
+  margin: { type: number, minimum: 0, maximum: 1, default: 0.05, description: "extra seconds to hide before and after each word, as word times are not exact" }
+deterministic: true

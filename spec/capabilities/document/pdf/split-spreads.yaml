@@ -1,0 +1,12 @@
+capability: document.pdf.split-spreads
+version: 1.0.0
+summary: Separate facing pages of a scanned book into individual pages in reading order.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  split_percent: { type: number, minimum: 1, maximum: 99, default: 50, description: Position of the fold as a percentage from the visible left edge. }
+  right_to_left: { type: boolean, default: false, description: Read the right page first on each spread. }
+  keep_cover: { type: boolean, default: false, description: Leave the first page whole. }
+deterministic: true

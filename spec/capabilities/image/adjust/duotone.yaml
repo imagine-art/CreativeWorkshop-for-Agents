@@ -1,0 +1,44 @@
+capability: image.adjust.duotone
+version: 1.0.0
+summary: Map an image's luminance onto an editorial duotone or tritone colour ramp with contrast and blend controls.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  preset:
+    type: string
+    enum: [custom, cyber-cobalt, spotify-green, sunset-coral, noir-gold, teal-amber, violet-mint, sepia-editorial]
+    default: cyber-cobalt
+    description: built-in editorial colour ramp, or custom to use shadow_color, midtone_color, and highlight_color
+  shadow_color:
+    type: string
+    default: "#07090f"
+    description: hex colour mapped to dark shadows when preset is custom
+  midtone_color:
+    type: string
+    default: ""
+    description: optional hex colour mapped to midtones for a 3-stop tritone ramp when preset is custom (leave empty for pure duotone)
+  highlight_color:
+    type: string
+    default: "#93c5fd"
+    description: hex colour mapped to bright highlights when preset is custom
+  midtone_position:
+    type: number
+    minimum: 0.1
+    maximum: 0.9
+    default: 0.5
+    description: luminance position (0.1 to 0.9) of the midtone stop in tritone ramps
+  contrast:
+    type: number
+    minimum: 0.5
+    maximum: 2.5
+    default: 1.15
+    description: S-curve contrast applied to luminance before colour mapping (1.0 is neutral)
+  strength:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 1.0
+    description: blend factor between the original image (0.0) and full duotone effect (1.0)
+deterministic: true
