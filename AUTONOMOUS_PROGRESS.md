@@ -13,6 +13,11 @@ Five fix branches are pushed to the fork. No pull requests opened. Nothing pushe
 | `survive-folder-move` | `fa17e30d` | R06 |
 | `scikit-image-bracket-paths` | `995eb285` | R07 |
 
+## Update 2026-12-30, afternoon
+- PRs open upstream, none merged: #872, #873, #874, #876, #934. Their descriptions are the blank template.
+- New branch `html-to-pdf-wrong-input` (`693fc6a3`, report R08) is pushed. Its PR is not opened yet: GitHub in the built-in browser needs the owner's passkey.
+- No commit has a DCO sign-off, which the project's CI requires. Waiting for the owner to approve adding it.
+
 ## Last completed task
 R07: scikit-image utilities in folders with square brackets.
 

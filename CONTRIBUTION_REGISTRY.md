@@ -18,3 +18,5 @@ Check this before proposing anything. Scores (1 to 10): innovation / usefulness 
 | C12 | Retry downloads on connection errors | 3/5/4/?/9/9 | low | pending | small |
 | C13 | MCP progress notifications | 5/6/5/4/7/8 | low | rejected | overlaps a file changed by open PR #811 |
 | C14 | Settings in recipes | 6/7/7/?/5/6 | low | deferred | contract change, needs an RFC first |
+| C15 | `html-to-pdf` refuses PDF, Office, RTF and Markdown input | 2/7/5/9/10/8 | high | done (R08) | no open PR found that fixes it |
+| C16 | Issue #932, sideways TIFF | n/a | low | rejected | upstream Pillow bug, fixed in 13.1.0; #276 updates it |
