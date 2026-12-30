@@ -85,7 +85,7 @@ FFmpeg is the anchor: it covers format, editing, mixing, mastering, classic rest
 
 ### transcribe
 
-*Built 2026-12-22 with faster-whisper, the engine inside WhisperX, to avoid PyTorch. See [ADR 0002](../adr/0002-one-file-in-several-out.md). WhisperX stays the pick for diarization.*
+*Built 2026-12-22 with faster-whisper, the engine inside WhisperX, to avoid PyTorch. See [ADR 0002](../adr/0002-one-file-in-several-out.md). Diarization was built 2026-12-30 with sherpa-onnx, whose models need no account and no PyTorch.*
 
 | Utility | Priority | Covered by | How |
 |---|---|---|---|
