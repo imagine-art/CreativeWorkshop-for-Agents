@@ -176,6 +176,8 @@ def apply_lut(inp, s, out_dir):
     strength = max(0.0, min(1.0, float(s.get("strength", 1.0))))
     lut = _read_lut(lut_path) if lut_path else _build_preset_lut(preset, size=17, strength=1.0)
     with Image.open(inp) as im:
+        if getattr(im, "n_frames", 1) > 1 and im.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         im.load()
         dpi = im.info.get("dpi")
         ImageOps.exif_transpose(im, in_place=True)

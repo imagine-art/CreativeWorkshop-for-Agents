@@ -37,6 +37,18 @@ class ColourScienceTests(unittest.TestCase):
                              text=True, encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
+    def test_apply_lut_does_not_drop_frames_or_pages(self):
+        frames = [Image.new("RGB", (16, 12), c) for c in ("red", "green", "blue")]
+        for name in ("moving.gif", "moving.png", "moving.webp", "pages.tif"):
+            path = os.path.join(self.tmp, name)
+            frames[0].save(path, save_all=True, append_images=frames[1:])
+            out = tempfile.mkdtemp(dir=self.tmp)
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "image.adjust.apply-lut@1", "settings": {}, "inputs": {"image": {"path": path}},
+                "output_dir": out}})[0]
+            self.assertIn("single-frame", reply["error"]["data"]["message"], name)
+            self.assertEqual(os.listdir(out), [])
+
     def test_create_convert_and_apply_lut(self):
         lut = self.call({"method": "invoke", "params": {
             "capability": "color.lut.create@1", "settings": {"preset": "warm", "size": 9, "strength": 1.0},
