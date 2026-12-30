@@ -1,0 +1,44 @@
+capability: 3d.mesh.hollow
+version: 1.0.0
+summary: Hollow out a watertight 3D model into a thin-walled shell with configurable wall thickness and an optional bottom drain hole.
+inputs:
+  mesh:
+    type: Mesh
+    primary: true
+    description: watertight solid 3D model to hollow out
+outputs:
+  mesh:
+    type: Mesh
+    primary: true
+    description: hollowed 3D shell mesh with reduced internal volume
+settings:
+  wall_thickness:
+    type: number
+    minimum: 0.01
+    maximum: 50.0
+    default: 0.15
+    description: shell wall thickness in model units; must be less than half of the smallest bounding-box dimension
+  drain_hole:
+    type: number
+    minimum: 0.0
+    maximum: 50.0
+    default: 0.0
+    description: optional circular drain hole diameter punched through the bottom wall (0 omits the hole)
+  hole_axis:
+    type: string
+    enum:
+    - z
+    - y
+    - x
+    default: z
+    description: up axis whose lowest face receives the drain hole when drain_hole is greater than 0
+  format:
+    type: string
+    enum:
+    - glb
+    - stl
+    - obj
+    - ply
+    default: glb
+    description: output 3D mesh file format
+deterministic: true

@@ -24,8 +24,12 @@ from unittest.mock import patch
 
 import imageio_ffmpeg
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_bleep import BleepTests, BleepTimeTests, BleepWordTests  # noqa: E402,F401
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_animatic import AnimaticFilmTests, AnimaticPlanTests  # noqa: E402,F401
 from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
 import areas  # noqa: E402
 import camera  # noqa: E402
@@ -38,6 +42,8 @@ import frame_screen  # noqa: E402
 import fit_size  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import subtitle_sync  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_subtitle_readable import SubtitleReadableTests  # noqa: E402,F401
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -320,6 +326,40 @@ class FFmpegAdapterTests(unittest.TestCase):
             "inputs": {port: {"path": path, "format": fmt}, **(extra_inputs or {})},
             "output_dir": out_dir,
         }})[0]
+
+    def test_split_pauses_refuses_silence(self):
+        source = os.path.join(self.tmp, "quiet.wav")
+        with wave.open(source, "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(bytes(48000))
+        reply = self.invoke("audio.edit.split-pauses@1", "audio", source)
+        self.assertIn("no takes", reply["error"]["message"])
+
+    def test_split_pauses_preserves_short_breath_and_source_times(self):
+        source = os.path.join(self.tmp, "takes.wav")
+        tone = struct.pack("<h", 12000) * 8000
+        gap = bytes(3 * len(tone))
+        samples = gap + tone + bytes(4000) + tone + gap + tone + gap + tone + gap
+        with wave.open(source, "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(samples)
+        result = self.invoke("audio.edit.split-pauses@1", "audio", source, {"padding": 0.25})
+        with zipfile.ZipFile(result["result"]["outputs"]["archive"]["path"]) as z:
+            takes = json.loads(z.read("manifest.json"))["takes"]
+            self.assertEqual(len(takes), 3)
+            self.assertEqual((takes[0]["start"], takes[0]["end"]), (2.75, 5.5))
+            for take in takes:
+                with z.open(take["file"]) as stream, wave.open(stream) as clip:
+                    self.assertEqual(clip.readframes(clip.getnframes()),
+                                     samples[round(take["start"] * 16000):round(take["end"] * 16000)])
+
+    def test_split_pauses_no_long_gap_or_overlapping_handles(self):
+        for settings, count in [({}, 1), ({"min_duration": 0.3, "padding": 2}, 2)]:
+            reply = self.invoke("audio.edit.split-pauses@1", "audio", self.audio, settings)
+            with zipfile.ZipFile(reply["result"]["outputs"]["archive"]["path"]) as z:
+                takes = json.loads(z.read("manifest.json"))["takes"]
+                self.assertEqual(len(takes), count)
+                self.assertEqual(sum(t["end"] - t["start"] for t in takes), 2)
 
     def test_describe_reports_bindings(self):
         res = self.call({"method": "describe"})[0]["result"]
@@ -6199,6 +6239,31 @@ class BeforeAfterTests(VideoFixture):
             self.compare(red, moving)
         with self.assertRaisesRegex(adapter.Stop, "second file has no picture"):
             self.compare(self.film("a.mp4", "red"), self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=1"), True)
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_time_slice import TimeSliceTests  # noqa: E402, F401
+
+class PercentInFolderNameTests(VideoFixture):
+    """FFmpeg reads %d and the like in a path as part of a numbering, also in the folder's name."""
+
+    def test_numbered_files_work_in_a_folder_with_a_percent_sign(self):
+        video = self.clip("a.mp4", "-f", "lavfi", "-i", "testsrc=s=64x64:d=3:r=10", "-pix_fmt", "yuv420p")
+        sound = self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=3")
+        for name, run, source, settings in (
+                ("split audio", adapter.audio_edit_split, sound, {"segment_seconds": 1}),
+                ("extract frames", adapter.video_frames_extract, video, {"fps": 5}),
+                ("split video", adapter.video_timeline_split, video, {"segment_seconds": 1}),
+                ("reverse", adapter.video_timeline_reverse, video, {})):
+            out = tempfile.mkdtemp(prefix="100% done %d ", dir=os.path.dirname(video))
+            with self.subTest(name):
+                made = run(source, settings, out)
+                self.assertTrue(all(os.path.getsize(item["path"]) for item in made.values()))
+
+    def test_numbered_escapes_folder_percent_only(self):
+        path = adapter._numbered(os.path.join("/tmp", "100% done %d"), "frame_%04d.png")
+        self.assertEqual(path, os.path.join("/tmp", "100%% done %%d", "frame_%04d.png"))
+        self.assertEqual(path % 7, os.path.join("/tmp", "100% done %d", "frame_0007.png"))
 
 
 if __name__ == "__main__":

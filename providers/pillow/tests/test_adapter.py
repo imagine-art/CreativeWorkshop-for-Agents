@@ -20,6 +20,7 @@ from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageOps, 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_sheet_panels import SheetPanelsTest  # noqa: E402,F401
+from test_jigsaw import Jigsaw  # noqa: E402,F401
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 
@@ -2882,8 +2883,190 @@ class Adapter(unittest.TestCase):
         self.assertEqual(out.getchannel("G").getextrema()[0] < 100, True)
 
 
+    def _highlight_on_dark(self, size=(96, 96), bg=(10, 12, 16), fg=(255, 250, 240)):
+        im = Image.new("RGB", size, bg)
+        w, h = size
+        cx, cy = w // 2, h // 2
+        for y in range(cy - 8, cy + 8):
+            for x in range(cx - 8, cx + 8):
+                im.putpixel((x, y), fg)
+        return im
+
+    def test_bloom_brightens_halo_around_highlights_smoothly(self):
+        path = os.path.join(self.dir, "night_light.png")
+        src = self._highlight_on_dark()
+        src.save(path)
+        reply = self.invoke("image.filter.bloom", {"threshold": 0.75, "radius": 18, "intensity": 0.9}, path)
+        self.assertIn("result", reply)
+        out = _open_copy(reply["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out.size, src.size)
+        self.assertEqual(out.mode, "RGB")
+        # Pixels near the bright square should brighten significantly compared to background
+        near_halo = sum(out.getpixel((48, 36))) / 3
+        far_corner = sum(out.getpixel((2, 2))) / 3
+        bg_level = sum((10, 12, 16)) / 3
+        self.assertGreater(near_halo, bg_level + 15)
+        self.assertGreater(near_halo, far_corner + 10)
+        # Center highlight stays bright
+        self.assertGreater(sum(out.getpixel((48, 48))) / 3, 240)
+
+    def test_bloom_zero_intensity_leaves_image_unchanged(self):
+        path = os.path.join(self.dir, "night_zero.png")
+        src = self._highlight_on_dark()
+        src.save(path)
+        out = _open_copy(self.invoke("image.filter.bloom", {"intensity": 0}, path)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(list(out.getdata()), list(src.getdata()))
+
+    def test_bloom_threshold_sensitivity(self):
+        # Image with a mid-bright patch (150) on left and a very bright patch (250) on right
+        im = Image.new("RGB", (120, 60), (8, 8, 8))
+        for y in range(22, 38):
+            for x in range(18, 34):
+                im.putpixel((x, y), (150, 150, 150))
+            for x in range(86, 102):
+                im.putpixel((x, y), (250, 250, 250))
+        path = os.path.join(self.dir, "two_lights.png")
+        im.save(path)
+
+        high = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.85, "soft_knee": 0.1, "radius": 14, "intensity": 1.0},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        low = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.4, "soft_knee": 0.1, "radius": 14, "intensity": 1.0},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+
+        # High threshold: bright right spot glows much more than mid-bright left spot
+        high_left = high.getpixel((26, 16))[0]
+        high_right = high.getpixel((94, 16))[0]
+        self.assertGreater(high_right, high_left + 15)
+        # Low threshold: mid-bright left spot now glows visibly more than under high threshold
+        low_left = low.getpixel((26, 16))[0]
+        self.assertGreater(low_left, high_left + 8)
+
+    def test_bloom_halation_adds_warm_red_orange_shift(self):
+        path = os.path.join(self.dir, "hal_src.png")
+        self._highlight_on_dark(fg=(255, 255, 255)).save(path)
+        neutral = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.75, "radius": 18, "intensity": 0.7, "halation": 0.0},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        warm = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.75, "radius": 18, "intensity": 0.7, "halation": 0.8},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        nr, ng, nb = neutral.getpixel((48, 34))
+        wr, wg, wb = warm.getpixel((48, 34))
+        self.assertGreater(wr - wb, (nr - nb) + 15)
+        self.assertGreater(wr, wg)
+        self.assertGreater(wg, wb)
+
+    def test_bloom_custom_tint_and_invalid_tint(self):
+        path = os.path.join(self.dir, "tint_src.png")
+        self._highlight_on_dark(fg=(255, 255, 255)).save(path)
+        tinted = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.75, "radius": 18, "intensity": 1.2, "tint": "#20a0ff"},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        r, g, b = tinted.getpixel((48, 35))
+        self.assertGreater(b, r + 15)
+
+        bad = self.invoke("image.filter.bloom", {"tint": "not-a-color"}, path)
+        self.assertIn("error", bad)
+        self.assertIn("tint", bad["error"]["message"])
+
+        bad_trans = self.invoke("image.filter.bloom", {"tint": "transparent"}, path)
+        self.assertIn("error", bad_trans)
+        self.assertIn("tint", bad_trans["error"]["message"])
+
+    def test_bloom_preserves_alpha_and_blocks_hidden_transparent_bleed(self):
+        im = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
+        # Dark opaque band on left; transparent pure white on right must not bleed glow into opaque dark pixels
+        for y in range(64):
+            for x in range(32):
+                im.putpixel((x, y), (12, 14, 18, 255))
+        path = os.path.join(self.dir, "hidden_white.png")
+        im.save(path)
+        out = _open_copy(self.invoke("image.filter.bloom", {"threshold": 0.5, "radius": 14, "intensity": 1.5}, path)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out.mode, "RGBA")
+        # Alpha preserved exactly
+        self.assertEqual(out.getpixel((10, 32))[3], 255)
+        self.assertEqual(out.getpixel((50, 32))[3], 0)
+        # Opaque dark pixel adjacent to transparent white stayed dark (no hidden bleed)
+        self.assertLess(out.getpixel((30, 32))[0], 20)
+
+    def test_bloom_handles_grayscale_palette_cmyk_exif_icc_and_determinism(self):
+        # Grayscale L stays L when neutral, promotes to RGB with halation
+        gray = os.path.join(self.dir, "bloom_gray.png")
+        self._highlight_on_dark().convert("L").save(gray)
+        out_gray = _open_copy(self.invoke("image.filter.bloom", {}, gray)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out_gray.mode, "L")
+        out_gray_hal = _open_copy(self.invoke("image.filter.bloom", {"halation": 0.6}, gray)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out_gray_hal.mode, "RGB")
+
+        # Palette P
+        pal = os.path.join(self.dir, "bloom_pal.png")
+        self._highlight_on_dark().convert("P").save(pal)
+        self.assertIn("result", self.invoke("image.filter.bloom", {}, pal))
+
+        # CMYK JPEG
+        cmyk = os.path.join(self.dir, "bloom_cmyk.jpg")
+        self._highlight_on_dark().convert("CMYK").save(cmyk, "JPEG")
+        self.assertIn("result", self.invoke("image.filter.bloom", {}, cmyk))
+
+        # EXIF orientation (90-degree rotated landscape becomes portrait)
+        exif_im = self._highlight_on_dark(size=(60, 40))
+        exif = exif_im.getexif()
+        exif[0x0112] = 6  # Rotate 90 CW
+        exif_path = os.path.join(self.dir, "bloom_exif.jpg")
+        exif_im.save(exif_path, "JPEG", exif=exif)
+        out_exif = _open_copy(self.invoke("image.filter.bloom", {}, exif_path)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out_exif.size, (40, 60))
+
+        # ICC profile preservation & determinism
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        prof_path = os.path.join(self.dir, "bloom_srgb.png")
+        self._highlight_on_dark().save(prof_path, icc_profile=srgb)
+        p1 = self.invoke("image.filter.bloom", {"halation": 0.4}, prof_path)["result"]["outputs"]["image"]["path"]
+        out_prof = _open_copy(p1)
+        self.assertIn("icc_profile", out_prof.info)
+        p2 = self.invoke("image.filter.bloom", {"halation": 0.4}, prof_path)["result"]["outputs"]["image"]["path"]
+        with open(p1, "rb") as f1, open(p2, "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_bloom_refuses_animations_and_invalid_settings(self):
+        anim = os.path.join(self.dir, "bloom_anim.gif")
+        Image.new("RGB", (20, 20), "red").save(anim, save_all=True, append_images=[Image.new("RGB", (20, 20), "blue")])
+        self.assertIn("single-frame", self.invoke("image.filter.bloom", {}, anim)["error"]["message"])
+        for bad, fragment in (
+            ({"threshold": -0.1}, "threshold"),
+            ({"threshold": 1.2}, "threshold"),
+            ({"soft_knee": -0.1}, "soft_knee"),
+            ({"soft_knee": 1.5}, "soft_knee"),
+            ({"radius": -1}, "radius"),
+            ({"radius": 250}, "radius"),
+            ({"intensity": -0.5}, "intensity"),
+            ({"intensity": 4.0}, "intensity"),
+            ({"halation": -0.1}, "halation"),
+            ({"halation": 1.5}, "halation"),
+        ):
+            with self.subTest(bad=bad):
+                reply = self.invoke("image.filter.bloom", bad)
+                self.assertIn("error", reply)
+                self.assertIn(fragment, reply["error"]["message"])
+
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dither import DitherTests  # noqa: E402, F401
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_duotone import DuotoneTests  # noqa: E402,F401
 
 if __name__ == "__main__":
     unittest.main()

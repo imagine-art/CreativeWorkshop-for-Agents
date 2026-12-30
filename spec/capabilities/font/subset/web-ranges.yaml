@@ -1,0 +1,13 @@
+capability: font.subset.web-ranges
+version: 1.0.0
+summary: Split a font by alphabet for the web, with the style sheet, so that a page loads only the part its text needs.
+inputs:
+  font: { type: Font, primary: true, description: "a font you may use on websites" }
+outputs:
+  archive: { type: Archive, primary: true, description: "one web font per alphabet, the style sheet, a preview page and a list of the parts" }
+settings:
+  keep: { type: string, default: "", description: "comma-separated alphabets to keep, such as latin,latin-ext,greek; empty keeps all of them" }
+  family: { type: string, default: "", description: "the name to use in your style sheet; empty takes the name of the font" }
+  url: { type: string, default: "", description: "where the files will be on your website, such as /fonts; empty means next to the style sheet" }
+  display: { type: string, enum: [swap, block, fallback, optional, auto], default: swap, description: "what a page shows until the font has loaded; swap shows the text at once in another font" }
+deterministic: true
