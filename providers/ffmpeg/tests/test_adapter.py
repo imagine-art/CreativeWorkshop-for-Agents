@@ -5647,6 +5647,71 @@ class SlowMotionTests(VideoFixture):
         self.assertFalse(camera["new_pictures"])
 
 
+class LoopedPictureTests(VideoFixture):
+    def setUp(self):
+        super().setUp()
+        self.audio = self.clip("voice.wav", "-f", "lavfi", "-i", "sine=d=1:r=48000")
+        self.video = self.clip("screen.mp4", "-f", "lavfi", "-i", "color=green:s=160x96:r=10:d=1",
+                               "-i", self.audio, "-pix_fmt", "yuv420p", "-c:a", "aac")
+
+    def render(self, capability, picture, out):
+        inputs = {"audio": {"path": self.audio}, "cover": {"path": picture}} if capability == "audiogram" else {
+            "video": {"path": self.video}, "background": {"path": picture}}
+        return adapter.invoke({"capability": f"video.generate.{capability}" if capability == "audiogram" else
+                               "video.composite.green-screen", "inputs": inputs, "output_dir": out,
+                               "settings": {"width": 240, "aspect": "1:1", "color": "#00ff00"}})["outputs"]["video"]
+
+    def test_unreadable_pictures_fail_instead_of_looping_forever(self):
+        photo = self.clip("photo.jpg", "-f", "lavfi", "-i", "testsrc2=s=160x96", "-frames:v", "1")
+        cut, junk = (os.path.join(self.dir, name) for name in ("cut.jpg", "not-a-picture.png"))
+        with open(photo, "rb") as source, open(cut, "wb") as target:
+            data = source.read()
+            scan = data.index(b"\xff\xda")
+            target.write(data[:scan])  # keep the dimensions, but cut off the scan before any pixels
+        with open(junk, "w", encoding="utf-8") as target:
+            target.write("This is not a picture")
+        self.assertTrue(adapter._probe(cut)["has_video"])  # readable headers do not guarantee decodable pixels
+        run = subprocess.run
+
+        def bounded(*args, **kwargs):
+            kwargs.setdefault("timeout", 10)  # bound the original hang, and kill FFmpeg if the regression returns
+            return run(*args, **kwargs)
+
+        for picture in (cut, junk):
+            for capability, label in (("audiogram", "cover"), ("green-screen", "background")):
+                with self.subTest(picture=os.path.basename(picture), capability=capability):
+                    out = tempfile.mkdtemp(dir=self.dir)
+                    with patch.object(adapter.subprocess, "run", side_effect=bounded):
+                        with self.assertRaisesRegex(adapter.Stop, label) as stopped:
+                            self.render(capability, picture, out)
+                    self.assertIn(stopped.exception.code, ("video.unreadable-picture", "video.no-background"))
+                    self.assertTrue(stopped.exception.fix)
+                    self.assertEqual(os.listdir(out), [])
+
+    def test_decodable_still_pictures_keep_shape_length_sound_and_background(self):
+        for extension in ("png", "jpg"):
+            picture = self.clip(f"blue.{extension}", "-f", "lavfi", "-i", "color=blue:s=100x160", "-frames:v", "1")
+            for capability in ("audiogram", "green-screen"):
+                with self.subTest(extension=extension, capability=capability):
+                    out = tempfile.mkdtemp(dir=self.dir)
+                    made = self.render(capability, picture, out)
+                    expected = (240, 240) if capability == "audiogram" else (160, 96)
+                    self.assertEqual((made["props"]["width"], made["props"]["height"]), expected)
+                    self.assertTrue(made["props"]["has_audio"])
+                    self.assertAlmostEqual(made["props"]["duration"], 1, delta=0.1)
+                    pixel = self.pixels(made["path"], 1, 1)[0][0]
+                    self.assertGreater(pixel[2], pixel[0] + 50)
+                    self.assertEqual(os.listdir(out), [os.path.basename(made["path"])])
+
+    def test_an_animated_cover_is_not_silently_reduced_to_its_first_frame(self):
+        cover = self.clip("animated.gif", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=5:d=0.4")
+        out = tempfile.mkdtemp(dir=self.dir)
+        with self.assertRaisesRegex(adapter.Stop, "cover has more than one picture") as stopped:
+            self.render("audiogram", cover, out)
+        self.assertEqual(stopped.exception.code, "video.animated-picture")
+        self.assertEqual(os.listdir(out), [])
+
+
 class GreenScreenTests(VideoFixture):
     """An orange figure in front of a screen that is a little darker towards the corners."""
 
