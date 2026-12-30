@@ -81,9 +81,16 @@ def build(inp, settings, out_dir):
             idx += per_page
         toc_pages = len(pages_entries)
 
+        rules = doc.get_page_labels()
+        labels = [page.get_label() for page in doc] if rules else []
+
         # Insert blank TOC pages at the front
         for p_idx in range(toc_pages):
             doc.new_page(pno=p_idx, width=page_w, height=page_h)
+
+        if rules:       # the document's own numbering moves along, and the new pages get their own
+            doc.set_page_labels([{"startpage": 0, "prefix": "toc-", "style": "r", "firstpagenum": 1}]
+                                + [{**rule, "startpage": rule["startpage"] + toc_pages} for rule in rules])
 
         # Draw each TOC page with clickable GOTO links
         right_x = page_w - margin_x
@@ -116,7 +123,7 @@ def build(inp, settings, out_dir):
                 text_x = margin_x + indent
                 baseline = y + row_size
 
-                num_str = str(shown_page)
+                num_str = labels[orig_page - 1] if labels and labels[orig_page - 1] else str(shown_page)
                 num_w = fitz.get_text_length(num_str, fontname=font_name, fontsize=row_size)
                 avail_w = max(40.0, right_x - text_x - num_w - 14.0)
 

@@ -20,6 +20,20 @@ class PdfTableOfContentsTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_listed_numbers_are_the_page_labels(self):
+        path = self._make_pdf("labelled.pdf", 4, toc=[[1, "Preface", 2], [1, "Start", 3]])
+        labelled = os.path.join(self.tmp, "numbered.pdf")
+        with fitz.open(path) as doc:
+            doc.set_page_labels([{"startpage": 0, "style": "r", "firstpagenum": 1},
+                                 {"startpage": 2, "style": "D", "firstpagenum": 1}])
+            doc.save(labelled)
+        out = self.invoke(labelled)["result"]["outputs"]["document"]["path"]
+        with fitz.open(out) as result:
+            words = result[0].get_text().split()
+            self.assertIn("ii", words)
+            self.assertIn("1", words)
+            self.assertEqual([page.get_label() for page in result], ["toc-i", "i", "ii", "1", "2"])
+
     def _make_pdf(self, name, num_pages, toc=None):
         path = os.path.join(self.tmp, name)
         doc = fitz.open()
