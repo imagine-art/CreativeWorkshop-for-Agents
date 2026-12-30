@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run 
 import bidi_runs  # noqa: E402
 import combine_layout  # noqa: E402
 import icon_font  # noqa: E402
+import inspect_kerning  # noqa: E402
 
 PROVIDER = "fonttools"
 
@@ -684,6 +685,7 @@ HANDLERS = {
     "font.convert.glyphs-to-svg": glyphs_to_svg,
     "font.edit.rename": edit_rename,
     "font.inspect.coverage": inspect_coverage,
+    "font.inspect.kerning": inspect_kerning.inspect,
     "font.inspect.metadata": inspect_metadata,
     "font.instance.static": instance_static,
     "font.merge.combine": merge_combine,

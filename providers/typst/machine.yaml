@@ -22,10 +22,11 @@ fusable: false
 bindings:
   - document.generate.typeset@1
   - document.generate.from-template@1
+  - document.generate.crossword@1
   - document.generate.photo-calendar@1
   - document.generate.flipbook@1
 
-version: 0.2.0
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []

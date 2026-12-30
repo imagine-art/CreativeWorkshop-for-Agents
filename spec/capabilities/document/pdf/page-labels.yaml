@@ -1,0 +1,17 @@
+capability: document.pdf.page-labels
+version: 1.0.0
+summary: Set the page labels a PDF reader shows for front matter, chapters and appendices without marking the pages.
+inputs:
+  document: { type: Document, primary: true, description: "An unsigned, unencrypted PDF" }
+outputs:
+  document: { type: Document, primary: true, description: "A PDF copy with the new navigation labels" }
+settings:
+  sections:
+    type: array
+    default: [{page: 1}]
+    description: >-
+      Replace all page labels. List sections by physical page, starting at 1 and increasing.
+      Each has page, optional style (decimal, roman, upper-roman, letters or upper-letters),
+      prefix (text before the number) and start (first number, 1 to 9999).
+      Each section defaults to decimal numbers from 1 without a prefix. Roman numbers stop at 5000.
+deterministic: true

@@ -1,4 +1,4 @@
-"""Blender provider: speaks provider-protocol@1, renders 3D models with the Cycles path tracer and lays their surface out flat."""
+"""Blender provider: speaks provider-protocol@1, renders 3D models with the Cycles path tracer, lays their surface out flat and rebuilds it."""
 import io
 import json
 import logging.handlers
@@ -22,6 +22,7 @@ PROVIDER, VERSION = "blender", "5.3.1"
 SAMPLES = {"still": 32, "frame": 8}      # rays for each pixel; with denoising, more is hardly visible
 MOST_PIXELS = 4096 * 4096
 MOST_FACES = 1_000_000
+MOST_TRIANGLES = 5_000_000
 # Degrees around the model from its front, and above the ground.
 VIEWS = {"three-quarter": (35, 20), "front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (270, 0), "top": (0, 90), "bottom": (0, -90)}
 DAMAGED = "some corners of this model have no place"
@@ -127,6 +128,53 @@ def unwrap_model(path, settings, out_dir, painting=None):
                      "props": {"faces": faces, "pieces": pieces, "gap": gap, "used": round(float(unwrap.used(flat)), 3), "format": "glb"}},
             "picture": {"path": outs["picture.png"], "format": "png", "props": {**square, "width": picture.width, "height": picture.height}},
             "layout": {"path": outs["layout.png"], "format": "png", "props": square}}
+
+
+def remesh_model(path, settings, out_dir):
+    _load_blender()
+    import remesh       # needs Blender
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _open(path, "auto")
+    _corners()          # stops if there is no surface
+    points, triangles, start = [], [], 0
+    for thing, places in _surfaces():
+        thing.data.calc_loop_triangles()
+        corners = _read(thing.data.loop_triangles, "vertices", np.int32, 3)
+        points.append(places)
+        triangles.append(corners + start)
+        start += len(places)
+    points, triangles = np.concatenate(points), np.concatenate(triangles)
+    if len(triangles) > MOST_TRIANGLES:
+        raise Stop("model.too-large", f"{len(triangles)} triangles are too many to rebuild", "make the model lighter with 3d.mesh.decimate first")
+    used = points[np.unique(triangles)]
+    middle, longest = (used.min(0) + used.max(0)) / 2, float(np.ptp(used, 0).max())      # work at the same size for any model
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    try:
+        new, faces, holes, gaps = remesh.rebuild((points - middle) / longest, triangles, settings["faces"], settings["layout"], settings["hole"])
+    except remesh.WideOpen as exc:
+        raise Stop("model.wide-open", f"this model has an opening {exc.width:.2f} times as wide as the model is long, so it has no clear inside",
+                   "if it should be closed there, raise hole above that number; otherwise give the surface a thickness first") from None
+    except remesh.Flat:
+        raise Stop("model.flat", "this model is a sheet that holds no space, so it has no solid to rebuild",
+                   "give the surface a thickness first, for example in a 3D program") from None
+    except remesh.Failed:
+        raise Stop("model.too-wild", "no clean surface could be laid over this shape", "use layout grid, or ask for more faces") from None
+    new = new * longest + middle
+    kind = settings["format"]
+    if kind in ("obj", "glb"):          # y is up in these, z in the others and in Blender
+        new = new[:, [0, 2, 1]] * (1, 1, -1)
+    ways = np.concatenate([faces[:, [n, (n + 1) % 4]] for n in range(4)])
+    sides = np.linalg.norm(new[ways[:, 0]] - new[ways[:, 1]], axis=1)
+    report = {"faces": len(faces), "corners": len(new), "holes_closed": len(holes), "widest_hole": round(max(holes, default=0) * longest, 6),
+              "average_side": float(f"{sides.mean():.4g}"), "average_gap": float(f"{gaps[0] * longest:.4g}"),
+              "largest_gap": float(f"{gaps[1] * longest:.4g}"), "largest_gap_share": round(gaps[1], 5)}
+    out, notes = os.path.join(out_dir, f"model.{kind}"), os.path.join(out_dir, "report.json")
+    remesh.write(out, kind, new, faces)
+    with open(notes, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(report, f, indent=2)
+        f.write("\n")
+    return {"mesh": {"path": out, "format": kind, "props": {"faces": len(faces) * (1 if kind in ("obj", "ply") else 2), "vertices": len(new), "format": kind}},
+            "report": {"path": notes, "format": "json", "props": {"format": "json", **report}}}
 
 
 def _as_glb(path, copy):
@@ -558,7 +606,8 @@ def _visible(scene, ground, work):
         ground.hide_render, cycles.samples, cycles.use_denoising = before
 
 
-HANDLERS = {"3d.render.frames": render_frames, "3d.render.still": render_still, "3d.uv.unwrap": unwrap_model}
+HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
+            "3d.uv.unwrap": unwrap_model}
 
 
 def invoke(params):

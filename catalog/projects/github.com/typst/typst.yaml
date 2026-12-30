@@ -18,6 +18,7 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- document.generate.crossword
 - document.generate.from-template
 - document.generate.typeset
 could_add:
