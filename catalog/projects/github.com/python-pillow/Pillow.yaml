@@ -33,6 +33,7 @@ claims:
   - image.filter.pixelate
   - image.filter.glitch
   - image.filter.tilt-shift
+  - image.restore.lens-correction
   - image.filter.vignette
   - image.color.convert-profile
   - image.composite.border

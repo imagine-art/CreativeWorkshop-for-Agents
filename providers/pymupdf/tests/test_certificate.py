@@ -135,7 +135,7 @@ class CertificateTests(unittest.TestCase):
                 self.assertIn("error", resp)
 
     def test_long_and_cjk_names_survive_on_portrait_a4(self):
-        for name in ("Alexandra Elizabeth Montgomery Santiago Ramirez Chen", "Évora 李明"):
+        for name in ("Alexandra Elizabeth Montgomery Santiago Ramirez Chen", "Évora 李明", "Ёлка", "AΩ"):
             with self.subTest(name=name):
                 resp = self.run_cert(self.spec(name=name), paper="a4", orientation="portrait")
                 self.assertIn("result", resp, resp)

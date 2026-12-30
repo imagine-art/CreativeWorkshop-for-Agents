@@ -62,6 +62,26 @@ class Img2TextureTests(unittest.TestCase):
                 }})[0]
                 self.assertIn(note, reply.get("error", {}).get("message", ""))
 
+    def test_a_picture_too_thin_to_blend_says_why(self):
+        for size, overlap in (((2000, 3), 0.2), ((7, 5), 0.05), ((1, 1), 0.45)):
+            with self.subTest(size=size, overlap=overlap):
+                path = os.path.join(self.tmp, "thin.png")
+                Image.new("RGB", size, "red").save(path)
+                error = self.call({"method": "invoke", "params": {
+                    "capability": "material.texture.make-tileable@1", "settings": {"overlap": overlap},
+                    "inputs": {"image": {"path": path}}, "output_dir": self.tmp,
+                }})[0]["error"]
+                self.assertIn("too small to blend", error["message"])
+
+    def test_the_smallest_picture_that_can_be_blended_still_works(self):
+        path = os.path.join(self.tmp, "small.png")
+        Image.new("RGB", (5, 5), "red").save(path)
+        image = self.call({"method": "invoke", "params": {
+            "capability": "material.texture.make-tileable@1", "settings": {"overlap": 0.2},
+            "inputs": {"image": {"path": path}}, "output_dir": self.tmp,
+        }})[0]["result"]["outputs"]["image"]
+        self.assertEqual((image["props"]["width"], image["props"]["height"]), (4, 4))
+
     def test_keeps_orientation_depth_and_transparency(self):
         exif = Image.Exif()
         exif[0x0112] = 6  # stored landscape, displayed portrait

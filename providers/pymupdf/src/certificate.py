@@ -1,7 +1,6 @@
 """Lay out a one-page certificate PDF from a JSON spec."""
 import json
 import os
-import re
 
 import fitz
 
@@ -10,12 +9,6 @@ PAPERS = {
     "letter": (612.0, 792.0),
 }
 BORDERS = ("classic", "double", "ornate", "plain")
-FALLBACK_FONTS = (
-    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-)
 
 
 def parse_hex(value, fallback):
@@ -91,53 +84,31 @@ def font_covers(font, text):
     return all(ch.isspace() or font.has_glyph(ord(ch)) for ch in text)
 
 
-def builtin_font(name):
-    return fitz.Font(name)
-
-
-def fallback_font():
-    for path in FALLBACK_FONTS:
-        if os.path.isfile(path):
-            try:
-                return path, fitz.Font(fontfile=path)
-            except Exception:
-                continue
-    return None, None
-
-
 def choose_font(text, builtin_name):
-    builtin = builtin_font(builtin_name)
-    if font_covers(builtin, text):
+    builtin = fitz.Font(builtin_name)
+    # The built-in Latin fonts use a single-byte encoding for text insertion.
+    if all(ord(ch) < 256 for ch in text) and font_covers(builtin, text):
         return builtin_name, None
-    path, font = fallback_font()
-    if font is not None and font_covers(font, text):
-        return "CertFallback", path
-    missing = "".join(ch for ch in text if not ch.isspace() and not builtin.has_glyph(ord(ch)))
+    # Use the same embedded font on every platform, including headless installs.
+    fallback = fitz.Font("cjk")
+    if font_covers(fallback, text):
+        return "CertFallback", fallback.buffer
+    missing = "".join(ch for ch in text if not ch.isspace() and not fallback.has_glyph(ord(ch)))
     raise ValueError(f"certificate font cannot draw these characters: {missing}")
 
 
 def place_text(page, rect, text, builtin_name, fontsize, color, shrink=False, min_size=10):
     if not text:
         return
-    fontname, fontfile = choose_font(text, builtin_name)
-    if fontfile:
-        page.insert_font(fontname=fontname, fontfile=fontfile)
+    fontname, fontbuffer = choose_font(text, builtin_name)
+    if fontbuffer:
+        page.insert_font(fontname=fontname, fontbuffer=fontbuffer)
+    # A negative result leaves the page untouched, so a smaller size can be tried in place.
     size = fontsize
-    while True:
-        scratch = fitz.open()
-        probe = scratch.new_page(width=page.rect.width, height=page.rect.height)
-        if fontfile:
-            probe.insert_font(fontname=fontname, fontfile=fontfile)
-        leftover = probe.insert_textbox(rect, text, fontsize=size, fontname=fontname, color=color, align=1)
-        scratch.close()
-        if leftover >= 0:
-            break
+    while page.insert_textbox(rect, text, fontsize=size, fontname=fontname, color=color, align=1) < 0:
         if not shrink or size <= min_size:
             raise ValueError("certificate text does not fit on the page")
         size -= 1
-    leftover = page.insert_textbox(rect, text, fontsize=size, fontname=fontname, color=color, align=1)
-    if leftover < 0:
-        raise ValueError("certificate text does not fit on the page")
 
 
 def signature_block(page, width, height, ink, left_label, right_label):
@@ -152,14 +123,10 @@ def signature_block(page, width, height, ink, left_label, right_label):
 
 def write_pdf(doc, out):
     doc.set_metadata({})
-    try:
-        doc.scrub(metadata=True, xml_metadata=True, reset_fields=False, reset_responses=False)
-    except Exception:
-        pass
-    pdf_bytes = doc.tobytes(garbage=3, deflate=True, clean=True)
+    doc.subset_fonts()
+    pdf_bytes = doc.tobytes(garbage=4, deflate=True, clean=True, no_new_id=True)
     pages = len(doc)
     doc.close()
-    pdf_bytes = re.sub(rb"/ID\s*\[\s*<[^>]*>\s*<[^>]*>\s*\]", b"", pdf_bytes)
     with open(out, "wb") as fh:
         fh.write(pdf_bytes)
     return pages

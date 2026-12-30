@@ -161,21 +161,118 @@ def _restore_details(path, source):
             f.write(fixed)
 
 
+NOTES = {b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME", b"EXIF", b"XMP ", b"note"}
+GIF_NEEDS = (b"NETSCAPE2.0", b"ANIMEXTS1.0", b"ICCRGBG1012")
+
+
+def _jpeg_parts(data):
+    """A JPEG as its start, the segments before the picture, the picture, and whatever follows it."""
+    found, at = [(b"start", data[:2])], 2
+    scanning = False
+    picture = None
+    while True:
+        if scanning:
+            # Skip compressed data, including stuffed bytes and restart markers.
+            while True:
+                at = data.index(b"\xff", at)
+                if data[at + 1] == 0xFF:
+                    at += 1
+                elif data[at + 1] == 0 or 0xD0 <= data[at + 1] <= 0xD7:
+                    at += 2
+                else:
+                    break
+            scanning = False
+        marker = data[at + 1]
+        if data[at] != 0xFF or marker < 0xC0 or marker == 0xFF or 0xD0 <= marker <= 0xD8:
+            raise ValueError("not a JPEG segment")
+        if marker == 0xD9:
+            if picture is None:
+                raise ValueError("missing JPEG scan")
+            found.append((b"picture", data[picture:at + 2]))
+            at += 1
+            break
+        end = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
+        if end < at + 4 or end > len(data):
+            raise ValueError("invalid JPEG segment length")
+        # Comments and application metadata can also occur between progressive scans.
+        label = data[at + 4:end]
+        note = marker == 0xFE or 0xE1 <= marker <= 0xEF and not (
+            marker == 0xE2 and label.startswith(b"ICC_PROFILE\0") or marker == 0xEE and label.startswith(b"Adobe"))
+        scanning = marker == 0xDA
+        if scanning and picture is None:
+            picture = at
+        if picture is None:
+            found.append((b"note" if note else data[at:at + 2], data[at:end]))
+        elif note:
+            found.append((b"picture", data[picture:at]))
+            found.append((b"note", data[at:end]))
+            picture = end
+        at = end
+    return found + [(b"note", data[at + 1:])] * (at + 1 < len(data))
+
+
+def _gif_parts(data):
+    """A GIF as its header, its blocks, its last byte, and whatever follows that."""
+    def table(flags):
+        return 3 << (flags & 7) + 1 if flags & 0x80 else 0
+    at = 13 + table(data[10])
+    found = [(b"start", data[:at])]
+    while data[at] != 0x3B:
+        start, kind = at, data[at:at + 2]
+        if kind[0] == 0x2C:
+            kind, at = b"frame", at + 11 + table(data[at + 9])
+        elif kind[0] == 0x21:
+            if kind[1] == 0xFE or kind[1] == 0xFF and data[at + 3:at + 14] not in GIF_NEEDS:
+                kind = b"note"
+            at += 2
+        else:
+            raise ValueError("unknown GIF block")
+        while data[at]:
+            at += data[at] + 1
+        at += 1
+        found.append((kind, data[start:at]))
+    found.append((b"end", data[at:at + 1]))
+    return found + [(b"note", data[at + 1:])] * (at + 1 < len(data))
+
+
+def _parts(data):
+    """Split a picture file into named pieces that join back into the file, or into nothing if it cannot be read."""
+    try:
+        if data[:3] == b"\xff\xd8\xff":
+            return _jpeg_parts(data)
+        if data[:6] in (b"GIF87a", b"GIF89a"):
+            return _gif_parts(data)
+        chunks = _chunks(data)
+    except (ValueError, IndexError):
+        return []
+    return [(b"start", data[:8 if data[:4] != b"RIFF" else 12])] + chunks if chunks else []
+
+
 def _nothing_private(data):
-    """Whether a PNG or WebP can be handed back as it is, without passing on metadata nobody asked to keep."""
-    names = {name for name, _ in _chunks(data)}
-    return bool(names) and not names & {b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME", b"EXIF", b"XMP "}
+    """Whether a picture can be handed back as it is, without passing on notes nobody asked to keep."""
+    names = {name for name, _ in _parts(data)}
+    return bool(names) and not names & NOTES
 
 
-def _run_compress(inp, args, out_dir, max_size=0):
-    with open(inp, "rb") as f:
-        source = f.read()
-    if source[:4] in (b"II*\0", b"MM\0*"):
-        raise Unsupported("TIFF pictures cannot be compressed here")
-    if b"acTL" in source and any(name == b"acTL" for name, _ in _chunks(source)):
-        # Lossy PNG compression only knows still pictures and would keep nothing but the first frame.
-        args = ["--lossless"] + [arg for arg in args if arg in ("--exif", "--keep-orientation")]
-    stage = os.path.join(out_dir, "_stage")
+def _bare(source, result):
+    """The original picture without its notes, except the ones the result kept, such as which way up it goes."""
+    parts = [part for part in _parts(source) if part[0] not in NOTES]
+    if not parts:
+        return b""
+    # A GIF has no such note, and the one caesium writes in it is the name of its own encoder.
+    kept = [part for part in _parts(result) if part[0] in NOTES and source[:3] != b"GIF"]
+    if source[:4] == b"RIFF":
+        at = len(parts)                 # after the picture
+    else:
+        at = 1 + (parts[1][0] in (b"IHDR", b"\xff\xe0"))
+    data = b"".join(part for _, part in parts[:at] + kept + parts[at:])
+    if source[:4] == b"RIFF":
+        data = data[:4] + struct.pack("<I", len(data) - 8) + data[8:]
+    return data
+
+
+def _squeeze(inp, source, args, stage):
+    """Run caesium once. Gives the finished file, or nothing when caesium chose to leave the picture alone."""
     os.makedirs(stage, exist_ok=True)
     proc = subprocess.run([_bin(), "--json"] + args + ["-o", stage, inp],
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -192,22 +289,64 @@ def _run_compress(inp, args, out_dir, max_size=0):
         if item["status"] == "error":
             raise RuntimeError(f"caesiumclt failed: {item['message']}")
     files = [os.path.join(stage, f) for f in sorted(os.listdir(stage)) if os.path.isfile(os.path.join(stage, f))]
-    try:
-        if not files and not report["summary"]["skipped"]:
+    if not files:
+        if not report["summary"]["skipped"]:
             raise RuntimeError("caesiumclt produced no output image")
-        src = files[0] if files else inp
-        if files:
-            _restore_profile(src, _profile_chunk(inp))
-            _restore_details(src, source)
-            if os.path.getsize(src) >= len(source) and _nothing_private(source):
-                src, files = inp, []        # already smaller than this tool can make it
+        return None
+    _restore_profile(files[0], _profile_chunk(inp))
+    _restore_details(files[0], source)
+    return files[0]
+
+
+def _no_larger(inp, source, args, made, stage):
+    """What to give in place of a result that is no smaller than the original. Nothing stands for the original.
+
+    A picture saved at a low quality grows when it is saved again at a higher one, and so does one that was
+    already packed well.
+    """
+    if "--lossless" not in args and source[:2] in (b"\xff\xd8", b"\x89P"):
+        # The same JPEG or PNG packed tighter is smaller than the original, and no detail is lost.
+        keep = [arg for arg in args if arg in ("--exif", "--keep-orientation")]
+        try:
+            again = _squeeze(inp, source, ["--lossless"] + keep, os.path.join(stage, "again"))
+        except RuntimeError:            # it is stricter about a damaged file than the run that worked
+            again = None
+        if again and os.path.getsize(again) < os.path.getsize(made):
+            made = again
+        if os.path.getsize(made) < len(source):
+            return made
+    if "--exif" in args or _nothing_private(source):
+        return None
+    with open(made, "rb") as f:
+        bare = _bare(source, f.read())
+    if bare and len(bare) < os.path.getsize(made):
+        with open(made, "wb") as f:
+            f.write(bare)
+        _restore_profile(made, _profile_chunk(inp))     # a WebP header has to say what the file still holds
+    return made
+
+
+def _run_compress(inp, args, out_dir, max_size=0):
+    with open(inp, "rb") as f:
+        source = f.read()
+    if source[:4] in (b"II*\0", b"MM\0*"):
+        raise Unsupported("TIFF pictures cannot be compressed here")
+    if b"acTL" in source and any(name == b"acTL" for name, _ in _chunks(source)):
+        # Lossy PNG compression only knows still pictures and would keep nothing but the first frame.
+        args = ["--lossless"] + [arg for arg in args if arg in ("--exif", "--keep-orientation")]
+    stage = os.path.join(out_dir, "_stage")
+    try:
+        made = _squeeze(inp, source, args, stage)
+        if made and os.path.getsize(made) >= len(source):
+            made = _no_larger(inp, source, args, made, stage)
+        src = made or inp
         # The encoder can return its smallest image even when it misses the target.
         if max_size and os.path.getsize(src) > max_size:
             raise ValueError(f"cannot fit the image within {max_size} bytes. Increase max_size or resize it first")
         ext = os.path.splitext(src)[1].lower().lstrip(".") or "png"
         out = os.path.join(out_dir, f"compressed.{ext}")
-        if files:
-            shutil.move(src, out)
+        if made:
+            shutil.move(made, out)
         else:
             shutil.copyfile(inp, out)
     finally:

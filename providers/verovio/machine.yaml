@@ -1,0 +1,28 @@
+machine: verovio
+kind: provider
+implements: provider-protocol@1
+summary: Engraves sheet music with Verovio, the engraving library of the RISM music archive.
+
+upstream:
+  repo: https://github.com/rism-digital/verovio
+  package: pypi:verovio
+  version: "6.5.0"
+  license: LGPL-3.0-or-later
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.typeset.sheet-music@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
