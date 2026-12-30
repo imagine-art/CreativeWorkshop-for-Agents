@@ -1,0 +1,19 @@
+capability: video.composite.waveform
+version: 1.0.0
+summary: Draw a moving waveform from the soundtrack, or from a separate audio track, onto the video picture.
+inputs:
+  video: { type: Video, primary: true }
+  audio: { type: Audio, optional: true, description: "sound to draw; the video soundtrack is used when this is left out" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  style:      { type: string, enum: [line, bars, mirrored, dots], default: mirrored, description: "line, frequency bars, a mirrored wave, or dots" }
+  height:     { type: integer, minimum: 24, maximum: 480, default: 72, description: "waveform strip height in pixels" }
+  width:      { type: integer, minimum: 0, maximum: 3840, default: 0, description: "strip width in pixels; 0 matches the video width" }
+  color:      { type: string, default: "#7C5CFF", description: "waveform colour as hex" }
+  opacity:    { type: number, minimum: 0.1, maximum: 1, default: 0.85, description: "waveform opacity" }
+  position:   { type: string, enum: [top, bottom, center, custom], default: bottom, description: "where the strip sits on the picture" }
+  y:          { type: integer, minimum: 0, maximum: 4096, default: 0, description: "top edge in pixels when position is custom" }
+  margin:     { type: integer, minimum: 0, maximum: 200, default: 8, description: "inset from the chosen edge, in pixels" }
+  background: { type: string, default: "", description: "optional hex colour behind the waveform; empty leaves the picture showing through" }
+deterministic: true
