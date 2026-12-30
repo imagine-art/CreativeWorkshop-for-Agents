@@ -1,9 +1,11 @@
 """rembg provider: offline AI background removal, subject mask, and crop-to-subject via u2netp ONNX."""
 import io
 import json
+import math
 import os
 import re
 import sys
+from array import array
 
 import numpy as np
 import onnxruntime as ort
@@ -35,8 +37,25 @@ def _session():
     return _SESSION
 
 
+def _from_32bit(image):
+    """32-bit grays as 16-bit ones: whole numbers 0 to 65535, or decimals from 0 (black) to 1 (white)."""
+    low, high = image.getextrema()
+    if image.mode == "I":
+        if low < 0 or high > 65535:
+            raise ValueError("this picture has whole-number values outside 0 to 65535, so it cannot be read as a "
+                             "16-bit gray. Save it as an unsigned 16-bit TIFF")
+        return image.convert("I;16")
+    # The extrema skip values that are not a number; one of those spoils the sum.
+    if not (math.isfinite(sum(array("f", image.tobytes()))) and low >= -0.125 and high <= 2.0):
+        raise ValueError("this picture's float values are not all between -0.125 and 2: 0 is black and 1 is white. "
+                         "Save it with values from 0 to 1, or as a 16-bit TIFF")
+    return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")     # both conversions clip
+
+
 def _to_8bit(image):
     """Scale 16-bit grays to 8-bit; Pillow's own convert() clips them to white."""
+    if image.mode in ("I", "F"):
+        image = _from_32bit(image)
     if not image.mode.startswith("I;16"):
         return image
     samples = image.convert("I")
@@ -95,11 +114,11 @@ def _resolution(image):
 
 def _as_png_can_hold(image, colored):
     """The picture in a mode that PNG has, with a profile that describes it. Colored: the result will be RGB."""
+    if image.mode in ("I", "F"):        # PNG has no 32-bit grays; their 16-bit version keeps the brightness
+        image = _from_32bit(image)
     icc = image.info.get("icc_profile")
     kind = {b"CMYK": "CMYK", b"GRAY": "L", b"Lab ": "LAB"}.get(icc[16:20]) if icc else None
     gray = image.mode in ("1", "L", "LA") or image.mode.startswith("I")
-    if image.mode == "F":
-        image = image.convert("L")
     if not colored and gray and kind in (None, "L"):
         return image
     if image.mode not in ("CMYK", "LAB") and kind is None:

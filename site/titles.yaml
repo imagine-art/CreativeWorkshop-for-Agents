@@ -53,6 +53,7 @@ image.composite.clean-plate: Make a clean background plate from three photos
 image.composite.merge-exposures: Merge photo exposures for an HDR look
 image.composite.panorama: Stitch photos into a panorama
 image.composite.text: Add text to an image
+image.convert.coloring-page: Turn a photo into a coloring page
 image.convert.paint-by-numbers: Turn a photo into a paint-by-numbers page
 image.convert.relief: Turn a photo into a 3D relief or lithophane
 image.enhance.low-light: Brighten a low-light photo

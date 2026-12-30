@@ -64,6 +64,31 @@ class PdfLinksTests(unittest.TestCase):
         self.assertIn("ImagineArt", report["links"][0]["anchor_text"])
         self.assertEqual(report["links"][1]["target_page"], 2)
 
+    def test_visible_text_is_found_on_rotated_pages(self):
+        with fitz.open() as doc:
+            for angle in (0, 90, 180, 270):
+                page = doc.new_page(width=400, height=500)
+                page.insert_text((50, 70), f"Turn {angle}")
+                page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(45, 55, 180, 80), "uri": "https://imagine.art"})
+                page.set_rotation(angle)
+            doc.save(self.pdf_path)
+        with open(self._invoke()["result"]["outputs"]["links"]["path"], encoding="utf-8") as f:
+            links = json.load(f)["links"]
+        self.assertEqual([item["anchor_text"] for item in links], ["Turn 0", "Turn 90", "Turn 180", "Turn 270"])
+
+    def test_page_one_of_each_file_is_a_distinct_target(self):
+        with fitz.open() as doc:
+            page = doc.new_page()
+            page.insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(10, 10, 90, 30), "page": 0})
+            for y, name in enumerate(("a.pdf", "b.pdf", "a.pdf"), start=1):
+                page.insert_link({"kind": fitz.LINK_GOTOR, "from": fitz.Rect(10, 40 * y, 90, 40 * y + 20),
+                                  "file": name, "page": 0, "to": fitz.Point(0, 0)})
+            doc.save(self.pdf_path)
+        out = self._invoke({"deduplicate": True})["result"]["outputs"]["links"]
+        with open(out["path"], encoding="utf-8") as f:
+            links = json.load(f)["links"]
+        self.assertEqual([(item.get("file"), item["target_page"]) for item in links], [(None, 1), ("a.pdf", 1), ("b.pdf", 1)])
+
     def test_filter_and_deduplicate(self):
         resp = self._invoke({"kind": "external", "deduplicate": True})
         self.assertEqual(resp["result"]["outputs"]["links"]["props"]["link_count"], 1)

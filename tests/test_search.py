@@ -100,6 +100,10 @@ FIRST = {
     "remove color fringes": "image.restore.lens-correction",
     "make a zine": "document.pdf.mini-zine",
     "fold a pdf into a mini zine": "document.pdf.mini-zine",
+    "coloring page": "image.convert.coloring-page",
+    "make a coloring page from a photo": "image.convert.coloring-page",
+    "colouring page": "image.convert.coloring-page",
+    "photo to coloring book page": "image.convert.coloring-page",
 }
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",
@@ -110,6 +114,8 @@ NEAR_THE_TOP = {
     "color fringing": "image.restore.lens-correction",
     "one page zine": "document.pdf.mini-zine",
     "8 page zine from one sheet": "document.pdf.mini-zine",
+    "turn a photo into line art": "image.convert.coloring-page",
+    "kids coloring sheet": "image.convert.coloring-page",
 }
 NOT_BUILT = ("translate a pdf", "convert docx to pdf")
 

@@ -67,9 +67,9 @@ def extract_links(inp_path, settings, out_dir):
                 uri = raw.get("uri")
                 target_page = (int(raw["page"]) + 1) if isinstance(raw.get("page"), int) and raw["page"] >= 0 else None
                 named_dest = raw.get("nameddest") or raw.get("name")
-                target_key = uri or (f"page:{target_page}" if target_page is not None else (named_dest or ""))
-
-                if deduplicate and target_key:
+                target_file = raw.get("file")
+                if deduplicate and (uri or target_file or target_page is not None or named_dest):
+                    target_key = (lkind, uri, target_file, target_page, named_dest)
                     if target_key in seen_targets:
                         continue
                     seen_targets.add(target_key)
@@ -78,7 +78,8 @@ def extract_links(inp_path, settings, out_dir):
                 if include_anchor and rect is not None:
                     if lines is None:
                         lines = _text_lines(page)
-                    anchor_text = _text_inside(lines, rect)
+                    # Link rectangles use the displayed page, but text stays in unrotated coordinates.
+                    anchor_text = _text_inside(lines, rect * page.derotation_matrix)
 
                 entry = {
                     "page": page_index + 1,
@@ -89,6 +90,8 @@ def extract_links(inp_path, settings, out_dir):
                     "named_dest": named_dest,
                     "bbox": bbox,
                 }
+                if target_file:
+                    entry["file"] = target_file
                 if include_anchor:
                     entry["anchor_text"] = anchor_text
                 links.append(entry)
