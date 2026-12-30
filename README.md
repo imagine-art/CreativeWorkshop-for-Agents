@@ -236,7 +236,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/pdfcpu"><img src="https://github.com/pdfcpu.png?size=52" width="26" height="26" alt="pdfcpu" title="pdfcpu: pdfcpu · powers 11 utilities"></a>
 <a href="https://github.com/PeterL1n"><img src="https://github.com/PeterL1n.png?size=52" width="26" height="26" alt="PeterL1n" title="PeterL1n: RobustVideoMatting · powers 2 utilities"></a>
 <a href="https://github.com/pygments"><img src="https://github.com/pygments.png?size=52" width="26" height="26" alt="pygments" title="pygments: pygments · powers 1 utility"></a>
-<a href="https://github.com/pymupdf"><img src="https://github.com/pymupdf.png?size=52" width="26" height="26" alt="pymupdf" title="pymupdf: PyMuPDF · powers 20 utilities"></a>
+<a href="https://github.com/pymupdf"><img src="https://github.com/pymupdf.png?size=52" width="26" height="26" alt="pymupdf" title="pymupdf: PyMuPDF · powers 21 utilities"></a>
 <a href="https://github.com/pypdfium2-team"><img src="https://github.com/pypdfium2-team.png?size=52" width="26" height="26" alt="pypdfium2-team" title="pypdfium2-team: pypdfium2 · powers 2 utilities"></a>
 <a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 53 utilities"></a>
 <a href="https://github.com/pyvista"><img src="https://github.com/pyvista.png?size=52" width="26" height="26" alt="pyvista" title="pyvista: fast-simplification · powers 11 utilities"></a>
@@ -244,6 +244,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/RapidAI"><img src="https://github.com/RapidAI.png?size=52" width="26" height="26" alt="RapidAI" title="RapidAI: RapidOCR · powers 2 utilities"></a>
 <a href="https://github.com/rastikerdar"><img src="https://github.com/rastikerdar.png?size=52" width="26" height="26" alt="rastikerdar" title="rastikerdar: vazirmatn · powers 2 utilities"></a>
 <a href="https://github.com/Rikorose"><img src="https://github.com/Rikorose.png?size=52" width="26" height="26" alt="Rikorose" title="Rikorose: DeepFilterNet · powers 1 utility"></a>
+<a href="https://github.com/rism-digital"><img src="https://github.com/rism-digital.png?size=52" width="26" height="26" alt="rism-digital" title="rism-digital: verovio · powers 1 utility"></a>
 <a href="https://github.com/rosettatype"><img src="https://github.com/rosettatype.png?size=52" width="26" height="26" alt="rosettatype" title="rosettatype: hyperglot · powers 1 utility"></a>
 <a href="https://github.com/rtmigo"><img src="https://github.com/rtmigo.png?size=52" width="26" height="26" alt="rtmigo" title="rtmigo: img2texture · powers 1 utility"></a>
 <a href="https://github.com/RxLaboratory"><img src="https://github.com/RxLaboratory.png?size=52" width="26" height="26" alt="RxLaboratory" title="RxLaboratory: Duik · powers 1 utility"></a>
@@ -264,7 +265,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>74 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>75 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License

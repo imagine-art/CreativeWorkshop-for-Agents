@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import wave
 import xml.etree.ElementTree as ET
@@ -2671,6 +2672,42 @@ class FFmpegAdapterTests(unittest.TestCase):
                                             "-map", "0:v", "-frames:v", "3", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         self.assertEqual(pictures("#f0a", "#0c4@0.5"), pictures("#ff00aa", "#00cc44@0.5"))
         self.assertNotEqual(pictures("#f0a", ""), pictures("white", ""))
+
+    def test_a_title_colour_setting_takes_a_colour_and_nothing_else(self):
+        # FFmpeg reads the title and its colours as one line, so whatever follows a colour would be read as more of it
+        def refused(name, bad, text="Hi"):
+            res = self.invoke("video.composite.text-overlay@1", "video", self.video, {"text": text, name: bad})
+            self.assertIn(f"{name} {bad!r} is not a colour", res.get("error", {}).get("message", ""), res)
+        for name in ("color", "box_color"):
+            for bad in ("white:text=Other", "white,negate", "white;negate", "white[x]", "red'", "white\\:x",
+                        "white\nx", "white@ 0.5", "#f0a@0.5:x", "not a colour"):
+                with self.subTest(setting=name, value=bad):
+                    refused(name, bad)
+            with self.subTest(setting=name, text="right to left"):
+                refused(name, "white:text=Other", "\u062c HELLO")      # the check comes before the two ways of drawing
+
+    def test_a_title_colour_is_checked_on_a_computer_without_a_font(self):
+        for name in ("color", "box_color"):
+            out = tempfile.mkdtemp(dir=self.tmp)
+            with self.subTest(setting=name), patch.object(adapter, "_system_font", return_value=None), \
+                    patch.object(adapter, "_run") as run:
+                with self.assertRaisesRegex(ValueError, f"^{name} 'white:text=Other' is not a colour"):
+                    adapter.video_composite_text_overlay(self.video, {"text": "Hi", name: "white:text=Other"}, out)
+                run.assert_not_called()
+
+    def test_a_long_colour_setting_is_refused_at_once(self):
+        start = time.perf_counter()
+        with self.assertRaises(ValueError):
+            adapter._colour("white@" + "1" * 50000 + "!", "color")
+        self.assertLess(time.perf_counter() - start, 1)
+
+    def test_a_title_takes_every_kind_of_colour_ffmpeg_reads(self):
+        for color, box in (("DarkSlateGray", "black@0x80"), ("0xFFD400", "#00000080"), ("ffd400", "white@.25"),
+                           ("#F0A", ""), ("   ", "red@1."), ("red@+0.5", "red@1e-1"), ("red@0x8", "black@0x080")):
+            with self.subTest(color=color, box_color=box):
+                res = self.invoke("video.composite.text-overlay@1", "video", self.video,
+                                  {"text": "Hi", "color": color, "box_color": box})
+                self.assertIn("result", res, res)
 
     def test_scopes_luma_keeps_horizontal_position_and_channel_levels(self):
         import color_scopes as scopes

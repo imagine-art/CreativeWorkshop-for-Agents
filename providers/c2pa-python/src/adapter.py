@@ -29,6 +29,16 @@ _MIME_MAP = {
 }
 
 
+# A file can name a web address for its credentials or for a certificate check. Opening it would tell a
+# stranger who looked at the file and when, and could reach addresses inside the person's own network.
+_OFFLINE = {"verify": {"remote_manifest_fetch": False, "ocsp_fetch": False}}
+_REMOTE = "Remote: must fetch remote manifests from url "
+
+
+def _offline():
+    return c2pa.Context.builder().with_settings(c2pa.Settings.from_dict(_OFFLINE)).build()
+
+
 def _mime_for(path):
     ext = os.path.splitext(path)[1].lower().lstrip(".")
     if ext in _MIME_MAP:
@@ -139,7 +149,7 @@ def invoke(params):
         payload = {"has_manifest": False, "status": "no_manifest", "active_manifest": None, "validation_status": []}
         try:
             with open(src, "rb") as stream:
-                with c2pa.Reader(mime, stream) as reader:
+                with c2pa.Reader(mime, stream, context=_offline()) as reader:
                     raw = json.loads(reader.json())
             active_id = raw.get("active_manifest")
             active = (raw.get("manifests") or {}).get(active_id) if active_id else None
@@ -154,6 +164,11 @@ def invoke(params):
             }
         except c2pa.C2paError.ManifestNotFound:
             pass
+        except c2pa.C2paError as exc:
+            if not str(exc).startswith(_REMOTE):
+                raise
+            # Say where the credentials are, so the person can decide whether to open the address.
+            payload.update(status="remote_manifest", remote_manifest_url=str(exc)[len(_REMOTE):].strip())
         out = os.path.join(out_dir, "provenance.json")
         with open(out, "w", encoding="utf-8", newline="\n") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
@@ -208,7 +223,7 @@ def invoke(params):
         )
         out = os.path.join(out_dir, f"signed.{ext}")
         with c2pa.Signer.from_info(signer_info) as signer:
-            with c2pa.Builder(manifest_def) as builder:
+            with c2pa.Builder(manifest_def, context=_offline()) as builder:
                 if act == "c2pa.opened":  # must point at the file that was opened
                     ingredient = {"relationship": "parentOf", "label": "source", "title": os.path.basename(src)}
                     with open(src, "rb") as parent:

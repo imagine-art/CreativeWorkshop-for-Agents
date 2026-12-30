@@ -1435,6 +1435,358 @@ class BookmarkTests(AdapterTestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "bookmarked.pdf")))
 
 
+class TrimMarginsTests(AdapterTestCase):
+    def trim(self, doc, **settings):
+        """Trim a document, returning what was reported, the document before and the one after."""
+        folder = tempfile.mkdtemp(dir=self.tmp)
+        source = os.path.join(folder, "before.pdf")
+        doc.save(source)
+        doc.close()
+        response = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.trim-margins@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": folder}})[0]
+        out = response["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["bytes"], os.path.getsize(out["path"]))
+        before, after = fitz.open(source), fitz.open(out["path"])
+        self.addCleanup(before.close)
+        self.addCleanup(after.close)
+        return out["props"], before, after
+
+    def refused(self, source, **settings):
+        return self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.trim-margins@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": self.tmp}})[0]["error"]["data"]
+
+    @staticmethod
+    def picture(page):
+        shown = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+        return Image.frombytes("RGB", (shown.width, shown.height), shown.samples)
+
+    @staticmethod
+    def frame(before, after):
+        """Where the page after lies on the page before, as both are shown: left, top, right, bottom in points."""
+        old, new = before.cropbox, after.cropbox
+        unit = (before.rect.get_area() / old.get_area()) ** 0.5
+        inner = fitz.Rect(new.x0 - old.x0, new.y0 - old.y0, new.x1 - old.x0, new.y1 - old.y0) * before.rotation_matrix
+        return tuple(round(unit * value, 2) for value in inner.normalize())     # a page is turned in its own unit
+
+    def assert_part(self, before, after, frame=None):
+        """The page after shows a part of the page before, dot for dot, and nothing else."""
+        inner = self.frame(before, after)
+        if frame is not None:
+            self.assertEqual(inner, frame)
+        part = self.picture(before).crop(tuple(round(2 * value) for value in inner))
+        self.assertEqual(part.size, self.picture(after).size)
+        self.assertEqual(part.tobytes(), self.picture(after).tobytes())
+
+    @staticmethod
+    def sheet(doc, *boxes, width=600, height=800):
+        page = doc.new_page(width=width, height=height)
+        for box in boxes:
+            page.draw_rect(fitz.Rect(box), color=None, fill=(0.1, 0.2, 0.6))
+        return page
+
+    def test_margins_go_and_the_rest_of_the_document_stays(self):
+        doc = fitz.open()
+        page = self.sheet(doc, (100, 150, 300, 400))
+        page.insert_text((104, 200), "Trim me", fontsize=14, color=(1, 1, 1))
+        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(100, 150, 300, 170), "uri": "https://example.org/"})
+        self.sheet(doc, (40, 60, 500, 700))
+        doc.set_toc([[1, "First", 1], [1, "Second", 2]])
+        props, before, after = self.trim(doc)
+
+        self.assert_part(before[0], after[0], (90, 140, 310, 410))      # what the page shows, and 10 points around it
+        self.assert_part(before[1], after[1], (30, 50, 510, 710))
+        self.assertEqual((after[0].rect.width, after[0].rect.height), (220, 270))
+        self.assertEqual(after[0].mediabox, before[0].mediabox)         # the sheet itself is as large as it was
+        self.assertEqual(after[0].get_text(), before[0].get_text())
+        self.assertEqual(after.get_toc(), before.get_toc())
+        link, = after[0].get_links()
+        self.assertEqual((link["uri"], link["from"]), ("https://example.org/", fitz.Rect(10, 10, 210, 30)))
+        self.assertEqual((props["pages"], props["trimmed"]), (2, 2))
+        # How much larger a page is on a screen that it fills: the first by its width, the second by its height.
+        self.assertEqual(props["zoom"], round((600 / 220 + 800 / 660) / 2, 2))
+        self.assertEqual(props["zoom_width"], round((600 / 220 + 600 / 480) / 2, 2))    # on a screen as wide as the page
+        self.assertNotIn("warnings", props)
+
+    def test_a_turned_page_is_trimmed_as_it_is_shown(self):
+        for turn, frame in ((0, (30, 60, 210, 250)), (90, (290, 30, 480, 210)),
+                            (180, (160, 290, 340, 480)), (270, (60, 160, 250, 340))):
+            doc = fitz.open()
+            page = doc.new_page(width=400, height=600)
+            # The sheet does not start at zero, and an earlier crop already hides a part of it.
+            doc.xref_set_key(page.xref, "MediaBox", "[50 60 450 660]")
+            doc.xref_set_key(page.xref, "CropBox", "[70 100 440 640]")
+            ink = doc.get_new_xref()
+            doc.update_object(ink, "<<>>")
+            doc.update_stream(ink, b"0 0 1 rg 110 400 160 170 re f 1 0 0 rg 0 0 1000 99 re f")
+            doc.xref_set_key(page.xref, "Contents", f"{ink} 0 R")
+            doc.xref_set_key(page.xref, "Rotate", str(turn))
+            props, before, after = self.trim(fitz.open("pdf", doc.tobytes()))
+            with self.subTest(turn=turn):
+                self.assert_part(before[0], after[0], frame)
+                self.assertEqual(after[0].rotation, turn)
+                self.assertEqual(props["trimmed"], 1)
+
+    def inked(self, sheet, ink, turn=0, unit=1):
+        """A page of 400 by 600 on a sheet that starts where it is told to, with these drawing commands on it."""
+        doc = fitz.open()
+        page = doc.new_page(width=400, height=600)
+        doc.xref_set_key(page.xref, "MediaBox", sheet)
+        drawn = doc.get_new_xref()
+        doc.update_object(drawn, "<<>>")
+        doc.update_stream(drawn, ink)
+        doc.xref_set_key(page.xref, "Contents", f"{drawn} 0 R")
+        doc.xref_set_key(page.xref, "Rotate", str(turn))
+        if unit != 1:
+            doc.xref_set_key(page.xref, "UserUnit", str(unit))
+        return fitz.open("pdf", doc.tobytes())
+
+    def test_a_sheet_that_starts_above_or_below_zero_keeps_what_is_at_its_top(self):
+        # The frame of a page is counted down from the top of its sheet, not from zero.
+        for sheet, ink, frame in (("[0 100 400 700]", b"0 0 1 rg 60 600 200 80 re f", (50, 10, 270, 110)),
+                                  ("[0 -100 400 500]", b"0 0 1 rg 60 400 200 80 re f", (50, 10, 270, 110)),
+                                  ("[0 -100 400 500]", b"0 0 1 rg 60 -80 200 60 re f", (50, 510, 270, 590)),
+                                  ("[30 250 430 850]", b"0 0 1 rg 90 270 200 60 re f", (50, 510, 270, 590))):
+            for turn in (0, 90, 180, 270):
+                props, before, after = self.trim(self.inked(sheet, ink, turn))
+                with self.subTest(sheet=sheet, ink=ink, turn=turn):
+                    self.assertEqual(props["trimmed"], 1)
+                    self.assert_part(before[0], after[0], frame if turn == 0 else None)
+                    blue = self.picture(after[0]).getpixel((40, 40))
+                    self.assertEqual(blue, (0, 0, 255))                     # the drawing is still on the page
+                    sides = sorted((after[0].rect.width, after[0].rect.height))
+                    self.assertEqual(sides, sorted((frame[2] - frame[0], frame[3] - frame[1])))
+
+    def test_a_turned_page_with_its_own_unit(self):
+        ink = b"0 0 1 rg 60 100 200 80 re f"
+        for turn, unit, frame in ((90, 2, (190, 110, 370, 530)), (180, 2, (270, 190, 690, 370)),
+                                  (270, 2, (830, 270, 1010, 690)), (90, 0.5, (40, 20, 100, 140)),
+                                  (270, 0.5, (200, 60, 260, 180))):
+            props, before, after = self.trim(self.inked("[0 0 400 600]", ink, turn, unit))
+            with self.subTest(turn=turn, unit=unit):
+                self.assert_part(before[0], after[0], frame)
+                self.assertEqual(self.picture(after[0]).getpixel((40, 40)), (0, 0, 255))
+                self.assertEqual((props["trimmed"], after[0].rotation), (1, turn))
+
+    def test_a_page_with_its_own_unit_and_a_poster(self):
+        doc = fitz.open()
+        page = self.sheet(doc, (100, 150, 300, 400))
+        doc.xref_set_key(page.xref, "UserUnit", "2")                    # every point of this page counts double
+        self.sheet(doc, (1000, 2000, 5000, 4000), width=7000, height=9000)
+        props, before, after = self.trim(fitz.open("pdf", doc.tobytes()))
+        self.assert_part(before[0], after[0], (190, 290, 610, 810))
+        left, top, right, bottom = self.frame(before[1], after[1])      # a poster is measured more coarsely
+        self.assertTrue(986 <= left <= 990 and 1986 <= top <= 1990 and 5010 <= right <= 5014 and 4010 <= bottom <= 4014)
+
+    def test_nothing_that_a_page_shows_is_cut(self):
+        doc = fitz.open()
+        page = self.sheet(doc, (200, 300, 400, 500))
+        page.draw_line((20, 780), (580, 780), color=(0.97, 0.97, 0.97), width=1)        # a rule that is barely there
+        page.add_text_annot((30, 40), "a comment in the margin")
+        page = self.sheet(doc, (200, 300, 400, 500))
+        field = fitz.Widget()               # an empty field draws nothing, and is still there to be filled in
+        field.field_name, field.field_type, field.rect = "name", fitz.PDF_WIDGET_TYPE_TEXT, fitz.Rect(420, 740, 560, 760)
+        page.add_widget(field)
+        props, before, after = self.trim(doc, margin=0)
+        self.assert_part(before[0], after[0])
+        left, top, right, bottom = self.frame(before[0], after[0])
+        self.assertTrue(left <= 20 and top <= 40 and right >= 580 and 780.5 <= bottom < 790, (left, top, right, bottom))
+        # Outside the new frame the old page has nothing but paper.
+        paper = self.picture(before[0])
+        paper.paste((255, 255, 255), tuple(round(2 * value) for value in (left, top, right, bottom)))
+        self.assertEqual(paper.getextrema(), ((255, 255),) * 3)
+        self.assertEqual(self.frame(before[1], after[1]), (200, 300, 560, 760))
+        self.assertEqual([widget.field_name for widget in after[1].widgets()], ["name"])
+
+    def test_pages_can_share_a_frame(self):
+        def book():
+            doc = fitz.open()
+            for number in range(4):         # the text sits further in on left pages, as in a bound book
+                self.sheet(doc, (120, 100, 520, 700 - 50 * number) if number % 2 else (80, 100, 480, 700))
+            doc.new_page(width=600, height=800)
+            self.sheet(doc, (100, 100, 700, 300), width=800, height=600)
+            return doc
+
+        props, before, after = self.trim(book(), frame="same")
+        for number in range(5):             # also the empty page, so every page is the same size
+            self.assertEqual(self.frame(before[number], after[number]), (70, 90, 530, 710))
+        self.assertEqual(self.frame(before[5], after[5]), (90, 90, 710, 310))     # a page of another size is on its own
+        self.assertEqual(props["trimmed"], 6)
+
+        props, before, after = self.trim(book(), frame="left-right")
+        self.assertEqual([self.frame(before[number], after[number]) for number in range(5)],
+                         [(70, 90, 490, 710), (110, 90, 530, 660)] * 2 + [(70, 90, 490, 710)])
+
+        props, before, after = self.trim(book())
+        self.assertEqual(self.frame(before[3], after[3]), (110, 90, 530, 560))
+        self.assertEqual(after[4].rect, before[4].rect)
+        self.assertEqual(props["warnings"], ["Page 5 shows nothing but its background and kept its size."])
+
+    def test_the_margin_and_the_pages_are_chosen(self):
+        def three():
+            doc = fitz.open()
+            for _ in range(3):
+                self.sheet(doc, (100, 150, 300, 400))
+            return doc
+
+        props, before, after = self.trim(three(), margin=0, pages="2-")
+        self.assertEqual(after[0].rect, before[0].rect)
+        self.assertEqual(self.frame(before[1], after[1]), (100, 150, 300, 400))
+        self.assertEqual(props["trimmed"], 2)
+        props, before, after = self.trim(three(), margin=36.5, pages="odd")
+        self.assertEqual([self.frame(before[number], after[number]) for number in range(3)],
+                         [(63.5, 113.5, 336.5, 436.5), (0, 0, 600, 800), (63.5, 113.5, 336.5, 436.5)])
+        props, before, after = self.trim(three(), margin=200)       # never more than the page had
+        self.assertEqual(self.frame(before[0], after[0]), (0, 0, 500, 600))
+
+        source = os.path.join(self.tmp, "three.pdf")
+        three().save(source)
+        props, before, after = self.trim(three(), pages="l")
+        self.assertEqual([page.rect.width for page in after], [600, 600, 220])
+
+        for settings, said in (({"pages": "4"}, "out of range: this PDF has 3 pages"), ({"pages": "1-x"}, "cannot read the page"),
+                               ({"pages": "0"}, "out of range"), ({"margin": -1}, "margin must be between"),
+                               ({"margin": "wide"}, "margin must be between"), ({"frame": "all"}, "frame must be one of")):
+            self.assertIn(said, self.refused(source, **settings)["message"], settings)
+
+    def test_a_coloured_page_and_a_page_filled_to_its_edges(self):
+        doc = fitz.open()
+        page = doc.new_page(width=720, height=405)
+        page.draw_rect(page.rect, color=None, fill=(0.1, 0.15, 0.3))        # a dark slide: its border is the margin
+        page.draw_rect(fitz.Rect(200, 100, 500, 300), color=None, fill=(1, 1, 1))
+        props, before, after = self.trim(doc)
+        self.assert_part(before[0], after[0], (190, 90, 510, 310))
+
+        doc = fitz.open()
+        page = doc.new_page(width=600, height=800)
+        photo = io.BytesIO()
+        Image.effect_noise((300, 400), 70).save(photo, "JPEG")
+        page.insert_image(page.rect, stream=photo.getvalue())               # a photo that fills its page
+        self.sheet(doc, (0, 300, 600, 500))                                 # only above and below is there a margin
+        self.sheet(doc, (0, 0, 600, 800))                                   # one plain colour and nothing else
+        props, before, after = self.trim(doc, pages="1")
+        self.assertEqual(after[0].rect, before[0].rect)
+        self.assertEqual((props["trimmed"], props["zoom"]), (0, 1.0))
+        self.assertEqual(props["warnings"], ["Nothing was trimmed: what the pages show already reaches their edges."])
+        props, before, after = self.trim(fitz.open("pdf", before.tobytes()), pages="2-")
+        self.assert_part(before[1], after[1], (0, 290, 600, 510))
+        self.assertEqual((props["trimmed"], props["zoom"], props["zoom_width"]), (1, 1.0, 1.0))     # shorter, no larger
+        self.assertEqual(after[2].rect, before[2].rect)
+        self.assertEqual(props["warnings"], ["Page 3 shows nothing but its background and kept its size."])
+
+    def scan(self, *, edge=False, note=False, paper=(236, 228, 205)):
+        """A page that is one picture: lines of type and a page number on uneven paper with dust on it."""
+        wide, high = 1200, 1600                                             # 2 dots for each point of a 600 x 800 page
+        sheet = Image.new("RGB", (wide, high), paper)
+        draw = ImageDraw.Draw(sheet)
+        for y in range(high):                                               # the paper darkens towards the bottom
+            draw.line((0, y, wide, y), fill=tuple(value - 60 * y // high for value in paper))
+        for row in range(20):
+            draw.rectangle((300, 300 + row * 50, 899, 317 + row * 50), fill=(30, 30, 30))
+        draw.rectangle((594, 1400, 605, 1419), fill=(30, 30, 30))           # the page number
+        for speck in range(60):
+            x, y = 40 + speck * 19 % 1100, 30 + speck * 157 % 1540
+            draw.rectangle((x, y, x + 1, y + 1), fill=(70, 70, 70))
+        if edge:
+            draw.rectangle((0, 0, 59, high), fill=(12, 12, 12))             # the dark edge a scanner leaves
+        if note:
+            draw.rectangle((160, 300, 259, 339), fill=(255, 250, 140))      # a pale yellow marker beside the text
+        packed = io.BytesIO()
+        sheet.save(packed, "JPEG", quality=80)
+        doc = fitz.open()
+        page = doc.new_page(width=600, height=800)
+        page.insert_image(page.rect, stream=packed.getvalue())
+        return doc
+
+    def assert_close(self, frame, wanted):
+        self.assertTrue(all(abs(found - value) <= 1.5 for found, value in zip(frame, wanted)), (frame, wanted))
+
+    def test_dust_on_a_scan_is_not_content(self):
+        props, before, after = self.trim(self.scan())
+        self.assert_close(self.frame(before[0], after[0]), (140, 140, 460, 720))    # the type, with the page number
+        self.assertEqual(props["trimmed"], 1)
+        props, before, after = self.trim(self.scan(paper=(255, 255, 255)), margin=0)
+        self.assert_close(self.frame(before[0], after[0]), (150, 150, 450, 710))
+
+    def test_turning_a_scan_does_not_make_dust_count_as_content(self):
+        for rotation in (90, 270):
+            with self.subTest(rotation=rotation):
+                doc = self.scan()
+                doc[0].set_rotation(rotation)
+                _, before, after = self.trim(doc)
+                wanted = fitz.Rect(140, 140, 460, 720) * before[0].rotation_matrix
+                self.assert_close(self.frame(before[0], after[0]), tuple(wanted))
+
+    def test_a_turned_scan_with_its_own_unit_is_still_a_scan(self):
+        sizes = []
+        for rotation in (0, 90, 270):
+            doc = self.scan(paper=(255, 255, 255))
+            doc[0].set_rotation(rotation)
+            doc.xref_set_key(doc[0].xref, "UserUnit", "0.5")        # every point of this page counts half
+            props, before, after = self.trim(fitz.open("pdf", doc.tobytes()), margin=0)
+            self.assertEqual(sorted((before[0].rect.width, before[0].rect.height)), [300, 400])
+            sizes.append(sorted((after[0].rect.width, after[0].rect.height)))
+        self.assert_close(sizes[0], (157.5, 286))                   # the type and the page number, at half the size
+        for turned in sizes[1:]:                                    # the dust is no more content than on the upright page
+            self.assert_close(turned, sizes[0])
+
+    def test_untrimmed_signed_pages_keep_the_original_bytes(self):
+        doc = fitz.open()
+        doc.new_page()
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<</SigFlags 3 /Fields []>>")
+        path = os.path.join(self.tmp, "untouched.pdf")
+        doc.save(path, pretty=True)
+        doc.close()
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.trim-margins@1", "settings": {},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        out = reply["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["trimmed"], 0)
+        with open(path, "rb") as original, open(out["path"], "rb") as result:
+            self.assertEqual(result.read(), original.read())
+
+    def test_a_scan_keeps_a_pale_note_and_the_edge_of_the_scanner(self):
+        props, before, after = self.trim(self.scan(note=True))
+        self.assert_close(self.frame(before[0], after[0]), (70, 140, 460, 720))
+        props, before, after = self.trim(self.scan(edge=True), margin=0)
+        left, top, right, bottom = self.frame(before[0], after[0])
+        self.assertEqual((left, top, bottom), (0, 0, 800))                  # the edge is drawn, so it is not cut
+        self.assert_close((right,), (450,))
+
+    def test_locked_signed_and_other_files(self):
+        doc = fitz.open()
+        self.sheet(doc, (100, 150, 300, 400))
+        locked = os.path.join(self.tmp, "locked.pdf")
+        doc.save(locked, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="open", owner_pw="own")
+        self.assertIn("password-protected", self.refused(locked)["message"])
+        self.assertIn("1,3-5", self.refused(locked)["fix"])
+        picture = os.path.join(self.tmp, "picture.png")
+        Image.new("RGB", (60, 80), "white").save(picture)
+        self.assertIn("not a PDF", self.refused(picture)["message"])
+
+        doc = fitz.open()
+        self.sheet(doc, (100, 150, 300, 400))
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<</SigFlags 3 /Fields []>>")
+        props, before, after = self.trim(doc)
+        self.assertEqual(props["warnings"], ["This PDF was signed. The signature no longer holds, because the pages have changed."])
+
+    def test_the_same_file_gives_the_same_bytes(self):
+        results = []
+        for _ in range(2):
+            out = self.call({"method": "invoke", "params": {
+                "capability": "document.pdf.trim-margins@1", "settings": {"frame": "same"},
+                "inputs": {"document": {"path": PDF}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            out = out["result"]["outputs"]["document"]
+            with open(out["path"], "rb") as stream:
+                results.append(stream.read())
+            with fitz.open(PDF) as before, fitz.open(out["path"]) as after:
+                self.assertEqual([page.get_text() for page in after], [page.get_text() for page in before])
+                self.assertEqual(after.get_toc(), before.get_toc())
+                self.assertEqual(out["props"]["trimmed"], len(before))
+        self.assertEqual(results[0], results[1])
+
+
 class ScanCleanupTests(AdapterTestCase):
     def clean(self, source, **settings):
         return self.call({"method": "invoke", "params": {
