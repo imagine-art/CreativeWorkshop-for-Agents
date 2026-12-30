@@ -29,6 +29,17 @@ class Img2TextureTests(unittest.TestCase):
                              text=True, encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
+    def test_does_not_drop_frames_or_pages(self):
+        frames = [Image.new("RGB", (160, 120), c) for c in ("red", "green", "blue")]
+        for name in ("moving.gif", "moving.png", "moving.webp", "pages.tif"):
+            path = os.path.join(self.tmp, name)
+            frames[0].save(path, save_all=True, append_images=frames[1:])
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "material.texture.make-tileable@1", "settings": {}, "inputs": {"image": {"path": path}},
+                "output_dir": self.tmp}})[0]
+            self.assertIn("single-frame", reply["error"]["data"]["message"], name)
+            self.assertFalse(os.path.exists(os.path.join(self.tmp, "tileable.png")))
+
     def test_makes_seamless_tileable_png(self):
         img = self.call({"method": "invoke", "params": {
             "capability": "material.texture.make-tileable@1", "settings": {"overlap": 0.2},

@@ -66,6 +66,8 @@ def _to_rgb(image, icc):
 def make_tileable(inp, s, out_dir):
     overlap = float(s.get("overlap", 0.2))
     with Image.open(inp) as im:
+        if getattr(im, "n_frames", 1) > 1 and im.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         im.load()
         src, icc = _to_rgb(_to_8bit(ImageOps.exif_transpose(im)), im.info.get("icc_profile"))
         dpi = im.info.get("dpi")
