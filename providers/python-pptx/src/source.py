@@ -74,6 +74,8 @@ def _number(cell, line):
     if not found:
         raise Stop("chart.not-a-number", f"the chart has {text!r} in the row {line!r}, which is not a number", "write numbers such as 1200, 12.5 or 12%")
     value = float(found[2].replace(",", "") + (found[3] or ""))
+    if text.endswith("%"):
+        value = round(value / 100, 12)
     return -value if found[1] in ("-", "\u2212") else value
 
 

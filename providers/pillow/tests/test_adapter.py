@@ -1358,6 +1358,40 @@ class Adapter(unittest.TestCase):
         self.assertEqual(self.from_frames("image.animated.assemble", frames)["image"]["props"]["frames"], 3)
         self.assertEqual(self.from_frames("animation.sprite.pack", frames)["sprite_sheet"]["props"]["frames"], 3)
 
+    def test_zip_frames_refuse_images_with_multiple_frames_or_pages(self):
+        for fmt, extension in (("GIF", "gif"), ("TIFF", "tiff"), ("PNG", "png"), ("WEBP", "webp")):
+            data = io.BytesIO()
+            Image.new("RGB", (8, 8), "red").save(
+                data, fmt, save_all=True, append_images=[Image.new("RGB", (8, 8), "blue")], duration=100)
+            with Image.open(io.BytesIO(data.getvalue())) as image:
+                self.assertEqual(image.n_frames, 2)
+            name = f"walk/1.{extension}"
+            frames = self.frames_zip([], [(name, data.getvalue())])
+            for capability in ("image.animated.assemble", "animation.sprite.pack"):
+                with self.subTest(format=fmt, capability=capability):
+                    result = self.call({"method": "invoke", "params": {
+                        "capability": capability, "settings": {}, "inputs": {"frames": {"path": frames}},
+                        "output_dir": self.dir}})[0]
+                    self.assertIn("error", result)
+                    self.assertIn(name, result["error"]["message"])
+                    self.assertIn("single-frame", result["error"]["message"])
+                    self.assertFalse(os.path.exists(os.path.join(self.dir, "animation.gif")))
+                    self.assertFalse(os.path.exists(os.path.join(self.dir, "spritesheet.png")))
+
+    def test_zip_frames_still_accept_single_frame_gif_tiff_png_and_webp(self):
+        pictures = []
+        for fmt, extension, color in (("GIF", "gif", "red"), ("TIFF", "tiff", "blue"),
+                                       ("PNG", "png", "green"), ("WEBP", "webp", "yellow")):
+            data = io.BytesIO()
+            Image.new("RGB", (8, 8), color).save(data, fmt)
+            pictures.append((f"{len(pictures) + 1}.{extension}", data.getvalue()))
+        frames = self.frames_zip([], pictures)
+        animation = self.from_frames("image.animated.assemble", frames)["image"]
+        with Image.open(animation["path"]) as image:
+            self.assertEqual(image.n_frames, 4)
+        sheet = self.from_frames("animation.sprite.pack", frames)["sprite_sheet"]
+        self.assertEqual([entry["name"] for entry in sheet["props"]["atlas"]], [name for name, _ in pictures])
+
     def test_animations_play_at_the_requested_speed(self):
         frames = self.frames_zip([(f"{i}.png", Image.new("RGB", (8, 8), (i * 4, 0, 255 - i * 4))) for i in range(60)])
         for fmt, fps, total in (("gif", 12, 5000), ("gif", 24, 2500), ("gif", 30, 2000), ("gif", 60, 1200),
@@ -1559,6 +1593,45 @@ class Adapter(unittest.TestCase):
             for numbers in ((0, odd, 1), (odd, 0, 1), (0, 1, odd), (odd, odd, odd)):
                 with self.subTest(numbers=numbers):
                     self.assertIn("not numbers", self.invoke("image.adjust.grayscale@1", path=saved(*numbers))["error"]["message"])
+
+    def test_32_bit_whole_number_pictures_are_read_as_16_bit_grays(self):
+        def saved(*values):
+            path = os.path.join(self.dir, "scan.tif")
+            image = Image.new("I", (len(values), 8))
+            image.putdata(values * 8)
+            image.save(path)
+            return path
+
+        def row(capability, settings, path):
+            out = self.invoke(capability, settings, path)
+            image = _open_copy(out["result"]["outputs"]["image"]["path"])
+            gray = image if image.mode.startswith(("I;16", "I")) else image.convert("L")
+            return list(gray.get_flattened_data())[:gray.width]
+
+        path = saved(0, 30000, 65535)
+        for name, want in (("jpeg", (0, 117, 255)), ("webp", (0, 117, 255)), ("png", (0, 30000, 65535))):
+            with self.subTest(format=name):
+                for got, expected in zip(row("image.format.convert@1", {"format": name, "quality": 100}, path), want):
+                    self.assertAlmostEqual(got, expected, delta=12 if name != "png" else 0)
+        self.assertEqual(row("image.geometry.flip@1", {"direction": "horizontal"}, path), [65535, 30000, 0])
+        self.assertEqual(row("image.adjust.invert@1", {}, path), [255, 138, 0])
+        kept = _open_copy(self.invoke("image.format.convert@1", {"format": "tiff", "quality": 90}, path)
+                          ["result"]["outputs"]["image"]["path"])
+        self.assertEqual((kept.mode, list(kept.get_flattened_data())[:3]), ("I", [0, 30000, 65535]))
+        for numbers in ((0, 65536), (-1, 100), (0, 2 ** 31 - 1)):
+            for capability, settings in (("image.adjust.invert@1", {}), ("image.format.convert@1", {"format": "png", "quality": 90})):
+                with self.subTest(numbers=numbers, capability=capability):
+                    self.assertIn("0 to 65535", self.invoke(capability, settings, saved(*numbers))["error"]["message"])
+
+    def test_a_brand_source_picture_out_of_range_is_not_read_as_text(self):
+        path = os.path.join(self.dir, "logo.tif")
+        Image.new("I", (60, 60), 100000).save(path)
+        made = self.invoke("design.brand.extract-kit@1", path=self._make_brand_logo())
+        kit = made["result"]["outputs"]["kit"]["path"]
+        out = self.call({"method": "invoke", "params": {
+            "capability": "design.brand.apply-kit@1", "settings": {}, "output_dir": self.dir,
+            "inputs": {"source": {"path": path, "format": "tiff"}, "kit": {"path": kit, "format": "zip"}}}})[0]
+        self.assertIn("0 to 65535", out.get("error", {}).get("message", ""))
 
     def test_sideways_uncompressed_tiffs_are_not_scrambled(self):
         picture = Image.new("L", (300, 180), 255)
@@ -2808,6 +2881,9 @@ class Adapter(unittest.TestCase):
         out = self._lens({"distortion": 0.5}, self._lens_grid("strong.png", k1=0.5))
         self.assertEqual(out.getchannel("G").getextrema()[0] < 100, True)
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_dither import DitherTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()

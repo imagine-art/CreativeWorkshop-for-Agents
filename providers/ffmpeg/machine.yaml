@@ -91,6 +91,7 @@ bindings:
   - video.effects.hide-areas@1
   - video.encode.change-frame-rate@1
   - video.encode.compress@1
+  - video.encode.fit-size@1
   - video.encode.package-stream@1
   - video.format.convert@1
   - video.format.to-animation@1
@@ -101,6 +102,7 @@ bindings:
   - video.frames.thumbnail@1
   - video.frames.to-sprite-sheet@1
   - video.generate.audiogram@1
+  - video.generate.chart-race@1
   - video.stabilize.deshake@1
   - video.subtitle.add-track@1
   - video.subtitle.burn-in@1
@@ -129,7 +131,7 @@ bindings:
   - video.transform.scale@1
   - video.transition.crossfade@1
 
-version: 0.11.1
+version: 0.11.2
 status: experimental
 license: Apache-2.0
 maintainers: []

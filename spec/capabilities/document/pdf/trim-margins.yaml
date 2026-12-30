@@ -1,0 +1,16 @@
+capability: document.pdf.trim-margins
+version: 1.0.0
+summary: Cut the empty margins (white space) off the pages of a PDF, cropping each page to what it shows, so that the text is larger on a tablet, e-reader or phone. Nothing is removed from the file, and links, bookmarks and form fields are kept.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  margin: { type: number, minimum: 0, maximum: 200, default: 10, description: "space to leave around what a page shows, in points (72 to the inch)" }
+  frame:
+    type: string
+    enum: [each, same, left-right]
+    default: each
+    description: "each fits every page to what it shows; same gives pages of one size the same frame, so the text does not jump from page to page; left-right does that for left and right pages apart, for a book whose inner margin is wider"
+  pages: { type: string, default: '', description: "pages to trim (e.g. 1, 2-3, odd); blank trims every page, and pages left out keep their margins" }
+deterministic: true

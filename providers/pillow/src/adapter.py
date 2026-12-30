@@ -32,7 +32,8 @@ from PIL import (
 )
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from image_inputs import _float_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
+import dither as dither_mod  # noqa: E402
+from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
@@ -1571,6 +1572,9 @@ def _load_frames_from_zip(zip_path):
             if data.startswith(b"\0\5\x16\7"):  # Finder data that macOS zips beside each picture, as "._1.png"
                 continue
             with Image.open(io.BytesIO(data)) as im:
+                if _several_frames(im):
+                    raise ValueError(f"ZIP entry {name!r} must be a single-frame image to avoid losing pages, frames or views. "
+                                     "Extract its frames into separate images before packing or assembling")
                 im.load()
                 frames.append((name, _to_8bit(ImageOps.exif_transpose(im)).convert("RGBA")))
     if not frames:
@@ -1984,6 +1988,7 @@ IMAGE_TO_IMAGE = {
     "image.filter.glitch": glitch,
     "image.filter.tilt-shift": tilt_shift,
     "image.filter.vignette": vignette,
+    "image.filter.dither": dither_mod.apply_dither,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
     "image.composite.blend": composite_blend,
@@ -2015,6 +2020,7 @@ NEEDS_PIXELS = (
     "image.filter.blur",
     "image.filter.sharpen",
     "image.filter.tilt-shift",
+    "image.filter.dither",
 )
 
 SPECIAL = (
@@ -2096,10 +2102,7 @@ def invoke(params):
     elif capability != "image.analyze.properties":      # a report is about the file itself
         # Pillow reads signed 16-bit TIFF grays as mode I. PNG only stores unsigned samples.
         if image.mode == "I" and settings.get("format") != "tiff":
-            low, high = image.getextrema()
-            if low < 0 or high > 65535:
-                raise ValueError("Integer grayscale values outside 0 to 65535 cannot be preserved in PNG. Save as TIFF.")
-            image = image.convert("I;16")
+            image = _int_to_16bit(image)
         # Only a TIFF can keep float samples as they are.
         image = (_float_to_16bit(image) if image.mode == "F" and settings.get("format") != "tiff"
                  else _plain_16bit(image))

@@ -1,0 +1,13 @@
+recipe: vector.craft.maker-kit
+version: 1.0.0
+summary: "Make one SVG logo ready for a laser or vinyl cutter, an embroidery machine and a 3D printer, at a size of 80 mm."
+inputs: { logo: Vector }
+outputs:
+  cut-file: { type: Drawing, from: $cut }
+  embroidery: { type: Archive, from: $stitches }
+  print-model: { type: Mesh, from: $model }
+steps:
+  outlined: { use: vector.text.to-path, in: $inputs.logo }
+  cut: { use: vector.convert.dxf, in: $outlined, with: { cut: around-shapes, width: 80 } }
+  stitches: { use: vector.convert.embroidery, in: $outlined, with: { width: 80 } }
+  model: { use: vector.convert.mesh, in: $outlined, with: { size: 80, background: remove, base: contour, format: 3mf } }

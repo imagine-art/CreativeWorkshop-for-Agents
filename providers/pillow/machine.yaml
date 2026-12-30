@@ -56,6 +56,7 @@ bindings:
   - image.filter.glitch@1
   - image.filter.tilt-shift@1
   - image.filter.vignette@1
+  - image.filter.dither@1
   - image.color.convert-profile@1
   - image.composite.border@1
   - image.composite.blend@1
@@ -74,7 +75,7 @@ bindings:
   - design.brand.apply-kit@1
   - material.texture.channel-pack@1
 
-version: 0.4.4
+version: 0.4.5
 status: experimental
 license: Apache-2.0           # this adapter; Pillow itself is MIT-CMU
 maintainers: []

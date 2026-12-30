@@ -495,7 +495,7 @@ class Builder:
         data = CategoryChartData(number_format="0.##%" if block.percent else "General")
         data.categories = block.names
         for name, values in block.series:
-            data.add_series(name, [value if value is None or not block.percent else round(value / 100, 12) for value in values])
+            data.add_series(name, values)
         frame = page.shapes.add_chart(KINDS[block.kind], *(Inches(v) for v in box), data)
         frame._element.nvGraphicFramePr.cNvPr.set("descr", (block.title + ": " if block.title else "") + f"{block.kind} chart of " + ", ".join(name for name, _ in block.series))
         chart = frame.chart
@@ -594,6 +594,8 @@ def write(source, pictures, template, settings, out_dir):
         builder.slide(slide, number)
     deck = builder.look.deck
     card = deck.core_properties
+    if template:
+        card.subject = card.keywords = card.comments = card.category = ""
     card.title = about.get("title") or plain(slides[0].title or []) or "Slides"
     card.author, card.last_modified_by = about.get("author", ""), ""
     out = os.path.join(out_dir, "slides.pptx")

@@ -640,12 +640,11 @@ def _load_brand_source(source_path):
 
     # Try opening as an image
     try:
-        im = _open({"path": source_path})
-        im = ImageOps.exif_transpose(im)
-        im = _to_8bit(im)
-        return ({}, im)
+        im = ImageOps.exif_transpose(_open({"path": source_path}))
     except (OSError, ValueError):
-        pass
+        pass                        # not a picture: read it as a text brief
+    else:
+        return ({}, _to_8bit(im))   # outside the try, so a picture that cannot be read says why
 
     if os.path.getsize(source_path) > 1024 * 1024:
         raise ValueError("The brief exceeds 1 MB")

@@ -129,6 +129,11 @@ class Making(Files):
                 self.assertEqual(values, {"column": [[1200, None], [-2.5, 3]], "bar": [[1]], "pie": [[0.3, 0.7]]}.get(kind, [[1, 2]]))
                 self.assertEqual(list(chart.plots[0].categories)[0], "x")
 
+    def test_percentage_cells_keep_their_value_with_plain_numbers(self):
+        deck, _ = self.make("## A\n\n```chart column\nWeek,Rate\nfirst,20%\nsecond,0.4\nthird,0\n```")
+        chart = next(shape.chart for shape in deck.slides[0].shapes if shape.has_chart)
+        self.assertEqual(list(chart.series[0].values), [0.2, 0.4, 0])
+
     def test_tables(self):
         deck, _ = self.make("## A\n\n| Item | Cost |\n|---|---:|\n| Oven | **24,000** |\n| Van | 1 |")
         table = next(shape.table for shape in deck.slides[0].shapes if shape.has_table)
@@ -197,6 +202,9 @@ class Making(Files):
 
     def test_a_template_gives_its_look(self):
         own = Presentation()
+        own.core_properties.subject = "Earlier meeting"
+        own.core_properties.keywords = "Old keywords"
+        own.core_properties.comments = "Old comments"
         own.slide_width = Inches(12)
         own.slides.add_slide(own.slide_layouts[0]).shapes.title.text = "Old words"
         own.slide_layouts[1].placeholders[0].left = Inches(1.5)
@@ -205,6 +213,8 @@ class Making(Files):
         deck, props = self.make("# New\n\n## B\n\n- x", template=path)
         self.assertEqual((props["slides"], deck.slide_width, [slide.shapes.title.text for slide in deck.slides]), (2, Inches(12), ["New", "B"]))
         self.assertEqual(deck.slides[1].shapes.title.left, Inches(1.5))
+        meta = deck.core_properties
+        self.assertEqual((meta.subject, meta.keywords, meta.comments), ("", "", ""))
         with zipfile.ZipFile(os.path.join(self.folder, "slides.pptx")) as archive:
             self.assertFalse(any(b"Old words" in archive.read(name) for name in archive.namelist()))
         self.stops("template.unreadable", self.make, "x", template=self.file("no", "t.pptx"))

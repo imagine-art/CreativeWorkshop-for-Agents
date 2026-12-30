@@ -66,6 +66,7 @@ selected_for:
 - video.effects.fade
 - video.encode.change-frame-rate
 - video.encode.compress
+- video.encode.fit-size
 - video.encode.package-stream
 - video.format.convert
 - video.format.to-animation
@@ -83,6 +84,7 @@ selected_for:
 - video.timeline.change-speed
 - video.timeline.loop
 - video.timeline.slideshow
+- video.generate.chart-race
 - video.timeline.speed-ramp
 - video.timeline.concat
 - video.timeline.cut-out

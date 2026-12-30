@@ -67,6 +67,8 @@ FIRST = {
     "strip location from video": "media.metadata.strip",
     "remove gps from photo": ("media.metadata.strip", "image.privacy.clean-share"),
     "lottie to mp4": "animation.render.video",
+    "lottie to json": "animation.lottie.convert",
+    "lottie to tgs": "animation.lottie.convert",
     "export lottie frames": "animation.render.frames",
     "rig a character": ("animation.character.rig-after-effects", "animation.rig-2d.from-layers"),
     "render a 3d model": ("3d.render.still", "3d.render.turntable"),
@@ -98,6 +100,10 @@ FIRST = {
     "remove color fringes": "image.restore.lens-correction",
     "make a zine": "document.pdf.mini-zine",
     "fold a pdf into a mini zine": "document.pdf.mini-zine",
+    "coloring page": "image.convert.coloring-page",
+    "make a coloring page from a photo": "image.convert.coloring-page",
+    "colouring page": "image.convert.coloring-page",
+    "photo to coloring book page": "image.convert.coloring-page",
 }
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",
@@ -108,6 +114,8 @@ NEAR_THE_TOP = {
     "color fringing": "image.restore.lens-correction",
     "one page zine": "document.pdf.mini-zine",
     "8 page zine from one sheet": "document.pdf.mini-zine",
+    "turn a photo into line art": "image.convert.coloring-page",
+    "kids coloring sheet": "image.convert.coloring-page",
 }
 NOT_BUILT = ("translate a pdf", "convert docx to pdf")
 
