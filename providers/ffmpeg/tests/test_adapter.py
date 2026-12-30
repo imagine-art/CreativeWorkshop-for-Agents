@@ -4992,6 +4992,24 @@ class AutoClipTests(unittest.TestCase):
         self.assertTrue(20.0 <= quiet[0]["start"] <= 23.0, quiet[0])
         self.assertTrue(41.0 <= quiet[0]["end"] <= 44.0, quiet[0])
 
+    def test_auto_clip_keeps_the_shape_of_widescreen_tape(self):
+        """HDV and DV store a wide picture in fewer or more pixels than players show."""
+        for stored, pixels in (("1280x360", "1/2"), ("480x360", "4/3")):
+            tape = os.path.join(self.tmp, stored + ".mp4")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.talk, "-t", "26", "-vf", f"scale={stored.replace('x', ':')},setsar={pixels}",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", tape], check=True, capture_output=True)
+            for aspect, shape in (("keep", (640, 360)), ("1:1", (360, 360)), ("9:16", (198, 352))):
+                with self.subTest(stored=stored, aspect=aspect):
+                    made = self.edited(tape, {"aspect_ratio": aspect})
+                    seen = self.probe(made["path"])
+                    self.assertEqual((seen["width"], seen["height"]), shape)
+                    facts = subprocess.run([FFMPEG, "-hide_banner", "-i", made["path"]], capture_output=True, text=True).stderr
+                    self.assertIn("SAR 1:1", facts)
+                    straight = self.edited(self.talk, {"aspect_ratio": aspect, "end": 26})
+                    compared = subprocess.run([FFMPEG, "-hide_banner", "-i", made["path"], "-i", straight["path"], "-lavfi", "ssim", "-f", "null", "-"],
+                                              capture_output=True, text=True).stderr
+                    self.assertGreater(float(re.search(r"All:([\d.]+)", compared).group(1)), 0.85)
+
     def test_find_clips_respects_length_limits_and_count(self):
         _, data = self.found({"min_duration": 15, "max_duration": 20, "max_clips": 2})
         self.assertLessEqual(len(data["clips"]), 2)

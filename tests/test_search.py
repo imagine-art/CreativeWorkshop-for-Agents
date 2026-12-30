@@ -92,12 +92,16 @@ FIRST = {
     "fix a blurry photo": "image.restore.deblur",
     "unblur a photo": "image.restore.deblur",
     "open a cut list in Premiere": "video.timeline.export-edit",
+    "make a zine": "document.pdf.mini-zine",
+    "fold a pdf into a mini zine": "document.pdf.mini-zine",
 }
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",
     "miniature effect": "image.filter.tilt-shift",
     "remove echo": "audio.restore.dereverb",
     "remove echo from a recording": "audio.restore.dereverb",
+    "one page zine": "document.pdf.mini-zine",
+    "8 page zine from one sheet": "document.pdf.mini-zine",
 }
 NOT_BUILT = ("translate a pdf", "convert docx to pdf")
 

@@ -4451,12 +4451,12 @@ def video_timeline_auto_clip(inp, s, out_dir):
             if not segments:
                 raise Stop("video.clip-silent", "removing pauses would leave nothing, because this window is silent",
                            "choose a window where someone is speaking")
-    width, height = info["width"], info["height"]
+    width, height = _shown_width(info), info["height"]
     filters = []
     for index, (seg_start, seg_end) in enumerate(segments):
         a, b = start + seg_start, start + seg_end
         zoom = clipping.PUNCH_ZOOM if punch_in and index % 2 == 1 else 1.0
-        picture = f"[0:v]trim=start={a:.4f}:end={b:.4f},setpts=PTS-STARTPTS"
+        picture = f"[0:v]trim=start={a:.4f}:end={b:.4f},{_square(info)}setpts=PTS-STARTPTS"
         if zoom > 1.0:
             picture += (f",scale=trunc(iw*{zoom}/2)*2:trunc(ih*{zoom}/2)*2:flags=lanczos,"
                         f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")

@@ -166,6 +166,14 @@ class BatchTests(unittest.TestCase):
         self.codes("name,url\nA/B,x\na b,y\na-b,y\ncon,z\nMüller,q\n,r\n")
         self.assertEqual(first, self.files)
 
+    def test_rows_that_a_spreadsheet_leaves_empty_are_skipped(self):
+        for text in ("name,url\na,x\n,\n,,\nb,y\n,\n", "name;url\r\na;x\r\n ; \r\nb;y\r\n;\r\n", "name,url\ra,x\r,\rb,y\r,,,\r"):
+            with self.subTest(text=text):
+                listed, props = self.codes(text, label="{row} {name}")
+                self.assertEqual([row["file"] for row in listed], ["1-a.svg", "2-b.svg"])
+        self.assertIn("entry 2 is empty", self.codes("name,url\na,x\nb,\n,\n")[0])        # half a row is a mistake
+        self.assertIn("no rows", self.codes("name,url\n,\n,\n")[0])
+
     def test_mistakes_in_the_list_are_named(self):
         for text, settings, words in (("a,b\n1,2\n", {"content": "{c}"}, "no column named c. The list has: a, b"),
                                       ("name,url\nx,\n", {}, "entry 1 is empty"), ("name,url\n", {}, "no rows"), ("\n", {}, "empty"),

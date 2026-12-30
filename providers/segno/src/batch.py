@@ -36,6 +36,8 @@ def _rows(text, templates):
         raise ValueError("every column needs a heading of its own in the first row")
     rows = []
     for number, cells in enumerate(reader, 2):
+        if not any(cell.strip() for cell in cells):
+            continue            # spreadsheets leave rows of nothing but commas behind
         if len(cells) > len(head) and any(cell.strip() for cell in cells[len(head):]):
             raise ValueError(f"row {number} has {len(cells)} cells, but there are {len(head)} headings")
         rows.append({name: cell.strip() for name, cell in zip(head, cells + [""] * len(head))})
