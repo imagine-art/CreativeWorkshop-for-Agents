@@ -149,6 +149,8 @@ def invoke(params):
     os.makedirs(output_dir, exist_ok=True)
 
     with Image.open(source) as opened:
+        if getattr(opened, "n_frames", 1) > 1 and opened.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         image = _to_8bit(ImageOps.exif_transpose(opened)).convert("RGB")
         width, height = image.size
         depth = _estimate(image)
