@@ -1,0 +1,13 @@
+capability: video.frames.long-exposure
+version: 1.0.0
+summary: Blend the pictures of a video into one long exposure photo with silky water, light trails or a street with nobody in it.
+inputs:
+  video: { type: Video, primary: true, description: "a shot of one view, from a tripod or held by hand" }
+outputs:
+  image: { type: Image, primary: true, description: "one photo; it reports how many pictures it blended, the seconds they span, and whether they had to be lined up" }
+settings:
+  look: { type: string, enum: [smooth, trails, empty], default: smooth, description: "smooth adds up the light as an open shutter does, for silky water and soft clouds; trails keeps the brightest moment of every place, for car lights, fireworks and stars; empty keeps what each place shows most of the time, so passers-by and traffic are gone" }
+  start: { type: number, minimum: 0, maximum: 86400, default: 0, description: "second of the video where the exposure begins" }
+  end: { type: number, minimum: 0, maximum: 86400, default: 0, description: "second where it stops (0 goes on to the end of the video)" }
+  steady: { type: boolean, default: true, description: "line up a video held by hand and trim the edges its pictures do not share; turn off for a tripod when most of the view is moving" }
+deterministic: true

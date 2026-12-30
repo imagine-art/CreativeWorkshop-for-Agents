@@ -26,6 +26,8 @@ bindings:
   - color.palette.scale@1
   - color.palette.swatches@1
   - color.palette.export-tokens@1
+  - color.palette.dark-mode@1
+  - color.palette.convert-format@1
   - color.generate.pattern@1
 version: 0.5.1
 status: experimental

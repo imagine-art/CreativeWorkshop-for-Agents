@@ -16,6 +16,9 @@ ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_palettes import PaletteTests  # noqa: E402,F401
+
 
 class Adapter(unittest.TestCase):
     def setUp(self):
@@ -676,6 +679,9 @@ class Patterns(unittest.TestCase):
     def test_a_bad_palette_says_so(self):
         self.assertEqual(self.make(colors=[])["data"]["code"], "provider.failed")
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_dark_mode import DarkModePaletteTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()
