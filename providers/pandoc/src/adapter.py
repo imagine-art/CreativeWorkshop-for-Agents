@@ -235,7 +235,11 @@ def convert_markup(inp, s, out_dir):
             args[args.index(source)] = _with_empty_lines(source, tmp)
             if fmt != "tex":        # else C:\new and all else that looks like LaTeX is taken for it, and dropped
                 args += ["-f", "markdown-raw_tex"]
-            args += ["--lua-filter=" + os.path.join(os.path.dirname(os.path.abspath(__file__)), name) for name in ("markdown.lua", "direction.lua")]
+            # Pandoc cannot open a filter whose Windows path has letters outside the system's code page.
+            # It runs inside this folder, so a copy here is found by its name alone.
+            for name in ("markdown.lua", "direction.lua"):
+                shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), os.path.join(tmp, name))
+                args.append(f"--lua-filter={name}")
         unpack = fmt in ("html", "md", "rst", "tex") and source.lower().endswith(PACKED)
         if unpack:
             # Only replace paths generated for this conversion, never literal paths in the author's text.

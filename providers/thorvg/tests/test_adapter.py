@@ -1,5 +1,6 @@
 """Every frame must show what the animation shows at that moment, and nothing may vanish without a word."""
 import base64
+import gzip
 import io
 import json
 import os
@@ -112,7 +113,7 @@ class FramesTests(unittest.TestCase):
         replies = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual([reply["id"] for reply in replies], [1, None, None, 2, 3, 4])
         self.assertEqual([reply["error"]["code"] for reply in replies[1:5]], [-32700, -32600, -32600, -32601])
-        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1"])
+        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1", "animation.lottie.convert@1"])
         self.assertRegex(replies[-1]["result"]["upstream_version"], r"^\d+\.\d+")
 
     def test_an_icon_that_is_not_in_the_file_is_reported(self):
@@ -320,6 +321,144 @@ class FramesTests(unittest.TestCase):
         spare = {"id": "spare", "w": 40, "h": 40, "u": "", "p": "data:image/png;base64,bm9wZQ==", "e": 1}
         frame = self.render(_lottie(_square(_still([50, 25])), assets=[spare]), fps=1)[0]
         self.assertEqual(frame.getpixel((50, 25)), RED)
+
+
+class ConvertTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = folder.name
+
+    def ask(self, animation, to):
+        """Convert an animation, or the raw bytes of a file, and return the adapter's reply."""
+        path = os.path.join(self.tmp, "in.json")
+        with open(path, "wb") as f:
+            f.write(animation if isinstance(animation, bytes) else json.dumps(animation).encode())
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "animation.lottie.convert@1", "settings": {"format": to},
+            "inputs": {"animation": {"path": path, "format": "json"}}, "output_dir": self.tmp}}
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                              capture_output=True, text=True, encoding="utf-8", check=True)
+        return json.loads(done.stdout)
+
+    def convert(self, animation, to):
+        reply = self.ask(animation, to)
+        self.assertNotIn("error", reply, reply.get("error"))
+        output = reply["result"]["outputs"]["animation"]
+        self.assertEqual(output["format"], to)
+        with open(output["path"], "rb") as f:
+            return f.read(), output["props"]
+
+    def refused(self, animation, to="tgs"):
+        return self.ask(animation, to)["error"]["data"]
+
+    def sticker(self, animation):
+        return json.loads(gzip.decompress(self.convert(animation, "tgs")[0]))
+
+    def test_there_and_back_changes_nothing(self):
+        # Parts that no tool here knows must survive too.
+        animation = _lottie(_square(MOVING, opacity=33.123456789), nm="Zoë 日本", future={"x": [1.5, None, True]})
+        package, props = self.convert(animation, "lottie")
+        self.assertEqual(props, {"width": 100, "height": 50, "fps": 10, "duration_sec": 2.0})
+        self.assertEqual(json.loads(self.convert(package, "json")[0]), animation)
+
+    def test_pictures_move_into_the_package_and_out_again(self):
+        uri = "data:image/png;base64," + base64.b64encode(_picture()).decode()
+        animation = _with_picture(u="", p=uri, e=1)
+        package, _ = self.convert(animation, "lottie")
+        with zipfile.ZipFile(io.BytesIO(package)) as archive:
+            self.assertEqual(archive.namelist(), ["manifest.json", "animations/animation.json", "images/image_0.png"])
+            self.assertEqual(archive.read("images/image_0.png"), _picture())
+            asset = json.loads(archive.read("animations/animation.json"))["assets"][0]
+        self.assertEqual((asset["u"], asset["p"], asset["e"]), ("images/", "image_0.png", 0))
+        self.assertEqual(json.loads(self.convert(package, "json")[0]), animation)
+
+    def test_the_same_animation_gives_the_same_file(self):
+        for to in ("lottie", "json", "tgs"):
+            self.assertEqual(self.convert(_lottie(_square(MOVING)), to), self.convert(_lottie(_square(MOVING)), to))
+
+    def test_a_package_stays_whole_and_says_what_a_single_animation_leaves_behind(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("manifest.json", json.dumps({"version": "2", "animations": [{"id": "one"}, {"id": "two"}]}))
+            archive.writestr("a/one.json", json.dumps(_lottie(_square(MOVING))))
+            archive.writestr("a/two.json", json.dumps(_lottie()))
+            archive.writestr("t/dark.json", "{}")
+        self.assertEqual(self.convert(data.getvalue(), "lottie")[0], data.getvalue())
+        converted, props = self.convert(data.getvalue(), "json")
+        self.assertEqual(json.loads(converted), _lottie(_square(MOVING)))
+        self.assertIn("1 animation and 1 theme", props["warnings"][0])
+
+    def test_escaped_picture_survives_packaging(self):
+        uri = "data:image/png;base64," + urllib.parse.quote_from_bytes(base64.b64encode(_picture()), safe="")
+        package, _ = self.convert(_with_picture(u="", p=uri, e=1), "lottie")
+        with zipfile.ZipFile(io.BytesIO(package)) as archive:
+            self.assertEqual(archive.read("images/image_0.png"), _picture())
+
+    def test_a_missing_picture_asset_is_refused(self):
+        for animation in (_lottie(_layer(2, refId="pic")), _with_picture()):
+            with self.subTest(animation=animation):
+                self.assertEqual(self.refused(animation, "lottie")["code"], "animation.missing-pictures")
+
+    def test_a_missing_picture_is_named(self):
+        problem = self.refused(_with_picture(u="images/", p="hero.png", e=0), "lottie")
+        self.assertEqual(problem["code"], "animation.missing-pictures")
+        self.assertIn("hero.png", problem["message"])
+
+    def test_a_file_that_is_no_animation_is_refused(self):
+        for data in (b"{}", b"[1]", b"\x1f\x8bnope", b"PK", json.dumps(_lottie(None)).encode()):
+            with self.subTest(data=data):
+                self.assertEqual(self.refused(data)["code"], "animation.unreadable")
+
+    def test_a_sticker_has_the_size_and_speed_telegram_asks_for(self):
+        sticker = self.sticker(_lottie(_square(MOVING), markers=[{"tm": 5, "cm": "half", "dr": 1}]))
+        self.assertEqual([sticker[key] for key in ("tgs", "w", "h", "fr", "ip", "op")], [1, 512, 512, 60, 0, 120])
+        self.assertEqual(sticker["markers"], [{"tm": 30, "cm": "half", "dr": 6}])
+        inside = sticker["assets"][0]["layers"][0]
+        self.assertEqual([key["t"] for key in inside["ks"]["p"]["k"]], [0, 120])
+        self.assertEqual((inside["ip"], inside["op"]), (0, 6000))
+
+    def test_a_sticker_shows_the_same_at_the_same_second(self):
+        data, _ = self.convert(_lottie(_square(MOVING)), "tgs")
+        path = os.path.join(self.tmp, "in.json")
+        with open(path, "wb") as f:
+            f.write(data)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "animation.render.frames@1", "settings": {"fps": 10.0, "width": 0, "background": "transparent"},
+            "inputs": {"animation": {"path": path, "format": "tgs"}}, "output_dir": self.tmp}}
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                              capture_output=True, text=True, encoding="utf-8", check=True)
+        with zipfile.ZipFile(json.loads(done.stdout)["result"]["outputs"]["frames"]["path"]) as archive:
+            frames = [Image.open(io.BytesIO(archive.read(name))) for name in archive.namelist()]
+        self.assertEqual(len(frames), 20)
+        for number, frame in enumerate(frames):
+            left, top, right, bottom = frame.getbbox()
+            self.assertAlmostEqual((left + right) / 2, (10 + 4 * number) * 5.12, delta=1.5)
+            self.assertAlmostEqual((top + bottom) / 2, 256, delta=1.5)
+
+    def test_a_sticker_that_fits_already_keeps_its_layers(self):
+        animation = _lottie(_square(MOVING), w=512, h=512, fr=60)
+        self.assertEqual(self.sticker(animation), {"tgs": 1, **animation})
+
+    def test_what_telegram_does_not_take_is_named(self):
+        shape = _square(MOVING)
+        cases = {"pictures": _with_picture(p="data:image/png;base64,AA==", e=1), "text": _with_text("A", "A"),
+                 "masks": _lottie({**shape, "masksProperties": [{}]}), "effects": _lottie({**shape, "ef": [{}]}),
+                 "stars": _lottie(_layer(4, shapes=[{"ty": "gr", "it": [{"ty": "sr"}]}])),
+                 "expressions": _lottie(_layer(4, {"a": 0, "k": [0, 0], "x": "wiggle(1, 2)"}, shapes=[])),
+                 "time stretching": _lottie({**shape, "sr": 2}),
+                 "slots": _lottie(shape, slots={"colour": {"p": _still([1, 0, 0])}})}
+        for word, animation in cases.items():
+            with self.subTest(word):
+                problem = self.refused(animation)
+                self.assertEqual(problem["code"], "sticker.not-allowed")
+                self.assertIn(word, problem["message"])
+
+    def test_a_sticker_has_limits(self):
+        self.assertEqual(self.convert(_lottie(_square(MOVING), op=30), "tgs")[1]["duration_sec"], 3.0)
+        self.assertEqual(self.refused(_lottie(_square(MOVING), op=31))["code"], "sticker.too-long")
+        noise = base64.b64encode(os.urandom(70_000)).decode()
+        self.assertEqual(self.refused(_lottie(_square(MOVING), nm=noise))["code"], "sticker.too-large")
 
 
 if __name__ == "__main__":

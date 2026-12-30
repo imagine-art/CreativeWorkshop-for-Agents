@@ -55,8 +55,9 @@ def _events(text, year, months):
     found = {}
     if not text.strip():
         return found
+    text = text.replace("\r\n", "\n").replace("\r", "\n")       # Excel can save a CSV with the line ends of old Macs
     mark = max(",;\t", key=text.split("\n", 1)[0].count)
-    for number, row in enumerate(csv.reader(io.StringIO(text.replace("\r\n", "\n")), delimiter=mark), 1):
+    for number, row in enumerate(csv.reader(io.StringIO(text), delimiter=mark), 1):
         cells = [cell.strip() for cell in row]
         if not any(cells):
             continue

@@ -4,6 +4,7 @@
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -584,6 +585,19 @@ class Faces(unittest.TestCase):
         self.assertGreater(len(boxes), 20)
         for time, x, _y, _w, _h in boxes:                      # the test face moves 100 pixels a second
             self.assertAlmostEqual((x - boxes[0][1]) * 480, 100 * time, delta=5)
+
+    def test_faces_are_found_from_a_folder_with_letters_outside_english(self):
+        # On Windows the home folder carries the person's name, and the face model is installed inside it.
+        video = os.path.join(FIXTURES, "video", "face.mp4")
+        expected = ask(video)
+        files = os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files")
+        for name in ("Jos\u00e9", "\u0645\u062d\u0645\u062f \u0639\u0644\u06cc"):
+            with self.subTest(folder=name), tempfile.TemporaryDirectory() as folder:
+                home = os.path.join(folder, name)
+                os.mkdir(home)
+                shutil.copy(os.path.join(files, "yunet.onnx"), home)
+                with patch.dict(os.environ, {"CW_FILES_DIR": home}):
+                    self.assertEqual(ask(video), expected)
 
     def test_the_same_video_gives_the_same_answer(self):
         path = os.path.join(FIXTURES, "video", "face.mp4")

@@ -51,6 +51,7 @@ bindings:
   - image.adjust.tint@1
   - image.adjust.white-balance@1
   - image.filter.blur@1
+  - image.restore.lens-correction@1
   - image.filter.sharpen@1
   - image.filter.pixelate@1
   - image.filter.glitch@1

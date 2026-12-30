@@ -448,12 +448,35 @@ def accessibility_simulate_cvd(params):
     return {"outputs": {"palette": out}}
 
 
+def _tints_and_shades(base, space, count):
+    """The shades and tints of a colour, from dark to light.
+
+    In HSL the saturation of white is nothing divided by nothing, and ColorAide gets a half out of the rounding. Its
+    tints drifted towards that half, so a grey turned pink and a pale colour turned strong. Mixing a colour with white
+    leaves its HSL saturation as it is, so a tint keeps the saturation of its colour here.
+    """
+    colors = base.harmony("mono", space=space, count=count)
+    if space == "hsl":
+        own = base.convert("hsl")
+        light, strength = own.get("lightness", nans=False), own.get("saturation", nans=False)
+        for color in colors:
+            if color.get("lightness", nans=False) > light:
+                color.set("saturation", strength)
+    if base.is_achromatic():
+        # A grey has only greys beside it, also where the three channels of one would round apart.
+        colors = [Color("srgb", [sum(color.convert("srgb").coords(nans=False)) / 3] * 3, color.alpha())
+                  for color in colors]
+    return colors
+
+
 def palette_harmony(params):
     s = params["settings"]
     text = _color_string(_read_json(params["inputs"]["color"]["path"]))
     base = _color(text)
-    options = {"count": s["count"]} if s["harmony"] == "mono" else {}
-    colors = base.harmony(s["harmony"], space=s["space"], **options)
+    if s["harmony"] == "mono":
+        colors = _tints_and_shades(base, s["space"], s["count"])
+    else:
+        colors = base.harmony(s["harmony"], space=s["space"])
     swatches = [_swatch(color) for color in colors]
     out = _write_palette(params["output_dir"], swatches, {"harmony": s["harmony"]})
     return {"outputs": {"palette": out}}
