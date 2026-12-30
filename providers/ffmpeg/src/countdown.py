@@ -79,9 +79,6 @@ def parse_settings(settings):
         parsed["height"] -= 1
     if parsed["font_size"] == 0:
         parsed["font_size"] = max(48, parsed["height"] // 3)
-    for field in ("label", "end_text"):
-        if parsed[field] and any(ch in parsed[field] for ch in ":'\\"):
-            raise ValueError(f"{field} cannot contain quotes, colons, or backslashes")
     return parsed
 
 
@@ -90,37 +87,49 @@ def font_path(adapter):
     return font if os.path.isfile(font) else None
 
 
-def draw_filter(parsed, text, font):
+def filter_path(path):
+    return path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+
+
+def write_caption(work, name, text):
+    path = os.path.join(work, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+def draw_filter(parsed, caption_path, font, label_path=None):
     size = parsed["font_size"]
     color = parsed["color"]
+    caption = filter_path(caption_path)
     draw = (
-        f"drawtext=text='{text}':fontsize={size}:fontcolor={color}:"
+        f"drawtext=textfile='{caption}':expansion=none:fontsize={size}:fontcolor={color}:"
         f"x=(w-text_w)/2:y=(h-text_h)/2"
     )
     if font:
         draw = (
-            f"drawtext=fontfile='{font}':text='{text}':fontsize={size}:"
-            f"fontcolor={color}:x=(w-text_w)/2:y=(h-text_h)/2"
+            f"drawtext=fontfile='{filter_path(font)}':textfile='{caption}':expansion=none:"
+            f"fontsize={size}:fontcolor={color}:x=(w-text_w)/2:y=(h-text_h)/2"
         )
-    if parsed["label"]:
+    if label_path:
         label_size = max(18, size // 6)
+        label = filter_path(label_path)
         extra = (
-            f",drawtext=text='{parsed['label']}':fontsize={label_size}:fontcolor={color}:"
+            f",drawtext=textfile='{label}':expansion=none:fontsize={label_size}:fontcolor={color}:"
             f"x=(w-text_w)/2:y=h*0.82"
         )
         if font:
             extra = (
-                f",drawtext=fontfile='{font}':text='{parsed['label']}':fontsize={label_size}:"
-                f"fontcolor={color}:x=(w-text_w)/2:y=h*0.82"
+                f",drawtext=fontfile='{filter_path(font)}':textfile='{label}':expansion=none:"
+                f"fontsize={label_size}:fontcolor={color}:x=(w-text_w)/2:y=h*0.82"
             )
         draw += extra
     return draw
 
 
-def progress_filter(parsed, number):
+def progress_filter(parsed, done):
     if not parsed["progress"]:
         return ""
-    done = parsed["start"] - number + 1
     width = max(8, int(parsed["width"] * done / parsed["start"]))
     bar_h = max(6, parsed["height"] // 40)
     y = parsed["height"] - bar_h - max(8, parsed["height"] // 30)
@@ -130,7 +139,9 @@ def progress_filter(parsed, number):
 
 def render_slate(adapter, parsed, number, font, work, text=None):
     shown = str(number) if text is None else text
-    clip = os.path.join(work, f"count_{shown}.mp4")
+    clip = os.path.join(work, "count_end.mp4" if text is not None else f"count_{number}.mp4")
+    caption = write_caption(work, "count_end.txt" if text is not None else f"count_{number}.txt", shown)
+    label = write_caption(work, "count_label.txt", parsed["label"]) if parsed["label"] else None
     hold = parsed["hold"]
     fps = parsed["fps"]
     hz = parsed["final_hz"] if number <= 1 else parsed["beep_hz"]
@@ -140,7 +151,8 @@ def render_slate(adapter, parsed, number, font, work, text=None):
         f"d={hold:.3f}:r={fps}"
     )
     tone = f"sine=frequency={hz}:sample_rate=44100:duration={beep:.3f}"
-    vf = draw_filter(parsed, shown, font) + progress_filter(parsed, parsed["start"] if text else number)
+    done = parsed["start"] if text is not None else parsed["start"] - number + 1
+    vf = draw_filter(parsed, caption, font, label) + progress_filter(parsed, done)
     adapter._run([
         "-f", "lavfi", "-i", picture,
         "-f", "lavfi", "-i", tone,

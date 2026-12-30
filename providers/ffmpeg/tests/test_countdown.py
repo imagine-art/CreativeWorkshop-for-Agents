@@ -159,6 +159,39 @@ class CountdownTests(unittest.TestCase):
                 with self.assertRaises(Exception):
                     self.invoke(settings)
 
+    def bar_lit(self, frame, x, width=320, height=180):
+        y = height - max(6, height // 40) - max(8, height // 30) + 2
+        i = (y * width + x) * 3
+        return frame[i] + frame[i + 1] + frame[i + 2]
+
+    def card_peak(self, path, at, window=0.12):
+        rate, values = self.audio_samples(path)
+        start = max(0, int(at * rate))
+        end = min(len(values), int((at + window) * rate))
+        return max(abs(v) for v in values[start:end])
+
+    def test_matching_end_text_keeps_its_own_card_and_full_bar(self):
+        out = self.video({"start": 3, "end_text": "3", "progress": True, "color": "white", "background": "black"})
+        self.assertAlmostEqual(out["props"]["duration"], 2.0, delta=0.15)
+        first = self.frame(out["path"], 0.2)
+        last = self.frame(out["path"], 1.7)
+        self.assertLess(self.bar_lit(first, 280), 80)
+        self.assertGreater(self.bar_lit(last, 280), 200)
+        self.assertGreater(self.card_peak(out["path"], 0.0), 800)
+        self.assertGreater(self.card_peak(out["path"], 1.55, window=0.2), 800)
+
+    def test_end_text_keeps_slashes_and_percent_signs(self):
+        for text in ("A/B", "50%"):
+            with self.subTest(text=text):
+                out = self.video({"start": 2, "end_text": text, "progress": False})
+                self.assertEqual(out["props"]["end_text"], text)
+                self.assertAlmostEqual(out["props"]["duration"], 1.5, delta=0.15)
+                first = self.frame(out["path"], 0.2)
+                last = self.frame(out["path"], 1.2)
+                self.assertGreater(self.center_delta(first, last), 4)
+                self.assertGreater(self.card_peak(out["path"], 0.0), 800)
+                self.assertGreater(self.card_peak(out["path"], 1.0, window=0.2), 800)
+
     def test_is_deterministic(self):
         first = self.video({"start": 2, "progress": False})["path"]
         second = self.video({"start": 2, "progress": False})["path"]
