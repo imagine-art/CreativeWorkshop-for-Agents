@@ -76,9 +76,10 @@ def label(names, count):
     if len(given) > count:
         raise Stop("setting.invalid", f"{len(given)} names were given, and {count} {'person was' if count == 1 else 'people were'} heard",
                    "give one name for each speaker, or set speakers to the number of people")
-    if len({name.casefold() for name in given if name}) < sum(map(bool, given)):
+    labels = [given[i] if i < len(given) and given[i] else f"Speaker {i + 1}" for i in range(count)]
+    if len({name.casefold() for name in labels}) < count:
         raise Stop("setting.invalid", "two speakers have the same name", "give every speaker a different name")
-    return [given[i] if i < len(given) and given[i] else f"Speaker {i + 1}" for i in range(count)]
+    return labels
 
 
 def read_transcript(path, duration):
@@ -125,6 +126,11 @@ def split(segment, turns):
     parts = runs(voices)
     for i, (first, last) in enumerate(parts):       # one short word heard as another person
         if len(parts) > 1 and words[last - 1]["end"] - words[first]["start"] < SLIP:
+            # A pause separates a short reply from a timestamp slip within continuous speech.
+            if first and words[first]["start"] - words[first - 1]["end"] >= SLIP:
+                continue
+            if last < len(words) and words[last]["start"] - words[last - 1]["end"] >= SLIP:
+                continue
             before = voices[first - 1] if i else voices[last]
             after = voices[last] if i < len(parts) - 1 else before
             if before == after:

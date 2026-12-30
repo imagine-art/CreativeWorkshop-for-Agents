@@ -70,6 +70,8 @@ class TurnTests(Files):
         self.assertEqual(adapter.label(", Ben", 2), ["Speaker 1", "Ben"])
         self.stops("setting.invalid", adapter.label, "Ana, Ben, Cy", 2)
         self.stops("setting.invalid", adapter.label, "Ana, ana", 2)
+        self.stops("setting.invalid", adapter.label, "speaker 2", 2)
+        self.stops("setting.invalid", adapter.label, ", Speaker 1", 2)
 
     def test_a_word_goes_to_the_voice_heard_most(self):
         turns = [(0, 2, ANA), (1.8, 4, BEN)]
@@ -90,6 +92,12 @@ class SplitTests(unittest.TestCase):
     def test_spaces_stay_as_the_language_has_them(self):
         whole = sentence("你好我很好", ("你好", 0, 1), ("我", 1, 1.5), ("很好", 1.5, 2))
         self.assertEqual([part["text"] for _, part in adapter.split(whole, [(0, 1, ANA), (1, 2, BEN)])], ["你好", "我很好"])
+
+    def test_short_answer_after_a_pause_keeps_its_speaker(self):
+        whole = sentence("Hello? Yes.", ("Hello?", 0, 1), ("Yes.", 2.65, 3))
+        turns = [(0, 1.2, ANA), (2.6, 3, BEN)]
+        self.assertEqual([(voice, part["text"]) for voice, part in adapter.split(whole, turns)],
+                         [(ANA, "Hello?"), (BEN, "Yes.")])
 
     def test_one_slipped_word_does_not_cut_a_sentence(self):
         whole = sentence("I am here now.", ("I", 0, .5), ("am", .5, .7), ("here", .7, 1.2), ("now.", 1.2, 2))
