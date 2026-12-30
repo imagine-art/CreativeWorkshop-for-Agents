@@ -202,7 +202,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/facelessuser"><img src="https://github.com/facelessuser.png?size=52" width="26" height="26" alt="facelessuser" title="facelessuser: coloraide · powers 10 utilities"></a>
 <a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg · powers 101 utilities"></a>
 <a href="https://github.com/fgnt"><img src="https://github.com/fgnt.png?size=52" width="26" height="26" alt="fgnt" title="fgnt: nara_wpe · powers 1 utility"></a>
-<a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, skia-pathops, fonttools, fonttools · powers 30 utilities"></a>
+<a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, fonttools, skia-pathops, fonttools, fonttools · powers 31 utilities"></a>
 <a href="https://github.com/h2non"><img src="https://github.com/h2non.png?size=52" width="26" height="26" alt="h2non" title="h2non: filetype.py · powers 2 utilities"></a>
 <a href="https://github.com/harfbuzz"><img src="https://github.com/harfbuzz.png?size=52" width="26" height="26" alt="harfbuzz" title="harfbuzz: uharfbuzz, uharfbuzz, harfbuzz · powers 15 utilities"></a>
 <a href="https://github.com/heuer"><img src="https://github.com/heuer.png?size=52" width="26" height="26" alt="heuer" title="heuer: segno · powers 2 utilities"></a>
@@ -244,6 +244,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/RapidAI"><img src="https://github.com/RapidAI.png?size=52" width="26" height="26" alt="RapidAI" title="RapidAI: RapidOCR · powers 2 utilities"></a>
 <a href="https://github.com/rastikerdar"><img src="https://github.com/rastikerdar.png?size=52" width="26" height="26" alt="rastikerdar" title="rastikerdar: vazirmatn · powers 2 utilities"></a>
 <a href="https://github.com/Rikorose"><img src="https://github.com/Rikorose.png?size=52" width="26" height="26" alt="Rikorose" title="Rikorose: DeepFilterNet · powers 1 utility"></a>
+<a href="https://github.com/rosettatype"><img src="https://github.com/rosettatype.png?size=52" width="26" height="26" alt="rosettatype" title="rosettatype: hyperglot · powers 1 utility"></a>
 <a href="https://github.com/rtmigo"><img src="https://github.com/rtmigo.png?size=52" width="26" height="26" alt="rtmigo" title="rtmigo: img2texture · powers 1 utility"></a>
 <a href="https://github.com/RxLaboratory"><img src="https://github.com/RxLaboratory.png?size=52" width="26" height="26" alt="RxLaboratory" title="RxLaboratory: Duik · powers 1 utility"></a>
 <a href="https://github.com/sbraz"><img src="https://github.com/sbraz.png?size=52" width="26" height="26" alt="sbraz" title="sbraz: pymediainfo · powers 1 utility"></a>
@@ -263,7 +264,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>73 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>74 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License
