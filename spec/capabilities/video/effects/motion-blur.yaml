@@ -1,0 +1,10 @@
+capability: video.effects.motion-blur
+version: 1.0.0
+summary: Add natural motion blur to a video that looks too sharp or stuttery, such as animation, screen or game footage and clips filmed with a fast shutter.
+inputs:
+  video: { type: Video, primary: true, description: "a video whose moving things are too sharp; cuts are fine" }
+outputs:
+  video: { type: Video, primary: true, description: "the same length, size, frame rate and sound, as MP4" }
+settings:
+  shutter: { type: number, minimum: 10, maximum: 360, default: 180, description: "how long the shutter is open, in degrees: 180 is the usual film look, 90 is crisper, 360 smears for the whole time between two frames" }
+deterministic: true

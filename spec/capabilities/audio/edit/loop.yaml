@@ -1,0 +1,13 @@
+capability: audio.edit.loop
+version: 1.0.0
+summary: Make a sound or piece of music loop without a click, gap or jump, for games, websites, apps and long background ambience.
+inputs:
+  audio: { type: Audio, primary: true, description: "rain, wind, a crowd, an engine or a drone for blend; up to 15 minutes of music with a beat for music" }
+outputs:
+  audio: { type: Audio, primary: true, description: "a sound whose end runs into its own beginning; let the player repeat it" }
+settings:
+  style: { type: string, enum: [blend, music], default: blend, description: "blend fades the end into the beginning; music keeps the longest part that starts and ends on the same beat of the bar and sounds alike at both ends" }
+  overlap: { type: number, minimum: 0.05, maximum: 30, default: 2, description: "seconds of the end that fade into the beginning, at most a third of the sound; the result is shorter by this much (blend only)" }
+  shortest: { type: number, minimum: 1, maximum: 600, default: 4, description: "the loop must be at least this many seconds long (music only)" }
+  repeats: { type: integer, minimum: 1, maximum: 1000, default: 1, description: "how many rounds to write, for a player that cannot repeat; at most an hour in all" }
+deterministic: true
