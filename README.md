@@ -192,6 +192,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/adefossez"><img src="https://github.com/adefossez.png?size=52" width="26" height="26" alt="adefossez" title="adefossez: demucs · powers 2 utilities"></a>
 <a href="https://github.com/ArtifexSoftware"><img src="https://github.com/ArtifexSoftware.png?size=52" width="26" height="26" alt="ArtifexSoftware" title="ArtifexSoftware: pdf2docx · powers 1 utility"></a>
 <a href="https://github.com/blender"><img src="https://github.com/blender.png?size=52" width="26" height="26" alt="blender" title="blender: blender · powers 3 utilities"></a>
+<a href="https://github.com/browsermt"><img src="https://github.com/browsermt.png?size=52" width="26" height="26" alt="browsermt" title="browsermt: bergamot-translator · powers 1 utility"></a>
 <a href="https://github.com/chaiNNer-org"><img src="https://github.com/chaiNNer-org.png?size=52" width="26" height="26" alt="chaiNNer-org" title="chaiNNer-org: spandrel · powers 1 utility"></a>
 <a href="https://github.com/colour-science"><img src="https://github.com/colour-science.png?size=52" width="26" height="26" alt="colour-science" title="colour-science: colour · powers 3 utilities"></a>
 <a href="https://github.com/contentauth"><img src="https://github.com/contentauth.png?size=52" width="26" height="26" alt="contentauth" title="contentauth: c2pa-python · powers 2 utilities"></a>
@@ -226,7 +227,9 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/meodai"><img src="https://github.com/meodai.png?size=52" width="26" height="26" alt="meodai" title="meodai: color-names · powers 1 utility"></a>
 <a href="https://github.com/microsoft"><img src="https://github.com/microsoft.png?size=52" width="26" height="26" alt="microsoft" title="microsoft: markitdown · powers 2 utilities"></a>
 <a href="https://github.com/mikedh"><img src="https://github.com/mikedh.png?size=52" width="26" height="26" alt="mikedh" title="mikedh: trimesh · powers 11 utilities"></a>
+<a href="https://github.com/mozilla"><img src="https://github.com/mozilla.png?size=52" width="26" height="26" alt="mozilla" title="mozilla: translations · powers 1 utility"></a>
 <a href="https://github.com/mozman"><img src="https://github.com/mozman.png?size=52" width="26" height="26" alt="mozman" title="mozman: ezdxf · powers 2 utilities"></a>
+<a href="https://github.com/njzjz"><img src="https://github.com/njzjz.png?size=52" width="26" height="26" alt="njzjz" title="njzjz: nodejs-wheel · powers 1 utility"></a>
 <a href="https://github.com/notofonts"><img src="https://github.com/notofonts.png?size=52" width="26" height="26" alt="notofonts" title="notofonts: latin-greek-cyrillic, devanagari · powers 4 utilities"></a>
 <a href="https://github.com/open-mmlab"><img src="https://github.com/open-mmlab.png?size=52" width="26" height="26" alt="open-mmlab" title="open-mmlab: mmpose · powers 1 utility"></a>
 <a href="https://github.com/openai"><img src="https://github.com/openai.png?size=52" width="26" height="26" alt="openai" title="openai: whisper · powers 4 utilities"></a>
@@ -261,7 +264,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>71 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>74 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License

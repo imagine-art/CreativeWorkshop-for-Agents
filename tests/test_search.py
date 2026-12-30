@@ -109,7 +109,7 @@ NEAR_THE_TOP = {
     "one page zine": "document.pdf.mini-zine",
     "8 page zine from one sheet": "document.pdf.mini-zine",
 }
-NOT_BUILT = ("translate a pdf", "convert docx to pdf")
+NOT_BUILT = ("summarize a pdf", "convert docx to pdf")
 
 
 class Search(unittest.TestCase):

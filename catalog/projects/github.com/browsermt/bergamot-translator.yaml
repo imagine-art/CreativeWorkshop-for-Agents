@@ -1,0 +1,20 @@
+source: github.com/browsermt/bergamot-translator
+name: Bergamot Translator
+discovered: '2026-12-30'
+via:
+- contributor
+language: C++
+license: MPL-2.0
+forms:
+- library
+integration: library
+install: npm install @browsermt/bergamot-translator
+activity:
+  stars: 584
+  last_push: '2024-05-12'
+  latest_release: '0.4.9'
+  archived: false
+status: integrated
+selected_for:
+- video.subtitle.translate
+notes: 'video: Translates offline with small models. Firefox uses it to translate pages.'

@@ -1,0 +1,1 @@
+nodejs-wheel-binaries==24.19.0

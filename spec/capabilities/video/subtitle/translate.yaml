@@ -1,0 +1,12 @@
+capability: video.subtitle.translate
+version: 1.0.0
+summary: Translate subtitles into another language and keep their times and style. Works offline between 18 languages, including Spanish, Arabic, Urdu, Hindi, Chinese and Japanese.
+inputs:
+  subtitle: { type: Subtitle, primary: true, description: "SRT, WebVTT or ASS; the result has the same format" }
+outputs:
+  subtitle: { type: Subtitle, primary: true }
+settings:
+  to:   { type: string, enum: [ar, bn, de, en, es, fr, hi, id, it, ja, ko, pt, ru, tr, uk, ur, vi, zh], default: es, description: "language of the result: Arabic, Bengali, German, English, Spanish, French, Hindi, Indonesian, Italian, Japanese, Korean, Portuguese, Russian, Turkish, Ukrainian, Urdu, Vietnamese or Chinese" }
+  from: { type: string, enum: [auto, ar, bn, de, en, es, fr, hi, id, it, ja, ko, pt, ru, tr, uk, ur, vi, zh], default: auto, description: "language of the subtitles; auto finds it" }
+  line_length: { type: integer, minimum: 10, maximum: 100, default: 42, description: "longest line in letters; Chinese and Japanese ones count as two" }
+deterministic: true
