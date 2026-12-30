@@ -3068,5 +3068,23 @@ from test_dither import DitherTests  # noqa: E402, F401
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_duotone import DuotoneTests  # noqa: E402,F401
 
+class SeveralFrames(unittest.TestCase):
+    def test_animations_and_pages_are_refused(self):
+        import json, os, subprocess, sys, tempfile
+        from PIL import Image
+        adapter = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "adapter.py")
+        frames = [Image.new("RGB", (160, 120), c) for c in ("red", "green", "blue")]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("moving.gif", "pages.tif"):
+                path = os.path.join(tmp, name)
+                frames[0].save(path, save_all=True, append_images=frames[1:])
+                request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+                    "capability": "image.convert.jigsaw@1", "inputs": {"image": {"path": path}}, "output_dir": tmp,
+                    "settings": {'pieces': 48, 'width': 280, 'knob': 21, 'wobble': 60, 'seed': 1}}}
+                out = subprocess.run([sys.executable, "-I", "-X", "utf8", adapter], input=json.dumps(request) + "\n",
+                                     capture_output=True, text=True, encoding="utf-8").stdout
+                self.assertIn("single-frame", json.dumps(json.loads(out.splitlines()[-1])), name)
+
+
 if __name__ == "__main__":
     unittest.main()

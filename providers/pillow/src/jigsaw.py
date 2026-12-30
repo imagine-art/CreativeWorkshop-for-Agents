@@ -88,6 +88,8 @@ def _png(image):
 
 def make(path, settings, out_dir):
     with Image.open(path) as im:
+        if getattr(im, "n_frames", 1) > 1 and im.format != "MPO":      # MPO: a phone photo with a preview
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         im.seek(0)
         im = ImageOps.exif_transpose(im)
         if im.mode.startswith("I;16"):
