@@ -1,0 +1,14 @@
+capability: document.compare.text
+version: 1.0.0
+summary: Compare the wording of two PDF versions and mark every added and removed word, however the pages reflow.
+inputs:
+  document: { type: Document, primary: true, description: "the original version" }
+  revised: { type: Document, description: "the new version" }
+outputs:
+  document: { type: Document, primary: true, description: "the text with removed words struck through and added words underlined" }
+  report: { type: Data, description: "every change with its page in each version" }
+settings:
+  show:          { type: string, enum: [changes, all], default: changes, description: "only the paragraphs with changes, or the whole text" }
+  ignore_case:   { type: boolean, default: false, description: "treat capital and small letters as the same" }
+  ignore_margin: { type: number, minimum: 0, maximum: 60, default: 0, description: "millimetres at the top and bottom of each page to leave out, for running heads and page numbers" }
+deterministic: true

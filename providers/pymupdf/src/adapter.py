@@ -2048,6 +2048,17 @@ def pdf_compare(inp, s, out_dir, revised):
     return {"document": {"path": out, "format": "pdf", "props": props}}
 
 
+def pdf_compare_text(inp, s, out_dir, revised):
+    with fitz.open(inp) as original, fitz.open(revised) as updated:
+        for document in (original, updated):
+            _require_unlocked(document)
+            if not document.is_pdf:
+                raise ValueError("both inputs must be PDFs")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+        import text_compare
+        return text_compare.write(original, updated, s, out_dir)
+
+
 def _print_boxes(page, obj, min_bleed, issues):
     """Compare boxes in unrotated PDF coordinates, then size the finished sheet."""
     unit = mupdf.pdf_dict_gets(obj, "UserUnit")
@@ -2175,6 +2186,18 @@ def image_to_cross_stitch(inp, s, out_dir):
     return cross_stitch.write(inp, s, out_dir)
 
 
+def pdf_trim_margins(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import margins
+    return margins.write(inp, s, out_dir)
+
+
+def pdf_grayscale(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import grayscale
+    return grayscale.write(inp, s, out_dir)
+
+
 HANDLERS = {
     "image.convert.cross-stitch": image_to_cross_stitch,
     "image.convert.pdf": images_to_pdf,
@@ -2183,9 +2206,12 @@ HANDLERS = {
     "document.pdf.fill-form": pdf_fill_form,
     "document.pdf.mail-merge": pdf_mail_merge,
     "document.pdf.compress": pdf_compress,
+    "document.pdf.grayscale": pdf_grayscale,
     "document.pdf.compare": pdf_compare,
+    "document.compare.text": pdf_compare_text,
     "document.pdf.preflight": pdf_preflight,
     "document.pdf.booklet": pdf_booklet,
+    "document.pdf.trim-margins": pdf_trim_margins,
     "document.pdf.impose": pdf_impose,
     "document.pdf.mini-zine": pdf_mini_zine,
     "document.pdf.interleave": pdf_interleave,
@@ -2206,8 +2232,8 @@ def invoke(params):
             params.get("settings") or {}, params["output_dir"]]
     if cap in ("document.pdf.fill-form", "document.pdf.mail-merge"):
         args.append(inputs["data"]["path"])
-    elif cap in ("document.pdf.compare", "document.pdf.interleave"):
-        port = "revised" if cap == "document.pdf.compare" else "backs"
+    elif cap in ("document.pdf.compare", "document.compare.text", "document.pdf.interleave"):
+        port = "backs" if cap == "document.pdf.interleave" else "revised"
         if not inputs.get(port, {}).get("path"):
             raise ValueError(f"supply a second PDF as {port}")
         args.append(inputs[port]["path"])
@@ -2251,6 +2277,8 @@ def main():
                 fix = "use a PDF with files attached, each under its own plain file name"
             elif (req.get("params") or {}).get("capability", "").split("@")[0] == "image.convert.pdf":
                 fix = "open the named picture in an image viewer, save it again as JPEG or PNG and retry"
+            elif capability in ("document.pdf.grayscale", "document.pdf.trim-margins"):
+                fix = "use a PDF that opens without a password, and write pages as in 1,3-5"
             elif capability == "document.pdf.mini-zine":
                 fix = "use an unlocked PDF with 1 to 8 pages and no layers, and change the setting that the message names"
             elif capability == "image.convert.cross-stitch":

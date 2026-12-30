@@ -165,6 +165,15 @@ class CircleCropTests(unittest.TestCase):
                     self.assertNotEqual(edge[:3], (200, 40, 40))
                     self.assertNotEqual(edge[:3], (17, 34, 51))
 
+    def test_border_never_picks_up_hidden_color_from_clear_pixels(self):
+        for shape in ("circle", "rounded-square", "ellipse"):
+            settings = {"shape": shape, "border_width": 4}
+            with self.subTest(shape=shape):
+                red, _ = self.cut(Image.new("RGBA", (140, 140), (255, 0, 0, 0)), settings)
+                blue, _ = self.cut(Image.new("RGBA", (140, 140), (0, 0, 255, 0)), settings)
+                self.assertTrue(red.getbbox())
+                self.assertTrue(red.tobytes() == blue.tobytes())
+
     def test_is_deterministic(self):
         path = self.png("src.png", Image.new("RGB", (64, 64), (200, 40, 40)))
         a = self.invoke("image.geometry.circle-crop", {"shape": "ellipse"}, path)["result"]["outputs"]["image"]["path"]

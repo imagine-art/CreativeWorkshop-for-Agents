@@ -69,6 +69,30 @@ class ColourScienceTests(unittest.TestCase):
         with Image.open(out["path"]) as result:
             self.assertEqual(result.getpixel((4, 4)), (78, 78, 78))
 
+    def test_apply_lut_reads_32_bit_grays(self):
+        for mode, value in (("I", 32768), ("F", 0.5)):
+            with self.subTest(mode=mode):
+                photo = os.path.join(self.tmp, "deep.tif")
+                Image.new(mode, (8, 8), value).save(photo)
+                out = self.call({"method": "invoke", "params": {
+                    "capability": "image.adjust.apply-lut@1", "settings": {"preset": "identity"},
+                    "inputs": {"image": {"path": photo, "format": "tiff"}}, "output_dir": self.tmp,
+                }})[0]["result"]["outputs"]["image"]
+                with Image.open(out["path"]) as result:
+                    self.assertEqual(result.getpixel((4, 4)), (128, 128, 128))
+
+    def test_apply_lut_refuses_32_bit_values_without_a_known_brightness(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value):
+                photo = os.path.join(self.tmp, "deep.tif")
+                Image.new(mode, (8, 8), value).save(photo)
+                reply = self.call({"method": "invoke", "params": {
+                    "capability": "image.adjust.apply-lut@1", "settings": {"preset": "identity"},
+                    "inputs": {"image": {"path": photo, "format": "tiff"}}, "output_dir": self.tmp,
+                }})[0]
+                self.assertIn(note, reply.get("error", {}).get("message", ""))
+
     def test_json_with_a_byte_order_mark_is_read(self):
         spec = os.path.join(self.tmp, "marked.json")
         with open(spec, "w", encoding="utf-8-sig") as f:

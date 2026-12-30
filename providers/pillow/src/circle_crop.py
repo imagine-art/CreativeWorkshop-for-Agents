@@ -149,9 +149,8 @@ def apply_cut(tile, parsed):
     if ring is None:
         return tile
     border = Image.new("RGBA", tile.size, parsed["border_color"])
-    painted = Image.composite(border, tile, ring)
-    painted.putalpha(ImageChops.lighter(tile.getchannel("A"), ring))
-    return painted
+    border.putalpha(ring)
+    return Image.alpha_composite(tile, border)
 
 
 def place_on_canvas(tile, parsed):

@@ -19,6 +19,31 @@ def _code_hash(folder):
     return h.hexdigest()
 
 
+def _missing_outputs(step, outputs):
+    return [port for port in step["outputs"] if port not in outputs]
+
+
+def _provider_outputs(step, result, workspace):
+    if not isinstance(result, dict) or not isinstance(result.get("outputs"), dict):
+        raise ValueError("provider response must contain an outputs object")
+    provided = result["outputs"]
+    missing = _missing_outputs(step, provided)
+    if missing:
+        label = "outputs" if len(missing) > 1 else "output"
+        raise ValueError(f"provider omitted {label} " + ", ".join(repr(port) for port in missing))
+    root = Path(workspace).resolve()
+    validated = {}
+    for port in step["outputs"]:
+        out = provided[port]
+        if not isinstance(out, dict) or not isinstance(out.get("path"), str):
+            raise ValueError(f"output {port!r} needs a file path inside the step workspace")
+        path = Path(out["path"]).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            raise ValueError(f"output {port!r} must be a file inside the step workspace")
+        validated[port] = (path, out.get("props"))
+    return validated
+
+
 class Executor:
     def __init__(self, store, runtime):
         self.store, self.runtime = store, runtime
@@ -39,7 +64,19 @@ class Executor:
     def lookup(self, step, inputs):
         if not step["deterministic"]:
             return None
-        return self.store.cache_get(self.cache_key(step, inputs))
+        try:
+            cached = self.store.cache_get(self.cache_key(step, inputs))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None  # malformed cache records are misses, not successful results
+        if not isinstance(cached, dict) or _missing_outputs(step, cached):
+            return None
+        for port, spec in step["outputs"].items():
+            ref = cached[port]
+            expected = inputs[step["in_port"]]["type"] if spec["type"] == "Any" else spec["type"]
+            if not isinstance(ref, dict) or ref.get("type") != expected or any(
+                    not isinstance(ref.get(field), str) or not ref[field] for field in ("hash", "format", "path")):
+                return None
+        return {port: cached[port] for port in step["outputs"]}
 
     def execute(self, step, inputs):
         started = time.monotonic()
@@ -57,17 +94,13 @@ class Executor:
                     "settings": step["settings"],
                     "output_dir": workspace,
                 })
-                if step["out_port"] not in result["outputs"]:
-                    raise ValueError(f"provider omitted output {step['out_port']!r}")
+                validated = _provider_outputs(step, result, workspace)
                 outputs = {}
-                for port, out in result["outputs"].items():
-                    path = Path(out["path"]).resolve()
-                    if not path.is_relative_to(Path(workspace).resolve()) or not path.is_file():
-                        raise ValueError(f"output {port!r} must be a file inside the step workspace")
+                for port, (path, props) in validated.items():
                     out_type = step["outputs"][port]["type"]
                     if out_type == "Any":
                         out_type = inputs[step["in_port"]]["type"]
-                    outputs[port] = self.store.put(str(path), out_type, out.get("props"))
+                    outputs[port] = self.store.put(str(path), out_type, props)
                 if step["deterministic"]:
                     self.store.cache_put(self.cache_key(step, inputs, impl), outputs)
                 return {"outputs": outputs, "cached": False, "seconds": time.monotonic() - started,
@@ -88,9 +121,18 @@ class Executor:
         raise exc
 
     def close(self):
-        for session in self.sessions.values():
-            session.close()
-        self.sessions.clear()
+        first_error = None
+        try:
+            for session in list(self.sessions.values()):
+                try:
+                    session.close()
+                except Exception as exc:
+                    if first_error is None:
+                        first_error = exc
+        finally:
+            self.sessions.clear()
+        if first_error is not None:
+            raise first_error
 
     def _session(self, impl):
         if impl["machine"] not in self.sessions:

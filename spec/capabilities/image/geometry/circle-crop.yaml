@@ -9,7 +9,7 @@ settings:
   shape:         { type: string, enum: [circle, ellipse, rounded-square], default: circle, description: "outline of the cut" }
   diameter:      { type: integer, minimum: 0, maximum: 8192, default: 0, description: "circle or square size in pixels; 0 uses the shorter side" }
   width:         { type: integer, minimum: 0, maximum: 8192, default: 0, description: "ellipse width in pixels; 0 follows diameter" }
-  height:        { type: integer, minimum: 0, maximum: 8192, default: 0, description: "ellipse height in pixels; 0 follows diameter" }
+  height:        { type: integer, minimum: 0, maximum: 8192, default: 0, description: "ellipse height in pixels, defaulting to 72 percent of the diameter" }
   focus:         { type: string, enum: [centre, point], default: centre, description: "centre uses the middle of the picture; point uses center_x and center_y" }
   center_x:      { type: number, minimum: 0, maximum: 1, default: 0.5, description: "horizontal focus, from 0 at the left to 1 at the right, when focus is point" }
   center_y:      { type: number, minimum: 0, maximum: 1, default: 0.5, description: "vertical focus, from 0 at the top to 1 at the bottom, when focus is point" }
