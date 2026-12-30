@@ -3,12 +3,14 @@
 Whisper hears the words, the bundled voice detector hears the pauses; this file lines the two up,
 groups words into readable captions and writes WebVTT, whose inline <timestamps> carry word times.
 The same words also become a transcript: sentences as JSON with times and confidence, or plain text.
+Given the script of the recording, the captions carry its words instead, at the times they were heard.
 """
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import script  # noqa: E402
 from languages import LANGUAGES  # noqa: E402
 
 PROVIDER, VERSION = "faster-whisper", "1.2.1"
@@ -292,6 +294,64 @@ def transcribe_text(path, settings, out_dir):
     return transcribe_speech(path, settings, out_dir, plain=True)
 
 
+def read_script(path):
+    """The lines of the script, in words."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ProviderError("input.unreadable", "the script is not plain text in UTF-8",
+                            "save it again as plain text (.txt) with the encoding UTF-8") from exc
+    lines = script.read(text)
+    if not lines:
+        raise ProviderError("input.empty", "the script has no words in it",
+                            "give the words that are spoken or sung as a plain text file")
+    return lines
+
+
+def _missing_note(missing):
+    shown = "; ".join(f'"{text if len(text) <= 60 else text[:59].rstrip() + "…"}"' for text in missing[:5])
+    more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+    return f"Not heard in the recording, so not in the captions: {shown}{more}."
+
+
+def transcribe_from_script(path, s, out_dir, script_path):
+    known_language(s.get("language", "auto"))
+    lines = read_script(script_path)
+    total = sum(map(len, lines))
+    sound = decode(path)
+    speech = find_speech(sound)
+    heard, language = recognise(sound, speech, known_language(s.get("language", "auto"))) if speech else ([], None)
+    if not heard:
+        raise ProviderError("input.no-speech", "nobody was heard speaking in this recording",
+                            "use the recording of this script; for a song, take the voice out first with audio.separate.vocals")
+    if total * sum(len(w[0]) for w in heard) > script.MOST:
+        raise ProviderError("input.too-long", "the script and the recording are too long to line up in one go",
+                            "split both at the same place, for example into chapters")
+    placed, missing = script.place(lines, heard)
+    if sum(map(len, placed)) < 0.2 * total:
+        raise ProviderError("input.other-words", "the recording does not say what the script says",
+                            "check that the script belongs to this recording and is in the language that is spoken")
+    # one run of increasing times over all lines, then back into the lines
+    ordered = iter(_in_order([(*word, 1.0) for line in placed for word in line], len(sound) / RATE))
+    placed = [[next(ordered)[:3] for _ in line] for line in placed]
+    if s.get("breaks", "auto") == "lines":
+        captions = [line for line in placed if line]
+    else:
+        flat = [(word if i or word[:1].isspace() or not n else " " + word, start, end)
+                for n, line in enumerate(placed) for i, (word, start, end) in enumerate(line)]
+        captions = group(flat, int(s.get("max_chars", 42)))
+    out = os.path.join(out_dir, "captions.vtt")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(to_vtt(captions, bool(s.get("words", True))))
+    props = {"format": "vtt", "language": language, "captions": len(captions), "words": sum(map(len, placed)),
+             "missing": len(missing)}
+    if missing:
+        props["warnings"] = [_missing_note(missing)]
+    return {"subtitle": {"path": out, "format": "vtt", "props": props}}
+
+
 def detect_language(path, _settings, out_dir):
     sound = decode(path)
     speech = find_speech(sound)
@@ -310,7 +370,9 @@ HANDLERS = {
     "audio.transcribe.speech": ("audio", transcribe_speech),
     "audio.transcribe.text": ("audio", transcribe_text),
     "audio.transcribe.detect-language": ("audio", detect_language),
+    "audio.transcribe.from-script": ("audio", transcribe_from_script),
 }
+SECOND_INPUT = {"audio.transcribe.from-script": "script"}
 
 
 def invoke(params):
@@ -318,7 +380,8 @@ def invoke(params):
     if capability not in HANDLERS:
         raise ProviderError("provider.unsupported", f"this tool does not do {capability}", "check the bindings in machine.yaml")
     port, fn = HANDLERS[capability]
-    return {"outputs": fn(params["inputs"][port]["path"], params.get("settings") or {}, params["output_dir"])}
+    more = [params["inputs"][SECOND_INPUT[capability]]["path"]] if capability in SECOND_INPUT else []
+    return {"outputs": fn(params["inputs"][port]["path"], params.get("settings") or {}, params["output_dir"], *more)}
 
 
 def describe(_params):

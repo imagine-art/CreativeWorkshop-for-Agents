@@ -15,9 +15,11 @@ import wave
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(ROOT, "providers", "faster-whisper", "src", "adapter.py")
 SPEECH = os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")
+SCRIPT = os.path.join(ROOT, "conformance", "fixtures", "text", "speech-script.txt")
 TONE = os.path.join(ROOT, "conformance", "fixtures", "audio", "tone.wav")
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
+import script  # noqa: E402
 import numpy as np  # noqa: E402
 
 
@@ -234,8 +236,219 @@ class NoSound(unittest.TestCase):
                 out.mux(stream.encode())
             for capability in adapter.HANDLERS:
                 with self.assertRaises(adapter.ProviderError) as caught:
-                    adapter.invoke({"capability": capability, "inputs": {"audio": {"path": path}}, "output_dir": folder})
+                    adapter.invoke({"capability": capability, "output_dir": folder,
+                                    "inputs": {"audio": {"path": path}, "script": {"path": SCRIPT}}})
                 self.assertEqual(caught.exception.code, "input.no-sound")
+
+
+class FromScript(unittest.TestCase):
+    """audio.transcribe.from-script on what the real model hears. It listens once, and every script uses that."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        folder = cls.tmp.name
+        with open(SCRIPT, encoding="utf-8") as f:
+            whole = f.read()
+        lines = whole.splitlines()
+        scripts = {
+            "whole": whole,
+            "names": whole.replace("Americans", "Amerikanz").replace("country", "Kountry"),
+            "extra": "[Applause]\n" + lines[0] + "\nThis paragraph was cut before anybody read it aloud.\n" + "\n".join(lines[1:]),
+            "part": lines[2],
+            "other": "Preheat the oven, then whisk three eggs with sugar until the mixture turns pale and thick.",
+            "blank": "  \n[music]\n--\n",
+        }
+        file = lambda name: os.path.join(folder, name + ".txt")  # noqa: E731
+        for name, text in scripts.items():
+            with open(file(name), "w", encoding="utf-8") as f:
+                f.write(text)
+        with open(file("utf-16"), "w", encoding="utf-16") as f:
+            f.write(whole)
+        with open(file("latin"), "wb") as f:
+            f.write("déjà vu".encode("latin-1"))
+        lyrics = {"breaks": "lines"}
+        calls = {
+            "whole": (SPEECH, SCRIPT, {}), "lines": (SPEECH, SCRIPT, lyrics),
+            "plain": (SPEECH, SCRIPT, {"breaks": "lines", "words": False}), "short": (SPEECH, SCRIPT, {"max_chars": 20}),
+            "utf-16": (SPEECH, file("utf-16"), lyrics), "names": (SPEECH, file("names"), lyrics),
+            "extra": (SPEECH, file("extra"), lyrics), "part": (SPEECH, file("part"), lyrics),
+            "other": (SPEECH, file("other"), {}), "blank": (SPEECH, file("blank"), {}), "latin": (SPEECH, file("latin"), {}),
+            "tone": (TONE, SCRIPT, {}), "klingon": (SPEECH, SCRIPT, {"language": "klingon"}),
+        }
+        listen, heard = adapter.recognise, []
+
+        def once(*args):
+            heard[:] = heard or [listen(*args)]
+            return heard[0]
+
+        cls.replies = {}
+        adapter.recognise = once
+        try:
+            for name, (audio, text, settings) in calls.items():
+                try:
+                    cls.replies[name] = {"result": adapter.invoke({
+                        "capability": "audio.transcribe.from-script@1", "output_dir": tempfile.mkdtemp(dir=folder),
+                        "inputs": {"audio": {"path": audio}, "script": {"path": text}},
+                        "settings": {"language": "en", **settings}})}
+                except adapter.ProviderError as exc:
+                    cls.replies[name] = {"error": {"data": {"code": exc.code, "fix": exc.fix}}}
+        finally:
+            adapter.recognise = listen
+        cls.lines = lines
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def props(self, name):
+        self.assertIn("result", self.replies[name], self.replies[name])
+        return self.replies[name]["result"]["outputs"]["subtitle"]["props"]
+
+    def captions(self, name):
+        """[(start, end, text)], without the word times."""
+        self.props(name)
+        with open(self.replies[name]["result"]["outputs"]["subtitle"]["path"], encoding="utf-8") as f:
+            self.raw = f.read()
+        seconds = lambda t: sum(float(p) * 60 ** i for i, p in enumerate(reversed(t.split(":"))))  # noqa: E731
+        found = re.findall(r"^(\S+) --> (\S+)\n(.+)$", self.raw, re.M)
+        return [(seconds(a), seconds(b), re.sub(r"<[^>]+>", "", text)) for a, b, text in found]
+
+    def test_keeps_the_script_and_starts_each_line_when_it_is_said(self):
+        found = self.captions("lines")
+        self.assertEqual([text for _, _, text in found], self.lines)
+        # Kennedy pauses until 3.29 s before "ask not", and until 8.18 s before "ask what you can do"
+        for (start, _, _), spoken in zip(found[1:], (3.29, 8.18)):
+            self.assertAlmostEqual(start, spoken, delta=0.1)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(found, found[1:])), found)
+        self.assertEqual(self.raw.count("<00:00:"), 22 - 3)       # every word but the first of each line
+        self.assertEqual((self.props("lines")["words"], self.props("lines")["missing"]), (22, 0))
+        self.assertNotIn("warnings", self.props("lines"))
+
+    def test_captions_of_a_readable_length_hold_the_same_words(self):
+        for name, longest in (("whole", 42), ("short", 20)):
+            found = [text for _, _, text in self.captions(name)]
+            self.assertEqual(" ".join(found), " ".join(self.lines))
+            self.assertLessEqual(max(map(len, found)), longest)
+
+    def test_word_times_can_be_left_out(self):
+        self.assertEqual([c[2] for c in self.captions("plain")], self.lines)
+        self.assertNotIn("<", self.raw)
+
+    def test_spelling_that_differs_from_what_is_heard_is_kept_and_keeps_its_time(self):
+        usual, found = self.captions("lines"), self.captions("names")
+        self.assertIn("Amerikanz", found[0][2])
+        self.assertIn("Kountry", found[2][2])
+        for a, b in zip(usual, found):
+            self.assertAlmostEqual(a[0], b[0], delta=0.05)
+            self.assertAlmostEqual(a[1], b[1], delta=0.05)
+
+    def test_a_line_nobody_said_is_left_out_and_named(self):
+        self.assertEqual(self.captions("extra"), self.captions("lines"))
+        self.assertEqual(self.props("extra")["missing"], 1)
+        warning, = self.props("extra")["warnings"]
+        self.assertIn("This paragraph was cut", warning)
+        self.assertNotIn("Applause", warning)
+
+    def test_a_script_of_only_the_last_part_lands_there(self):
+        (start, _, text), = self.captions("part")
+        self.assertEqual(text, self.lines[2])
+        self.assertAlmostEqual(start, 8.18, delta=0.1)
+
+    def test_a_script_saved_by_notepad_as_unicode_works(self):
+        self.assertEqual(self.captions("utf-16"), self.captions("lines"))
+
+    def test_what_cannot_work_says_why(self):
+        for name, code in (("other", "input.other-words"), ("blank", "input.empty"), ("latin", "input.unreadable"),
+                           ("tone", "input.no-speech"), ("klingon", "setting.invalid")):
+            self.assertIn("error", self.replies[name], name)
+            self.assertEqual(self.replies[name]["error"]["data"]["code"], code)
+            self.assertTrue(self.replies[name]["error"]["data"]["fix"])
+
+
+class LiningUp(unittest.TestCase):
+    """The script against made-up heard words, half a second each."""
+
+    def heard(self, text, gaps=()):
+        out, now = [], 0.0
+        for i, word in enumerate(text.split()):
+            now += dict(gaps).get(i, 0)
+            out.append((" " + word, now, now + .5, .9))
+            now += .5
+        return out
+
+    def place(self, text, heard):
+        placed, missing = script.place(script.read(text), heard)
+        flat = [word for line in placed for word in line]
+        self.assertTrue(all(w[1] < w[2] for w in flat), flat)
+        self.assertTrue(all(a[2] <= b[1] + 1e-6 for a, b in zip(flat, flat[1:])), flat)
+        return placed, missing
+
+    def start(self, placed, word):
+        return next(w[1] for line in placed for w in line if script.key(w[0]) == script.key(word))
+
+    def test_case_punctuation_and_accents_do_not_matter(self):
+        placed, missing = self.place("Café, OPEN — today!", self.heard("cafe open today"))
+        self.assertEqual([w[0].strip() for w in placed[0]], ["Café,", "OPEN —", "today!"])
+        self.assertEqual([w[1] for w in placed[0]], [0, .5, 1])
+        self.assertEqual(missing, [])
+
+    def test_a_number_heard_as_words_and_words_heard_as_a_number(self):
+        placed, _ = self.place("It was 1961 in Berlin", self.heard("it was nineteen sixty one in berlin"))
+        self.assertEqual((self.start(placed, "1961"), self.start(placed, "in")), (1.0, 2.5))
+        placed, _ = self.place("It was nineteen sixty one in Berlin", self.heard("it was 1961 in berlin"))
+        self.assertEqual((self.start(placed, "nineteen"), self.start(placed, "in")), (1.0, 1.5))
+
+    def test_a_word_the_recogniser_skipped_stays_beside_its_neighbour(self):
+        placed, missing = self.place("we really do love it", self.heard("we do love it", [(1, 4)]))
+        self.assertEqual((len(placed[0]), missing), (5, []))
+        self.assertLess(self.start(placed, "really"), 1)          # not adrift in the four seconds of silence
+        self.assertEqual(self.start(placed, "do"), 4.5)
+
+    def test_words_that_are_not_in_the_script_move_nothing(self):
+        placed, _ = self.place("Welcome back.\nToday we paint.", self.heard("welcome back um so okay today we paint"))
+        self.assertEqual(self.start(placed, "Today"), 2.5)
+
+    def test_a_repeated_chorus_gets_a_time_for_every_repeat(self):
+        song = "la la my heart\nwalking home alone\nla la my heart"
+        placed, _ = self.place(song, self.heard(song.replace("\n", " "), [(4, 3), (7, 5)]))
+        self.assertEqual([line[0][1] for line in placed], [0, 5.0, 11.5])
+
+    def test_a_paragraph_replaced_by_other_words_is_not_said(self):
+        placed, missing = self.place(
+            "Good evening everyone. Quarterly revenue climbed by twelve percent overall. Thank you for coming.",
+            self.heard("good evening everyone my dog just jumped onto this big table thank you for coming"))
+        self.assertEqual(missing, ["Quarterly revenue climbed by twelve percent overall."])
+        self.assertEqual(self.start(placed, "Thank"), 5.5)
+
+    def test_writing_without_spaces_is_lined_up_by_character(self):
+        heard = [("今日は", 0, .9, .9), ("天気が", 1, 1.9, .9), ("いい", 2, 2.6, .9)]
+        placed, missing = self.place("今日は、天気がいい。", heard)
+        self.assertEqual("".join(w[0] for w in placed[0]), "今日は、天気がいい。")
+        self.assertAlmostEqual(self.start(placed, "天"), 1.0)
+        self.assertEqual(missing, [])
+
+    def test_urdu_and_hindi_words_stay_whole(self):
+        for text in ("یہ میری کتاب ہے۔", "यह मेरी किताब है।", "สวัสดี"):
+            self.assertEqual("".join(script.read(text)[0]), text)
+        self.assertEqual(len(script.read("یہ میری کتاب ہے۔")[0]), 4)
+        self.assertEqual(len(script.read("यह मेरी किताब है।")[0]), 4)
+        placed, _ = self.place("یہ میری کتاب ہے۔", self.heard("یہ میری کتاب ہے"))
+        self.assertEqual([w[1] for w in placed[0]], [0, .5, 1, 1.5])
+
+    def test_notes_and_dashes_are_not_words(self):
+        self.assertEqual(script.read("[Verse 1]\n- Hello there [laughs]\n\n***\n"), [["- Hello", " there"]])
+
+    def test_an_hour_long_script_lines_up_quickly(self):
+        import random
+        import time
+        pick = random.Random(7)
+        words = [f"w{pick.randint(0, 900)}" for _ in range(9000)]
+        lines = "\n".join(" ".join(words[i:i + 9]) for i in range(0, 9000, 9))
+        begin = time.monotonic()
+        placed, missing = self.place(lines, self.heard(" ".join(words)))
+        self.assertLess(time.monotonic() - begin, 30)
+        self.assertEqual((missing, placed[-1][-1][1]), ([], 4499.5))
 
 
 class Sentences(unittest.TestCase):

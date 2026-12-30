@@ -55,6 +55,7 @@ CAPABILITY_FIXTURES = {
     "vector.convert.icon-font": os.path.join(ROOT, "conformance", "fixtures", "archive", "icons.zip"),
     "image.layers.to-psd": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.ai"),
     "audio.edit.fit-length": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
+    "audio.transcribe.from-script": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.restore.enhance-speech": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "document.convert.markup": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
@@ -93,6 +94,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "document.pdf.mail-merge": {"data": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv")},
     "video.color.match-look": {"reference": FIXTURES["Video"]},
     "video.audio.match-mix": {"reference": FIXTURES["Video"]},
+    "audio.transcribe.from-script": {"script": os.path.join(ROOT, "conformance", "fixtures", "text", "speech-script.txt")},
     "video.audio.sync": {"audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.timeline.multicam": {"audio": None, "edit": None},
     "video.timeline.export-edit": {

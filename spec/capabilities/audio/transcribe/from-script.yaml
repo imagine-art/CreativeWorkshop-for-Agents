@@ -1,0 +1,14 @@
+capability: audio.transcribe.from-script
+version: 1.0.0
+summary: Time a script or song lyrics to its recording, making captions that keep your exact words, names and spelling, with the moment each word is said.
+inputs:
+  audio:  { type: Audio, primary: true }
+  script: { type: Text, description: "the words that are spoken or sung, as plain text; notes in [square brackets] are left out" }
+outputs:
+  subtitle: { type: Subtitle, primary: true }
+settings:
+  language:  { type: string, default: auto, description: "spoken language as a code such as en, ur or es; auto detects it" }
+  breaks:    { type: string, enum: [auto, lines], default: auto, description: "auto makes captions of an even, readable length; lines keeps every line of the script as one caption, as lyrics need" }
+  max_chars: { type: integer, minimum: 10, maximum: 120, default: 42, description: "longest caption line, in characters, when breaks is auto" }
+  words:     { type: boolean, default: true, description: "keep the time of every word inside each caption, so words can light up as they are said" }
+deterministic: true

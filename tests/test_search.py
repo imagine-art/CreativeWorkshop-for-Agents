@@ -60,6 +60,8 @@ FIRST = {
     "plain text transcript": "audio.transcribe.text",
     "what language is spoken": "audio.transcribe.detect-language",
     "write subtitles from speech": "audio.transcribe.subtitles",
+    "captions from a script": "audio.transcribe.from-script",
+    "time lyrics to a song": "audio.transcribe.from-script",
     "pdf to word": "document.convert.pdf-to-docx",
     "unlock pdf": "document.pdf.decrypt",
     "sign a pdf": "document.sign.apply",
@@ -106,6 +108,7 @@ NEAR_THE_TOP = {
     "remove echo from a recording": "audio.restore.dereverb",
     "wide angle distortion": "image.restore.lens-correction",
     "color fringing": "image.restore.lens-correction",
+    "sync lyrics with a song": "audio.transcribe.from-script",
     "one page zine": "document.pdf.mini-zine",
     "8 page zine from one sheet": "document.pdf.mini-zine",
 }
