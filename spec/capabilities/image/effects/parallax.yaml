@@ -1,0 +1,16 @@
+capability: image.effects.parallax
+version: 1.0.0
+summary: Make a 3D photo video from one picture and its depth map, so that near things move further than far ones, as if the camera moved (depth parallax).
+inputs:
+  image: { type: Image, primary: true }
+  depth: { type: Image, description: "depth map of the same picture, brighter is nearer, such as image.analyze.depth writes" }
+outputs:
+  video: { type: Video, primary: true, description: "silent MP4 of the camera moving around the picture" }
+settings:
+  motion: { type: string, enum: [sway, rise, orbit, push-in], default: sway, description: "sway moves side to side, rise up and down, orbit in an ellipse; these three loop without a jump. push-in moves towards the picture" }
+  strength: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how far the camera moves; strong moves stretch the background more at the edges of near things" }
+  focus: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "the depth that stays in place, from 0 (farthest) to 1 (nearest)" }
+  duration: { type: number, minimum: 0.5, maximum: 30, default: 4, description: "seconds; one full move" }
+  fps: { type: number, minimum: 1, maximum: 60, default: 30, description: "frames per second" }
+  size: { type: integer, minimum: 64, maximum: 4096, default: 1920, description: "longest side of the video in pixels; a smaller picture is not enlarged" }
+deterministic: true

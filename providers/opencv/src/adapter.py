@@ -420,12 +420,29 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
+def parallax_photo(path, settings, out_dir, depth):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import parallax
+    import photos
+    import portrait
+    try:
+        return {"video": parallax.make(path, depth, settings, out_dir)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "check the photo and its depth map. To make the map: "
+                            "bin/cw run image.analyze.depth <photo>") from exc
+
+
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
+            "image.effects.parallax": ("image", parallax_photo),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),
