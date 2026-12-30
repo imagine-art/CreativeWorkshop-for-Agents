@@ -141,8 +141,10 @@ def backdrop(path, size):
     width, height = size
     fill = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
     graph = f"[0:v]{fill},format=rgba[p];color=black:s={width}x{height},format=rgba[b];[b][p]overlay=format=rgb:shortest=1"
-    raw = subprocess.run([ffmpeg(), "-v", "error", "-i", path, "-filter_complex", graph, "-frames:v", "1",
+    raw = subprocess.run([ffmpeg(), "-v", "error", "-i", path, "-filter_complex", graph, "-frames:v", "2",
                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    if len(raw) > width * height * 3:       # a second frame came: an animation or a video, not a picture
+        raise ValueError("the background has more than one frame; choose one still picture, such as a saved frame")
     if len(raw) != width * height * 3:
         raise ValueError("the background picture could not be read")
     return np.frombuffer(raw, np.uint8).reshape(height, width, 3).astype(np.float32) / 255

@@ -68,6 +68,13 @@ class RemoveBackground(unittest.TestCase):
         peak = np.argmax(np.abs(np.fft.rfft(samples))) * 16000 / len(samples)
         self.assertAlmostEqual(peak, 440, delta=2)
 
+    def test_a_moving_picture_behind_the_people_is_refused(self):
+        for name in ("moving.gif", "moving.png", "moving.mp4"):
+            path = self.path(name)
+            make("-f", "lavfi", "-i", "testsrc2=s=160x120:r=5:d=1", *(["-f", "apng"] if name.endswith("png") else []), path)
+            error = self.cut_out(picture=path)
+            self.assertIn("more than one frame", error.get("message", ""), name)
+
     def test_webm_is_repeatable_with_audio(self):
         with open(self.cut_out()["path"], "rb") as first, open(self.cut_out()["path"], "rb") as second:
             self.assertEqual(first.read(), second.read())
