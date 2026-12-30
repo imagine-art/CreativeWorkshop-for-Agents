@@ -199,7 +199,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/deeplook"><img src="https://github.com/deeplook.png?size=52" width="26" height="26" alt="deeplook" title="deeplook: svglib · powers 1 utility"></a>
 <a href="https://github.com/elalish"><img src="https://github.com/elalish.png?size=52" width="26" height="26" alt="elalish" title="elalish: manifold, manifold · powers 13 utilities"></a>
 <a href="https://github.com/facelessuser"><img src="https://github.com/facelessuser.png?size=52" width="26" height="26" alt="facelessuser" title="facelessuser: coloraide · powers 10 utilities"></a>
-<a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg · powers 99 utilities"></a>
+<a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg · powers 100 utilities"></a>
 <a href="https://github.com/fgnt"><img src="https://github.com/fgnt.png?size=52" width="26" height="26" alt="fgnt" title="fgnt: nara_wpe · powers 1 utility"></a>
 <a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fontspector, fonttools, skia-pathops, skia-pathops, fonttools · powers 28 utilities"></a>
 <a href="https://github.com/h2non"><img src="https://github.com/h2non.png?size=52" width="26" height="26" alt="h2non" title="h2non: filetype.py · powers 2 utilities"></a>
@@ -209,7 +209,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/hMatoba"><img src="https://github.com/hMatoba.png?size=52" width="26" height="26" alt="hMatoba" title="hMatoba: Piexif · powers 3 utilities"></a>
 <a href="https://github.com/huggingface"><img src="https://github.com/huggingface.png?size=52" width="26" height="26" alt="huggingface" title="huggingface: transformers · powers 1 utility"></a>
 <a href="https://github.com/inkstitch"><img src="https://github.com/inkstitch.png?size=52" width="26" height="26" alt="inkstitch" title="inkstitch: pystitch · powers 2 utilities"></a>
-<a href="https://github.com/itfoundry"><img src="https://github.com/itfoundry.png?size=52" width="26" height="26" alt="itfoundry" title="itfoundry: Poppins · powers 99 utilities"></a>
+<a href="https://github.com/itfoundry"><img src="https://github.com/itfoundry.png?size=52" width="26" height="26" alt="itfoundry" title="itfoundry: Poppins · powers 100 utilities"></a>
 <a href="https://github.com/jgm"><img src="https://github.com/jgm.png?size=52" width="26" height="26" alt="jgm" title="jgm: pandoc · powers 1 utility"></a>
 <a href="https://github.com/JohannesBuchner"><img src="https://github.com/JohannesBuchner.png?size=52" width="26" height="26" alt="JohannesBuchner" title="JohannesBuchner: imagehash · powers 3 utilities"></a>
 <a href="https://github.com/jsvine"><img src="https://github.com/jsvine.png?size=52" width="26" height="26" alt="jsvine" title="jsvine: pdfplumber · powers 1 utility"></a>

@@ -1,0 +1,21 @@
+capability: audio.generate.metronome
+version: 1.0.0
+summary: Make a metronome click track with a time signature, accents, subdivisions, and an optional tempo ramp.
+inputs:
+  spec: { type: Data, primary: true }
+outputs:
+  audio: { type: Audio, primary: true }
+settings:
+  bpm:            { type: number, minimum: 30, maximum: 240, default: 120, description: "starting tempo in beats per minute" }
+  end_bpm:        { type: number, minimum: 0, maximum: 240, default: 0, description: "tempo at the last beat; 0 keeps a steady tempo" }
+  beats:          { type: integer, minimum: 0, maximum: 256, default: 8, description: "how many main beats to write; ignored when bars is set" }
+  bars:           { type: integer, minimum: 0, maximum: 64, default: 0, description: "how many bars to write; 0 uses beats instead" }
+  signature:      { type: string, enum: [2/4, 3/4, 4/4, 5/4, 6/8, 7/8], default: 4/4, description: "time signature that sets the bar length and default accent" }
+  accent_every:   { type: integer, minimum: 1, maximum: 16, default: 4, description: "accent every Nth beat when accent_pattern is empty" }
+  accent_pattern: { type: string, default: "", description: "comma-separated accents for one bar, such as 1,0,0,0" }
+  subdivision:    { type: integer, minimum: 1, maximum: 4, default: 1, description: "clicks inside each beat: 1 is the beat alone, 2 is eighths, 3 is triplets" }
+  count_in:       { type: integer, minimum: 0, maximum: 4, default: 0, description: "bars of count-in clicks before the main pattern" }
+  sound:          { type: string, enum: [wood, beep, stick, digital], default: wood, description: "click voice" }
+  sample_rate:    { type: integer, enum: [22050, 44100, 48000], default: 44100, description: "output sample rate" }
+  click_ms:       { type: number, minimum: 8, maximum: 120, default: 35, description: "length of each click in milliseconds" }
+deterministic: true

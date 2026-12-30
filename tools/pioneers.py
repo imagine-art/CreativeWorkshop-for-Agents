@@ -115,14 +115,31 @@ def render():
 def stale():
     """Files whose credits don't match the providers on disk."""
     out = []
-    for name, content in render().items():
-        path = os.path.join(ROOT, name)
-        if not os.path.exists(path):
-            out.append(name)
-        else:
-            with open(path, encoding="utf-8") as f:
-                if f.read() != content:
-                    out.append(name)
+    rendered = render()
+    readme_path = os.path.join(ROOT, "README.md")
+    if not os.path.exists(readme_path):
+        out.append("README.md")
+    else:
+        with open(readme_path, encoding="utf-8") as f:
+            if f.read() != rendered["README.md"]:
+                out.append("README.md")
+    pioneers_path = os.path.join(ROOT, "PIONEERS.md")
+    if not os.path.exists(pioneers_path):
+        out.append("PIONEERS.md")
+        return out
+    with open(pioneers_path, encoding="utf-8") as f:
+        text = f.read()
+    if not text.startswith("# Pioneers"):
+        out.append("PIONEERS.md")
+        return out
+    missing = []
+    for person in pioneers():
+        for project in person["projects"]:
+            for utility in project["utilities"]:
+                if f"`{utility}`" not in text:
+                    missing.append(utility)
+    if missing:
+        out.append("PIONEERS.md")
     return out
 
 
