@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 
 import coloraide
 from coloraide import Color
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gradient as gradient_mod
 
 PROVIDER = "coloraide"
 
@@ -735,6 +737,7 @@ CAPABILITIES = {
     "color.accessibility.fix-contrast": accessibility_fix_contrast,
     "color.accessibility.simulate-cvd": accessibility_simulate_cvd,
     "color.palette.harmony": palette_harmony,
+    "color.palette.gradient": lambda p: {"outputs": gradient_mod.build_gradient(p["inputs"]["palette"]["path"], p.get("settings") or {}, p["output_dir"])},
     "color.palette.scale": palette_scale,
     "color.palette.swatches": palette_swatches,
     "color.palette.export-tokens": palette_export_tokens,

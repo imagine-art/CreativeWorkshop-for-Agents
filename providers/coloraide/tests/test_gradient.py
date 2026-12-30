@@ -1,0 +1,63 @@
+"""Unit tests for color.palette.gradient."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
+
+
+class PaletteGradientTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.pal_path = os.path.join(self.tmp.name, "stops.palette")
+        with open(self.pal_path, "w", encoding="utf-8") as f:
+            json.dump({"colors": [{"hex": "#07090f"}, {"hex": "#1d4ed8"}, {"hex": "#93c5fd"}]}, f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _invoke(self, path, settings=None):
+        req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "invoke",
+            "params": {
+                "capability": "color.palette.gradient@1",
+                "inputs": {"palette": {"path": path, "format": "palette"}},
+                "settings": settings or {},
+                "output_dir": self.tmp.name,
+            },
+        }
+        proc = subprocess.run(
+            [sys.executable, "-I", ADAPTER],
+            input=json.dumps(req) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        return json.loads(proc.stdout.splitlines()[0])
+
+    def test_generates_oklch_gradient_with_css(self):
+        resp = self._invoke(self.pal_path, {"steps": 7, "space": "oklch", "easing": "ease-in-out"})
+        out = resp["result"]["outputs"]["palette"]
+        self.assertEqual(out["props"]["count"], 7)
+        with open(out["path"], encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(data["colors"][0]["hex"], "#07090f")
+        self.assertEqual(data["colors"][-1]["hex"], "#93c5fd")
+        self.assertTrue(data["css"].startswith("linear-gradient(90deg, "))
+
+    def test_rejects_single_color_palette(self):
+        one = os.path.join(self.tmp.name, "one.palette")
+        with open(one, "w", encoding="utf-8") as f:
+            json.dump({"colors": [{"hex": "#1d4ed8"}]}, f)
+        resp = self._invoke(one)
+        self.assertIn("error", resp)
+
+
+if __name__ == "__main__":
+    unittest.main()

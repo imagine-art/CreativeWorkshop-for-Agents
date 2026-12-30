@@ -24,6 +24,7 @@ bindings:
   - color.accessibility.simulate-cvd@1
   - color.palette.harmony@1
   - color.palette.scale@1
+  - color.palette.gradient@1
   - color.palette.swatches@1
   - color.palette.export-tokens@1
   - color.generate.pattern@1

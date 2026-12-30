@@ -677,5 +677,8 @@ class Patterns(unittest.TestCase):
         self.assertEqual(self.make(colors=[])["data"]["code"], "provider.failed")
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_gradient import PaletteGradientTests  # noqa: E402,F401
+
 if __name__ == "__main__":
     unittest.main()
