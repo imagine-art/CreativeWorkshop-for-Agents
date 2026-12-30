@@ -939,6 +939,19 @@ class Adapter(unittest.TestCase):
                     self.assertIn("single-frame", result["error"]["data"]["message"])
                     self.assertFalse(os.path.exists(os.path.join(self.dir, "image.png")))
 
+    def test_print_sheets_and_icon_sets_reject_animations_and_pages_before_writing(self):
+        frames = [Image.new("RGB", (64, 64), c) for c in ("red", "blue", "green")]
+        for ext in ("gif", "webp", "png", "tiff"):
+            path = os.path.join(self.dir, f"moving.{ext}")
+            frames[0].save(path, save_all=True, append_images=frames[1:], duration=100)
+            for capability in ("image.composite.print-sheet", "image.web.icon-set"):
+                with self.subTest(ext=ext, capability=capability):
+                    before = set(os.listdir(self.dir))
+                    result = self.invoke(capability, {}, path)
+                    self.assertNotIn("result", result)
+                    self.assertIn("single-frame", result["error"]["data"]["message"])
+                    self.assertEqual(set(os.listdir(self.dir)), before)
+
     def mpo(self, size, kind=0):
         """A 32 by 16 photo with a second picture. The kind is the type that the file gives the second one."""
         path = os.path.join(self.dir, "phone.jpg")
