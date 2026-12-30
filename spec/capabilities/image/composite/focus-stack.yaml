@@ -1,0 +1,13 @@
+capability: image.composite.focus-stack
+version: 1.0.0
+summary: Combine photos focused at different distances into one that is sharp from front to back, for products, jewellery, insects and landscapes.
+inputs:
+  image: { type: Image, primary: true, description: "one photo of the series" }
+  following: { type: Image, description: "the same view with the focus nearer or farther, at the same size" }
+outputs:
+  image: { type: Image, primary: true, description: "one picture with the sharp parts of all of them" }
+settings:
+  extra_images: { type: string, default: "", description: "comma-separated paths to the rest of the series, in the order they were taken" }
+  align: { type: boolean, default: true, description: "line the photos up, as a lens zooms a little while it focuses, and trim the edges they do not share; turn off to keep the full size" }
+  smooth: { type: integer, minimum: 1, maximum: 20, default: 2, description: "raise it when noise or a plain background gets blotchy, lower it for hair and fine threads" }
+deterministic: true

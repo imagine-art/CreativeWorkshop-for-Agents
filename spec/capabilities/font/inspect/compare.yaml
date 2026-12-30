@@ -1,0 +1,11 @@
+capability: font.inspect.compare
+version: 1.0.0
+summary: Compare two versions of a font, and find out whether your text and layouts will move before you switch.
+inputs:
+  font: { type: Font, primary: true, description: "the font you use now" }
+  other: { type: Font, description: "the new version, or another font you think of using" }
+outputs:
+  report: { type: Data, primary: true, description: "what it means for your text in plain words, then the characters that are gone, new, wider or redrawn, the line height, the features and the names" }
+settings:
+  tolerance: { type: number, minimum: 0, maximum: 10, default: 0.1, description: "differences smaller than this percentage of the type size are rounding and do not count" }
+deterministic: true

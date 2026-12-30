@@ -301,6 +301,28 @@ class SparseSourceTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class ExecutorCloseTests(unittest.TestCase):
+    def test_closes_every_session_clears_registry_and_raises_first_error(self):
+        spec = importlib.util.spec_from_file_location(
+            "cw_executor_close_test", os.path.join(ROOT, "modules", "executor-local", "src", "machine.py"))
+        executor_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(executor_mod)
+        executor = executor_mod.Executor(mock.Mock(), mock.Mock())
+        first_error = RuntimeError("session close failed")
+        sessions = [mock.Mock(), mock.Mock(), mock.Mock()]
+        sessions[1].close.side_effect = first_error
+        sessions[2].close.side_effect = ValueError("later failure")
+        executor.sessions = {str(index): session for index, session in enumerate(sessions)}
+
+        with self.assertRaises(RuntimeError) as caught:
+            executor.close()
+
+        self.assertIs(caught.exception, first_error)
+        for session in sessions:
+            session.close.assert_called_once_with()
+        self.assertEqual(executor.sessions, {})
+
+
 class BinaryProvisionTests(unittest.TestCase):
     def setUp(self):
         self.mod = _load_runtime()

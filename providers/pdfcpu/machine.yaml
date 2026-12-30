@@ -1,7 +1,7 @@
 machine: pdfcpu
 kind: provider
 implements: provider-protocol@1
-summary: Fast PDF page manipulation, rotation, encryption, watermarking, page numbers, and forms.
+summary: Fast PDF page manipulation, rotation, encryption, watermarking, page numbers, navigation labels, and forms.
 
 upstream:
   repo: https://github.com/pdfcpu/pdfcpu
@@ -54,10 +54,11 @@ bindings:
   - document.pdf.split@1
   - document.pdf.encrypt@1
   - document.pdf.page-numbers@1
+  - document.pdf.page-labels@1
   - document.pdf.watermark@1
   - document.pdf.read-form@1
 
-version: 0.3.2
+version: 0.4.0
 status: experimental
 license: Apache-2.0
 maintainers: []
