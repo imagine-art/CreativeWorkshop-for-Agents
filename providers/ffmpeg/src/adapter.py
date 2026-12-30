@@ -29,6 +29,7 @@ import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
 import subtitle_sync  # noqa: E402
 import sound_mix  # noqa: E402
+import mono_compat  # noqa: E402
 import package_stream as streams  # noqa: E402
 import sprite_sheet as sprites  # noqa: E402
 import speed_ramp as ramps  # noqa: E402
@@ -330,6 +331,19 @@ def audio_analyze_loudness(inp, s, out_dir):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"loudness": {"path": path, "format": "json", "props": data}}
+
+
+def audio_analyze_mono_compatibility(inp, s, out_dir):
+    info = _probe(inp)
+    try:
+        report = mono_compat.analyze(FFMPEG, inp, info["channels"], info["sample_rate"], s)
+    except mono_compat.AnalysisError as exc:
+        raise Stop(exc.code, str(exc), exc.fix) from exc
+    path = os.path.join(out_dir, "mono-compatibility.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+    return {"report": {"path": path, "format": "json", "props": {
+        "warning_intervals": report["summary"]["warning_intervals"]}}}
 
 
 def audio_analyze_clipping(inp, s, out_dir):
@@ -4596,6 +4610,7 @@ def video_audio_match_mix(inp, s, out_dir, reference=None, blueprint=None):
 
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
+    "audio.analyze.mono-compatibility": ("audio", audio_analyze_mono_compatibility),
     "audio.analyze.clipping": ("audio", audio_analyze_clipping),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
     "audio.analyze.spectrogram": ("audio", audio_analyze_spectrogram),

@@ -74,6 +74,11 @@ class PictureTests(Files):
         self.assertEqual(self.draw("x", "a.txt", language="Rust")[2]["language"], "Rust")
         self.stops("setting.invalid", "x", language="klingon")
 
+    def test_yaml_tokens_inherit_their_parent_style(self):
+        root, _, props = self.draw("name: workshop", "a.yaml")
+        self.assertEqual(props["language"], "YAML")
+        self.assertTrue(spots(root))
+
     def test_letters_stand_on_a_grid(self):
         first, second = (spots(self.draw(text, "a.txt", window=False, margin=0)[0])[0] for text in ("H\n", "    H\n"))
         self.assertAlmostEqual(second[1] - first[1], 4 * 0.6 * 24, delta=0.1)

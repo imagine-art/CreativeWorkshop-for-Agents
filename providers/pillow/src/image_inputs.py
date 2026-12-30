@@ -1,6 +1,7 @@
 """Image loading, bit depth and built-in font checks shared by the Pillow tools."""
 import math
 from array import array
+from contextlib import contextmanager
 
 from PIL import ExifTags, Image, ImageFont
 
@@ -47,8 +48,16 @@ def _several_frames(image):
         image.seek(0)
 
 
+@contextmanager
+def _reading(path):
+    """Image.open through an open file. Given a path, Pillow 13.0 maps an uncompressed TIFF into memory and scrambles
+    one that is turned on its side (python-pillow/Pillow#10220). Fixed in Pillow 13.1."""
+    with open(path, "rb") as file, Image.open(file) as image:
+        yield image
+
+
 def _open(ref, *, require_single_frame=False):
-    with Image.open(ref["path"]) as im:
+    with _reading(ref["path"]) as im:
         if require_single_frame and _several_frames(im):
             raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         fmt = "JPEG" if im.format == "MPO" else im.format          # what is kept of it is an ordinary JPEG

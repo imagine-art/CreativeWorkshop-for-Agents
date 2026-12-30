@@ -7,7 +7,7 @@ inputs:
 outputs:
   vector: { type: Vector, primary: true, description: "the picture, with its letters as outlines" }
 settings:
-  language:     { type: string, default: auto, description: "such as python, js, html or bash; auto goes by the file name, then by the text" }
+  language:     { type: string, default: auto, description: "such as python, js, html or bash; auto uses the file extension, then the text" }
   theme:        { type: string, enum: [dark, light, night, warm, paper, contrast], default: dark }
   title:        { type: string, default: "", description: "words in the bar at the top, such as the file name" }
   window:       { type: boolean, default: true, description: "draw the bar of a window with three buttons" }

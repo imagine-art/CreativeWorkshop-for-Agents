@@ -38,6 +38,30 @@ class Img2TextureTests(unittest.TestCase):
         self.assertGreater(img["props"]["width"], 100)
         self.assertGreater(img["props"]["height"], 100)
 
+    def test_32_bit_grays_keep_their_brightness(self):
+        for mode, value in (("I", 32768), ("F", 0.5)):
+            with self.subTest(mode=mode):
+                path = os.path.join(self.tmp, "deep.tif")
+                Image.new(mode, (40, 30), value).save(path)
+                out = self.call({"method": "invoke", "params": {
+                    "capability": "material.texture.make-tileable@1", "inputs": {"image": {"path": path}},
+                    "output_dir": self.tmp,
+                }})[0]["result"]["outputs"]["image"]
+                with Image.open(out["path"]) as result:
+                    self.assertAlmostEqual(result.getpixel((5, 5))[0], 128, delta=1)
+
+    def test_32_bit_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value):
+                path = os.path.join(self.tmp, "deep.tif")
+                Image.new(mode, (40, 30), value).save(path)
+                reply = self.call({"method": "invoke", "params": {
+                    "capability": "material.texture.make-tileable@1", "inputs": {"image": {"path": path}},
+                    "output_dir": self.tmp,
+                }})[0]
+                self.assertIn(note, reply.get("error", {}).get("message", ""))
+
     def test_keeps_orientation_depth_and_transparency(self):
         exif = Image.Exif()
         exif[0x0112] = 6  # stored landscape, displayed portrait

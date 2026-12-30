@@ -9,7 +9,7 @@ bin/cw run design.typeset.code app.js --theme paper --backdrop transparent -o cl
 bin/cw run vector.render.raster app.svg -o app.png
 ```
 
-- **Language:** it goes by the file name and knows more than 500 languages. For a `.txt` file say it yourself: `--language python`.
+- **Language:** the file extension and text guide detection. For a Makefile or Dockerfile, set `--language make` or `--language docker` explicitly.
 - **Lines:** `lines` cuts out a part. The numbers stay those of the file, also for `highlight`.
 - **Long lines:** `--wrap 80` continues them below, after a space if there is one near.
 - **Themes:** `dark`, `light`, `night`, `warm`, `paper` and `contrast`, which uses bold and italic letters and no colours.

@@ -30,6 +30,7 @@ fusable: false
 bindings:
   - audio.analyze.clipping@1
   - audio.analyze.loudness@1
+  - audio.analyze.mono-compatibility@1
   - audio.analyze.silence@1
   - audio.analyze.spectrogram@1
   - audio.analyze.waveform@1

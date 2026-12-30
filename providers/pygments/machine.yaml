@@ -10,6 +10,9 @@ upstream:
   license: BSD-2-Clause
   forms: [library, cli]
   also:
+    - repo: https://github.com/fonttools/fonttools
+      version: "4.69.1"
+      license: MIT
     - repo: https://github.com/JetBrains/JetBrainsMono
       version: "2.304"
       license: OFL-1.1

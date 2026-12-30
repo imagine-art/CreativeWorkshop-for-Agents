@@ -1432,6 +1432,41 @@ class Adapter(unittest.TestCase):
                 with self.subTest(numbers=numbers):
                     self.assertIn("not numbers", self.invoke("image.adjust.grayscale@1", path=saved(*numbers))["error"]["message"])
 
+    def test_sideways_uncompressed_tiffs_are_not_scrambled(self):
+        picture = Image.new("L", (300, 180), 255)
+        draw = ImageDraw.Draw(picture)
+        draw.ellipse((20, 20, 120, 160), fill=80)
+        draw.rectangle((160, 30, 280, 90), fill=0)
+        plain, packed = os.path.join(self.dir, "side.tif"), os.path.join(self.dir, "side-lzw.tif")
+
+        def made(capability, settings, path):
+            out = self.invoke(capability, settings, path)["result"]["outputs"]["image"]["path"]
+            image = _open_copy(out)
+            return image.size, image.convert("RGBA").tobytes()
+
+        for mode in ("L", "CMYK", "RGBA", "P"):
+            for turn in (5, 6, 7, 8):
+                picture.convert(mode).save(plain, tiffinfo={274: turn})
+                picture.convert(mode).save(packed, compression="tiff_lzw", tiffinfo={274: turn})
+                for capability, settings in (("image.geometry.auto-orient@1", {}),
+                                             ("image.format.convert@1", {"format": "png", "quality": 90})):
+                    with self.subTest(mode=mode, turn=turn, capability=capability):
+                        got = made(capability, settings, plain)
+                        self.assertEqual(got[0], (180, 300))
+                        self.assertEqual(got, made(capability, settings, packed))
+        base = os.path.join(self.dir, "base.png")
+        Image.new("RGB", (180, 300), "white").save(base)
+        picture.save(plain, tiffinfo={274: 6})
+        picture.save(packed, compression="tiff_lzw", tiffinfo={274: 6})
+
+        def covered(overlay):
+            out = self.call({"method": "invoke", "params": {
+                "capability": "image.composite.overlay@1", "settings": {}, "output_dir": self.dir,
+                "inputs": {"image": {"path": base}, "overlay": {"path": overlay}}}})[0]
+            return _open_copy(out["result"]["outputs"]["image"]["path"]).tobytes()
+
+        self.assertEqual(covered(plain), covered(packed))
+
     def test_properties_describe_a_float_picture_as_it_is(self):
         path = os.path.join(self.dir, "depth.tif")
         for numbers in ((0, 0.25, 1), (0, 80.5, 1200), (0, float("nan"), 1)):

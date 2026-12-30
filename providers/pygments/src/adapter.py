@@ -111,6 +111,8 @@ def lay_out(lexer, text, style, tab, wrap):
     """[[ (letter, cells, colour, bold, italic, underline) ]] for every line, and which file line each belongs to."""
     lines, column = [[]], 0
     for kind, value in lexer.get_tokens(text):
+        while not style.styles_token(kind):
+            kind = kind.parent
         look = style.style_for_token(kind)
         for letter in value:
             if letter == "\n":

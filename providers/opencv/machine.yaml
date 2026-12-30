@@ -38,7 +38,7 @@ bindings:
   - video.restore.remove-object@1
   - video.timeline.join-continuation@1
 
-version: 0.7.0
+version: 0.7.1
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -31,7 +31,7 @@ from PIL import (
 )
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from image_inputs import _float_to_16bit, _open, _several_frames, _text_font, _to_8bit  # noqa: E402
+from image_inputs import _float_to_16bit, _open, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
@@ -1237,7 +1237,7 @@ def animated_extract_frames(inp_path, s, output_dir):
     max_frames = int(s.get("max_frames", 0))
     out = os.path.join(output_dir, "frames.zip")
     frames = []
-    with Image.open(inp_path) as im, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with _reading(inp_path) as im, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for idx, source in enumerate(_playback_frames(im, max_frames)):
             frame = _to_8bit(ImageOps.exif_transpose(source)).convert("RGBA")
             duration = int(im.info.get("duration", 100))
@@ -1279,7 +1279,7 @@ def composite_overlay(image, s):
 
     base = image.convert("RGBA")
     if ov_path:
-        with Image.open(ov_path) as ov_im:
+        with _reading(ov_path) as ov_im:
             ov = _in_colors_of(_to_8bit(ImageOps.exif_transpose(ov_im)), image)
     else:
         ov = base.copy()
@@ -1308,7 +1308,7 @@ def composite_blend(image, s):
 
     base = image.convert("RGB")
     if top_path:
-        with Image.open(top_path) as top_im:
+        with _reading(top_path) as top_im:
             layer = _in_colors_of(_to_8bit(ImageOps.exif_transpose(top_im)), image).resize(base.size, Image.Resampling.LANCZOS)
             top = layer.convert("RGB")
     else:
@@ -1346,7 +1346,7 @@ def composite_mask(image, s):
     invert_mask = bool(s.get("invert", False))
     rgba = image.convert("RGBA")
     if mask_path:
-        with Image.open(mask_path) as m_im:
+        with _reading(mask_path) as m_im:
             mask = _to_8bit(ImageOps.exif_transpose(m_im))
             if _has_alpha(mask):  # transparent parts of the mask hide the picture, whatever colour they store
                 mask = Image.alpha_composite(Image.new("RGBA", mask.size, "black"), mask.convert("RGBA"))
@@ -1445,7 +1445,7 @@ def animated_color_adjust(inp_path, s, output_dir):
     contrast = float(s.get("contrast", 0.0))
     saturation = float(s.get("saturation", 0.0))
     frames, durations = [], []
-    with Image.open(inp_path) as im:
+    with _reading(inp_path) as im:
         src_fmt = (im.format or "").lower()
         fmt = "webp" if src_fmt == "webp" else "gif"
         loop = im.info.get("loop")  # a GIF without a loop count plays once, and 0 would repeat it forever
@@ -1717,7 +1717,7 @@ def compress_web_budget(image_ref, s, output_dir):
     max_size_bytes = max_size_kb * 1024
     strict_lossless = bool(s.get("strict_lossless", False))
 
-    with Image.open(file_path) as source:
+    with _reading(file_path) as source:
         if _several_frames(source):
             raise ValueError("WebP budget compression requires a single-frame image to avoid losing frames")
         img = ImageOps.exif_transpose(source)
