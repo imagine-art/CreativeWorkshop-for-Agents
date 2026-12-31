@@ -18,10 +18,11 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- document.generate.crossword
 - document.generate.from-template
 - document.generate.typeset
-could_add:
 - design.template.render
+could_add:
 - design.typeset.text-image
 notes: 'document-media-color: Fast single-binary typesetter with data inputs; also Pandoc''s PDF engine,
   so one engine for markup→PDF. | vector-design-font: Excellent data-driven print layout (PDF/PNG/SVG);

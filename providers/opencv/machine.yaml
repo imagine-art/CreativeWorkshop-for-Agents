@@ -1,7 +1,7 @@
 machine: opencv
 kind: provider
 implements: provider-protocol@1
-summary: Track faces with YuNet, pin artwork to moving surfaces, remove passers-by, render 3D shot previews and join generated continuations with OpenCV on the CPU.
+summary: Track faces with YuNet, pin artwork to moving surfaces, remove passers-by, add motion blur, redraw bad frames, render 3D shot previews, make action sequence photos and join generated continuations with OpenCV on the CPU.
 
 upstream:
   repo: https://github.com/opencv/opencv-python
@@ -13,6 +13,9 @@ upstream:
     - repo: https://github.com/ShiqiYu/libfacedetection
       version: YuNet 2023mar weights
       license: MIT
+    - repo: https://github.com/PyAV-Org/PyAV
+      version: "16.1.0"
+      license: BSD-3-Clause
 integration: library
 
 runtime:
@@ -29,16 +32,28 @@ fusable: false
 
 bindings:
   - image.adjust.brighten-faces@1
+  - image.composite.long-screenshot@1
+  - image.background.signature@1
   - image.composite.merge-exposures@1
   - image.composite.panorama@1
+  - image.composite.focus-stack@1
   - video.analyze.global-motion@1
   - video.analyze.track-faces@1
   - video.composite.replace-surface@1
+  - video.effects.motion-blur@1
+  - video.composite.twin-takes@1
+  - video.frames.action-photo@1
+  - video.frames.long-exposure@1
+  - video.effects.lens-look@1
   - video.generate.blocking@1
+  - video.restore.lock-background@1
   - video.restore.remove-object@1
+  - video.restore.color-drift@1
+  - video.restore.texture-shimmer@1
   - video.timeline.join-continuation@1
+  - video.restore.repair-frames@1
 
-version: 0.7.1
+version: 0.8.0
 status: experimental
 license: Apache-2.0
 maintainers: []

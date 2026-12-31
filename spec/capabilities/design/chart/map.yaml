@@ -1,0 +1,24 @@
+capability: design.chart.map
+version: 1.0.0
+summary: Colour a map by a table or CSV. Shows numbers or groups for countries of the world or a continent, or for the states of the USA, India, Canada and six more, for slides, reports, posts and videos.
+inputs:
+  table: { type: Document, primary: true, description: "a CSV with a country or state on each line, by name or code, and a number or a word; names alone mark those places" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words, such as the font of your brand" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the map, with its letters as outlines" }
+settings:
+  region: { type: string, enum: [auto, world, africa, asia, europe, north-america, south-america, oceania, middle-east, south-asia, southeast-asia, usa, canada, brazil, india, china, australia, indonesia, russia, south-africa], default: auto, description: "auto takes the smallest map with all places of the table; a name of a country shows its states" }
+  column: { type: string, default: "", description: "heading of the column to colour by; empty takes the first one after the names, or before them if there is none after" }
+  title: { type: string, default: "" }
+  note: { type: string, default: "", description: "small words under the map, such as the source of the numbers" }
+  labels: { type: string, enum: [none, names, values, both], default: none, description: "write on the places that have room" }
+  legend: { type: boolean, default: true, description: "say which colour is which" }
+  breaks: { type: string, default: auto, description: "numbers between the colours, such as 10,50,100; auto gives every colour about as many places, even cuts the numbers into equal parts" }
+  steps: { type: integer, minimum: 2, maximum: 9, default: 5, description: "how many colours for numbers, when breaks is auto or even" }
+  colors: { type: string, default: "", description: "hex colours separated by commas; one for numbers makes light to dark, two go from the first to the second, and words take them in their order" }
+  unit: { type: string, default: "", description: "such as kg, % or $; empty takes the sign that all numbers in the table have" }
+  unknown: { type: string, enum: [stop, skip], default: stop, description: "what to do with names that are not on the map, such as Total or Euro area" }
+  theme: { type: string, enum: [light, dark], default: light }
+  background: { type: string, enum: [solid, transparent], default: solid }
+  width: { type: integer, minimum: 300, maximum: 4000, default: 1200, description: "in pixels; the height follows from the map" }
+deterministic: true

@@ -1,0 +1,13 @@
+# Space
+telescope: You look at the stars through it
+planet: Earth is one
+Neil Armstrong: The first person on the Moon
+rocket: It carries people into space
+comet: A ball of ice with a bright tail
+gravity: It keeps your feet on the ground
+Saturn: It has the largest rings
+orbit: The path around a star
+eclipse: The Moon hides the Sun
+Mars: The red one
+galaxy: Billions of stars together
+astronaut: Someone who works in space

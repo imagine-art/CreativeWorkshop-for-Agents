@@ -1,0 +1,23 @@
+capability: design.chart.from-table
+version: 1.0.0
+summary: Make a chart from a table or CSV. Draws column, bar, line, area, scatter, pie and donut charts as graphics for slides, reports, posts and videos.
+inputs:
+  table: { type: Document, primary: true, description: "a CSV with names, dates or numbers in the first column and a column of numbers for each series" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words, such as the font of your brand, or one with the letters of your language" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the chart, with its letters as outlines" }
+settings:
+  type: { type: string, enum: [auto, column, bar, line, area, scatter, pie, donut], default: auto, description: "auto takes a line for dates and years, bars for many or long names and columns for the rest" }
+  title: { type: string, default: "" }
+  note: { type: string, default: "", description: "small words under the chart, such as the source of the numbers" }
+  columns: { type: string, default: "", description: "headings of the columns to draw, separated by commas; empty draws all columns of numbers" }
+  stack: { type: string, enum: [none, sum, share], default: none, description: "put series on top of each other, as amounts or as shares of 100%" }
+  highlight: { type: string, default: "", description: "name of the row or series to show in colour while the others turn grey" }
+  values: { type: string, enum: [auto, show, hide], default: auto, description: "write the numbers next to columns, bars and parts of a pie; auto does so while there are few" }
+  unit: { type: string, default: "", description: "such as kg, % or $; empty takes the sign that all numbers in the table have" }
+  colors: { type: string, default: "", description: "colours separated by commas, in the order of the series; empty takes colours that colour-blind people can tell apart" }
+  theme: { type: string, enum: [light, dark], default: light }
+  background: { type: string, enum: [solid, transparent], default: solid }
+  width: { type: integer, minimum: 240, maximum: 4000, default: 960, description: "in pixels" }
+  height: { type: integer, minimum: 180, maximum: 4000, default: 540, description: "in pixels" }
+deterministic: true
