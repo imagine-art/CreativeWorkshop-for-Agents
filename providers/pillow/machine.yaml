@@ -73,12 +73,13 @@ bindings:
   - image.analyze.properties@1
   - image.analyze.histogram@1
   - image.analyze.palette@1
+  - image.analyze.print-size@1
   - design.typeset.text-image@1
   - design.brand.extract-kit@1
   - design.brand.apply-kit@1
   - material.texture.channel-pack@1
 
-version: 0.5.0
+version: 0.5.1
 status: experimental
 license: Apache-2.0           # this adapter; Pillow itself is MIT-CMU
 maintainers: []
