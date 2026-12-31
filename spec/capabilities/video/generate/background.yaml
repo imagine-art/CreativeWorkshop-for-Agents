@@ -1,0 +1,19 @@
+capability: video.generate.background
+version: 1.0.0
+summary: Make a moving background that repeats without a visible seam, in your colours. Flowing colours, waves, soft lights, a network of points or map lines, to put behind words, quotes, podcasts, streams and slides.
+inputs:
+  palette: { type: Palette, primary: true, description: "1 to 12 colours. The first one is the ground, except for flow, which mixes all of them" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 without sound; the last picture leads into the first one" }
+settings:
+  style:    { type: string, enum: [flow, waves, lights, network, contours], default: flow, description: "flow is soft clouds of colour, lights are discs out of focus, contours are the lines of a map" }
+  seconds:  { type: number, minimum: 2, maximum: 60, default: 10, description: "length of one loop" }
+  movement: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how far things move in one loop; a longer loop is calmer too" }
+  amount:   { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how many waves, lights, points or lines, or how small the clouds are" }
+  dim:      { type: number, minimum: 0, maximum: 0.9, default: 0, description: "make it darker, so that words in front are easy to read" }
+  grain:    { type: number, minimum: 0, maximum: 1, default: 0.1, description: "fine film grain; a little keeps soft blends free of stripes" }
+  width:    { type: integer, minimum: 64, maximum: 3840, default: 1920, description: "video width in pixels; an odd number becomes one less" }
+  height:   { type: integer, minimum: 64, maximum: 3840, default: 1080, description: "video height in pixels; an odd number becomes one less" }
+  fps:      { type: integer, minimum: 10, maximum: 60, default: 30, description: "frames per second" }
+  seed:     { type: integer, minimum: 0, maximum: 1000000, default: 1, description: "another number gives another picture of the same kind" }
+deterministic: true
