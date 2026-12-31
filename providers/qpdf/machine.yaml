@@ -21,6 +21,7 @@ fusable: false
 
 bindings:
   - document.pdf.attach@1
+  - document.pdf.detach-attachments@1
   - document.pdf.repair@1
   - document.pdf.flatten@1
   - document.pdf.decrypt@1
@@ -29,7 +30,7 @@ bindings:
   - document.pdf.letterhead@1
   - document.extract.annotations@1
 
-version: 0.3.0
+version: 0.3.1
 status: experimental
 license: Apache-2.0
 maintainers: []

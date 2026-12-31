@@ -3,7 +3,6 @@
 This file is the whole adapter. It knows ColorAide and the protocol; it knows nothing about
 the rest of CreativeWorkshop.
 """
-import codecs
 import json
 import math
 import os
@@ -15,43 +14,22 @@ import xml.etree.ElementTree as ET
 import coloraide
 from coloraide import Color
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gradient as gradient_mod
+import dark_mode  # noqa: E402
+import gradient as gradient_mod  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import palettes  # noqa: E402
+from palettes import parse_color  # noqa: E402
+_color = parse_color
+_read_text = palettes.read_text
 
 PROVIDER = "coloraide"
 
 
 # ---------------------------------------------------------------- helpers
 
-def _read_text(path):
-    """The text of a file. PowerShell and Notepad also save UTF-16, and older programs Windows-1252."""
-    with open(path, "rb") as f:
-        data = f.read()
-    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return data.decode("utf-16")
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return data.decode("cp1252", "replace")
-
-
 def _read_json(path):
-    return json.loads(_read_text(path))
-
-
-def _color(text):
-    """A colour as people paste it: with spaces around it, or a hex code without its #."""
-    text = text.strip()
-    bare = re.fullmatch(r"(?:[0-9a-fA-F]{3,4}){1,2}", text)
-    return Color("#" + text if bare else text)
-
-
-def _read_gpl(path):
-    """The palette file of GIMP, Inkscape and Krita: red, green, blue and an optional name on each line."""
-    lines = _read_text(path).splitlines()
-    if not lines or not lines[0].startswith("GIMP Palette"):
-        return None
-    rows = [re.match(r"\s*(\d+)\s+(\d+)\s+(\d+)(?:\s+(.*\S))?", line) for line in lines[1:]]
-    return [{"rgb": [int(row[n]) for n in (1, 2, 3)], **({"name": row[4]} if row[4] else {})} for row in rows if row]
+    return json.loads(palettes.read_text(path))
 
 
 def _write_json(output_dir, name, payload, props):
@@ -107,11 +85,11 @@ def _channel(value, maximum):
 
 def _swatch_color(item):
     if isinstance(item, str):
-        return _color(item), None
+        return parse_color(item), None
     if not isinstance(item, dict):
         raise ValueError("palette colours must be strings or objects with hex or rgb")
     if isinstance(item.get("hex"), str):
-        color = _color(item["hex"])
+        color = parse_color(item["hex"])
     elif isinstance(item.get("rgb"), list) and len(item["rgb"]) == 3:
         color = Color("srgb", [_channel(v, 255.0) for v in item["rgb"]])
     else:
@@ -122,15 +100,22 @@ def _swatch_color(item):
 
 
 def _load_palette(path, *, allow_list=False):
-    items = _read_gpl(path)
+    return _palette_with_notes(path, allow_list=allow_list)[1]
+
+
+def _palette_with_notes(path, *, allow_list=False):
+    """The kind of file, its colours as (colour, what the file tells about it), and what could not be read."""
+    kind, items, skipped = palettes.read(path)
     if items is None:
         payload = _read_json(path)
         items = payload.get("colors") if isinstance(payload, dict) else None
         if allow_list and isinstance(payload, list):
             items = payload
+    if skipped and not items:
+        raise ValueError(f"no colour of this palette can be read: {', '.join(skipped[:5])}")
     if not isinstance(items, list) or not items:
-        raise ValueError("palette must contain a non-empty 'colors' list")
-    return [_swatch_color(item) for item in items]
+        raise ValueError("palette must contain a non-empty 'colors' list" if kind == "palette" else f"this {kind.upper()} file has no colours")
+    return kind, [_swatch_color(item) for item in items], skipped
 
 
 def _write_palette(output_dir, swatches, extra_props=None):
@@ -331,7 +316,7 @@ def _pattern_layout(style, seed, size, cells):
 def convert_values(params):
     s = params["settings"]
     text = _color_string(_read_json(params["inputs"]["color"]["path"]))
-    source = _color(text)
+    source = parse_color(text)
     target = source.convert(s["space"])
     names = Color.CS_MAP[s["space"]].channels
     values = dict(zip(names, target.coords(nans=False)))
@@ -359,7 +344,7 @@ def accessibility_contrast(params):
     foreground, background = payload.get("foreground"), payload.get("background")
     if not isinstance(foreground, str) or not isinstance(background, str):
         raise ValueError("contrast JSON needs string 'foreground' and 'background' fields")
-    front, back = _color(foreground), _color(background)
+    front, back = parse_color(foreground), parse_color(background)
     if back.alpha(nans=False) < 1:
         raise ValueError("the background is see-through, so its contrast depends on what is behind it. "
                          "Give the solid colour that people see")
@@ -407,7 +392,7 @@ def _readable(color, back, wanted):
 def accessibility_fix_contrast(params):
     s = params["settings"]
     entries = _load_palette(params["inputs"]["palette"]["path"])
-    back, wanted = _color(s["background"]), CONTRAST_LEVELS[s["level"]]
+    back, wanted = parse_color(s["background"]), CONTRAST_LEVELS[s["level"]]
     if back.alpha(nans=False) < 1:
         raise ValueError("the background is see-through, so its contrast depends on what is behind it. "
                          "Give the solid colour that people see")
@@ -476,7 +461,7 @@ def _tints_and_shades(base, space, count):
 def palette_harmony(params):
     s = params["settings"]
     text = _color_string(_read_json(params["inputs"]["color"]["path"]))
-    base = _color(text)
+    base = parse_color(text)
     if s["harmony"] == "mono":
         colors = _tints_and_shades(base, s["space"], s["count"])
     else:
@@ -557,6 +542,47 @@ def palette_export_tokens(params):
         tokens[f"{prefix}-{i}"] = token
     out = _write_json(params["output_dir"], "palette.tokens", tokens, {"count": len(tokens)})
     return {"outputs": {"tokens": out}}
+
+
+def _own_numbers(item):
+    """CMYK, Lab or grey of a colour in a JSON palette, unless someone changed the hex code after they were written."""
+    for key, count in palettes.OWN.items():
+        values = item.get(key) if count > 1 else [item.get(key)]
+        if isinstance(values, list) and len(values) == count and all(type(v) in (int, float) and -128 <= v <= 128 for v in values):
+            known = {key: values if count > 1 else values[0]}
+            if palettes.entry_of(**known)["hex"] == str(item.get("hex")).strip().lower():
+                return known
+    return {}
+
+
+def palette_convert_format(params):
+    source, settings = params["inputs"]["palette"]["path"], params["settings"]
+    kind, loaded, skipped = _palette_with_notes(source)
+    entries, colors = [], []
+    for color, item in loaded:
+        item = item or {}
+        own = _own_numbers(item)
+        text = {key: item[key] for key in ("name", "group") if isinstance(item.get(key), str)}
+        entry = palettes.entry_of(color, **text, kind=item.get("kind") if item.get("kind") in ("global", "spot") else None)
+        entries.append({**entry, **own, **({"share": item["share"]} if "share" in item else {})})
+        colors.append(palettes.own_color(own) if own else color)
+    to = settings["format"]
+    if to == "palette":
+        content = (json.dumps({"colors": entries, "count": len(entries)}, indent=2) + "\n").encode()
+    elif to == "gpl":
+        content = palettes.write_gpl(entries, os.path.splitext(os.path.basename(source))[0])
+    elif to == "css":
+        content = palettes.write_css(entries, settings["prefix"])
+    else:
+        content = {"ase": palettes.write_ase, "aco": palettes.write_aco}[to](entries, colors)
+    path = os.path.join(params["output_dir"], f"palette.{to}")
+    with open(path, "wb") as f:
+        f.write(content)
+    report = {"from": kind, "to": to, "count": len(entries), "groups": len({e["group"] for e in entries if "group" in e}),
+              "not_kept": palettes.losses(entries, colors, to), "not_read": skipped}
+    return {"outputs": {
+        "palette": {"path": path, "format": to, "props": {"count": len(entries), "colors": [e["hex"] for e in entries]}},
+        "report": _write_json(params["output_dir"], "report", report, {"count": len(entries)})}}
 
 
 def _outline(shape):
@@ -731,10 +757,27 @@ def accessibility_contrast_grid(params):
                                               {"pairs": len(pairs), "readable_pairs": readable})}}
 
 
+def palette_dark_mode(params):
+    settings = params.get("settings") or {}
+    entries = _load_palette(params["inputs"]["palette"]["path"])
+    swatches, surface_hex = dark_mode.convert_palette(
+        entries,
+        direction=str(settings.get("direction", "to-dark")),
+        surface_lightness=float(settings.get("surface_lightness", 0.16)),
+        min_contrast=float(settings.get("min_contrast", 4.5)),
+        desaturate=float(settings.get("desaturate", 0.15)),
+        preserve_names=bool(settings.get("preserve_names", True)),
+    )
+    return {"outputs": {"palette": _write_palette(
+        params["output_dir"], swatches, {"direction": str(settings.get("direction", "to-dark")), "surface": surface_hex}
+    )}}
+
+
 def palette_gradient(params):
     entries = _load_palette(params["inputs"]["palette"]["path"], allow_list=True)
     stops = [color for color, _ in entries]
     return {"outputs": gradient_mod.build_gradient(stops, params.get("settings") or {}, params["output_dir"])}
+
 
 
 CAPABILITIES = {
@@ -749,6 +792,8 @@ CAPABILITIES = {
     "color.palette.scale": palette_scale,
     "color.palette.swatches": palette_swatches,
     "color.palette.export-tokens": palette_export_tokens,
+    "color.palette.dark-mode": palette_dark_mode,
+    "color.palette.convert-format": palette_convert_format,
 }
 
 

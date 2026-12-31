@@ -1,0 +1,20 @@
+capability: design.comic.page
+version: 1.0.0
+summary: Make a comic page, manga page or webtoon from pictures and a script. Lays out the panels and letters them with speech bubbles, thoughts, shouts, captions and sound effects.
+inputs:
+  pictures: { type: Archive, primary: true, description: "ZIP of up to 16 pictures, one for each panel, in the order of their names" }
+  script: { type: Text, optional: true, description: "lines such as ANNA: Hello! for each panel, with an empty line between panels; also ANNA (whispers): or (thinks), (shouts), CAPTION:, SFX: and TITLE:" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words" }
+outputs:
+  image: { type: Image, primary: true, description: "the page as a PNG, 300 pixels to an inch" }
+settings:
+  page: { type: string, enum: [comic, manga, a4, letter, square, wide, scroll], default: comic, description: "size of the page; scroll is one long picture for phones, as high as the panels need" }
+  rows: { type: string, default: auto, description: "pictures in each row, such as 2,1,3; auto cuts off as little as possible" }
+  direction: { type: string, enum: [auto, left-to-right, right-to-left], default: auto, description: "reading order; right-to-left for manga, and auto also takes it for Arabic, Urdu and Hebrew words" }
+  text_size: { type: number, minimum: 0, maximum: 8, default: 0, description: "in percent of the shorter side of the page; 0 takes the usual size; letters get smaller by themselves when a panel is full" }
+  uppercase: { type: boolean, default: true, description: "write in capitals, as comics do" }
+  gap: { type: number, minimum: 0, maximum: 10, default: 1.6, description: "space between panels, in percent of the shorter side" }
+  margin: { type: number, minimum: 0, maximum: 15, default: 4, description: "space around the page, in percent of the shorter side" }
+  border: { type: number, minimum: 0, maximum: 3, default: 0.3, description: "line around the panels, in percent of the shorter side; 0 for none" }
+  background: { type: string, default: "#ffffff", description: "hex colour of the page" }
+deterministic: true

@@ -1,0 +1,12 @@
+capability: video.restore.color-drift
+version: 1.0.0
+summary: Take out the slow change of brightness, contrast and colour that builds up in one shot, so it keeps the look of a chosen moment.
+inputs:
+  video: { type: Video, primary: true, description: "one shot without cuts at a steady frame rate; the camera may move, up to 60 seconds and 1,800 frames" }
+outputs:
+  video: { type: Video, primary: true, description: "corrected MP4 with the first audio track, when present" }
+  report: { type: Data, description: "JSON with the anchor frame, frame count, largest drift in grey levels and weakest agreement between frames" }
+settings:
+  anchor: { type: number, minimum: 0, maximum: 60, default: 0, description: "time in seconds of the frame whose appearance to keep" }
+  strength: { type: number, minimum: 0, maximum: 1, default: 1, description: "share of the measured drift to remove" }
+deterministic: true

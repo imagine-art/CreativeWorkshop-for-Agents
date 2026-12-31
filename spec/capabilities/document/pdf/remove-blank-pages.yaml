@@ -1,0 +1,11 @@
+capability: document.pdf.remove-blank-pages
+version: 1.0.0
+summary: Find the empty pages of a scan or PDF and take them out, also when they have specks, gray paper or writing shining through.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true, description: "the PDF without its empty pages; the result lists their numbers" }
+settings:
+  tolerance: { type: number, minimum: 0, maximum: 5, default: 0.002, description: "how much of a page may be written on and still count as empty, in percent; 0 takes out only pages without any mark, up to their edges; above 0, specks, pale marks and the outer 3% of the page do not count" }
+  keep_pairs: { type: boolean, default: false, description: "take out a sheet only when its front and back are both empty, so that a double-sided print stays in order" }
+deterministic: true
