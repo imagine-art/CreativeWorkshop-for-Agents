@@ -1,0 +1,74 @@
+capability: video.composite.grid
+version: 1.0.0
+summary: Play two to nine videos together in a grid or video wall, with gaps, labels and a choice of sound.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  extra_videos:
+    type: string
+    default: ""
+    description: comma-separated paths to the other videos, up to eight, in reading order (empty shows the input clip twice)
+  columns:
+    type: integer
+    minimum: 1
+    maximum: 3
+    default: 2
+    description: videos next to each other
+  cell_width:
+    type: integer
+    minimum: 120
+    maximum: 1920
+    default: 640
+    description: width of each video in pixels
+  cell_aspect:
+    type: string
+    enum: ["16:9", "9:16", "1:1", "4:5"]
+    default: "16:9"
+    description: shape of each video
+  fit:
+    type: string
+    enum: [cover, contain]
+    default: cover
+    description: fill the cell and crop what sticks out, or show the whole picture with bars
+  gap:
+    type: integer
+    minimum: 0
+    maximum: 64
+    default: 8
+    description: space between the videos in pixels
+  background:
+    type: string
+    default: black
+    description: colour of the gaps, bars and empty cells, a name or a hex value such as '#101014'
+  labels:
+    type: string
+    default: ""
+    description: comma-separated names to write in the videos, in the same order; leave a place empty for no name
+  audio:
+    type: string
+    enum: [first, mix, none]
+    default: first
+    description: the sound of one video (audio_cell), of all of them mixed, or no sound
+  audio_cell:
+    type: integer
+    minimum: 1
+    maximum: 9
+    default: 1
+    description: which video is heard when audio is first
+  short_clips:
+    type: string
+    enum: [hold, loop]
+    default: hold
+    description: what a shorter video does when it ends, stay on its last picture or start again
+  length:
+    type: string
+    enum: [longest, shortest]
+    default: longest
+    description: stop with the longest or the shortest video
+deterministic: true

@@ -88,6 +88,7 @@ bindings:
   - video.composite.overlay@1
   - video.composite.green-screen@1
   - video.composite.before-after@1
+  - video.composite.grid@1
   - video.composite.stack@1
   - video.composite.text-overlay@1
   - video.composite.titles@1
