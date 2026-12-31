@@ -20,10 +20,11 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - document.analyze.word-count@1
   - document.extract.text@1
   - document.render.pages@1
 
-version: 0.1.4
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

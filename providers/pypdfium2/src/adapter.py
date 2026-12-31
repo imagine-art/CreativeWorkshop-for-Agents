@@ -10,6 +10,9 @@ from PIL import Image
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tools run isolated: name our own folder
+import word_count  # noqa: E402
+
 PROVIDER = "pypdfium2"
 NONSPACE = re.compile(r"\S")
 RIGHT_TO_LEFT = ("R", "AL")
@@ -181,11 +184,12 @@ def _page_text(textpage):
     return _clean(" ".join([*parts, text[start:]]))
 
 
-def extract_text(inp, s, out_dir):
+def _texts(inp, pages):
+    """The text of each chosen page and its number, from 1."""
     pdf = _open(inp)
     try:
         total = len(pdf)
-        indices = _parse_pages(s.get("pages", ""), total)
+        indices = _parse_pages(pages, total)
         chunks = []
         for idx in indices:
             page = pdf[idx]
@@ -197,11 +201,26 @@ def extract_text(inp, s, out_dir):
                 page.close()
     finally:
         pdf.close()
+    return chunks, [idx + 1 for idx in indices]
+
+
+def analyze_words(inp, s, out_dir):
+    texts, numbers = _texts(inp, s.get("pages", ""))
+    found = word_count.report(texts, numbers, int(s.get("words_per_minute", 230)),
+                              int(s.get("spoken_words_per_minute", 130)))
+    out = os.path.join(out_dir, "word-count.json")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(found, f, indent=2)
+    return {"report": {"path": out, "format": "json", "props": {"words": found["words"], "pages": found["pages"]}}}
+
+
+def extract_text(inp, s, out_dir):
+    chunks, numbers = _texts(inp, s.get("pages", ""))
     text = "\n\n".join(chunks) + "\n"
     out = os.path.join(out_dir, "extracted.txt")
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    return {"text": {"path": out, "format": "txt", "props": {"pages": len(indices), "characters": len(text)}}}
+    return {"text": {"path": out, "format": "txt", "props": {"pages": len(numbers), "characters": len(text)}}}
 
 
 def render_pages(inp, s, out_dir):
@@ -256,6 +275,7 @@ def render_pages(inp, s, out_dir):
 
 
 HANDLERS = {
+    "document.analyze.word-count": analyze_words,
     "document.extract.text": extract_text,
     "document.render.pages": render_pages,
 }

@@ -93,6 +93,7 @@ for Windows and other clients.
 | Offline AI background removal + tight crop | `image.product.clean-cutout` |
 | Size-capped WebP compression (default 150 KB, sRGB-safe) | `image.compress.web-budget` |
 | Photo to clean SVG vector logo | `image.logo.from-photo` |
+| How many words is this PDF, and how long does it take to read? | `document.analyze.word-count` |
 | One clip to a full post kit: captioned vertical reel, square cut, SRT, cover, platform check | `video.social.post-kit` (give `-o` a folder) |
 | One recording to a full post kit: clean episode, captioned waveform videos, SRT, platform check | `audio.social.post-kit` (give `-o` a folder) |
 | Speech to timed captions, 99 languages | `audio.transcribe.subtitles` |
