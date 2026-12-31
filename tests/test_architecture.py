@@ -974,7 +974,7 @@ class LinkedPictures(unittest.TestCase):
             self.assertEqual((found, warnings), (text, []))
 
     def test_a_picture_that_stays_a_link_is_named_with_the_reason(self):
-        outside, neither = "it is outside the folder of the SVG", "it is not a PNG, JPEG, GIF, WebP or SVG picture"
+        outside, neither = "it is outside the folder of the file", "it is not a PNG, JPEG, GIF, WebP or SVG picture"
         self.save("../outside.png", self.png)
         self.save("large.png", self.png.ljust(7_000_001, b"0"))
         self.save("junk.png", b"not a picture")
@@ -1016,7 +1016,7 @@ class LinkedPictures(unittest.TestCase):
             self.skipTest("no permission to make symlinks")
         for link in ("out.png", "up/outside.png"):
             text, found, warnings = self.stored(f'<image href="{link}"/>')
-            self.assertEqual((found, warnings), (text, [f"The picture {link} was not put into the SVG: it is outside the folder of the SVG."]))
+            self.assertEqual((found, warnings), (text, [f"The picture {link} was not put into the SVG: it is outside the folder of the file."]))
         self.assertIn(self.uri(self.png), self.stored('<image href="in.png"/>')[1])
 
     def test_all_pictures_together_have_a_limit(self):

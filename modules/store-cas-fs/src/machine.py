@@ -28,6 +28,30 @@ class Store:
                 shutil.copyfile(path, tmp)
         return {"hash": f"sha256:{digest}", "type": type, "format": fmt, "path": target, "props": props or {}}
 
+    def put_folder(self, path, type, beside):
+        """Store a file together with the files it links to. `beside` maps each relative name to where that file is now."""
+        fmt = os.path.splitext(path)[1].lstrip(".").lower()
+        staged = tempfile.mkdtemp(dir=self.work)
+        try:
+            digest = hashlib.sha256()
+            for name, source in [(f"model.{fmt}", path), *sorted(beside.items())]:
+                copy = os.path.join(staged, name)
+                os.makedirs(os.path.dirname(copy), exist_ok=True)
+                shutil.copyfile(source, copy)
+                digest.update(name.encode() + b"\0" + _sha256(copy).encode() + b"\0")
+            digest = digest.hexdigest()
+            target = os.path.join(self.objects, digest[:2], digest)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if not os.path.isdir(target):
+                try:
+                    os.replace(staged, target)
+                except OSError:
+                    if not os.path.isdir(target):       # otherwise another run just stored the same files
+                        raise
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
+        return {"hash": f"sha256:{digest}", "type": type, "format": fmt, "path": os.path.join(target, f"model.{fmt}"), "props": {}}
+
     def export(self, ref, dest):
         if os.path.isdir(dest):
             dest = os.path.join(dest, os.path.basename(ref["path"]))

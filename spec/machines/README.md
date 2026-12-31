@@ -9,7 +9,7 @@ plain dicts/lists (JSON-compatible). A `media-ref@1` is:
 
 | Contract | Methods |
 |---|---|
-| `store@1` | `put(path, type, props=None) → ref` · `export(ref, dest) → path` · `workspace() → dir` · `cache_get(key) → outputs or None` · `cache_put(key, outputs)` |
+| `store@1` | `put(path, type, props=None) → ref` · `put_folder(path, type, beside) → ref` (a file with the files it links to) · `export(ref, dest) → path` · `workspace() → dir` · `cache_get(key) → outputs or None` · `cache_put(key, outputs)` |
 | `registry@1` | `blocks() → [block]` · `block(id) → block or None` · `media_type(name) → dict` · `type_for_file(path, expected=None) → name` · `resolve(name, current_type) → (id, candidates)` · `search(text, input_type=None, output_type=None) → [block]` |
 | `router@1` | `choose(block, constraints) → [implementation]` (best first; the rest are fallbacks) |
 | `runtime@1` | `ensure(provider) → None` · `session(provider) → session` (`call(method, params) → result`, `close()`) |

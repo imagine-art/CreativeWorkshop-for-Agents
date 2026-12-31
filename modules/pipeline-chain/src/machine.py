@@ -7,6 +7,7 @@ steps and wires them, so one file can become several. Both compile to the same f
 and every step carries its `wires`: which port reads the input, an earlier step, or a file.
 """
 import base64
+import json
 import math
 import os
 import posixpath
@@ -257,7 +258,13 @@ class Pipeline:
                     path = locate(wire[1])
                     if not os.path.isfile(path):
                         raise _error("input.not-found", f"no file at {path}", f"check {port}", step["where"])
-                    step["wires"][port] = ("ref", self.store.put(path, wire[2]))
+                    if self.registry.block(step["block_id"])["inputs"][port]["type"] == "Mesh":
+                        ref, notes = self._put_model(path)
+                        for others in warnings:
+                            others.extend(notes)
+                    else:
+                        ref = self.store.put(path, wire[2])
+                    step["wires"][port] = ("ref", ref)
                     if step["block_id"] in ("image.composite.panorama", "3d.mesh.boolean", "document.pdf.attach"):
                         step.setdefault("input_names", []).append(os.path.basename(path))
             step["display_settings"] = step["settings"].copy()
@@ -307,7 +314,8 @@ class Pipeline:
             if wanted != "Any" and kind != wanted:
                 raise _error("wire.type-mismatch", f"{path} is {kind or 'an unknown type'}, but "
                              f"{recipe['name']} takes {wanted}", "pass a file of the right type")
-            ref, notes = self._put_whole(path) if wanted == "Vector" else (self.store.put(path, kind or "Any"), [])
+            put = {"Vector": self._put_whole, "Mesh": self._put_model}.get(wanted)
+            ref, notes = put(path) if put else (self.store.put(path, kind or "Any"), [])
             refs.append(ref)
             warnings.append(notes)
         return refs, warnings
@@ -323,6 +331,26 @@ class Pipeline:
             with open(copy, "wb") as f:
                 f.write(whole)
             return self.store.put(copy, "Vector"), warnings
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+
+    def _put_model(self, path):
+        """Store a 3D model with the files saved next to it: a glTF takes them inside, an OBJ keeps them beside it."""
+        kind = os.path.splitext(path)[1].lower()
+        if kind not in (".gltf", ".obj"):
+            return self.store.put(path, "Mesh"), []
+        workspace = self.store.workspace()
+        try:
+            if kind == ".obj":
+                beside, warnings = _obj_files(path, workspace)
+                return self.store.put_folder(path, "Mesh", beside) if beside else self.store.put(path, "Mesh"), warnings
+            whole, warnings = _embed_gltf_files(path)
+            if whole is None:
+                return self.store.put(path, "Mesh"), warnings
+            copy = os.path.join(workspace, "whole.gltf")
+            with open(copy, "w", encoding="utf-8") as f:
+                json.dump(whole, f)
+            return self.store.put(copy, "Mesh"), warnings
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
 
@@ -463,7 +491,7 @@ def _relative_picture_name(url):
     name = unquote(url.partition("#")[0].partition("?")[0])
     # Going by the name alone comes first: on Windows, a look at //host/share already connects to that computer.
     if name.startswith(("/", "\\")) or os.path.splitdrive(name)[0]:
-        raise _Skipped("it is outside the folder of the SVG")
+        raise _Skipped("it is outside the folder of the file")
     if "\0" in name or len(name) > 4096:
         raise _Skipped("there is no such file")
     return name
@@ -486,7 +514,7 @@ def _picture_base(parent, value):
 
 def _linked_file(folder, name):
     """The file a relative link leads to, in the SVG's own folder or below it. Nothing outside is even looked at."""
-    outside = _Skipped("it is outside the folder of the SVG")
+    outside = _Skipped("it is outside the folder of the file")
     if name.startswith(("/", "\\")) or os.path.splitdrive(name)[0]:
         raise outside
     if len(name) > 4096:
@@ -618,6 +646,121 @@ def _css_needs_files(css):
     css = re.sub(r"@namespace[^@;{}]*;", "", css)
     links = re.findall(r"""url\(\s*["']?\s*([^\s"')]{0,5})""", css)
     return "@import" in css or "image-set(" in css or any(map(_is_file_link, links))
+
+
+# Everything a glTF links to is held in memory as text, which is a third larger.
+ALL_MODEL_BYTES = 400_000_000
+# Other endings are left alone, so a model cannot pull a private file next to it into a result.
+BUFFER_ENDINGS = (".bin", ".glbin", ".glbuf")
+TEXTURE_ENDINGS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tga", ".tif", ".tiff", ".dds", ".exr", ".hdr")
+TEXTURE_KEYS = (b"bump", b"disp", b"decal", b"refl", b"norm")
+
+
+def _model_warnings(skipped):
+    warnings = [f"The file {_shown(link)} was left out of the 3D model: {reason}." for link, reason in skipped.items()]
+    if len(warnings) > MOST_WARNINGS:
+        warnings[MOST_WARNINGS:] = [f"{len(warnings) - MOST_WARNINGS} more files were left out of the 3D model."]
+    return warnings
+
+
+def _embed_gltf_files(path):
+    """The glTF with its buffers and pictures inside it, or None when nothing changes, and a warning per skipped one."""
+    try:
+        with open(path, "rb") as f:
+            model = json.loads(f.read())
+    except (ValueError, RecursionError):        # the tool says what is wrong with it
+        return None, []
+    folder = os.path.realpath(os.path.dirname(os.path.abspath(path)))
+    skipped, changed, room = {}, False, ALL_MODEL_BYTES
+    for part in ("buffers", "images"):
+        items = model.get(part) if isinstance(model, dict) else None
+        for item in items if isinstance(items, list) else []:
+            link = item.get("uri") if isinstance(item, dict) else None
+            if not isinstance(link, str) or link[:5].lower() == "data:":
+                continue
+            try:
+                if URL.match(link):
+                    raise _Skipped("it is outside the folder of the file")
+                file = _linked_file(folder, _relative_picture_name(link.replace("\\", "/")))
+                if part == "buffers" and not file.lower().endswith(BUFFER_ENDINGS):
+                    raise _Skipped("its name does not end in .bin")
+                if os.path.getsize(file) > room:
+                    raise _Skipped(f"the linked files are over {ALL_MODEL_BYTES // 1_000_000} MB together")
+                with open(file, "rb") as f:
+                    body = f.read()
+                kind = "application/octet-stream" if part == "buffers" else _texture_kind(body)
+            except (_Skipped, OSError) as reason:
+                skipped[link] = str(reason) if isinstance(reason, _Skipped) else "it cannot be read"
+                continue
+            room -= len(body)
+            item["uri"], changed = f"data:{kind};base64,{base64.b64encode(body).decode()}", True
+    return model if changed else None, _model_warnings(skipped)
+
+
+def _texture_kind(body):
+    kind = "image/ktx2" if body.startswith(b"\xabKTX 20\xbb\r\n\x1a\n") else _raster_kind(body)
+    if not kind:
+        raise _Skipped("it is not a PNG, JPEG, GIF, WebP or KTX2 picture")
+    return kind
+
+
+def _obj_files(path, workspace):
+    """The material files an OBJ names and the pictures those name, as {relative name: file}, and a warning per skipped one."""
+    folder = os.path.realpath(os.path.dirname(os.path.abspath(path)))
+    beside, skipped, libraries = {}, {}, []
+    with open(path, "rb") as f:
+        lines = {_name(line[6:]) for line in f if line[:7] in (b"mtllib ", b"mtllib\t")}
+    for text in sorted(lines):
+        for name in re.findall(r"\S.*?\.mtl(?!\S)", text, re.I) or [text]:      # one line may name several files
+            try:
+                libraries.append(_named_file(folder, "", [name], (".mtl",)))
+            except _Skipped as reason:
+                skipped[name] = str(reason)
+    for number, (library, file) in enumerate(dict(libraries).items()):
+        lines = []
+        with open(file, "rb") as f:
+            for line in f:
+                key, text = (line.split(None, 1) + [b"", b""])[:2]
+                if key.lower().startswith(b"map_") or key.lower() in TEXTURE_KEYS:
+                    line = line.replace(b"\\", b"/")        # only Windows reads the other slash
+                    words = _name(text).split()
+                    try:        # options such as -s 1 1 1 stand before the name, and a name can have spaces
+                        texture, picture = _named_file(folder, posixpath.dirname(library),
+                                                       [" ".join(words[at:]) for at in range(len(words))], TEXTURE_ENDINGS)
+                        beside[texture] = picture
+                        # Some tools look for it from the folder of the model, not from that of the material file.
+                        beside.setdefault(texture.removeprefix(posixpath.dirname(library) + "/"), picture)
+                    except _Skipped as reason:
+                        skipped[_name(text)] = str(reason)
+                lines.append(line)
+        beside[library] = os.path.join(workspace, f"{number}.mtl")
+        with open(beside[library], "wb") as f:
+            f.writelines(lines)
+    return beside, _model_warnings(skipped)
+
+
+def _name(text):
+    return text.decode("utf-8", "replace").strip().strip('"').replace("\\", "/")
+
+
+def _named_file(folder, base, names, endings):
+    """The first of these names that is a file of the right kind in the folder, as (relative name, file)."""
+    problem = _Skipped("there is no such file")
+    for name in names:
+        try:
+            if URL.match(name):
+                raise _Skipped("it is outside the folder of the file")
+            relative = posixpath.normpath(posixpath.join(base, name))
+            if relative.startswith("..") or "\0" in name:
+                raise _Skipped("it is outside the folder of the file")
+            file = _linked_file(folder, relative)
+            if not file.lower().endswith(endings):
+                raise _Skipped(f"it is not a {'material file' if endings == ('.mtl',) else 'picture'}")
+            return relative, file
+        except _Skipped as reason:
+            if str(reason) != "there is no such file":
+                problem = reason
+    raise problem
 
 
 def _title(path):
