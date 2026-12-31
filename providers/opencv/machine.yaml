@@ -13,6 +13,9 @@ upstream:
     - repo: https://github.com/ShiqiYu/libfacedetection
       version: YuNet 2023mar weights
       license: MIT
+    - repo: https://github.com/google-ai-edge/mediapipe
+      version: BlazePose 2023mar weights
+      license: Apache-2.0
     - repo: https://github.com/PyAV-Org/PyAV
       version: "16.1.0"
       license: BSD-3-Clause
@@ -23,15 +26,22 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none
-  files:       # YuNet as published by the OpenCV model zoo
+  files:       # YuNet and BlazePose as published by the OpenCV model zoo
     - path: yunet.onnx
       url: https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx
       sha256: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+    - path: person.onnx
+      url: https://huggingface.co/opencv/person_detection_mediapipe/resolve/531b6da87204aa40aa5cc680b4d032dd09b5055e/person_detection_mediapipe_2023mar.onnx
+      sha256: 47fd5599d6fa17608f03e0eb0ae230baa6e597d7e8a2c8199fe00abea55a701f
+    - path: pose.onnx
+      url: https://huggingface.co/opencv/pose_estimation_mediapipe/resolve/8cd55743af63a8578effaf144a68cb58f6450fe9/pose_estimation_mediapipe_2023mar.onnx
+      sha256: 9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - animation.rig-2d.from-image@1
+  - animation.animate.from-video@1
   - image.adjust.brighten-faces@1
   - image.composite.long-screenshot@1
   - image.background.signature@1

@@ -29,6 +29,7 @@ from test_texture_shimmer import TextureShimmer  # noqa: E402,F401
 from test_twin_takes import TwinTakes  # noqa: E402,F401
 from test_lens_look import LensLook  # noqa: E402,F401
 from test_animate_drawing import Dance, FindTheBody, Provider as AnimateDrawing  # noqa: E402,F401
+from test_body_motion import Copy, Provider as CopyMoves, Watch  # noqa: E402,F401
 
 SIZE = (1000, 1000)
 

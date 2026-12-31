@@ -38,6 +38,7 @@ FIXTURES = {
 }
 CAPABILITY_FIXTURES = {
     "animation.rig-2d.from-image": os.path.join(ROOT, "conformance", "fixtures", "image", "drawing.jpg"),
+    "animation.animate.from-video": os.path.join(ROOT, "conformance", "fixtures", "image", "drawing.jpg"),
     "design.template.render": os.path.join(ROOT, "docs", "guides", "fill-a-design", "badge.svg"),
     "video.restore.color-drift": os.path.join(ROOT, "conformance", "fixtures", "video", "color-drift.mkv"),
     "audio.analyze.chords": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
@@ -109,6 +110,7 @@ CAPABILITY_FIXTURES = {
 
 EXTRA_FIXTURES = {      # when a second input needs more than any file of its type
     "animation.rig-2d.from-image": {"joints": None},        # found by itself
+    "animation.animate.from-video": {"dance": os.path.join(ROOT, "conformance", "fixtures", "video", "dancer.mp4"), "joints": None},
     "design.template.render": {"list": os.path.join(ROOT, "docs", "guides", "fill-a-design", "guests.csv"),
                                "photos": os.path.join(ROOT, "docs", "guides", "fill-a-design", "photos.zip")},
     "video.restore.lock-background": {"mask": os.path.join(ROOT, "conformance", "fixtures", "video", "background-mask.mkv")},

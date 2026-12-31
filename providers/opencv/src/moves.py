@@ -4,30 +4,44 @@ A pose is a few plain numbers, so a new move is a few lines:
 
   left_arm, right_arm    where the upper and the lower arm point: 0 down, 90 out to the side, 180 up, below 0 across the body
   left_reach, ..._reach  how long the upper and the lower arm look, below 1 when they point at the viewer
+  left_near, right_near  how much larger the hand looks because it is close to the viewer, 1 for as drawn
   left_foot, right_foot  how far a foot is from where it was drawn, outward and up, as a share of the leg
+  left_leg, right_leg    instead of the foot: how far the knee and the foot are from the hip, to the right and down, as shares of
+                         the leg. This is for poses of a real person, whose knees may point anywhere
   side, dip              how far the hips move to the right and down, as a share of the leg
   hips, lean, head       degrees that the hips, the chest and the head tilt to the right
   air                    how far the whole character is above the floor, as a share of the leg
   stretch                how much taller it gets, below 0 for shorter
+  turn                   which way it faces: 1 to the viewer, 0 to the side and as narrow as paper, -1 away from the viewer. The other
+                         numbers always say what the viewer sees, so the left arm is the one at the left of the picture
 """
 import math
+import re
 
 import numpy as np
 
 import puppet
 
-REST = {"left_arm": None, "right_arm": None, "left_reach": (1, 1), "right_reach": (1, 1), "left_foot": (0, 0), "right_foot": (0, 0),
-        "side": 0, "dip": 0, "hips": 0, "lean": 0, "head": 0, "air": 0, "stretch": 0}
+REST = {"left_arm": None, "right_arm": None, "left_reach": (1, 1), "right_reach": (1, 1), "left_near": 1, "right_near": 1,
+        "left_foot": (0, 0), "right_foot": (0, 0), "side": 0, "dip": 0, "hips": 0, "lean": 0, "head": 0, "air": 0, "stretch": 0, "turn": 1}
 LATE = {"head": .1, "lean": .04, "left_arm": (0, .09), "right_arm": (0, .09)}       # beats that a part drags behind the hips
+
+
+def opposite(name):
+    """The name of the same part on the other side."""
+    return re.sub("^(left|right)", lambda side: "right" if side[0] == "left" else "left", name)
 
 
 def mirror(pose):
     """The same pose to the other side."""
     turned = {}
     for name, value in pose.items():
-        side = {"left": "right", "right": "left"}.get(name.split("_")[0])
-        if side:
-            turned[f"{side}_{name.split('_')[1]}"] = value
+        if name.endswith("_leg"):
+            turned[opposite(name)] = [(-across, down) for across, down in value]
+        elif opposite(name) != name:
+            turned[opposite(name)] = value
+        elif name == "order":
+            turned[name] = [opposite(part) for part in value]
         else:
             turned[name] = -value if name in ("side", "hips", "lean", "head") else value
     return turned
@@ -189,11 +203,29 @@ class Actor:
         """The moves of a leg that hangs on a moved pelvis."""
         outward = -1 if side == "left" else 1
         hip, knee, foot = (self.body.rest[f"{side}_{joint}"] for joint in ("hip", "knee", "foot"))
-        out, up = pose[f"{side}_foot"]
-        start, end = puppet.along(pelvis, hip), foot + np.array([outward * out, -up]) * self.leg
-        bent = self._knee(hip, knee, foot, start, end, outward)
+        start, level = puppet.along(pelvis, hip), 0
+        if f"{side}_leg" in pose:
+            bent, end = (start + np.array(way) * self.leg for way in pose[f"{side}_leg"])
+            # A foot stands flat until the shin lies down.
+            level = (angle_of(end - bent, -1) - angle_of(foot - knee, -1) + 180) % 360 - 180
+            level *= puppet.smooth((abs(level) - 35) / 40)
+        else:
+            out, up = pose[f"{side}_foot"]
+            end = foot + np.array([outward * out, -up]) * self.leg
+            bent = self._knee(hip, knee, foot, start, end, outward)
         return {f"{side} thigh": bone_move(hip, knee, start, bent), f"{side} shin": bone_move(knee, foot, bent, end),
-                f"{side} foot": puppet.carry(np.eye(2), foot, end)}
+                f"{side} foot": puppet.carry(puppet.turn(level), foot, end)}
+
+    def lowest(self, pose):
+        """How far the lowest part of a pose is below the floor that the character was drawn on, as a share of the leg."""
+        moves, rest, thick = self.bones(pose)[0], self.body.rest, self.body.thick
+        level = [puppet.along(moves["pelvis"], rest["hips"])[1] + thick["hips"] - self.body.floor]
+        for side in self.legs:
+            level.append(puppet.along(moves[f"{side} foot"], rest[f"{side}_foot"])[1] - rest[f"{side}_foot"][1])
+            level.append(puppet.along(moves[f"{side} thigh"], rest[f"{side}_knee"])[1] + thick[f"{side}_knee"] - self.body.floor)
+        for side in self.arms:
+            level.append(puppet.along(moves[f"{side} lower arm"], rest[f"{side}_hand"])[1] + thick[f"{side}_hand"] - self.body.floor)
+        return max(level) / self.leg
 
     @staticmethod
     def _knee(hip, knee, foot, start, end, outward):
@@ -222,7 +254,15 @@ class Actor:
         return bent(start, end) + same * axes(end - start).T @ axes(foot - hip) @ (knee - bent(hip, foot))
 
     def corners(self, pose):
-        """The bent character, standing on its floor or in the air."""
+        """The bent character, standing on its floor or in the air. It turns round like a paper puppet: it gets narrow and then
+        wide again the other way round."""
+        turn, place = pose["turn"], self.body.rest["hips"][0] + pose["side"] * self.leg
+        if turn < 0:
+            pose = mirror(pose)
         moves, middle, tall, air = self.bones(pose)
         at = self.body.bend(moves)
-        return np.stack([middle + (at[:, 0] - middle) / tall, self.body.floor + (at[:, 1] - self.body.floor) * tall - air], 1)
+        for side in self.arms:
+            if pose[f"{side}_near"] != 1:
+                elbow, hand = (self.body.rest[f"{side}_{joint}"] for joint in ("elbow", "hand"))
+                self.body.grow(at, moves, f"{side} lower arm", elbow, hand, pose[f"{side}_near"])
+        return np.stack([place + turn * (at[:, 0] - middle) / tall, self.body.floor + (at[:, 1] - self.body.floor) * tall - air], 1)

@@ -576,6 +576,45 @@ def sheet_in(shape, covered=.93):
     return cv2.erode(sheet, disc(.012 * around / 4 + 2))[1:-1, 1:-1]
 
 
+def plain_part(lab, inside, deep, spot, tall, head):
+    """A face without its outline, or a shirt: (the piece of one colour around this spot with all that is drawn inside it, what
+    has that colour anywhere, what has it in the piece, how thick the outline is), or None."""
+    thick = deep[spot[1], spot[0]]
+    if thick < .03 * tall:                                              # a single line
+        return None
+    ys, xs = np.mgrid[0:lab.shape[0], 0:lab.shape[1]]
+    away = np.hypot(xs - spot[0], ys - spot[1])
+    near = (away < .85 * thick) & (inside > 0)
+    _, which, count = np.unique((lab[near] / (14, 10, 10)).round(), axis=0, return_inverse=True, return_counts=True)
+    main = np.median(lab[near][which.ravel() == count.argmax()], 0)
+    same = (np.linalg.norm((lab - main) * (.6, 1, 1), axis=2) < 16) & (inside > 0)
+    pieces = cv2.morphologyEx(same.astype(np.uint8), cv2.MORPH_OPEN, disc(.007 * tall))
+    if head:                                                            # the frame of glasses must not cut it in two
+        pieces = cv2.morphologyEx(pieces, cv2.MORPH_CLOSE, disc(.012 * tall))
+        pieces[away > 1.4 * thick] = 0
+    pieces = cv2.connectedComponents(pieces, connectivity=4)[1]
+    if not pieces[near].any():
+        return None
+    piece = (pieces == np.bincount(pieces[near & (pieces > 0)]).argmax()).astype(np.uint8)
+    face = fill(piece)
+    line = np.percentile(deep[(face & ~cv2.erode(face, disc(1))) > 0], 15)
+    line = np.clip(line, .004 * tall, .02 * tall)
+    plain = cv2.erode(same & piece, disc(.7 * line)) > 0
+    return (face, same, plain, line) if plain.any() else None
+
+
+def hair_around(face, colour, other, line, thick):
+    """The colour of the hair beside a face, or else above it, or None. `other` marks what does not have the colour of the face."""
+    top, bottom = np.flatnonzero(face.any(1))[[0, -1]]
+    ring = cv2.dilate(face, disc(1.6 * line + .13 * thick)) & ~cv2.dilate(face, disc(1.6 * line))
+    hair = (ring > 0) & other
+    for start, end in ((.1, .55), (-1, .4)):
+        rows = slice(max(0, round(top + start * (bottom - top))), round(top + end * (bottom - top)))
+        if hair[rows].sum() > .3 * ring[rows].sum():
+            return np.median(colour[rows][hair[rows]], 0)
+    return None
+
+
 class Figure:
     """The character of one picture: its shape, its colours without the paper, and its joints in picture pixels."""
 
@@ -673,6 +712,39 @@ class Figure:
 
     def parts(self):
         return [name for name, joints in PARTS.items() if all(joint in self.joints for joint in joints)]
+
+    def behind(self):
+        """The colours of the character for when it shows its back: nothing inside the face or the shirt, and hair all over the
+        back of the head."""
+        scale = min(1.0, 2 * TALL / self.tall)
+        def small(values):
+            return cv2.resize(values, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        height, width = self.colour.shape[:2]
+        def large(values):
+            return cv2.resize(values.astype(np.float32), (width, height)).reshape(height, width, -1)
+        tall = self.tall * scale
+        def light(values):
+            return cv2.GaussianBlur(values.astype(np.float32), (0, 0), .05 * tall)
+        calm = cv2.medianBlur(small(self.colour), 2 * max(1, round(.005 * tall)) + 1)   # without the strokes of a crayon
+        colour, lab, inside = self.colour.astype(np.float32), to_lab(calm), (small(self.solid) > .5).astype(np.uint8)
+        strokes, deep = colour - large(calm), depth(inside)
+        for name in ("head", "chest"):
+            if name not in self.joints:
+                continue
+            spot = ((self.joints[name] - self.box[:2]) * scale).astype(int).clip(0, (lab.shape[1] - 1, lab.shape[0] - 1))
+            found = plain_part(lab, inside, deep, spot, tall, name == "head")
+            if not found:
+                continue
+            face, same, plain, line = found
+            new = np.median(calm[plain], 0)
+            shade = light((calm - new) * plain[..., None]) / (light(plain) + .02)[..., None]
+            if name == "head":
+                hair = hair_around(face, calm, (inside > 0) & (deep > 1.4 * line) & ~same, line, deep[spot[1], spot[0]])
+                new = new if hair is None else hair
+                face = cv2.dilate(face, disc(2 * line)) & (deep > 1.1 * line)
+            soft = large(cv2.GaussianBlur(face.astype(np.float32), (0, 0), max(.6, .25 * line)))
+            colour = colour * (1 - soft) + (large(new + shade) + strokes * large(plain)) * soft
+        return colour.clip(0, 255)
 
 
 def merge(joints, given, size):

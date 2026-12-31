@@ -247,6 +247,8 @@ class Film:
     def __init__(self, character, actor, poses, share, size, background, transparent):
         """`share` is the width against the height, or None for the whole drawing. The background is a colour or None for the paper."""
         self.transparent = transparent
+        self.turns = [pose["turn"] for pose in poses]
+        self.orders = [(moves.mirror(pose) if pose["turn"] < 0 else pose).get("order", puppet.ORDER) for pose in poses]
         with ThreadPoolExecutor(WORKERS) as pool:
             self.bent = [corners.astype(np.float32) for corners in pool.map(actor.corners, poses)]
         offset = actor.body.offset
@@ -260,7 +262,7 @@ class Film:
         zoom = size // 2 * 2 / max(extent)                              # a video has even sides
         self.size = tuple(max(2, 2 * round(n * zoom / 2)) for n in extent)
         self.shift = (offset - start) * zoom
-        self.skin = puppet.Skin(actor.body, character, zoom)
+        self.skin = puppet.Skin(actor.body, character, zoom, min(self.turns) < 0)
         if transparent:
             self.back = np.zeros((self.size[1], self.size[0], 4), np.float32)
         elif background is not None:
@@ -278,7 +280,7 @@ class Film:
 
     def frame(self, number):
         canvas = self.back.copy()
-        self.skin.draw(self.bent[number], canvas, self.shift)
+        self.skin.draw(self.bent[number], canvas, self.shift, self.orders[number], self.turns[number])
         if self.transparent:
             canvas[..., :3] *= 255 / np.maximum(canvas[..., 3:], 1)
         return np.clip(np.round(canvas), 0, 255).astype(np.uint8)

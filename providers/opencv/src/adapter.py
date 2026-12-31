@@ -420,23 +420,45 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
-def animate_drawing(path, settings, out_dir, joints=None):
-    if os.path.dirname(__file__) not in sys.path:
-        sys.path.insert(0, os.path.dirname(__file__))
-    import animate_drawing as drawing
+def _bring_to_life(capability, work, *inputs):
+    """Run one of the two tools for drawn characters. They can go wrong in the same ways."""
     import figure
     try:
-        return drawing.make(path, settings, out_dir, joints)
+        return work(*inputs)
     except figure.Unclear as exc:
         raise ProviderError("input.unsuitable", str(exc),
                             "use a picture with one whole character on plain paper, or on a transparent background") from exc
     except figure.BadJoints as exc:
         raise ProviderError("input.invalid", str(exc), "start from the joints that an earlier run gave and change the wrong ones") from exc
     except ValueError as exc:
-        raise ProviderError("input.invalid", str(exc), "check the settings with: bin/cw describe animation.rig-2d.from-image") from exc
+        raise ProviderError("input.invalid", str(exc), f"check the settings with: bin/cw describe {capability}") from exc
+
+
+def animate_drawing(path, settings, out_dir, joints=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import animate_drawing as drawing
+    return _bring_to_life("animation.rig-2d.from-image", drawing.make, path, settings, out_dir, joints)
+
+
+def copy_moves(path, settings, out_dir, dance, joints=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import body_motion
+    import surface
+    try:
+        return _bring_to_life("animation.animate.from-video", body_motion.copy, path, settings, out_dir, dance, joints)
+    except body_motion.NoModel as exc:
+        raise ProviderError("provider.missing-model", str(exc), "run: bin/cw add opencv") from exc
+    except body_motion.Nobody as exc:
+        raise ProviderError("input.unsuitable", "no person could be followed in the video",
+                            "film one person from head to toe, facing the camera, in good light") from exc
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
 
 
 HANDLERS = {"animation.rig-2d.from-image": ("image", animate_drawing),
+            "animation.animate.from-video": ("image", copy_moves),
             "image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),

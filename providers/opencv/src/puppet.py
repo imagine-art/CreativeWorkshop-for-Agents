@@ -212,6 +212,15 @@ class Puppet:
             now = self.solve @ (pull.astype(np.float32) + held)
         return now
 
+    def grow(self, now, moves, bone, start, end, size):
+        """Make a bent limb thicker from the start of its bone to the end, and all that is beyond the end this many times larger."""
+        n = self.bones.index(bone)
+        mine = self.owner == n
+        way = end - start
+        share = np.clip((self.at[mine] - start) @ way / max(way @ way, 1e-6), 0, 1)[:, None]
+        middle = (start + share * way) @ moves[bone][:, :2].T + moves[bone][:, 2]
+        now[mine] += (now[mine] - middle) * (size - 1) * share
+
 
 def unbend(source, goal):
     """(for each bent triangle the matrix that leads back to the flat paper, as a row; how large it is, below 0 when turned over)."""
@@ -243,15 +252,17 @@ def pick(ink, rows, x, y):
 class Skin:
     """The colours of a puppet at the size of the film, cut into layers that pass over each other."""
 
-    def __init__(self, puppet, character, zoom):
-        """`zoom` is the size of the film against the picture."""
+    def __init__(self, puppet, character, zoom, turns=False):
+        """`zoom` is the size of the film against the picture. `turns` says that the back of the character is needed too."""
         self.zoom, unit, mesh = zoom, zoom / character.scale, puppet.mesh
         self.at, self.square = puppet.at * zoom, (CELL * unit) ** 2
         size = tuple(max(1, round(n * zoom)) for n in character.solid.shape[::-1])
-        solid = character.solid[..., None]
-        ink = np.dstack([character.colour * solid, 255 * solid]).astype(np.float32)
-        ink = np.clip(cv2.resize(ink, size, interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_CUBIC), 0, 255)
-        ink[..., :3] = np.minimum(ink[..., :3], ink[..., 3:])
+        solid, inks = character.solid[..., None], []
+        for colour in (character.colour, *([character.behind()] if turns else [])):
+            ink = np.dstack([colour * solid, 255 * solid]).astype(np.float32)
+            ink = np.clip(cv2.resize(ink, size, interpolation=cv2.INTER_AREA if zoom < 1 else cv2.INTER_CUBIC), 0, 255)
+            ink[..., :3] = np.minimum(ink[..., :3], ink[..., 3:])
+            inks.append(ink)
         part = [f"{bone.split()[0]} {'arm' if 'arm' in bone else 'leg'}" if " " in bone else "body" for bone in puppet.bones]
         layer = np.array([ORDER.index(name) for name in part])[puppet.owner]
         pieces = np.array([np.bincount(layer[corners], minlength=len(ORDER)).argmax() for corners in mesh.corners])
@@ -261,8 +272,8 @@ class Skin:
         full = np.bincount(mesh.piece[mesh.piece >= 0], character.mask[mesh.piece >= 0], count) / CELL ** 2
         xs, ys = (np.clip(((np.arange(n) + .5) / unit).astype(int), 0, most - 1) for n, most in zip(size, mesh.piece.shape[::-1]))
         piece = mesh.piece[ys][:, xs]
-        self.layers = []
-        for n in range(len(ORDER)):
+        self.layers = {}
+        for n, name in enumerate(ORDER):
             mine = np.flatnonzero(pieces == n)
             if not len(mine):
                 continue
@@ -277,30 +288,34 @@ class Skin:
             # In a bent arm or leg the lower half goes over the upper one, and full squares over half empty ones.
             mine = mine[np.lexsort((full[mine], lower[mine]))]
             both = np.concatenate([mine, mine + count]).reshape(2, -1).T.ravel()
-            self.layers.append((mesh.triangles[both], np.round(ink * keep[..., None]).astype(np.uint8)))
+            self.layers[name] = mesh.triangles[both], [np.round(ink * keep[..., None]).astype(np.uint8) for ink in inks]
 
-    def draw(self, corners, canvas, shift):
-        """Paint the puppet, with its corners bent, over a float picture. `shift` is where its box starts on the canvas."""
+    def draw(self, corners, canvas, shift, order=ORDER, turn=1):
+        """Paint the puppet, with its corners bent, over a float picture. `shift` is where its box starts on the canvas, and
+        `order` names its layers from back to front. `turn` is how wide it is, below 0 when its back shows."""
         placed = corners * self.zoom + shift
-        for triangles, ink in self.layers:
+        for name in order:
+            if name not in self.layers:
+                continue
+            triangles, inks = self.layers[name]
             goal = placed[triangles]
             x0, y0 = np.maximum(np.floor(goal.min((0, 1))).astype(int) - 1, 0)
             x1, y1 = np.minimum(np.ceil(goal.max((0, 1))).astype(int) + 2, canvas.shape[1::-1])
             if x1 <= x0 or y1 <= y0:
                 continue
-            paint = self._layer(ink, self.at[triangles], goal, (x0, y0), (y1 - y0, x1 - x0)).astype(np.float32)
+            paint = self._layer(inks[turn < 0], self.at[triangles], goal, (x0, y0), (y1 - y0, x1 - x0), turn).astype(np.float32)
             under = canvas[y0:y1, x0:x1]
             under *= 1 - paint[..., 3:] / 255
             under[..., :3] += np.minimum(paint[..., :3], paint[..., 3:])
             if canvas.shape[2] == 4:
                 under[..., 3:] += paint[..., 3:]
 
-    def _layer(self, ink, source, goal, corner, shape):
+    def _layer(self, ink, source, goal, corner, shape, turn):
         """One bent layer: the part of it that starts at this corner and has this shape."""
         rows, size = unbend(source, goal)
         points = np.round((goal - np.add(corner, .5)) * 16).astype(np.int32)            # a pixel's middle is at half
         # Where the paper is folded over or squeezed flat, what lies whole on top hides it.
-        whole = size > .3 * self.square
+        whole = size / turn > .3 * self.square
         folded, whole = np.flatnonzero(~whole).tolist(), np.flatnonzero(whole).tolist()
         top, other = pile(points, folded + whole, shape), pile(points, folded + whole[::-1], shape)
         paint = np.zeros((*shape, 4), np.uint8)
