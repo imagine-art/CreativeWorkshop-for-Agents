@@ -34,6 +34,7 @@ import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
 import subtitle_readable  # noqa: E402
 import subtitle_sync  # noqa: E402
+import subtitle_transcript  # noqa: E402
 import sound_mix  # noqa: E402
 import mono_compat  # noqa: E402
 import package_stream as streams  # noqa: E402
@@ -2064,6 +2065,19 @@ def _shield_captions(text, ext, shields):
     return "\n".join(lines)
 
 
+def video_subtitle_to_transcript(inp, s, out_dir):
+    if os.path.splitext(inp)[1].lower() in (".ass", ".ssa"):
+        cues = subtitle_transcript.ass_cues(_read_subtitles(inp))
+    else:
+        cues = [(start, end, text.split("\n"), "")
+                for start, end, text in _parse_subtitles(inp, keep_tags=True, joiner="\n")]
+    out = os.path.join(out_dir, "transcript.txt")
+    words = subtitle_transcript.transcript(cues, s, CUE_TAG)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(words)
+    return {"transcript": {"path": out, "format": "txt", "props": {"words": len(words.split())}}}
+
+
 def video_subtitle_convert(inp, s, out_dir):
     fmt = s.get("format", "vtt")
     codec = {"srt": "srt", "vtt": "webvtt", "ass": "ass"}[fmt]
@@ -3473,7 +3487,7 @@ CUE_TAG = re.compile(r"</?[a-zA-Z][^>]*>")      # <i> and <v Bob>, but not "I <3
 CUE_STYLE = re.compile(r"\{\\[^}]*\}")          # {\an8}, which players obey and never show
 
 
-def _parse_subtitles(path, keep_tags=False):
+def _parse_subtitles(path, keep_tags=False, joiner=" "):
     """Cues as (start, end, text). A cue starts at its times, however the file separates it from the one before."""
     lines = [line.strip() for line in _read_subtitles(path).split("\n")]
     starts = []
@@ -3500,7 +3514,7 @@ def _parse_subtitles(path, keep_tags=False):
             # Only discard a number between numbered cues. A number can itself be a caption.
             body.pop()
         body = [CUE_STYLE.sub("", line) for line in body]
-        text = " ".join(line if keep_tags else CUE_TAG.sub("", line) for line in body).strip()
+        text = joiner.join(line if keep_tags else CUE_TAG.sub("", line) for line in body).strip()
         if text:
             cues.append((start, end, text))
     return cues
@@ -5572,6 +5586,7 @@ HANDLERS = {
     "video.subtitle.add-track": ("video", video_subtitle_add_track),
     "video.subtitle.burn-in": ("video", video_subtitle_burn_in),
     "video.subtitle.convert": ("subtitle", video_subtitle_convert),
+    "video.subtitle.to-transcript": ("subtitle", video_subtitle_to_transcript),
     "video.subtitle.make-readable": ("subtitle", video_subtitle_make_readable),
     "video.subtitle.sync": ("subtitle", video_subtitle_sync),
     "video.timeline.apply-edit-blueprint": ("video", video_timeline_apply_edit_blueprint),

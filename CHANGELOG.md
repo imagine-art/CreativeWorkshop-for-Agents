@@ -26,6 +26,7 @@
 - Upscale with AI, bring back blurred photos, merge exposures, join panoramas and develop camera RAW files.
 - Brighten dark photos or only the faces in them, level a crooked photo, and add a miniature (tilt-shift) blur.
 - Put a design on a product photo, give a set of photos one look, and find duplicates.
+- New: `video.subtitle.to-transcript` turns SRT, WebVTT and ASS subtitles into paragraphs to read.
 - Make things to print: paint-by-numbers, cross-stitch patterns, screen printing films, passport photo sheets and photo calendars.
 
 **New for sound**
