@@ -1,0 +1,15 @@
+capability: media.hash.manifest
+version: 1.0.0
+summary: List the checksum of every file in a ZIP, or check a ZIP against an earlier list and say which files changed, are missing, were added or were renamed.
+inputs:
+  files: { type: Archive, primary: true }
+  manifest: { type: Data, optional: true, description: "the report of an earlier run, or a CSV with the columns path and a checksum name such as sha256" }
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: "without a manifest: algorithm, count, total_bytes, files (path, bytes, digest) and duplicates. With one: also ok, unchanged, changed, missing, added and renamed"
+settings:
+  algorithm: { type: string, enum: [sha256, sha512, blake2b, sha1, md5], default: sha256, description: "for a new list; with a manifest, the one it was made with is used" }
+  on_fail: { type: string, enum: [report, stop], default: report, description: "stop ends the run with an error when the files differ from the manifest" }
+deterministic: true

@@ -111,3 +111,4 @@ for Windows and other clients.
 | WOFF2 web font subsetting | `font.web.optimize-latin` |
 | Rig a layered character (PSD or Illustrator) for After Effects: AI-placed joints, IK/FK, bendy limbs, tail and hair, walk cycle | `animation.character.rig-after-effects` |
 | Privacy-safe EXIF metadata stripping | `image.privacy.clean-share` |
+| Did any file in this delivery change since it was sent? | `media.hash.manifest` |

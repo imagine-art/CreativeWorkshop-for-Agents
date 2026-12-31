@@ -132,6 +132,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
         "media_archive": os.path.join(ROOT, "conformance", "fixtures", "archive", "export-edit.zip"),
         "media_map": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit-media.json"),
     },
+    "media.hash.manifest": {"manifest": None},     # no sample file is a list of the sample ZIP
     "vector.convert.icon-font": {"codes": os.path.join(ROOT, "conformance", "fixtures", "data", "icons.json")},
     "video.effects.hide-areas": {"areas": os.path.join(ROOT, "conformance", "fixtures", "data", "areas.json")},
     "audio.edit.bleep": {"transcript": os.path.join(ROOT, "conformance", "fixtures", "data", "transcript.json")},

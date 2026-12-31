@@ -9,6 +9,9 @@ import zlib
 
 import filetype
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import manifest  # noqa: E402
+
 
 LENGTHS = {8: ("crc32",), 32: ("md5",), 40: ("sha1",), 64: ("sha256",), 128: ("blake2b", "sha512")}
 SAMPLE = 65536          # enough to get past the licence comments and font lists that open many SVG files
@@ -152,9 +155,19 @@ def _checksums(src, algorithm, expected):
 
 def invoke(params):
     cap = params["capability"]
-    src = params["inputs"]["file"]["path"]
     s = params.get("settings") or {}
     out_dir = params["output_dir"]
+
+    if cap == "media.hash.manifest@1":
+        earlier = params["inputs"].get("manifest")
+        payload = manifest.report(params["inputs"]["files"]["path"], earlier and earlier["path"], s)
+        out = os.path.join(out_dir, "manifest.json")
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        props = {"count": payload["count"], **({"ok": payload["ok"]} if "ok" in payload else {})}
+        return {"outputs": {"report": {"path": out, "format": "json", "props": props}}}
+
+    src = params["inputs"]["file"]["path"]
 
     if cap == "media.probe.file-type@1":
         payload = _probe_file_type(src)
@@ -184,7 +197,7 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'filetype-py', "upstream_version": '1.2.0', "bindings": ['media.probe.file-type@1', 'media.hash.checksum@1']}
+                res = {"provider": 'filetype-py', "upstream_version": '1.2.0', "bindings": ['media.probe.file-type@1', 'media.hash.checksum@1', 'media.hash.manifest@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":
