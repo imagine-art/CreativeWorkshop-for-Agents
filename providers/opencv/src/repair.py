@@ -228,7 +228,8 @@ def write(frames, source, path):
             context.codec_tag = "hvc1"
             context.options = {"crf": "15", "preset": "medium", "x265-params": "log-level=error"}
         else:
-            context.options = {"crf": "14", "preset": "medium"}
+            # With its macroblock tree on, x264 now and then stores the same pictures differently.
+            context.options = {"crf": "14", "preset": "medium", "x264-params": "mbtree=0"}
 
         def send(frame):
             pts = frame.pts - offset

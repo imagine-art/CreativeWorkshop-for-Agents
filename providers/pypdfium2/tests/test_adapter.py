@@ -109,6 +109,25 @@ class Pypdfium2Tests(unittest.TestCase):
                 self.assertTrue(text.endswith("A B C"))
                 self.assertNotIn("Outside", text)
 
+    def test_sideways_text_reads_like_upright_text(self):
+        rows = b"".join(b"BT /F 10 Tf %d %d Td (%s) Tj ET\n" % block for block in (
+            (20, 300, b"Item"), (80, 300, b"Price"), (140, 300, b"Stock"), (20, 280, b"Paint"), (80, 280, b"12.50"), (140, 280, b"40"),
+            (20, 260, b"Brush"), (80, 260, b"3.20"), (140, 260, b"115"), (20, 240, b"Canvas"), (80, 240, b"18.00"), (140, 240, b"7"),
+            (-100, 220, b"Outside")))
+        up, down = b"0 1 -1 0 400 0 cm\n", b"0 -1 1 0 0 200 cm\n"        # which way the text runs on the stored page
+        for turn, page in ((up, b"/Rotate 90"), (down, b"/Rotate 270"), (up, b""), (down, b""),
+                           (up, b"/Rotate 90/CropBox[20 5 395 195]"), (down, b"/Rotate 270/CropBox[20 5 395 195]")):
+            with self.subTest(turn=turn, page=page):
+                self.assertEqual(self.text_of(turn + rows, page), "Item Price Stock\nPaint 12.50 40\nBrush 3.20 115\nCanvas 18.00 7")
+
+    def test_the_rotation_of_the_page_does_not_mix_up_lines(self):
+        lines = b"BT /F 10 Tf 12 TL 20 150 Td (One) Tj T* (Two) Tj T* (Three) Tj T* (Four) Tj ET\n"
+        margin = b"BT /F 6 Tf 0 1 -1 0 390 20 Tm (note) Tj ET"
+        for turn in (b"", b"-1 0 0 -1 400 200 cm\n"):
+            for page in (b"", b"/Rotate 90", b"/Rotate 180", b"/Rotate 270"):
+                with self.subTest(turn=turn, page=page):
+                    self.assertEqual(self.text_of(turn + lines + margin, page), "One\nTwo\nThree\nFour\nnote")
+
     def test_render_shows_filled_form_values(self):
         # A one-page form whose only visible content is the field's appearance: a black box.
         source = os.path.join(self.tmp, "form.pdf")

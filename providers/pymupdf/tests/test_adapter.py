@@ -2955,6 +2955,8 @@ class ImagesToPdfTests(AdapterTestCase):
     def test_transparency_is_white_and_deep_or_print_colours_are_right(self):
         cases = {"clear.png": (Image.new("RGBA", (50, 50), (200, 0, 0, 0)), (255, 255, 255)),
                  "deep.png": (Image.new("I;16", (50, 50), 128 * 257), (128, 128, 128)),
+                 "whole.tiff": (Image.new("I", (50, 50), 128 * 257), (128, 128, 128)),
+                 "decimal.tiff": (Image.new("F", (50, 50), 0.5), (128, 128, 128)),
                  "print.tiff": (Image.new("CMYK", (50, 50), (0, 255, 255, 0)), (255, 0, 0)),
                  "print.jpg": (Image.new("CMYK", (50, 50), (0, 255, 255, 0)), (255, 0, 0)),
                  "indexed.gif": (Image.new("RGB", (50, 50), (0, 0, 255)).convert("P"), (0, 0, 255))}
@@ -3089,8 +3091,8 @@ class BlankPageTests(AdapterTestCase):
         self.assertIn("every page is empty", self.cleaned(None, None))
 
 class CrossStitchTests(AdapterTestCase):
-    def stitch(self, image, **settings):
-        path = os.path.join(self.tmp, "picture.png")
+    def stitch(self, image, name="picture.png", **settings):
+        path = os.path.join(self.tmp, name)
         image.save(path)
         reply = self.call({"method": "invoke", "params": {"capability": "image.convert.cross-stitch@1", "settings": settings,
                            "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
@@ -3164,9 +3166,20 @@ class CrossStitchTests(AdapterTestCase):
         deep.putdata([x * 257 for _ in range(64) for x in range(256)])
         plain = Image.new("L", (256, 64))
         plain.putdata([x for _ in range(64) for x in range(256)])
-        one, two = (self.stitch(image, width_stitches=40, colors=6)["preview"]["path"] for image in (deep, plain))
-        with Image.open(one) as first, Image.open(two) as second:
-            self.assertEqual(first.tobytes(), second.tobytes())
+        def pattern(image, name):
+            with Image.open(self.stitch(image, name, width_stitches=40, colors=6)["preview"]["path"]) as made:
+                return made.tobytes()
+
+        wanted = pattern(plain, "plain.png")
+        for name, image in (("deep.png", deep), ("whole.tif", deep.convert("I")),
+                            ("decimal.tif", plain.convert("F").point(lambda value: value / 255))):
+            with self.subTest(name):
+                self.assertEqual(pattern(image, name), wanted)
+
+    def test_grays_without_a_known_brightness_are_refused(self):
+        for mode, value in (("I", 70000), ("I", -1), ("F", 200.0), ("F", float("nan"))):
+            with self.subTest(mode=mode, value=value):
+                self.assertIn("for black", self.stitch(Image.new(mode, (40, 40), value), "odd.tif"))
 
     def test_an_animation_is_refused_and_a_phone_photo_is_not(self):
         frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]

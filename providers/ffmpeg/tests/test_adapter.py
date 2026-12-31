@@ -91,11 +91,11 @@ class SlideshowPlanTests(unittest.TestCase):
 
 
 class ChartRaceTests(unittest.TestCase):
-    def table(self, text):
+    def table(self, text, encoding="utf-8"):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         path = os.path.join(folder, "table.csv")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding=encoding) as f:
             f.write(text)
         return path
 
@@ -106,6 +106,19 @@ class ChartRaceTests(unittest.TestCase):
     def test_semicolon_tables_are_read(self):
         names, _, rows = chart_race.read_table(self.table("Year;A;B\n1;2;3\n2;4;5\n"))
         self.assertEqual((names, rows), (["A", "B"], [[2.0, 3.0], [4.0, 5.0]]))
+
+    def test_tables_saved_as_unicode_text_are_read(self):
+        for encoding in ("utf-8-sig", "utf-16"):        # utf-16 with tabs is what Excel calls Unicode Text
+            with self.subTest(encoding=encoding):
+                names, moments, rows = chart_race.read_table(self.table("Year\tZ\u00fcrich\tB\n1\t2\t3\n2\t4\t5\n", encoding))
+                self.assertEqual((names, moments, rows), (["Z\u00fcrich", "B"], ["1", "2"], [[2.0, 3.0], [4.0, 5.0]]))
+        for encoding in ("cp1252", "utf-16"):
+            path = self.table("Year,Z\u00fcrich,B\n1,2,3\n2,4,5\n", encoding)
+            if encoding == "utf-16":
+                with open(path, "ab") as f:
+                    f.write(b"\0")                      # half a letter: the file was cut off
+            with self.subTest(damaged=encoding), self.assertRaisesRegex(ValueError, "save it as CSV UTF-8"):
+                chart_race.read_table(path)
 
     def test_comma_decimals_require_valid_thousands_groups(self):
         _, _, rows = chart_race.read_table(self.table("Year;A;B\n2020;1.234.567,8;0,25\n2021;2,1;3\n"))
@@ -594,6 +607,28 @@ class FFmpegAdapterTests(unittest.TestCase):
                                                      "-ac", "1", "-f", "s16le", "-"])
                     return max(map(abs, array.array("h", heard)))
                 self.assertLess(loudest(sound - 0.05, sound), loudest(sound - 0.8, sound - 0.6) / 5)
+
+    def test_a_guessed_length_does_not_silence_or_skip_the_end(self):
+        # Without a stored length FFmpeg guesses it from the bitrate at the start, here 7 or 9 and 15 or 34 of 10 seconds.
+        busy, calm = "0.5*(random(0)*2-1)", "0.1*sin(2*PI*440*t)"
+        for name, first, last in (("short", busy, calm), ("long", "0.001*sin(2*PI*440*t)", busy)):
+            for ext, coding in (("mp3", ["-q:a", "4", "-write_xing", "0"]), ("aac", ["-b:a", "128k"])):
+                with self.subTest(guess=name, format=ext):
+                    path = os.path.join(self.tmp, f"guessed-{name}.{ext}")
+                    subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", f"aevalsrc='if(lt(t,5),{first},{last})':s=44100:d=10",
+                                    *coding, path], check=True, capture_output=True)
+
+                    def loudest(file, start, length):
+                        raw = subprocess.check_output([FFMPEG, "-v", "error", "-i", file, "-ss", str(start), "-t", str(length),
+                                                       "-f", "f32le", "-"])
+                        return max(map(abs, array.array("f", raw)))
+
+                    faded = self.invoke("audio.edit.fade@1", "audio", path, {"fade_in": 0, "fade_out": 1})
+                    faded = faded["result"]["outputs"]["audio"]["path"]
+                    self.assertAlmostEqual(loudest(faded, 8.7, 0.3), loudest(path, 8.7, 0.3), delta=0.01)
+                    self.assertLess(loudest(faded, 9.97, 1), 0.1 * loudest(path, 8.7, 0.3))
+                    rest = self.invoke("audio.edit.trim@1", "audio", path, {"start": 9.5, "end": 0})
+                    self.assertAlmostEqual(rest["result"]["outputs"]["audio"]["props"]["duration"], 0.53, delta=0.03)
 
     def test_audio_fade_out_longer_than_the_sound_still_ends_in_silence(self):
         for seconds, fade_out in ((0.4, 1.5), (0.4, 60), (0.1, 0.25), (1.0, 0.25)):
@@ -1176,6 +1211,34 @@ class FFmpegAdapterTests(unittest.TestCase):
                 right = subprocess.check_output([FFMPEG, "-v", "error", "-sseof", "-0.5", "-i", out, "-af",
                                                  "pan=mono|c0=c1,highpass=f=12000:p=2", "-f", "u8", "-"])
                 self.assertGreater(max(right) - min(right), 20, cap)  # its bright right channel is still there
+
+    def test_a_mono_clip_stays_as_loud_next_to_a_stereo_one(self):
+        def sound(name, source):
+            path = os.path.join(self.tmp, name)
+            subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", f"aevalsrc={source}:s=48000:d=1", path], check=True, capture_output=True)
+            return path
+
+        def clip(name, audio):
+            path = os.path.join(self.tmp, name)
+            subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "color=s=64x64:r=15:d=1", "-i", audio, "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", path], check=True, capture_output=True)
+            return path
+
+        voice, silence = sound("voice.wav", "0.5*sin(2*PI*440*t)"), sound("silence.wav", "0|0")
+        voice_clip, silent_clip = clip("voice.mp4", voice), clip("silence.mp4", silence)
+        for cap, one, two, settings in (
+                ("audio.edit.concat@1", voice, silence, {}), ("audio.edit.concat@1", voice, silence, {"crossfade": 0.2}),
+                ("audio.mix.tracks@1", voice, silence, {"mix_volume": 1}), ("video.timeline.concat@1", voice_clip, silent_clip, {}),
+                ("video.transition.crossfade@1", voice_clip, silent_clip, {"duration": 0.2})):
+            kind = cap.split(".")[0]
+            for first, second in ((one, two), (two, one)):
+                with self.subTest(cap=cap, settings=settings, mono_first=first == one):
+                    res = self.run_with(cap, {kind: first}, {f"extra_{'videos' if kind == 'video' else kind}": second, **settings})
+                    raw = subprocess.check_output([FFMPEG, "-v", "error", "-i", res["result"]["outputs"][kind]["path"],
+                                                   "-map", "0:a", "-f", "f32le", "-"])
+                    heard = array.array("f", raw)
+                    for side in (heard[0::2], heard[1::2]):
+                        self.assertAlmostEqual(max(side), 0.5, delta=0.02 if kind == "video" else 0.001)
 
     def test_mix_and_join_preserve_the_surround_layout_and_rear_channel(self):
         voice = os.path.join(self.tmp, "speech.wav")
@@ -3111,6 +3174,21 @@ class FFmpegAdapterTests(unittest.TestCase):
             self.assertIn("end", bad["error"]["message"])
             good = self.invoke(cap, port, path, {"start": 1, "end": 0})
             self.assertAlmostEqual(good["result"]["outputs"][port]["props"]["duration"], 1, delta=0.1)
+
+    def test_panning_a_mono_recording_keeps_it_as_loud(self):
+        for codec in ("pcm_s16le", "pcm_s24le", "pcm_f32le"):
+            path = os.path.join(self.tmp, f"pan-{codec}.wav")
+            subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(2*PI*440*t):s=44100:d=1", "-c:a", codec, path],
+                           check=True, capture_output=True)
+            for pan, expected in ((0.01, (0.495, 0.5)), (0.5, (0.25, 0.5)), (1, (0, 0.5)), (-1, (0.5, 0))):
+                with self.subTest(codec=codec, pan=pan):
+                    res = self.invoke("audio.mix.volume@1", "audio", path, {"gain_db": 0, "pan": pan})
+                    raw = subprocess.check_output([FFMPEG, "-v", "error", "-i", res["result"]["outputs"]["audio"]["path"],
+                                                   "-f", "f32le", "-"])
+                    samples = struct.unpack(f"<{len(raw) // 4}f", raw)
+                    self.assertEqual(len(samples), 2 * 44100)       # a left and a right channel
+                    for side, level in enumerate(expected):
+                        self.assertAlmostEqual(max(map(abs, samples[side::2])), level, delta=0.002)
 
     def test_mixing_channels_is_as_loud_at_every_bit_depth(self):
         for source, channels in (("stereo", 1), ("5.1", 1), ("5.1", 2), ("mono", 2)):
@@ -6220,6 +6298,58 @@ class GreenScreenTests(VideoFixture):
             self.key(plain)
         with self.assertRaisesRegex(adapter.Stop, "close to gray"):
             self.key(plain, {"color": "#808080"})
+
+    def test_a_background_video_with_no_decodable_frame_is_refused_quickly(self):
+        scene = self.clip("faststart.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=3",
+                          "-pix_fmt", "yuv420p", "-movflags", "+faststart")
+        broken = os.path.join(self.dir, "broken.mp4")
+        with open(scene, "rb") as source, open(broken, "wb") as target:
+            target.write(source.read(3000))
+        self.assertTrue(adapter._probe(broken)["has_video"])     # the header looks fine
+        start = time.time()
+        with self.assertRaises(adapter.Stop) as caught:
+            self.key(self.filmed(), background=broken)
+        self.assertEqual(caught.exception.code, "video.no-background")
+        self.assertIn("no picture can be decoded", str(caught.exception))
+        self.assertTrue(caught.exception.fix)
+        self.assertLess(time.time() - start, 15)
+
+    def test_a_background_that_cannot_be_probed_in_time_is_refused(self):
+        scene = self.clip("slow.mp4", "-f", "lavfi", "-i", "color=0x4040c0:s=64x64:d=0.4:r=25")
+        with patch.object(adapter.subprocess, "run", side_effect=subprocess.TimeoutExpired("ffmpeg", 30)):
+            with self.assertRaises(adapter.Stop) as caught:
+                adapter._loopable_background(scene)
+        self.assertEqual(caught.exception.code, "video.no-background")
+        self.assertIn("no picture can be decoded", str(caught.exception))
+
+    def test_the_last_progress_count_is_the_decoded_frame_count(self):
+        self.assertEqual(adapter._progress_frame_count(""), 0)
+        self.assertEqual(adapter._progress_frame_count("frame=0\nprogress=end\n"), 0)
+        progress = ("frame=0\nfps=0.0\nprogress=continue\n"
+                    "frame=1\nfps=25.0\nprogress=continue\n"
+                    "frame=1\nprogress=end\n")
+        self.assertEqual(adapter._progress_frame_count(progress), 1)
+        self.assertEqual(adapter._progress_frame_count("frame=  12 \n"), 12)
+
+    def test_stderr_text_and_an_early_zero_do_not_decide_the_background(self):
+        # A title or an intermediate stats line in stderr can contain frame=1 while no frame decoded.
+        spoofed = subprocess.CompletedProcess(
+            ["ffmpeg"], 0, stdout="frame=0\nprogress=end\n",
+            stderr="title=frame=1\nframe=1\rframe=0\n")
+        with patch.object(adapter.subprocess, "run", return_value=spoofed) as run:
+            with self.assertRaises(adapter.Stop) as caught:
+                adapter._loopable_background("spoofed.mp4")
+        self.assertEqual(caught.exception.code, "video.no-background")
+        command = run.call_args.args[0]
+        self.assertIn("-progress", command)
+        self.assertEqual(command[command.index("-progress") + 1], "pipe:1")
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+        # Progress reports zero first and the decoded frame only in its final block: that background is readable.
+        recovered = subprocess.CompletedProcess(
+            ["ffmpeg"], 0, stdout="frame=0\nprogress=continue\nframe=1\nprogress=end\n", stderr="")
+        with patch.object(adapter.subprocess, "run", return_value=recovered):
+            adapter._loopable_background("recovered.mp4")
 
 
 class BeforeAfterTests(VideoFixture):
