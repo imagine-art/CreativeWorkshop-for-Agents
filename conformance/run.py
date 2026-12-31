@@ -114,6 +114,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     # the sample font names itself for old Macs only; nearly every font, and this copy, also does for Windows
     "document.generate.labels": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
     "document.generate.photo-calendar": {"events": os.path.join(ROOT, "conformance", "fixtures", "data", "dates.csv")},
+    "audio.effects.spatial": {"path": os.path.join(ROOT, "conformance", "fixtures", "text", "moves.txt")},
     "video.timeline.chapters": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},
     "video.composite.twin-takes": {"second": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-second.mp4")},
