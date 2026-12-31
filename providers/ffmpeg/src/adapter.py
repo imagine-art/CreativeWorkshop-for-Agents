@@ -44,6 +44,7 @@ import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
 import chart_race  # noqa: E402
 import frame_screen as framing  # noqa: E402
+import progress_bar as progress  # noqa: E402
 import fit_size as fitting  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1696,6 +1697,47 @@ def video_effects_frame_screen(inp, s, out_dir):
                      "-movflags", "+faststart", out], even_frame=False)
     result = _video_out(out, "mp4")
     result["props"]["zooms"] = len(zooms)
+    return {"video": result}
+
+
+def video_composite_progress_bar(inp, s, out_dir, chapters=None):
+    info = _probe(inp, exclude_cover_art=True) if os.path.isfile(inp) else None
+    if not info or not info["has_video"] or not info["width"]:
+        raise Stop("video.missing-picture", "No picture found in the input", "choose a video")
+    length = info["duration"] or _measure(inp)
+    if length <= 0:
+        raise Stop("video.unknown-length", "Cannot read how long the video is", "convert the video to MP4 first")
+    listed = _read_chapters(chapters, length) if chapters else [(0.0, "")]
+    if listed[0][0] > 0:        # the bar covers the whole video, so the time before the first chapter is a part too
+        listed.insert(0, (0.0, ""))
+    width, height = _even(_shown_width(info)), _even(info["height"])
+    position = str(s.get("position", "bottom"))
+    if position not in ("top", "bottom"):
+        raise Stop("video.bad-position", f"{position!r} is not a place for the bar", "use top or bottom")
+    titles = [title for _, title in listed] if s.get("show_titles", True) else []
+    try:
+        parts = progress.layout(width, height, [start for start, _ in listed], length,
+                                float(s.get("thickness", 0.012)), position)
+        text = progress.script(width, height, parts, titles, s.get("color", "#FF0033"),
+                               s.get("track_color", "#FFFFFF"), position)
+    except ValueError as exc:
+        raise Stop("video.bad-progress-bar", str(exc), "give fewer chapters, or colours such as #FF0033")
+    out = os.path.join(out_dir, "progress-bar.mp4")
+    matrix = "bt709" if info["bt709"] else "bt601"
+    look = (f"{_sdr(info)}{_square(info)}setpts=PTS-STARTPTS,scale={width}:{height}:in_color_matrix={matrix},"
+            "format=gbrp,ass=bar.ass,scale=out_color_matrix=bt709,format=yuv420p,setsar=1")
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        with open(os.path.join(stage, "bar.ass"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        # FFmpeg runs inside the folder of the script, so the filter needs no escaped path.
+        _run(_picture(os.path.abspath(inp), info)
+             + ["-filter_complex", f"[0:V:0]{look}[out]", "-map", "[out]", "-c:v", "libx264", "-preset", "fast",
+                "-crf", "18", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
+                "-color_trc", "bt709"]
+             + _keep_tracks(inp, picture=False, subtitles=False, copy_aac=True)
+             + ["-movflags", "+faststart", os.path.abspath(out)], cwd=stage, even_frame=False)
+    result = _video_out(out, "mp4")
+    result["props"]["parts"] = len(parts)
     return {"video": result}
 
 
@@ -5520,6 +5562,7 @@ HANDLERS = {
     "video.composite.before-after": ("video", video_composite_before_after),
     "video.composite.stack": ("video", video_composite_stack),
     "video.composite.titles": ("video", video_composite_titles),
+    "video.composite.progress-bar": ("video", video_composite_progress_bar),
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),

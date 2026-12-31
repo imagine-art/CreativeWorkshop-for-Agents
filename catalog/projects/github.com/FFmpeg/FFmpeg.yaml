@@ -60,6 +60,7 @@ selected_for:
 - video.color.adjust
 - video.color.apply-lut
 - video.composite.overlay
+- video.composite.progress-bar
 - video.composite.stack
 - video.composite.text-overlay
 - video.effects.camera-move

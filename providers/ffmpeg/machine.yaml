@@ -89,6 +89,7 @@ bindings:
   - video.composite.green-screen@1
   - video.composite.before-after@1
   - video.composite.stack@1
+  - video.composite.progress-bar@1
   - video.composite.text-overlay@1
   - video.composite.titles@1
   - video.effects.camera-move@1
