@@ -20,11 +20,12 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - font.render.specimen@1
   - font.render.text@1
   - font.shape.measure@1
   - font.shape.text@1
 
-version: 0.2.1
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []

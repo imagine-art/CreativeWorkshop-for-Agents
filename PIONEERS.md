@@ -37,7 +37,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 | <img src="https://github.com/harfbuzz.png?size=80" width="40" height="40" alt=""> | [harfbuzz](https://github.com/harfbuzz) | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.diagram.from-text` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `font.convert.desktop`<br>`font.convert.glyphs-to-svg`<br>`font.convert.outlines`<br>`font.convert.web`<br>`font.edit.metrics`<br>`font.edit.rename`<br>`font.inspect.compare`<br>`font.inspect.coverage`<br>`font.inspect.glyph-sheet`<br>`font.inspect.kerning`<br>`font.inspect.metadata`<br>`font.instance.static`<br>`font.merge.combine`<br>`font.subset.characters`<br>`font.subset.web-ranges`<br>`vector.convert.icon-font`<br>`vector.path.offset`<br>`vector.path.simplify` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `video.generate.travel-map` |
-|  |  | [harfbuzz](https://github.com/harfbuzz/harfbuzz) 0.57.0 | MIT | `font.render.text`<br>`font.shape.measure`<br>`font.shape.text` |
+|  |  | [harfbuzz](https://github.com/harfbuzz/harfbuzz) 0.57.0 | MIT | `font.render.specimen`<br>`font.render.text`<br>`font.shape.measure`<br>`font.shape.text` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.chart.map` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.comic.page` |
 | <img src="https://github.com/heuer.png?size=80" width="40" height="40" alt=""> | [heuer](https://github.com/heuer) | [segno](https://github.com/heuer/segno) 1.6.6 | BSD-3-Clause | `design.code.qr`<br>`design.code.qr-batch` |

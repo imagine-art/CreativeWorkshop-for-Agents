@@ -107,6 +107,7 @@ for Windows and other clients.
 | Broadcast podcast cleanup & LUFS loudness | `audio.podcast.clean-and-loud` |
 | Scanned PDF OCR to Markdown | `document.scan.to-markdown` |
 | PDF digital signing & verification | `document.sign.apply` / `document.sign.verify` |
+| Show me what this font looks like before I use it | `font.render.specimen` |
 | Watertight 3D mesh repair (GLB/OBJ/STL/3MF) | `3d.print.ready-mesh` |
 | WOFF2 web font subsetting | `font.web.optimize-latin` |
 | Rig a layered character (PSD or Illustrator) for After Effects: AI-placed joints, IK/FK, bendy limbs, tail and hair, walk cycle | `animation.character.rig-after-effects` |

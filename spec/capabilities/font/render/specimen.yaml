@@ -1,0 +1,15 @@
+capability: font.render.specimen
+version: 1.0.0
+title: Make a specimen sheet of a font
+summary: Show what a font looks like on one picture, with its name, its letters and figures, and a sample sentence from large to small.
+inputs:
+  font: { type: Font, primary: true, description: "a TTF or OTF file" }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  text:       { type: string, default: "", description: "sample sentence, up to 256 characters in one script; blank uses an English one, or the font's own characters when it has no English letters" }
+  sizes:      { type: string, default: "72,48,32,24,16", description: "sizes of the sample sentence in pixels, separated by commas" }
+  width:      { type: integer, minimum: 400, maximum: 4096, default: 1600, description: "width of the sheet in pixels" }
+  color:      { type: string, default: "#111111", description: "text colour as #RRGGBB" }
+  background: { type: string, default: "#ffffff", description: "background colour as #RRGGBB" }
+deterministic: true
