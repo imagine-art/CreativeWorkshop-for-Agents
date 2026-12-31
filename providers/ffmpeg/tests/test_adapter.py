@@ -24,8 +24,12 @@ from unittest.mock import patch
 
 import imageio_ffmpeg
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_bleep import BleepTests, BleepTimeTests, BleepWordTests  # noqa: E402,F401
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_animatic import AnimaticFilmTests, AnimaticPlanTests  # noqa: E402,F401
 from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
 import areas  # noqa: E402
 import camera  # noqa: E402
@@ -38,6 +42,8 @@ import frame_screen  # noqa: E402
 import fit_size  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import subtitle_sync  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_subtitle_readable import SubtitleReadableTests  # noqa: E402,F401
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -55,6 +61,19 @@ def face(path, start=0.0, end=4.0, size=60):
     times = [start + n / 8 for n in range(int((end - start) * 8) + 1)]
     return [(t, path(t) - size / 2, path(t) + size / 2) for t in times]
 
+
+def cut_off_jpeg(path, out):
+    """A JPEG that ends in its Huffman tables, as an interrupted download of one written by libjpeg does.
+    Its size can still be read, but no picture can be decoded from it."""
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x200", "-frames:v", "1",
+                    "-huffman", "optimal", path], check=True)
+    with open(path, "rb") as f:
+        data = f.read()
+    size, tables = data.index(b"\xff\xc0"), data.index(b"\xff\xc4")    # FFmpeg writes the tables first, libjpeg the size
+    length = int.from_bytes(data[size + 2:size + 4], "big")
+    with open(out, "wb") as f:
+        f.write(data[:tables] + data[size:size + 2 + length] + data[tables:tables + 150])
+    return out
 
 class SlideshowPlanTests(unittest.TestCase):
     def test_beats_are_rounded_one_by_one_so_a_long_song_does_not_drift(self):
@@ -307,6 +326,40 @@ class FFmpegAdapterTests(unittest.TestCase):
             "inputs": {port: {"path": path, "format": fmt}, **(extra_inputs or {})},
             "output_dir": out_dir,
         }})[0]
+
+    def test_split_pauses_refuses_silence(self):
+        source = os.path.join(self.tmp, "quiet.wav")
+        with wave.open(source, "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(bytes(48000))
+        reply = self.invoke("audio.edit.split-pauses@1", "audio", source)
+        self.assertIn("no takes", reply["error"]["message"])
+
+    def test_split_pauses_preserves_short_breath_and_source_times(self):
+        source = os.path.join(self.tmp, "takes.wav")
+        tone = struct.pack("<h", 12000) * 8000
+        gap = bytes(3 * len(tone))
+        samples = gap + tone + bytes(4000) + tone + gap + tone + gap + tone + gap
+        with wave.open(source, "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(samples)
+        result = self.invoke("audio.edit.split-pauses@1", "audio", source, {"padding": 0.25})
+        with zipfile.ZipFile(result["result"]["outputs"]["archive"]["path"]) as z:
+            takes = json.loads(z.read("manifest.json"))["takes"]
+            self.assertEqual(len(takes), 3)
+            self.assertEqual((takes[0]["start"], takes[0]["end"]), (2.75, 5.5))
+            for take in takes:
+                with z.open(take["file"]) as stream, wave.open(stream) as clip:
+                    self.assertEqual(clip.readframes(clip.getnframes()),
+                                     samples[round(take["start"] * 16000):round(take["end"] * 16000)])
+
+    def test_split_pauses_no_long_gap_or_overlapping_handles(self):
+        for settings, count in [({}, 1), ({"min_duration": 0.3, "padding": 2}, 2)]:
+            reply = self.invoke("audio.edit.split-pauses@1", "audio", self.audio, settings)
+            with zipfile.ZipFile(reply["result"]["outputs"]["archive"]["path"]) as z:
+                takes = json.loads(z.read("manifest.json"))["takes"]
+                self.assertEqual(len(takes), count)
+                self.assertEqual(sum(t["end"] - t["start"] for t in takes), 2)
 
     def test_describe_reports_bindings(self):
         res = self.call({"method": "describe"})[0]["result"]
@@ -2423,6 +2476,17 @@ class FFmpegAdapterTests(unittest.TestCase):
             props = self.run_with("video.generate.audiogram@1", inputs, {"aspect": "4:5", "width": 400})["result"]["outputs"]["video"]["props"]
             self.assertEqual((props["width"], props["height"], props["has_audio"]), (400, 500, True))
             self.assertAlmostEqual(props["duration"], 2, delta=0.1)
+
+    def test_a_cover_that_cannot_be_read_is_refused_at_once(self):
+        # FFmpeg with -loop 1 retried both of these forever
+        cut = cut_off_jpeg(os.path.join(self.tmp, "whole.jpg"), os.path.join(self.tmp, "cut.jpg"))
+        junk = os.path.join(self.tmp, "junk.png")
+        with open(junk, "w", encoding="utf-8") as f:
+            f.write("not a picture")
+        for cover in (cut, junk):
+            error = self.run_with("video.generate.audiogram@1", {"audio": self.audio, "cover": cover})["error"]["data"]
+            self.assertEqual(error["code"], "video.bad-cover")
+            self.assertIn("cannot be read", error["message"])
 
     def test_an_audiogram_is_the_same_file_every_time(self):
         made = []
@@ -6014,6 +6078,12 @@ class GreenScreenTests(VideoFixture):
                 self.near(picture[15], (0x80, 0x20, 0x60))
                 self.near(picture[5 * 16 + 8], (0xd9, 0xa0, 0x7a))
 
+    def test_a_background_picture_that_cannot_be_read_is_refused_at_once(self):
+        # its size can still be read, so only decoding it finds the damage
+        cut = cut_off_jpeg(os.path.join(self.dir, "whole.jpg"), os.path.join(self.dir, "cut.jpg"))
+        with self.assertRaisesRegex(adapter.Stop, "cannot be read"):
+            self.key(self.filmed(), background=cut)
+
     def test_without_a_background_it_is_transparent(self):
         video = self.key(self.filmed())
         self.assertEqual(video["format"], "webm")
@@ -6151,6 +6221,31 @@ class BeforeAfterTests(VideoFixture):
             self.compare(red, moving)
         with self.assertRaisesRegex(adapter.Stop, "second file has no picture"):
             self.compare(self.film("a.mp4", "red"), self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=1"), True)
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_time_slice import TimeSliceTests  # noqa: E402, F401
+
+class PercentInFolderNameTests(VideoFixture):
+    """FFmpeg reads %d and the like in a path as part of a numbering, also in the folder's name."""
+
+    def test_numbered_files_work_in_a_folder_with_a_percent_sign(self):
+        video = self.clip("a.mp4", "-f", "lavfi", "-i", "testsrc=s=64x64:d=3:r=10", "-pix_fmt", "yuv420p")
+        sound = self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=3")
+        for name, run, source, settings in (
+                ("split audio", adapter.audio_edit_split, sound, {"segment_seconds": 1}),
+                ("extract frames", adapter.video_frames_extract, video, {"fps": 5}),
+                ("split video", adapter.video_timeline_split, video, {"segment_seconds": 1}),
+                ("reverse", adapter.video_timeline_reverse, video, {})):
+            out = tempfile.mkdtemp(prefix="100% done %d ", dir=os.path.dirname(video))
+            with self.subTest(name):
+                made = run(source, settings, out)
+                self.assertTrue(all(os.path.getsize(item["path"]) for item in made.values()))
+
+    def test_numbered_escapes_folder_percent_only(self):
+        path = adapter._numbered(os.path.join("/tmp", "100% done %d"), "frame_%04d.png")
+        self.assertEqual(path, os.path.join("/tmp", "100%% done %%d", "frame_%04d.png"))
+        self.assertEqual(path % 7, os.path.join("/tmp", "100% done %d", "frame_0007.png"))
 
 
 if __name__ == "__main__":

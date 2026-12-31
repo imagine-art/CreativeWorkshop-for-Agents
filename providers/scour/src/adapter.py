@@ -14,6 +14,8 @@ from xml.dom import minidom
 
 import cssselect2
 import tinycss2
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import svg_validate  # noqa: E402
 from scour import scour as scour_mod
 
 _SVG_NS = "http://www.w3.org/2000/svg"
@@ -1806,6 +1808,19 @@ def invoke(params):
             f.write(out_svg)
         return {"outputs": {"vector": {"path": out, "format": "svg", "props": {"viewBox": vb}}}}
 
+    if cap == "vector.svg.validate@1":
+        report = svg_validate.validate_svg(
+            svg_text,
+            strict=bool(s.get("strict", False)),
+            check_security=bool(s.get("check_security", True)),
+            max_issues=int(s.get("max_issues", 100)),
+        )
+        out = os.path.join(out_dir, "validation.json")
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(report, f, indent=2)
+            f.write("\n")
+        return {"outputs": {"report": {"path": out, "format": "json", "props": {"valid": report["valid"], "errors": report["error_count"], "warnings": report["warning_count"]}}}}
+
     raise ValueError(f"unsupported capability: {cap}")
 
 
@@ -1818,7 +1833,7 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1']}
+                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1', 'vector.svg.validate@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":

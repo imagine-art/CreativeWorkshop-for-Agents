@@ -1,0 +1,12 @@
+capability: audio.restore.de-ess
+version: 1.0.0
+summary: De-ess a voice. Softens sharp, hissing s, sh and ch sounds in speech or singing and leaves the rest of the recording as it is.
+inputs:
+  audio: { type: Audio, primary: true, description: "a voice without music, up to 60 minutes long" }
+outputs:
+  audio: { type: Audio, primary: true }
+settings:
+  limit:         { type: number, minimum: -40, maximum: 6, default: -9, description: "how loud an s may be compared with the voice, in decibels. Lower values soften more" }
+  max_reduction: { type: number, minimum: 1, maximum: 30, default: 10, description: "never turn an s down by more than this many decibels, so that the voice does not start to lisp" }
+  from_hz:       { type: number, minimum: 2000, maximum: 10000, default: 4500, description: "the hiss of an s starts at about this frequency. Use about 5500 for high voices and 3500 for deep ones" }
+deterministic: true
