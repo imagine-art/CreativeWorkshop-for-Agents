@@ -1,0 +1,57 @@
+capability: video.composite.timecode
+version: 1.0.0
+summary: Burn a running timecode into a review copy of a video, with an optional frame number, clip name and safe-area guides.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  start:
+    type: string
+    default: "00:00:00:00"
+    description: timecode of the first picture as hours, minutes, seconds and frames, such as 01:00:00:00
+  drop_frame:
+    type: boolean
+    default: false
+    description: follow the clock on the wall at 29.97 or 59.94 frames a second by leaving out some numbers
+  show_frames:
+    type: boolean
+    default: false
+    description: also write the frame number, counted from 0
+  label:
+    type: string
+    default: ""
+    description: name to write above the timecode, such as the scene and take or the version
+  position:
+    type: string
+    enum: [top-left, top-right, bottom-left, bottom-right]
+    default: bottom-left
+    description: corner for the timecode
+  size:
+    type: number
+    minimum: 0.02
+    maximum: 0.2
+    default: 0.05
+    description: height of the digits as a share of the picture height; smaller when they would not fit
+  color:
+    type: string
+    default: white
+    description: colour of the text, a name or a hex value such as '#ffd400'
+  box:
+    type: boolean
+    default: true
+    description: put a box behind the text
+  box_color:
+    type: string
+    default: black@0.6
+    description: colour of the box, with its opacity after an @
+  guides:
+    type: string
+    enum: [none, safe-areas, center, both]
+    default: none
+    description: also draw the action-safe (90%) and title-safe (80%) frames, a cross in the centre, or both
+deterministic: true
