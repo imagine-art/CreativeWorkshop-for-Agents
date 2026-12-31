@@ -26,6 +26,7 @@ from fontTools.ttLib import TTFont
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import animatic  # noqa: E402
 import areas as hiding  # noqa: E402
+import subtitle_cut  # noqa: E402
 import bleep as bleeps  # noqa: E402
 import camera  # noqa: E402
 import color_look  # noqa: E402
@@ -4113,6 +4114,25 @@ def video_subtitle_make_readable(inp, s, out_dir):
             "report": {"path": notes, "format": "json", "props": {"still_hard_to_read": len(report["still_hard_to_read"])}}}
 
 
+def video_subtitle_cut(inp, s, out_dir):
+    start, end = float(s.get("start", 0)), float(s.get("end", 0)) or float("inf")
+    if not 0 <= start < end:
+        raise ValueError("the end of the part must come after its start")
+    fmt = os.path.splitext(inp)[1].lower().lstrip(".")
+    from_zero, text = bool(s.get("from_zero", True)), _read_subtitles(inp)
+    if fmt in ("ass", "ssa"):
+        cut, kept = subtitle_cut.cut_ass(text, start, end, from_zero)
+    else:
+        fmt = "vtt" if text.lstrip().startswith("WEBVTT") else "srt"
+        cut, kept = subtitle_cut.cut_text(text, start, end, from_zero, fmt == "vtt")
+    if not kept:
+        raise ValueError("no caption is shown in that part: check the start and end, in seconds")
+    out = os.path.join(out_dir, f"subtitles.{fmt}")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(cut)
+    return {"subtitle": {"path": out, "format": fmt, "props": {"format": fmt, "captions": kept}}}
+
+
 def video_subtitle_burn_in(inp, s, out_dir, subtitle=None):
     sub_path = subtitle or str(s.get("subtitles_path") or "").strip()
     info = _probe(inp)
@@ -5489,6 +5509,7 @@ def video_frames_time_slice(inp, s, out_dir):
 
 
 HANDLERS = {
+    "video.subtitle.cut": ("subtitle", video_subtitle_cut),
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
     "audio.analyze.mono-compatibility": ("audio", audio_analyze_mono_compatibility),
     "audio.analyze.clipping": ("audio", audio_analyze_clipping),

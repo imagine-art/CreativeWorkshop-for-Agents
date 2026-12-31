@@ -1,0 +1,12 @@
+capability: video.subtitle.cut
+version: 1.0.0
+summary: Keep the part of a subtitle file between two times, to go with a trimmed video, with the captions timed from the new start.
+inputs:
+  subtitle: { type: Subtitle, primary: true, description: "an SRT, WebVTT or ASS file" }
+outputs:
+  subtitle: { type: Subtitle, primary: true, description: "the same format, in UTF-8" }
+settings:
+  start:      { type: number, minimum: 0, maximum: 360000, default: 0.0, description: "where the part begins, in seconds" }
+  end:        { type: number, minimum: 0, maximum: 360000, default: 0.0, description: "where it ends, in seconds; 0 keeps everything after the start" }
+  from_zero:  { type: boolean, default: true, description: "time the captions from the start of the part; off keeps their old times" }
+deterministic: true
