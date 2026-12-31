@@ -6286,6 +6286,58 @@ class GreenScreenTests(VideoFixture):
         with self.assertRaisesRegex(adapter.Stop, "close to gray"):
             self.key(plain, {"color": "#808080"})
 
+    def test_a_background_video_with_no_decodable_frame_is_refused_quickly(self):
+        scene = self.clip("faststart.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=3",
+                          "-pix_fmt", "yuv420p", "-movflags", "+faststart")
+        broken = os.path.join(self.dir, "broken.mp4")
+        with open(scene, "rb") as source, open(broken, "wb") as target:
+            target.write(source.read(3000))
+        self.assertTrue(adapter._probe(broken)["has_video"])     # the header looks fine
+        start = time.time()
+        with self.assertRaises(adapter.Stop) as caught:
+            self.key(self.filmed(), background=broken)
+        self.assertEqual(caught.exception.code, "video.no-background")
+        self.assertIn("no picture can be decoded", str(caught.exception))
+        self.assertTrue(caught.exception.fix)
+        self.assertLess(time.time() - start, 15)
+
+    def test_a_background_that_cannot_be_probed_in_time_is_refused(self):
+        scene = self.clip("slow.mp4", "-f", "lavfi", "-i", "color=0x4040c0:s=64x64:d=0.4:r=25")
+        with patch.object(adapter.subprocess, "run", side_effect=subprocess.TimeoutExpired("ffmpeg", 30)):
+            with self.assertRaises(adapter.Stop) as caught:
+                adapter._loopable_background(scene)
+        self.assertEqual(caught.exception.code, "video.no-background")
+        self.assertIn("no picture can be decoded", str(caught.exception))
+
+    def test_the_last_progress_count_is_the_decoded_frame_count(self):
+        self.assertEqual(adapter._progress_frame_count(""), 0)
+        self.assertEqual(adapter._progress_frame_count("frame=0\nprogress=end\n"), 0)
+        progress = ("frame=0\nfps=0.0\nprogress=continue\n"
+                    "frame=1\nfps=25.0\nprogress=continue\n"
+                    "frame=1\nprogress=end\n")
+        self.assertEqual(adapter._progress_frame_count(progress), 1)
+        self.assertEqual(adapter._progress_frame_count("frame=  12 \n"), 12)
+
+    def test_stderr_text_and_an_early_zero_do_not_decide_the_background(self):
+        # A title or an intermediate stats line in stderr can contain frame=1 while no frame decoded.
+        spoofed = subprocess.CompletedProcess(
+            ["ffmpeg"], 0, stdout="frame=0\nprogress=end\n",
+            stderr="title=frame=1\nframe=1\rframe=0\n")
+        with patch.object(adapter.subprocess, "run", return_value=spoofed) as run:
+            with self.assertRaises(adapter.Stop) as caught:
+                adapter._loopable_background("spoofed.mp4")
+        self.assertEqual(caught.exception.code, "video.no-background")
+        command = run.call_args.args[0]
+        self.assertIn("-progress", command)
+        self.assertEqual(command[command.index("-progress") + 1], "pipe:1")
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+        # Progress reports zero first and the decoded frame only in its final block: that background is readable.
+        recovered = subprocess.CompletedProcess(
+            ["ffmpeg"], 0, stdout="frame=0\nprogress=continue\nframe=1\nprogress=end\n", stderr="")
+        with patch.object(adapter.subprocess, "run", return_value=recovered):
+            adapter._loopable_background("recovered.mp4")
+
 
 class BeforeAfterTests(VideoFixture):
     """The first version is red, the second blue, so each point shows which of them is seen."""
