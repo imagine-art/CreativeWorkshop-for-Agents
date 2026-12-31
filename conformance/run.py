@@ -45,6 +45,7 @@ CAPABILITY_FIXTURES = {
     "image.segment.sheet-panels": os.path.join(ROOT, "conformance", "fixtures", "image", "sheet-panels.png"),
     "design.chart.from-table": os.path.join(ROOT, "conformance", "fixtures", "data", "visitors.csv"),
     "design.chart.map": os.path.join(ROOT, "conformance", "fixtures", "data", "countries.csv"),
+    "vector.layout.nest": os.path.join(ROOT, "conformance", "fixtures", "vector", "parts.svg"),
     "design.diagram.from-text": os.path.join(ROOT, "conformance", "fixtures", "text", "diagram.txt"),
     "design.typeset.sheet-music": os.path.join(ROOT, "conformance", "fixtures", "text", "song.txt"),
     "document.generate.labels": os.path.join(ROOT, "conformance", "fixtures", "data", "addresses.csv"),

@@ -1,0 +1,20 @@
+source: github.com/PaulDL-RS/spyrrow
+name: spyrrow
+discovered: '2026-12-31'
+via:
+- contributor
+language: Rust
+license: MIT
+forms:
+- library
+integration: library
+install: pip install spyrrow
+activity:
+  stars: 39
+  last_push: '2026-12-30'
+  latest_release: '0.10.0'
+  archived: false
+status: integrated
+selected_for:
+- vector.layout.nest
+notes: 'vector: Python package around sparrow, a solver that nests shapes on a strip of material.'
