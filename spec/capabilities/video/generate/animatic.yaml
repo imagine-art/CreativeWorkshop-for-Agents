@@ -1,0 +1,32 @@
+capability: video.generate.animatic
+version: 1.0.0
+summary: Turn storyboard pictures and a shot list into a timed animatic with camera moves, temporary voice, music, shot numbers and timecode.
+inputs:
+  shots:
+    type: Data
+    primary: true
+    description: >-
+      UTF-8 JSON {"shots": [...]}, up to 300 shots and 15 minutes. Each shot needs its length, as seconds or frames.
+      Optional: id; picture, a file name in the archive; move (hold, push-in, pull-out, pan-left, pan-right, tilt-up,
+      tilt-down) with amount (0.2 is a fifth), or from and to as [across, down, closeness], where [0.5, 0.5, 1] is the
+      whole picture; ease (smooth, even); dialogue, speaker and dialogue_at (seconds into the shot); voice, a sound file
+      in the archive; transition into the shot (cut, dissolve, black) with transition_seconds; note, shown when there is
+      no picture. Use [{"seconds": 2}] for a sample card.
+  pictures: { type: Archive, optional: true, description: "ZIP of the pictures, and of any voice files, that the shot list names" }
+  voice:    { type: Audio, optional: true, description: "one recording of the whole film's temporary voice, from the first frame" }
+  music:    { type: Audio, optional: true, description: "temporary music from the first frame; it fades out with the film" }
+outputs:
+  video:    { type: Video, primary: true, description: "MP4 with exactly the frames of the shot list" }
+  subtitle: { type: Subtitle, description: "SRT with the dialogue" }
+  timing:   { type: Data, description: "first and last frame, timecode and camera of every shot, and the time each line needs and has" }
+settings:
+  aspect:           { type: string, enum: ["16:9", "9:16", "1:1", "4:3", "4:5", "1.85:1", "2.39:1"], default: "16:9", description: "shape of the picture" }
+  short_side:       { type: integer, minimum: 180, maximum: 1080, default: 720, description: "the smaller of width and height in pixels" }
+  fps:              { type: string, enum: ["23.976", "24", "25", "29.97", "30"], default: "24", description: "frames per second" }
+  fit:              { type: string, enum: [contain, cover], default: contain, description: "contain shows the whole drawing with black bars; cover fills the frame and crops the edges" }
+  burn_in:          { type: string, default: "shot,timecode,dialogue", description: "what is written on the picture: any of shot, timecode and dialogue, with commas; empty for a clean picture" }
+  missing_picture:  { type: string, enum: [stop, card], default: stop, description: "stop names the shot whose picture is not in the archive; card shows a grey card in its place. A shot that names no picture always gets a card" }
+  long_dialogue:    { type: string, enum: [stop, run-on], default: stop, description: "stop names the shots that are too short for their line; run-on lets the line continue over the next shot" }
+  words_per_minute: { type: integer, minimum: 80, maximum: 260, default: 160, description: "speaking speed for lines without a voice file; a voice file is measured instead" }
+  music_level:      { type: number, minimum: -40.0, maximum: 0.0, default: -14.0, description: "how much quieter the music plays, in decibels" }
+deterministic: true

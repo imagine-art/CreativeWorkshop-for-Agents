@@ -149,6 +149,14 @@ def photo_calendar(inp, s, out_dir, events=None):
     return calendar_pages.write(inp, _read_text(events) if events else "", s, out_dir, UNDATED)
 
 
+def labels(params):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import labels as sheets
+    inputs = params["inputs"]
+    return sheets.write(_read_text(inputs["list"]["path"]), params.get("settings") or {}, params["output_dir"],
+                        (inputs.get("font") or {}).get("path"), UNDATED, _language)
+
+
 def flipbook(inp, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import flipbook as leaves
@@ -163,7 +171,22 @@ def storyboard(inp, s, out_dir, shots=None):
     return boards.write(inp, _read_text(shots) if shots else None, s, out_dir)
 
 
+def fill_design(inputs, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fill_design as cards
+    return cards.write(inputs["template"]["path"], _read_text(inputs["list"]["path"]),
+                       (inputs.get("photos") or {}).get("path"), s, out_dir)
+
+
+def crossword(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import crossword as puzzles
+    return puzzles.write(_read_text(inp), s, out_dir, UNDATED, _language)
+
+
 def invoke(params):
+    if params["capability"].split("@")[0] == "document.generate.labels":
+        return {"outputs": labels(params)}
     if params["capability"].split("@")[0] == "document.generate.photo-calendar":
         inputs = params["inputs"]
         return {"outputs": photo_calendar(inputs["photos"]["path"], params.get("settings") or {}, params["output_dir"],
@@ -175,6 +198,10 @@ def invoke(params):
         inputs = params["inputs"]
         return {"outputs": storyboard(inputs["pictures"]["path"], params.get("settings") or {}, params["output_dir"],
                                       (inputs.get("shots") or {}).get("path"))}
+    if cap == "design.template.render":
+        return {"outputs": fill_design(params["inputs"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "document.generate.crossword":
+        return {"outputs": crossword(params["inputs"]["words"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap not in HANDLERS:
         raise LookupError(cap)
     port = "text" if cap == "document.generate.typeset" else "data"
