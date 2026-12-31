@@ -91,11 +91,11 @@ class SlideshowPlanTests(unittest.TestCase):
 
 
 class ChartRaceTests(unittest.TestCase):
-    def table(self, text):
+    def table(self, text, encoding="utf-8"):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         path = os.path.join(folder, "table.csv")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding=encoding) as f:
             f.write(text)
         return path
 
@@ -106,6 +106,19 @@ class ChartRaceTests(unittest.TestCase):
     def test_semicolon_tables_are_read(self):
         names, _, rows = chart_race.read_table(self.table("Year;A;B\n1;2;3\n2;4;5\n"))
         self.assertEqual((names, rows), (["A", "B"], [[2.0, 3.0], [4.0, 5.0]]))
+
+    def test_tables_saved_as_unicode_text_are_read(self):
+        for encoding in ("utf-8-sig", "utf-16"):        # utf-16 with tabs is what Excel calls Unicode Text
+            with self.subTest(encoding=encoding):
+                names, moments, rows = chart_race.read_table(self.table("Year\tZ\u00fcrich\tB\n1\t2\t3\n2\t4\t5\n", encoding))
+                self.assertEqual((names, moments, rows), (["Z\u00fcrich", "B"], ["1", "2"], [[2.0, 3.0], [4.0, 5.0]]))
+        for encoding in ("cp1252", "utf-16"):
+            path = self.table("Year,Z\u00fcrich,B\n1,2,3\n2,4,5\n", encoding)
+            if encoding == "utf-16":
+                with open(path, "ab") as f:
+                    f.write(b"\0")                      # half a letter: the file was cut off
+            with self.subTest(damaged=encoding), self.assertRaisesRegex(ValueError, "save it as CSV UTF-8"):
+                chart_race.read_table(path)
 
     def test_comma_decimals_require_valid_thousands_groups(self):
         _, _, rows = chart_race.read_table(self.table("Year;A;B\n2020;1.234.567,8;0,25\n2021;2,1;3\n"))
