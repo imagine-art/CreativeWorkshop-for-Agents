@@ -1,0 +1,15 @@
+# monthly budget
+Salary -> Budget: $4,200
+Side job -> Budget: $650
+Budget -> Housing: $1,650
+Budget -> Food: $720
+Budget -> Transport: $310
+Budget -> Savings: $900
+Budget -> Taxes: $980
+Budget -> Fun: $290
+Housing -> Rent: $1,400
+Housing -> Electricity and heating: $250
+Food -> Groceries: $480
+Food -> Restaurants: $240
+Savings -> Emergency fund: $400
+Savings -> Retirement: $500
