@@ -30,10 +30,6 @@ from xhtml2pdf.util import getSize, shape_frag_text
 logging.getLogger("xhtml2pdf").setLevel(logging.ERROR)
 # ReportLab writes the current time and a random ID into every PDF unless asked for repeatable output.
 rl_config.invariant = 1
-# The renderer's copy of this function drops <br> and new lines, and cuts English words in two. ReportLab's does neither,
-# but has to be told that a background also makes two pieces of text different.
-reportlab_paragraph.cjkFragSplit = paragraph.cjkFragSplit
-paragraph.sameFrag = reportlab_paragraph._sameFrag
 
 PROVIDER = "xhtml2pdf"
 
@@ -466,7 +462,12 @@ def _render(html_text, staged, more_fonts=False):
             _load_fallback()
         text = _text_methods(more_fonts)
         plain_text = {name: vars(context.pisaContext)[name] for name in text}
+        split, compare = reportlab_paragraph.cjkFragSplit, paragraph.sameFrag
         try:
+            # ReportLab keeps explicit breaks and whole words. The renderer also
+            # compares background colors when deciding which fragments can join.
+            reportlab_paragraph.cjkFragSplit = paragraph.cjkFragSplit
+            paragraph.sameFrag = reportlab_paragraph._sameFrag
             for name, method in text.items():
                 setattr(context.pisaContext, name, method)
             xhtml2pdf_reportlab.MarkedCanvas = _checked_canvas(missing)
@@ -477,6 +478,8 @@ def _render(html_text, staged, more_fonts=False):
             policy = ResourceAccessPolicy(allow_remote=False, base_dir=None)
             status = pisa.CreatePDF(html_text, dest=dst, encoding="utf-8", resource_policy=policy, default_css=CSS)
         finally:
+            reportlab_paragraph.cjkFragSplit = split
+            paragraph.sameFrag = compare
             for name, method in plain_text.items():
                 setattr(context.pisaContext, name, method)
             xhtml2pdf_reportlab.MarkedCanvas = original

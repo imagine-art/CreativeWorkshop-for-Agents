@@ -13,6 +13,7 @@ from unittest.mock import patch
 from pypdf import PdfReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import textobject
+from reportlab.platypus import paragraph
 from xhtml2pdf import reportlab_paragraph
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -22,6 +23,8 @@ HTML = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html")
 
 
 ORIGINAL_FORMAT = textobject.PDFTextObject._formatText
+ORIGINAL_COMPARE = paragraph.sameFrag
+ORIGINAL_SPLIT = reportlab_paragraph.cjkFragSplit
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
 
@@ -190,6 +193,8 @@ class Xhtml2PdfTests(unittest.TestCase):
 
     def test_import_does_not_change_reportlab(self):
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
+        self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
+        self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
 
     def test_rejected_glyphs_do_not_leak_into_the_next_file(self):
         src = os.path.join(self.tmp, "text.html")
@@ -204,12 +209,16 @@ class Xhtml2PdfTests(unittest.TestCase):
         with open(out, "rb") as f:
             self.assertEqual(f.read(32), b"previous PDF")
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
+        self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
+        self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
         with open(src, "w", encoding="utf-8") as f:
             f.write(template % "price 25")
         adapter.html_to_pdf(src, {}, self.tmp)
         with open(out, "rb") as f:
             self.assertTrue(f.read(5).startswith(b"%PDF-"))
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
+        self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
+        self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
 
     def test_characters_the_font_lacks_are_refused(self):
         # Hindi and Thai need their letters put together, which the renderer cannot do.
