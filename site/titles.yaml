@@ -56,6 +56,7 @@ image.composite.merge-exposures: Merge photo exposures for an HDR look
 image.composite.panorama: Stitch photos into a panorama
 image.composite.photo-mosaic: Make a photo mosaic from many small photos
 image.composite.text: Add text to an image
+image.convert.stained-glass: Turn a photo into stained glass
 image.convert.coloring-page: Turn a photo into a coloring page
 image.convert.paint-by-numbers: Turn a photo into a paint-by-numbers page
 image.convert.relief: Turn a photo into a 3D relief or lithophane

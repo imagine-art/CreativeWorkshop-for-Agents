@@ -1,0 +1,15 @@
+capability: image.convert.stained-glass
+version: 1.0.0
+summary: Turn a photo into a stained-glass window, with coloured glass pieces held together by dark lead lines.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or illustration; transparent parts stay transparent unless background is white" }
+outputs:
+  image: { type: Image, primary: true, description: "an 8-bit PNG stained-glass picture with the same size as the upright input; props list the number of pieces, their colours, the lead width, the background and any warnings" }
+settings:
+  style:      { type: string, enum: [classic, mosaic, bold, cathedral], default: classic, description: "classic makes balanced glass pieces; mosaic uses many small pieces with thin lead; bold uses a few large pieces with thick lead; cathedral uses rich, deep colours" }
+  pieces:     { type: integer, minimum: 12, maximum: 2000, default: 220, description: "about how many glass pieces to make; more pieces keep more detail" }
+  lead:       { type: string, enum: ["none", thin, medium, thick], default: medium, description: "width of the lead lines between the pieces relative to the picture; none shows only the glass colours" }
+  came:       { type: string, enum: [black, dark, bronze], default: black, description: "colour of the lead lines: black, dark grey or warm bronze" }
+  vibrance:   { type: number, minimum: 0, maximum: 1, default: 0.6, description: "colour strength of the glass: 0 is grey, 0.5 keeps the photo's colour strength, 1 makes the glass more vivid" }
+  background: { type: string, enum: [preserve, white], default: preserve, description: "preserve keeps the transparency of a cutout; white puts the picture onto an opaque white background" }
+deterministic: true

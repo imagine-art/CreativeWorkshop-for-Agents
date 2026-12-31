@@ -658,6 +658,37 @@ def convert_coloring_page(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": props}}
 
 
+def convert_stained_glass(inp, s, out_dir):
+    import stained_glass
+    stained_glass.settings_of(s)
+    try:
+        rgb, alpha = _load_rgb(inp)
+        with Image.open(inp) as source:
+            several = _several_frames(source)
+    except (OSError, SyntaxError) as exc:
+        raise ValueError(f"cannot read the picture: {exc}") from exc
+    with Image.open(inp) as source:
+        if source.format == "TIFF":
+            orientation = source.getexif().get(ExifTags.Base.Orientation)
+            bits = source.tag_v2.get(258, 8)
+            bits = bits[0] if isinstance(bits, tuple) else bits
+            if orientation in UPRIGHT and bits > 8 and len(source.getbands()) >= 2:
+                rgb = UPRIGHT[orientation](rgb)
+                alpha = None if alpha is None else UPRIGHT[orientation](alpha)
+    picture, notes, details = stained_glass.draw(rgb, alpha, s)
+    del rgb, alpha
+    if several:
+        notes.append("the file holds several pictures or frames; only the first one was turned into stained glass")
+    out = os.path.join(out_dir, "stained-glass.png")
+    icc, dpi = _profile(inp), _resolution(inp)
+    Image.fromarray(picture).save(out, icc_profile=icc, **({"dpi": dpi} if dpi else {}))
+    h, w = picture.shape[:2]
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 HANDLERS = {
     "image.composite.clean-plate": composite_clean_plate,
     "image.convert.connect-the-dots": connect_dots.make,
@@ -665,6 +696,7 @@ HANDLERS = {
     "image.analyze.sharpness": analyze_sharpness,
     "image.color.match": color_match,
     "image.composite.mockup": composite_mockup,
+    "image.convert.stained-glass": convert_stained_glass,
     "image.convert.coloring-page": convert_coloring_page,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,
     "image.convert.screen-print": screen_print.separate,
