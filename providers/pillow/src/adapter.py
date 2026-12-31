@@ -35,6 +35,7 @@ from PIL import (
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dither as dither_mod  # noqa: E402
 import duotone as duotone_mod  # noqa: E402
+from sort_by_date import sort_by_date  # noqa: E402
 from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 import jigsaw  # noqa: E402
@@ -2257,6 +2258,7 @@ SPECIAL = (
     "image.analyze.histogram",
     "image.analyze.palette",
     "design.typeset.text-image",
+    "image.organize.sort-by-date",
     "design.brand.extract-kit",
     "design.brand.apply-kit",
     "material.texture.channel-pack",
@@ -2292,6 +2294,9 @@ def invoke(params):
 
     if capability == "animation.sprite.pack":
         return {"outputs": {"sprite_sheet": sprite_pack(params["inputs"]["frames"]["path"], settings, output_dir)}}
+
+    if capability == "image.organize.sort-by-date":
+        return {"outputs": sort_by_date(params["inputs"]["photos"]["path"], settings, output_dir)}
 
     if capability == "color.profile.inspect":
         return {"outputs": {"info": inspect_color_profile(params["inputs"]["profile"]["path"], output_dir)}}
