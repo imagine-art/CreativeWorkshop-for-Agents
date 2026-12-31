@@ -138,10 +138,49 @@ def _print_size(data):
     return b""
 
 
-def _restore_details(path, source):
-    """Put back what caesium loses without being asked to: the print size, and how long each WebP frame stays.
+def _gif_controls(parts):
+    """The control block for each frame, including a slot for frames without one."""
+    controls, pending = [], None
+    for at, (kind, block) in enumerate(parts):
+        if kind == b"!\xf9" and len(block) == 8:
+            pending = at
+        elif kind == b"frame":
+            controls.append(pending)
+            pending = None
+        elif kind == b"!\x01":     # a plain text block consumes its own control
+            pending = None
+    return controls
 
-    It gives every frame the time of the next one, which is visible in any animation with a pause.
+
+def _gif_times(source, result):
+    """Restore explicit frame delays. The encoder can shorten the pause on the last frame."""
+    original, parts = _parts(source), _parts(result)
+    wanted = [original[at][1][4:6] if at is not None else None for at in _gif_controls(original)]
+    held = _gif_controls(parts)
+    if not wanted or not held:
+        return result
+    if len(wanted) == len(held):
+        times = wanted
+    else:                               # frames were merged, so give what is missing to the last one
+        held = [at for at in held if at is not None]
+        if not held:
+            return result
+        now = [int.from_bytes(parts[at][1][4:6], "little") for at in held]
+        total = sum(int.from_bytes(time, "little") for time in wanted if time is not None)
+        now[-1] = min(0xFFFF, now[-1] + max(0, total - sum(now)))
+        times = [time.to_bytes(2, "little") for time in now]
+    for at, time in zip(held, times):
+        if at is not None and time is not None:
+            name, part = parts[at]
+            parts[at] = (name, part[:4] + time + part[6:])
+    return b"".join(part for _, part in parts)
+
+
+def _restore_details(path, source):
+    """Put back what caesium loses without being asked to: the print size, and how long each frame stays.
+
+    It gives every WebP frame the time of the next one, and the last GIF frame the time of the one before it,
+    which is visible in any animation with a pause.
     """
     with open(path, "rb") as f:
         data = f.read()
@@ -150,6 +189,8 @@ def _restore_details(path, source):
         fixed = data[:13] + size + data[18:]
     elif data[:8] == b"\x89PNG\r\n\x1a\n" and size and not _print_size(data):
         fixed = data[:33] + size + data[33:]        # straight after the signature and header
+    elif data[:3] == b"GIF" and source[:3] == b"GIF":
+        fixed = _gif_times(source, data)
     elif data[8:12] == b"WEBP" and source[8:12] == b"WEBP":
         times = [chunk[20:23] for name, chunk in _chunks(source) if name == b"ANMF"]
         chunks = _chunks(data)

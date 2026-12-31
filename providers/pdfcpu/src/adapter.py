@@ -619,13 +619,18 @@ def _by_number(name):
     return [int(part) if part.isdecimal() else part for part in re.split(r"([0-9]+)", name)]
 
 
-def _pack_zip(stage_dir, zip_path, manifest=None):
+def _pack_zip(stage_dir, zip_path, inp, manifest=None):
+    # Only replace the store's filename prefix. ZIP entries and the manifest use the same name.
+    stem = os.path.splitext(os.path.basename(inp))[0]
+    stored = re.fullmatch(r"[0-9a-f]{64}", stem)
     names = []
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for fname in sorted(os.listdir(stage_dir), key=_by_number):
             full = os.path.join(stage_dir, fname)
             if not os.path.isfile(full):
                 continue
+            if stored and fname.startswith(stem + "_"):
+                fname = "page" + fname[len(stem):]
             info = zipfile.ZipInfo(fname, date_time=(2020, 1, 1, 0, 0, 0))
             with open(full, "rb") as src:
                 zf.writestr(info, src.read())
@@ -646,7 +651,7 @@ def pdf_split(inp, s, out_dir):
         for name in os.listdir(stage):
             if name.lower().endswith(".pdf"):
                 _finish_pdf(os.path.join(stage, name), dates)
-        files = _pack_zip(stage, out, {"span": span})
+        files = _pack_zip(stage, out, inp, {"span": span})
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {"archive": {"path": out, "format": "zip",
@@ -684,7 +689,7 @@ def extract_images(inp, s, out_dir):
         _run(args, out_dir)
         out = os.path.join(out_dir, "extracted-images.zip")
         _restore_transparency(inp, stage)
-        files = _pack_zip(stage, out, {"pages": pages or "all"})
+        files = _pack_zip(stage, out, inp, {"pages": pages or "all"})
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {"archive": {"path": out, "format": "zip",
