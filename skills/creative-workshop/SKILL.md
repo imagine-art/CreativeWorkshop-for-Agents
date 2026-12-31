@@ -98,6 +98,7 @@ for Windows and other clients.
 | Speech to timed captions, 99 languages | `audio.transcribe.subtitles` |
 | Plain text transcript of a recording | `audio.transcribe.text` |
 | Speech to JSON with word times and confidence | `audio.transcribe.speech` |
+| I trimmed my video, make the subtitles match | `video.subtitle.cut` |
 | Which language is spoken in a recording | `audio.transcribe.detect-language` |
 | Captions where each word lights up | `video.subtitle.burn-in --subtitle words.vtt --style highlight --font-size 0` |
 | Will Reels, Shorts and TikTok accept this video? | `video.analyze.social-ready` |
