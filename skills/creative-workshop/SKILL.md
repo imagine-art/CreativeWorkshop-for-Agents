@@ -100,6 +100,7 @@ for Windows and other clients.
 | Speech to JSON with word times and confidence | `audio.transcribe.speech` |
 | Which language is spoken in a recording | `audio.transcribe.detect-language` |
 | Captions where each word lights up | `video.subtitle.burn-in --subtitle words.vtt --style highlight --font-size 0` |
+| Did any file in this delivery change since it was sent? | `media.hash.manifest` |
 | Will Reels, Shorts and TikTok accept this video? | `video.analyze.social-ready` |
 | Vertical 9:16 crop that follows people's faces | `video.transform.reframe-smart` |
 | 9:16 vertical Reel / TikTok / Shorts, whole picture over blur | `video.social.vertical-reel` |
@@ -111,4 +112,3 @@ for Windows and other clients.
 | WOFF2 web font subsetting | `font.web.optimize-latin` |
 | Rig a layered character (PSD or Illustrator) for After Effects: AI-placed joints, IK/FK, bendy limbs, tail and hair, walk cycle | `animation.character.rig-after-effects` |
 | Privacy-safe EXIF metadata stripping | `image.privacy.clean-share` |
-| Did any file in this delivery change since it was sent? | `media.hash.manifest` |
