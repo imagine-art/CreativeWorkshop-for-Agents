@@ -1,6 +1,6 @@
 capability: video.subtitle.cut
 version: 1.0.0
-summary: Keep the part of a subtitle file between two times, to go with a trimmed video, with the captions timed from the new start.
+summary: Keep only the lines of a subtitle file between two times, and count their times from the new start, after a recording was shortened.
 inputs:
   subtitle: { type: Subtitle, primary: true, description: "an SRT, WebVTT or ASS file" }
 outputs:
