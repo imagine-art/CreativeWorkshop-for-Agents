@@ -203,11 +203,11 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/facelessuser"><img src="https://github.com/facelessuser.png?size=52" width="26" height="26" alt="facelessuser" title="facelessuser: coloraide · powers 12 utilities"></a>
 <a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg, FFmpeg · powers 109 utilities"></a>
 <a href="https://github.com/fgnt"><img src="https://github.com/fgnt.png?size=52" width="26" height="26" alt="fgnt" title="fgnt: nara_wpe · powers 1 utility"></a>
-<a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, fonttools, skia-pathops, skia-pathops, fonttools · powers 45 utilities"></a>
+<a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, fonttools, skia-pathops, skia-pathops, fonttools · powers 46 utilities"></a>
 <a href="https://github.com/geographiclib"><img src="https://github.com/geographiclib.png?size=52" width="26" height="26" alt="geographiclib" title="geographiclib: geographiclib-python · powers 1 utility"></a>
-<a href="https://github.com/googlefonts"><img src="https://github.com/googlefonts.png?size=52" width="26" height="26" alt="googlefonts" title="googlefonts: comicneue, bangers · powers 2 utilities"></a>
+<a href="https://github.com/googlefonts"><img src="https://github.com/googlefonts.png?size=52" width="26" height="26" alt="googlefonts" title="googlefonts: comicneue, bangers · powers 4 utilities"></a>
 <a href="https://github.com/h2non"><img src="https://github.com/h2non.png?size=52" width="26" height="26" alt="h2non" title="h2non: filetype.py · powers 2 utilities"></a>
-<a href="https://github.com/harfbuzz"><img src="https://github.com/harfbuzz.png?size=52" width="26" height="26" alt="harfbuzz" title="harfbuzz: uharfbuzz, uharfbuzz, uharfbuzz, harfbuzz, uharfbuzz, uharfbuzz · powers 25 utilities"></a>
+<a href="https://github.com/harfbuzz"><img src="https://github.com/harfbuzz.png?size=52" width="26" height="26" alt="harfbuzz" title="harfbuzz: uharfbuzz, uharfbuzz, uharfbuzz, harfbuzz, uharfbuzz, uharfbuzz · powers 26 utilities"></a>
 <a href="https://github.com/heuer"><img src="https://github.com/heuer.png?size=52" width="26" height="26" alt="heuer" title="heuer: segno · powers 2 utilities"></a>
 <a href="https://github.com/hexgrad"><img src="https://github.com/hexgrad.png?size=52" width="26" height="26" alt="hexgrad" title="hexgrad: kokoro · powers 1 utility"></a>
 <a href="https://github.com/hMatoba"><img src="https://github.com/hMatoba.png?size=52" width="26" height="26" alt="hMatoba" title="hMatoba: Piexif · powers 3 utilities"></a>
@@ -220,7 +220,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/laggykiller"><img src="https://github.com/laggykiller.png?size=52" width="26" height="26" alt="laggykiller" title="laggykiller: thorvg-python · powers 3 utilities"></a>
 <a href="https://github.com/letmaik"><img src="https://github.com/letmaik.png?size=52" width="26" height="26" alt="letmaik" title="letmaik: rawpy · powers 1 utility"></a>
 <a href="https://github.com/librosa"><img src="https://github.com/librosa.png?size=52" width="26" height="26" alt="librosa" title="librosa: librosa · powers 16 utilities"></a>
-<a href="https://github.com/linebender"><img src="https://github.com/linebender.png?size=52" width="26" height="26" alt="linebender" title="linebender: resvg, resvg, resvg, resvg, resvg, resvg · powers 27 utilities"></a>
+<a href="https://github.com/linebender"><img src="https://github.com/linebender.png?size=52" width="26" height="26" alt="linebender" title="linebender: resvg, resvg, resvg, resvg, resvg, resvg · powers 28 utilities"></a>
 <a href="https://github.com/Lymphatus"><img src="https://github.com/Lymphatus.png?size=52" width="26" height="26" alt="Lymphatus" title="Lymphatus: caesium-clt · powers 3 utilities"></a>
 <a href="https://github.com/MangoLion"><img src="https://github.com/MangoLion.png?size=52" width="26" height="26" alt="MangoLion" title="MangoLion: stretchystudio · powers 1 utility"></a>
 <a href="https://github.com/matplotlib"><img src="https://github.com/matplotlib.png?size=52" width="26" height="26" alt="matplotlib" title="matplotlib: matplotlib · powers 1 utility"></a>
@@ -249,7 +249,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/pyvista"><img src="https://github.com/pyvista.png?size=52" width="26" height="26" alt="pyvista" title="pyvista: fast-simplification · powers 13 utilities"></a>
 <a href="https://github.com/qpdf"><img src="https://github.com/qpdf.png?size=52" width="26" height="26" alt="qpdf" title="qpdf: qpdf · powers 9 utilities"></a>
 <a href="https://github.com/RapidAI"><img src="https://github.com/RapidAI.png?size=52" width="26" height="26" alt="RapidAI" title="RapidAI: RapidOCR · powers 2 utilities"></a>
-<a href="https://github.com/rastikerdar"><img src="https://github.com/rastikerdar.png?size=52" width="26" height="26" alt="rastikerdar" title="rastikerdar: vazirmatn, vazirmatn, vazirmatn, vazirmatn · powers 5 utilities"></a>
+<a href="https://github.com/rastikerdar"><img src="https://github.com/rastikerdar.png?size=52" width="26" height="26" alt="rastikerdar" title="rastikerdar: vazirmatn, vazirmatn, vazirmatn, vazirmatn · powers 6 utilities"></a>
 <a href="https://github.com/Rikorose"><img src="https://github.com/Rikorose.png?size=52" width="26" height="26" alt="Rikorose" title="Rikorose: DeepFilterNet · powers 1 utility"></a>
 <a href="https://github.com/rism-digital"><img src="https://github.com/rism-digital.png?size=52" width="26" height="26" alt="rism-digital" title="rism-digital: verovio · powers 1 utility"></a>
 <a href="https://github.com/roniemartinez"><img src="https://github.com/roniemartinez.png?size=52" width="26" height="26" alt="roniemartinez" title="roniemartinez: latex2mathml · powers 1 utility"></a>

@@ -1,4 +1,4 @@
-"""skia-pathops provider: speaks provider-protocol@1 and draws comic pages."""
+"""skia-pathops provider: speaks provider-protocol@1, draws comic pages and rounds the corners of shapes."""
 import json
 import os
 import sys
@@ -7,22 +7,33 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run 
 
 import comic  # noqa: E402
 import pathops  # noqa: E402
+import round_corners  # noqa: E402
 from stop import Stop  # noqa: E402
 
 PROVIDER = "skia-pathops"
-CAPABILITY = "design.comic.page"
+
+
+def _comic_page(inputs, settings, out_dir):
+    script, font = (inputs[name]["path"] if inputs.get(name) else None for name in ("script", "font"))
+    return comic.draw(inputs["pictures"]["path"], script, font, settings, out_dir)
+
+
+def _round_corners(inputs, settings, out_dir):
+    return round_corners.run(inputs["vector"]["path"], settings, out_dir)
+
+
+HANDLERS = {"design.comic.page": _comic_page, "vector.path.round-corners": _round_corners}
 
 
 def describe(_params):
-    return {"provider": PROVIDER, "upstream_version": pathops.__version__, "bindings": [f"{CAPABILITY}@1"]}
+    return {"provider": PROVIDER, "upstream_version": pathops.__version__, "bindings": [f"{name}@1" for name in HANDLERS]}
 
 
 def invoke(params):
-    if params["capability"].split("@")[0] != CAPABILITY:
+    handler = HANDLERS.get(params["capability"].split("@")[0])
+    if handler is None:
         raise LookupError(params["capability"])
-    inputs = params["inputs"]
-    script, font = (inputs[name]["path"] if inputs.get(name) else None for name in ("script", "font"))
-    return {"outputs": comic.draw(inputs["pictures"]["path"], script, font, params.get("settings") or {}, params["output_dir"])}
+    return {"outputs": handler(params["inputs"], params.get("settings") or {}, params["output_dir"])}
 
 
 METHODS = {"describe": describe, "invoke": invoke}
@@ -50,7 +61,7 @@ def main():
         except LookupError as exc:
             response = _error(request_id, "provider.unsupported", f"{PROVIDER} does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            response = _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the pictures are a ZIP of images and the script is a text file")
+            response = _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}", "check the input files: pictures come as a ZIP of images, a script as a text file and a drawing as an SVG")
         out.write(json.dumps(response) + "\n")
         out.flush()
 
