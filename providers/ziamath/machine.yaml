@@ -1,0 +1,32 @@
+machine: ziamath
+kind: provider
+implements: provider-protocol@1
+summary: Draws formulas written in LaTeX with ziamath and the STIX Two Math font. Plain Python, without a LaTeX program.
+
+upstream:
+  repo: https://github.com/cdelker/ziamath
+  package: pypi:ziamath
+  version: "0.13"
+  license: MIT
+  forms: [library, cli]
+  also:
+    - repo: https://github.com/roniemartinez/latex2mathml
+      version: "3.81.1"
+      license: MIT
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.typeset.math@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

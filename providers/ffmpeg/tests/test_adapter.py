@@ -14,7 +14,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import unittest.mock
 import wave
 import xml.etree.ElementTree as ET
 import zipfile
@@ -22,20 +24,36 @@ from unittest.mock import patch
 
 import imageio_ffmpeg
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_bleep import BleepTests, BleepTimeTests, BleepWordTests  # noqa: E402,F401
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_animatic import AnimaticFilmTests, AnimaticPlanTests  # noqa: E402,F401
+from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
 import areas  # noqa: E402
 import camera  # noqa: E402
 import adapter  # noqa: E402
 import speed_ramp  # noqa: E402
 import camera_move  # noqa: E402
 import slideshow  # noqa: E402
+import chart_race  # noqa: E402
+import frame_screen  # noqa: E402
+import fit_size  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import subtitle_sync  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_subtitle_readable import SubtitleReadableTests  # noqa: E402,F401
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 # The macOS build writes DASH but cannot read it
 DASH_READER = re.search(r"^ D\S* +dash ", subprocess.run([FFMPEG, "-hide_banner", "-demuxers"], capture_output=True, text=True).stdout, re.M)
+# The libvmaf in the macOS build refuses a picture with a side of 32 pixels. Asked with the tool's n_threads=1.
+TINY = ["-f", "lavfi", "-i", "testsrc2=size=32x32:duration=0.1"]
+VMAF_SCORES_32 = b"invalid size (32x32)" not in subprocess.run(
+    [FFMPEG, "-v", "error", *TINY, *TINY, "-lavfi", "libvmaf=n_threads=1", "-f", "null", "-"],
+    capture_output=True).stderr
 
 
 def face(path, start=0.0, end=4.0, size=60):
@@ -43,6 +61,19 @@ def face(path, start=0.0, end=4.0, size=60):
     times = [start + n / 8 for n in range(int((end - start) * 8) + 1)]
     return [(t, path(t) - size / 2, path(t) + size / 2) for t in times]
 
+
+def cut_off_jpeg(path, out):
+    """A JPEG that ends in its Huffman tables, as an interrupted download of one written by libjpeg does.
+    Its size can still be read, but no picture can be decoded from it."""
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x200", "-frames:v", "1",
+                    "-huffman", "optimal", path], check=True)
+    with open(path, "rb") as f:
+        data = f.read()
+    size, tables = data.index(b"\xff\xc0"), data.index(b"\xff\xc4")    # FFmpeg writes the tables first, libjpeg the size
+    length = int.from_bytes(data[size + 2:size + 4], "big")
+    with open(out, "wb") as f:
+        f.write(data[:tables] + data[size:size + 2 + length] + data[tables:tables + 150])
+    return out
 
 class SlideshowPlanTests(unittest.TestCase):
     def test_beats_are_rounded_one_by_one_so_a_long_song_does_not_drift(self):
@@ -57,6 +88,144 @@ class SlideshowPlanTests(unittest.TestCase):
 
     def test_without_music_every_picture_is_shown_once(self):
         self.assertEqual(slideshow.plan(3, fps=10, seconds=1.5), [(0, 15), (1, 15), (2, 15)])
+
+
+class ChartRaceTests(unittest.TestCase):
+    def table(self, text):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        path = os.path.join(folder, "table.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def test_the_table_is_read_with_gaps_carried_forward(self):
+        names, moments, rows = chart_race.read_table(self.table('Year,A,B\n2021,"1,200",\n2022,,5\n'))
+        self.assertEqual((names, moments, rows), (["A", "B"], ["2021", "2022"], [[1200.0, 0.0], [1200.0, 5.0]]))
+
+    def test_semicolon_tables_are_read(self):
+        names, _, rows = chart_race.read_table(self.table("Year;A;B\n1;2;3\n2;4;5\n"))
+        self.assertEqual((names, rows), (["A", "B"], [[2.0, 3.0], [4.0, 5.0]]))
+
+    def test_tables_that_cannot_race_are_refused_with_the_reason(self):
+        for text, reason in (("Year,A,B\n1,2,3\n", "two rows"), ("Year,A\n1,2\n2,3\n", "two named"),
+                             ("Year,A,A\n1,2,3\n2,3,4\n", "same name"), ("Year,A,B\n1,x,3\n2,3,4\n", "not a number"),
+                             ("Year,A,B\n1,-1,3\n2,3,4\n", "zero or more"), ("Year,A,B\n1,0,0\n2,0,0\n", "zero")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                chart_race.read_table(self.table(text))
+
+    def test_values_move_evenly_and_bars_glide_past_each_other(self):
+        shots = list(chart_race.frames([[10, 0], [10, 20]], fps=10, seconds_per_row=1, hold=1))
+        self.assertEqual(len(shots), 20)
+        self.assertEqual(shots[0], (0, [10, 0], [0.0, 1.0]))
+        self.assertAlmostEqual(shots[5][1][1], 10)
+        places = [shot[2][1] for shot in shots]
+        self.assertEqual(places, sorted(places, reverse=True))
+        self.assertTrue(any(0.1 < place < 0.9 for place in places))
+        self.assertLess(places[-1], 0.01)
+
+    def test_race_reaches_the_last_row_without_a_hold(self):
+        rows = [[100, 0], [0, 100]]
+        shots = list(chart_race.frames(rows, fps=10, seconds_per_row=1, hold=0))
+        self.assertEqual(len(shots), 10)
+        self.assertEqual(shots[0][:2], (0, rows[0]))
+        self.assertEqual(shots[-1][:2], (1, rows[-1]))
+
+    def test_a_race_that_is_too_long_is_refused(self):
+        with self.assertRaises(OverflowError):
+            next(chart_race.frames([[1, 2]] * 100, fps=10, seconds_per_row=10, hold=0))
+
+    def test_grid_lines_use_round_steps(self):
+        self.assertEqual([chart_race.nice_step(n) for n in (8, 100, 1700, 0.9)], [2, 50, 500, 0.5])
+
+    def test_colours_and_words_are_safe_in_the_drawing(self):
+        self.assertEqual(chart_race.ass_color("#f80"), "&H0088FF&")
+        with self.assertRaises(ValueError):
+            chart_race.ass_color("red")
+        drawing, _ = chart_race.script(["{\\b1}A", "B"], ["1", "2"], [[1, 2], [3, 4]], width=640, height=360, fps=10)
+        self.assertNotIn("{\\b1}", drawing)
+
+    def test_only_the_leading_bars_are_drawn(self):
+        drawing, total = chart_race.script(["Ant", "Bee", "Cat"], ["1", "2"], [[3, 2, 1], [3, 2, 1]],
+                                           width=640, height=360, fps=10, bars=2, hold=0)
+        self.assertEqual(total, 10)
+        self.assertEqual((drawing.count("}Ant\n"), drawing.count("}Cat\n")), (10, 0))
+
+
+class FrameScreenPlanTests(unittest.TestCase):
+    def test_zooms_are_filled_in_and_read_from_text(self):
+        self.assertEqual(frame_screen.read_zooms('[{"at": 1}]'),
+                         [{"at": 1.0, "duration": 2.5, "x": 0.5, "y": 0.5, "zoom": 2.0}])
+        self.assertEqual(frame_screen.read_zooms(""), [])
+
+    def test_zooms_that_cannot_be_followed_are_refused_with_the_reason(self):
+        for value, reason in (("{", "JSON"), ({"at": 1}, "list"), ([{"x": 0.5}], "needs a time"),
+                              ([{"at": 1, "speed": 2}], "unknown fields: speed"), ([{"at": 1, "x": 2}], "from 0 to 1"),
+                              ([{"at": 1, "zoom": True}], "number"), ([{"at": 3}, {"at": 1}], "time order"),
+                              ([{"at": n} for n in range(33)], "at most 32")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                frame_screen.read_zooms(value)
+
+    def test_a_zoom_moves_in_holds_and_moves_out(self):
+        path = frame_screen.camera_path(frame_screen.read_zooms([{"at": 1, "duration": 3}]), 0.5)
+        self.assertEqual([(f["t"], f["zoom"]) for f in path], [(1, 1), (1.5, 2), (3.5, 2), (4, 1)])
+
+    def test_zooms_that_overlap_glide_without_zooming_out(self):
+        zooms = frame_screen.read_zooms([{"at": 1, "duration": 3, "x": 0.2}, {"at": 3, "x": 0.8, "zoom": 3}])
+        path = frame_screen.camera_path(zooms, 0.5)
+        self.assertEqual([(f["t"], f["zoom"], f["x"]) for f in path],
+                         [(1, 1, 0.2), (1.5, 2, 0.2), (3, 2, 0.2), (3.5, 3, 0.8), (5, 3, 0.8), (5.5, 1, 0.8)])
+
+    def test_times_of_the_camera_always_increase(self):
+        zooms = frame_screen.read_zooms([{"at": 1, "duration": 0.4}, {"at": 1.1}])
+        times = [f["t"] for f in frame_screen.camera_path(zooms, 3)]
+        self.assertEqual(times, sorted(set(times)))
+
+    def test_the_recording_keeps_its_shape_inside_the_padding(self):
+        self.assertEqual(frame_screen.layout(1920, 1080, 1920, 1080, 0.1, 0), (192, 108, 1536, 864, 0))
+        left, top, w, h, radius = frame_screen.layout(1920, 1080, 1080, 1920, 0, 0.1)
+        self.assertEqual((left, w, h), (0, 1080, 608))
+        self.assertEqual(top, (1920 - 608) // 2)
+        self.assertAlmostEqual(radius, 60.8)
+
+    def test_it_composes_larger_only_as_far_as_the_recording_has_detail(self):
+        zooms = frame_screen.read_zooms([{"at": 0, "zoom": 3}])
+        self.assertEqual(frame_screen.supersample([], 3840, 640, 1280, 720), 1)
+        self.assertEqual(frame_screen.supersample(zooms, 1280, 1100, 1280, 720), 1280 / 1100)
+        self.assertEqual(frame_screen.supersample(zooms, 8000, 1100, 1920, 1080), 2)
+
+    def test_one_or_two_colours(self):
+        self.assertEqual(frame_screen.colours("#ff0000"), ((255, 0, 0), (255, 0, 0)))
+        self.assertEqual(frame_screen.colours("000000, #0000ff"), ((0, 0, 0), (0, 0, 255)))
+        for bad in ("red", "#123456,#123456,#123456", ""):
+            with self.assertRaises(ValueError):
+                frame_screen.colours(bad)
+
+
+class FitSizePlanTests(unittest.TestCase):
+    def test_the_budget_is_split_between_picture_and_sound(self):
+        video, audio = fit_size.rates(10_000_000, 60, 30, True)
+        self.assertEqual(audio, 128_000)
+        self.assertLess((video + audio) * 60 / 8, 10_000_000)
+        self.assertGreater((video + audio) * 60 / 8, 9_500_000)
+        self.assertEqual(fit_size.rates(10_000_000, 60, 30, False)[1], 0)
+        self.assertEqual(fit_size.rates(1_000_000, 60, 30, True)[1], 24_000)
+
+    def test_an_impossible_target_has_a_smallest_one_that_works(self):
+        self.assertIsNone(fit_size.rates(1_000_000, 3600, 30, True))
+        smallest = fit_size.smallest_target(3600, 30, True)
+        self.assertIsNotNone(fit_size.rates(int(smallest * fit_size.MEGABYTE), 3600, 30, True))
+        self.assertIsNone(fit_size.rates(int((smallest - 0.1) * fit_size.MEGABYTE), 3600, 30, True))
+
+    def test_the_picture_shrinks_only_when_there_is_too_little_detail(self):
+        self.assertEqual(fit_size.picture(1920, 1080, 30, 8_000_000), (1920, 1080, 30))
+        self.assertEqual(fit_size.picture(1920, 1080, 30, 1_000_000), (960, 540, 30))
+        self.assertEqual(fit_size.picture(1080, 1920, 60, 1_000_000), (540, 960, 30))
+        self.assertEqual(fit_size.picture(1920, 1080, 30, 30_000), (256, 144, 30))
+        self.assertEqual(fit_size.picture(128, 96, 30, 30_000), (128, 96, 30))
+
+    def test_a_result_that_came_out_too_large_gets_a_lower_rate(self):
+        self.assertEqual(fit_size.next_rate(1_000_000, 11_000_000, 10_000_000), 863_636)
 
 
 class CameraTests(unittest.TestCase):
@@ -158,6 +327,40 @@ class FFmpegAdapterTests(unittest.TestCase):
             "output_dir": out_dir,
         }})[0]
 
+    def test_split_pauses_refuses_silence(self):
+        source = os.path.join(self.tmp, "quiet.wav")
+        with wave.open(source, "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(bytes(48000))
+        reply = self.invoke("audio.edit.split-pauses@1", "audio", source)
+        self.assertIn("no takes", reply["error"]["message"])
+
+    def test_split_pauses_preserves_short_breath_and_source_times(self):
+        source = os.path.join(self.tmp, "takes.wav")
+        tone = struct.pack("<h", 12000) * 8000
+        gap = bytes(3 * len(tone))
+        samples = gap + tone + bytes(4000) + tone + gap + tone + gap + tone + gap
+        with wave.open(source, "wb") as f:
+            f.setparams((1, 2, 8000, 0, "NONE", ""))
+            f.writeframes(samples)
+        result = self.invoke("audio.edit.split-pauses@1", "audio", source, {"padding": 0.25})
+        with zipfile.ZipFile(result["result"]["outputs"]["archive"]["path"]) as z:
+            takes = json.loads(z.read("manifest.json"))["takes"]
+            self.assertEqual(len(takes), 3)
+            self.assertEqual((takes[0]["start"], takes[0]["end"]), (2.75, 5.5))
+            for take in takes:
+                with z.open(take["file"]) as stream, wave.open(stream) as clip:
+                    self.assertEqual(clip.readframes(clip.getnframes()),
+                                     samples[round(take["start"] * 16000):round(take["end"] * 16000)])
+
+    def test_split_pauses_no_long_gap_or_overlapping_handles(self):
+        for settings, count in [({}, 1), ({"min_duration": 0.3, "padding": 2}, 2)]:
+            reply = self.invoke("audio.edit.split-pauses@1", "audio", self.audio, settings)
+            with zipfile.ZipFile(reply["result"]["outputs"]["archive"]["path"]) as z:
+                takes = json.loads(z.read("manifest.json"))["takes"]
+                self.assertEqual(len(takes), count)
+                self.assertEqual(sum(t["end"] - t["start"] for t in takes), 2)
+
     def test_describe_reports_bindings(self):
         res = self.call({"method": "describe"})[0]["result"]
         self.assertEqual(res["provider"], "ffmpeg")
@@ -226,7 +429,7 @@ class FFmpegAdapterTests(unittest.TestCase):
                     self.assertIn(f"{label} has no readable video stream", error["message"])
 
     def test_compare_quality_requires_a_32_pixel_reference_on_each_axis(self):
-        for width, height in ((16, 32), (32, 16)):
+        for width, height in ((16, 32), (32, 16), (31, 48), (48, 31)):
             with self.subTest(width=width, height=height):
                 tiny = self.quality_encode(f"quality-{width}x{height}.mkv",
                                            "-vf", f"scale={width}:{height}", "-c:v", "ffv1")
@@ -236,7 +439,56 @@ class FFmpegAdapterTests(unittest.TestCase):
                     self.assertIn("The reference must be at least 32 by 32 pixels", error["message"])
                 self.assertGreater(self.quality_report(tiny, reference=self.video)["frame_count"], 0)
         minimum = self.quality_encode("quality-32x32.mkv", "-vf", "scale=32:32", "-c:v", "ffv1")
-        self.assertGreater(self.quality_report(minimum)["frame_count"], 0)
+        if VMAF_SCORES_32:
+            self.assertGreater(self.quality_report(minimum)["frame_count"], 0)
+        else:
+            error = self.invoke("video.analyze.compare-quality@1", "video", minimum)["error"]
+            self.assertEqual(error["data"]["code"], "video.reference-too-small")
+            self.assertIn("This FFmpeg cannot score a reference of 32 by 32 pixels", error["message"])
+        larger = self.quality_encode("quality-33x33.mkv", "-vf", "scale=33:33", "-c:v", "ffv1")
+        self.assertGreater(self.quality_report(larger)["frame_count"], 0)
+
+    def test_compare_quality_says_why_when_libvmaf_leaves_no_report(self):
+        # libvmaf can refuse the pictures while FFmpeg still exits with status 0, as the macOS build does for a side
+        # of 32 pixels. Here the comparison is not run: the tool is handed FFmpeg's log, and no report is written.
+        advice = ("Use a reference more than 32 pixels wide and more than 32 pixels high, or resize the input "
+                  "before comparing it with itself")
+        for width, height in ((32, 32), (48, 32), (32, 48)):
+            small = self.quality_encode(f"refused-{width}x{height}.mkv",
+                                        "-vf", f"scale={width}:{height}", "-c:v", "ffv1")
+            log = ("Input #0, matroska,webm, from 'small.mkv':\n"
+                   f"libvmaf ERROR adm: invalid size ({width}x{height}), width/height must be greater than 32\n"
+                   "libvmaf ERROR vmaf_predict_score_at_index(): no feature at index 0\n")
+            for video, reference in ((small, ""), (self.video, small)):     # its own reference, or a larger video's
+                with self.subTest(width=width, height=height, video=os.path.basename(video)):
+                    with patch.object(adapter, "_run", return_value=log), self.assertRaises(adapter.Stop) as stop:
+                        adapter.video_analyze_compare_quality(video, {"reference": reference},
+                                                              tempfile.mkdtemp(dir=self.tmp))
+                    self.assertEqual(stop.exception.code, "video.reference-too-small")
+                    self.assertEqual(str(stop.exception),
+                                     f"This FFmpeg cannot score a reference of {width} by {height} pixels")
+                    self.assertEqual(stop.exception.fix, advice)
+
+        def leaves_an_empty_report(args, cwd=None):
+            open(os.path.join(cwd, "vmaf.json"), "w").close()
+            return log
+        with patch.object(adapter, "_run", side_effect=leaves_an_empty_report), self.assertRaises(adapter.Stop) as stop:
+            adapter.video_analyze_compare_quality(small, {}, tempfile.mkdtemp(dir=self.tmp))
+        self.assertEqual((stop.exception.code, str(stop.exception)),
+                         ("video.reference-too-small", "This FFmpeg cannot score a reference of 32 by 48 pixels"))
+        # Another reason for a missing report is not blamed on the reference: not by the indented lines FFmpeg prints
+        # for a file's metadata, not when libvmaf names another size, and not by libvmaf's other words. FFmpeg's last
+        # eight lines say what happened. Tried with a reference that is fine and with one 32 pixels wide.
+        for video, size in ((self.video, "160x120"), (small, "32x48")):
+            refusal = "libvmaf ERROR adm: invalid size ({}), width/height must be greater than 32"
+            lines = ["    title           : " + refusal.format(size)]
+            lines += [refusal.format(other) for other in ("31x31", "160x32", "32x120")]
+            lines += ["libvmaf ERROR vmaf_predict_score_at_index(): no feature at index 0"]
+            lines += [f"frame={n}" for n in range(4)] + ["[out#0/null @ 0x0] Output file is empty, nothing was encoded"]
+            with self.subTest(size=size), patch.object(adapter, "_run", return_value="\n".join(lines) + "\n"), \
+                    self.assertRaises(RuntimeError) as failure:
+                adapter.video_analyze_compare_quality(video, {}, tempfile.mkdtemp(dir=self.tmp))
+            self.assertEqual(str(failure.exception), "libvmaf wrote no report: " + "\n".join(lines[-8:]))
 
     def test_frames_in_different_formats_all_reach_the_video(self):
         archive = os.path.join(self.tmp, "mixed.zip")
@@ -1225,6 +1477,167 @@ class FFmpegAdapterTests(unittest.TestCase):
             json.dump({"beats_sec": times}, f)
         return path
 
+    def chart_race(self, text, **settings):
+        path = os.path.join(self.tmp, "table.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return self.invoke("video.generate.chart-race@1", "table", path, settings)
+
+    def race_pixel(self, video, at, x, y):
+        raw = subprocess.run([FFMPEG, "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1", "-vf",
+                              f"format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"],
+                             check=True, capture_output=True).stdout
+        return tuple(raw)
+
+    def test_chart_race_draws_the_bars_and_swaps_their_places(self):
+        out = self.chart_race("Year,Red,Blue\n2021,100,10\n2022,100,400\n", width=640, height=360, fps=10,
+                              hold=1, colors="#ff0000,#0000ff", background="#000000")
+        self.assertIn("result", out, out)
+        out = out["result"]["outputs"]["video"]
+        self.assertEqual((out["props"]["width"], out["props"]["height"], out["props"]["bars"]), (640, 360, 2))
+        self.assertAlmostEqual(out["props"]["duration"], 2.0, delta=0.15)
+        x = 640 // 2 - 140          # just right of where the bars begin
+        first, last = self.race_pixel(out["path"], 0, x, 100), self.race_pixel(out["path"], 1.9, x, 100)
+        self.assertGreater(first[0], 180)       # red leads at the start
+        self.assertGreater(last[2], 180)        # blue has overtaken it
+        self.assertLess(last[0], 80)
+
+    def test_chart_race_refuses_a_bad_table_and_a_bad_colour(self):
+        for text, settings in (("Year,A,B\n1,x,2\n2,3,4\n", {}), ("Year,A,B\n1,1,2\n2,3,4\n", {"background": "blue"})):
+            path = os.path.join(self.tmp, "table.csv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            res = self.call({"method": "invoke", "params": {"capability": "video.generate.chart-race@1",
+                                       "inputs": {"table": {"path": path, "format": "csv"}},
+                                       "settings": settings, "output_dir": self.tmp}})[0]
+            self.assertEqual(res["error"]["data"]["code"], "video.bad-table", res)
+
+    def screen_pixel(self, video, at, point):
+        raw = subprocess.check_output([FFMPEG, "-v", "error", "-ss", str(at), "-i", video, "-frames:v", "1", "-vf",
+                                       f"format=rgb24,crop=1:1:{point[0]}:{point[1]}", "-f", "rawvideo", "-"])
+        return tuple(raw)
+
+    def screen_recording(self):
+        """Red with a blue patch near the bottom right corner, and sound."""
+        path = os.path.join(self.tmp, "screen.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=red:size=320x180:rate=15:duration=2,drawbox=x=240:y=135:w=60:h=30:color=blue:t=fill",
+                        "-f", "lavfi", "-i", "sine=duration=2", "-pix_fmt", "yuv420p", path],
+                       check=True, capture_output=True)
+        return path
+
+    def test_frame_screen_puts_the_recording_on_a_background_with_round_corners(self):
+        res = self.invoke("video.effects.frame-screen@1", "video", self.screen_recording(),
+                          {"background": "#00ff00", "padding": 0.1, "corner_radius": 0.2, "shadow": 0})
+        self.assertIn("result", res, res)
+        out = res["result"]["outputs"]["video"]
+        self.assertEqual((out["props"]["width"], out["props"]["height"], out["props"]["zooms"]), (320, 180, 0))
+        self.assertAlmostEqual(out["props"]["duration"], 2.0, delta=0.1)
+        self.assertTrue(out["props"]["has_audio"])
+        # the recording is 256x144 at (32, 18): its very corner is rounded away
+        for point, colour in (((5, 5), (0, 255, 0)), ((34, 20), (0, 255, 0)), ((160, 90), (255, 0, 0))):
+            self.assertColor(self.screen_pixel(out["path"], 0.5, point), colour)
+
+    def test_frame_screen_keeps_square_corners_opaque(self):
+        recording = self.screen_recording()
+        for radius in (0, 0.0005):
+            with self.subTest(radius=radius):
+                res = self.invoke("video.effects.frame-screen@1", "video", recording,
+                                  {"background": "#000000", "padding": 0.1, "corner_radius": radius, "shadow": 0})
+                path = res["result"]["outputs"]["video"]["path"]
+                self.assertColor(self.screen_pixel(path, 0.5, (160, 90)), (255, 0, 0))
+
+    def test_frame_screen_casts_a_shadow_below_the_recording(self):
+        res = self.invoke("video.effects.frame-screen@1", "video", self.screen_recording(),
+                          {"background": "#ffffff", "padding": 0.1, "shadow": 1})
+        path = res["result"]["outputs"]["video"]["path"]
+        below, above = self.screen_pixel(path, 0, (160, 165)), self.screen_pixel(path, 0, (160, 2))
+        self.assertLess(below[0], above[0] - 30)
+
+    def test_frame_screen_zooms_to_the_point_and_back(self):
+        res = self.invoke("video.effects.frame-screen@1", "video", self.screen_recording(),
+                          {"background": "#00ff00", "padding": 0.1, "ease": 0.2,
+                           "zooms": [{"at": 0.4, "duration": 1.2, "x": 0.85, "y": 0.83, "zoom": 4}]})
+        self.assertIn("result", res, res)
+        path = res["result"]["outputs"]["video"]["path"]
+        self.assertColor(self.screen_pixel(path, 0.1, (160, 90)), (255, 0, 0))
+        self.assertColor(self.screen_pixel(path, 1.0, (160, 90)), (0, 0, 255))     # the patch now fills the middle
+        self.assertColor(self.screen_pixel(path, 1.9, (160, 90)), (255, 0, 0))
+
+    def test_frame_screen_says_why_it_cannot_be_made(self):
+        video = self.screen_recording()
+        for settings, code in (({"background": "green"}, "video.bad-colour"),
+                               ({"zooms": "[{}]"}, "video.bad-zooms"),
+                               ({"zooms": [{"at": 30}]}, "video.bad-zooms")):
+            res = self.invoke("video.effects.frame-screen@1", "video", video, settings)
+            self.assertEqual(res["error"]["data"]["code"], code, res)
+
+    def fit_clip(self, name="fit.mkv", size="640x360", extra=()):
+        path = os.path.join(self.tmp, name)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        f"testsrc2=size={size}:rate=30:duration=6,noise=alls=20:allf=t,format=yuv420p",
+                        "-f", "lavfi", "-i", "sine=duration=6", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-c:a", "aac", *extra, path], check=True, capture_output=True)
+        return path
+
+    def fit_size(self, video, **settings):
+        return self.invoke("video.encode.fit-size@1", "video", video, settings)
+
+    def test_fit_size_lands_under_the_target_and_keeps_length_and_sound(self):
+        video = self.fit_clip(size="1280x720")
+        self.assertGreater(os.path.getsize(video), 2_000_000)
+        out = self.fit_size(video, target_mb=2)["result"]["outputs"]["video"]
+        self.assertLessEqual(os.path.getsize(out["path"]), 2_000_000)
+        self.assertGreater(os.path.getsize(out["path"]), 1_500_000)
+        self.assertAlmostEqual(out["props"]["duration"], 6, delta=0.2)
+        self.assertTrue(out["props"]["has_audio"])
+
+    def test_fit_size_makes_the_picture_smaller_unless_told_not_to(self):
+        video = self.fit_clip(size="1280x720")
+        small = self.fit_size(video, target_mb=0.4)["result"]["outputs"]["video"]["props"]
+        self.assertTrue(small["resized"])
+        self.assertLess(small["height"], 720)
+        kept = self.fit_size(video, target_mb=1.5, resize="keep")["result"]["outputs"]["video"]["props"]
+        self.assertEqual((kept["width"], kept["height"], kept["resized"]), (1280, 720, False))
+        self.assertLessEqual(kept["size_bytes"], 1_500_000)
+
+    def test_fit_size_can_remove_the_sound(self):
+        out = self.fit_size(self.fit_clip(), target_mb=0.5, sound="remove")["result"]["outputs"]["video"]
+        self.assertFalse(out["props"]["has_audio"])
+        self.assertLessEqual(out["props"]["size_bytes"], 500_000)
+
+    def test_fit_size_hands_back_a_file_that_already_fits_unchanged(self):
+        video = self.fit_clip("fits.mp4")
+        out = self.fit_size(video, target_mb=50)["result"]["outputs"]["video"]
+        self.assertTrue(out["props"]["unchanged"])
+        self.assertTrue(filecmp.cmp(video, out["path"], shallow=False))
+
+    def test_fit_size_converts_a_small_file_of_another_kind_and_trims_an_odd_side(self):
+        path = os.path.join(self.tmp, "odd.mkv")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=size=161x121:rate=15:duration=1,format=yuv444p", "-c:v", "ffv1", path],
+                       check=True, capture_output=True)
+        props = self.fit_size(path, target_mb=5)["result"]["outputs"]["video"]["props"]
+        self.assertEqual((props["width"], props["height"], props["unchanged"]), (160, 120, False))
+        self.assertLessEqual(props["size_bytes"], 5_000_000)
+
+    def test_fit_size_keeps_sound_that_starts_late_in_its_place(self):
+        path = os.path.join(self.tmp, "late.mkv")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=4",
+                        "-itsoffset", "2", "-f", "lavfi", "-i", "sine=duration=2",
+                        "-c:v", "libx264", "-crf", "5", "-c:a", "aac", path], check=True, capture_output=True)
+        out = self.fit_size(path, target_mb=0.3)["result"]["outputs"]["video"]["path"]
+        heard = subprocess.run([FFMPEG, "-hide_banner", "-i", out, "-af", "silencedetect=noise=-50dB:d=0.5",
+                                "-f", "null", "-"], capture_output=True, text=True).stderr
+        self.assertAlmostEqual(float(re.search(r"silence_end: ([\d.]+)", heard)[1]), 2, delta=0.2)
+
+    def test_fit_size_refuses_a_target_that_is_too_small_and_names_one_that_works(self):
+        video = self.fit_clip()
+        res = self.fit_size(video, target_mb=0.01)
+        self.assertEqual(res["error"]["data"]["code"], "video.target-too-small", res)
+        smallest = float(re.search(r"at least ([\d.]+) MB", res["error"]["data"]["fix"])[1])
+        self.assertIn("result", self.fit_size(video, target_mb=smallest))
+
     def test_slideshow_shows_each_picture_for_the_given_seconds(self):
         pictures = [self.still("red.png", "red"), self.still("lime.png", "lime"), self.still("blue.png", "blue")]
         res = self.slideshow(pictures, seconds=0.5)
@@ -2064,6 +2477,17 @@ class FFmpegAdapterTests(unittest.TestCase):
             self.assertEqual((props["width"], props["height"], props["has_audio"]), (400, 500, True))
             self.assertAlmostEqual(props["duration"], 2, delta=0.1)
 
+    def test_a_cover_that_cannot_be_read_is_refused_at_once(self):
+        # FFmpeg with -loop 1 retried both of these forever
+        cut = cut_off_jpeg(os.path.join(self.tmp, "whole.jpg"), os.path.join(self.tmp, "cut.jpg"))
+        junk = os.path.join(self.tmp, "junk.png")
+        with open(junk, "w", encoding="utf-8") as f:
+            f.write("not a picture")
+        for cover in (cut, junk):
+            error = self.run_with("video.generate.audiogram@1", {"audio": self.audio, "cover": cover})["error"]["data"]
+            self.assertEqual(error["code"], "video.bad-cover")
+            self.assertIn("cannot be read", error["message"])
+
     def test_an_audiogram_is_the_same_file_every_time(self):
         made = []
         for _ in range(2):
@@ -2460,6 +2884,42 @@ class FFmpegAdapterTests(unittest.TestCase):
                                             "-map", "0:v", "-frames:v", "3", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         self.assertEqual(pictures("#f0a", "#0c4@0.5"), pictures("#ff00aa", "#00cc44@0.5"))
         self.assertNotEqual(pictures("#f0a", ""), pictures("white", ""))
+
+    def test_a_title_colour_setting_takes_a_colour_and_nothing_else(self):
+        # FFmpeg reads the title and its colours as one line, so whatever follows a colour would be read as more of it
+        def refused(name, bad, text="Hi"):
+            res = self.invoke("video.composite.text-overlay@1", "video", self.video, {"text": text, name: bad})
+            self.assertIn(f"{name} {bad!r} is not a colour", res.get("error", {}).get("message", ""), res)
+        for name in ("color", "box_color"):
+            for bad in ("white:text=Other", "white,negate", "white;negate", "white[x]", "red'", "white\\:x",
+                        "white\nx", "white@ 0.5", "#f0a@0.5:x", "not a colour"):
+                with self.subTest(setting=name, value=bad):
+                    refused(name, bad)
+            with self.subTest(setting=name, text="right to left"):
+                refused(name, "white:text=Other", "\u062c HELLO")      # the check comes before the two ways of drawing
+
+    def test_a_title_colour_is_checked_on_a_computer_without_a_font(self):
+        for name in ("color", "box_color"):
+            out = tempfile.mkdtemp(dir=self.tmp)
+            with self.subTest(setting=name), patch.object(adapter, "_system_font", return_value=None), \
+                    patch.object(adapter, "_run") as run:
+                with self.assertRaisesRegex(ValueError, f"^{name} 'white:text=Other' is not a colour"):
+                    adapter.video_composite_text_overlay(self.video, {"text": "Hi", name: "white:text=Other"}, out)
+                run.assert_not_called()
+
+    def test_a_long_colour_setting_is_refused_at_once(self):
+        start = time.perf_counter()
+        with self.assertRaises(ValueError):
+            adapter._colour("white@" + "1" * 50000 + "!", "color")
+        self.assertLess(time.perf_counter() - start, 1)
+
+    def test_a_title_takes_every_kind_of_colour_ffmpeg_reads(self):
+        for color, box in (("DarkSlateGray", "black@0x80"), ("0xFFD400", "#00000080"), ("ffd400", "white@.25"),
+                           ("#F0A", ""), ("   ", "red@1."), ("red@+0.5", "red@1e-1"), ("red@0x8", "black@0x080")):
+            with self.subTest(color=color, box_color=box):
+                res = self.invoke("video.composite.text-overlay@1", "video", self.video,
+                                  {"text": "Hi", "color": color, "box_color": box})
+                self.assertIn("result", res, res)
 
     def test_scopes_luma_keeps_horizontal_position_and_channel_levels(self):
         import color_scopes as scopes
@@ -4992,6 +5452,24 @@ class AutoClipTests(unittest.TestCase):
         self.assertTrue(20.0 <= quiet[0]["start"] <= 23.0, quiet[0])
         self.assertTrue(41.0 <= quiet[0]["end"] <= 44.0, quiet[0])
 
+    def test_auto_clip_keeps_the_shape_of_widescreen_tape(self):
+        """HDV and DV store a wide picture in fewer or more pixels than players show."""
+        for stored, pixels in (("1280x360", "1/2"), ("480x360", "4/3")):
+            tape = os.path.join(self.tmp, stored + ".mp4")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.talk, "-t", "26", "-vf", f"scale={stored.replace('x', ':')},setsar={pixels}",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", tape], check=True, capture_output=True)
+            for aspect, shape in (("keep", (640, 360)), ("1:1", (360, 360)), ("9:16", (198, 352))):
+                with self.subTest(stored=stored, aspect=aspect):
+                    made = self.edited(tape, {"aspect_ratio": aspect})
+                    seen = self.probe(made["path"])
+                    self.assertEqual((seen["width"], seen["height"]), shape)
+                    facts = subprocess.run([FFMPEG, "-hide_banner", "-i", made["path"]], capture_output=True, text=True).stderr
+                    self.assertIn("SAR 1:1", facts)
+                    straight = self.edited(self.talk, {"aspect_ratio": aspect, "end": 26})
+                    compared = subprocess.run([FFMPEG, "-hide_banner", "-i", made["path"], "-i", straight["path"], "-lavfi", "ssim", "-f", "null", "-"],
+                                              capture_output=True, text=True).stderr
+                    self.assertGreater(float(re.search(r"All:([\d.]+)", compared).group(1)), 0.85)
+
     def test_find_clips_respects_length_limits_and_count(self):
         _, data = self.found({"min_duration": 15, "max_duration": 20, "max_clips": 2})
         self.assertLessEqual(len(data["clips"]), 2)
@@ -5078,6 +5556,162 @@ class VideoFixture(unittest.TestCase):
                                "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
         size = wide * high * 4
         return [[tuple(data[at + n:at + n + 4]) for n in range(0, size, 4)] for at in range(0, len(data), size)]
+
+
+class TrackTests(VideoFixture):
+    """A recording can hold several sound tracks and subtitles. A tool that changes the picture keeps them."""
+    KEEP_ALL = {
+        "video.color.adjust": {"brightness": 0.05}, "video.color.apply-lut": {}, "video.color.spotlight": {},
+        "video.composite.overlay": {}, "video.composite.text-overlay": {"text": "Hi"}, "video.effects.fade": {},
+        "video.encode.change-frame-rate": {}, "video.encode.compress": {}, "video.format.convert": {},
+        "video.restore.clean-up": {}, "video.stabilize.deshake": {}, "video.timeline.trim": {"start": 0.5, "end": 2},
+        "video.transform.crop": {}, "video.transform.flatten-360": {"size": 320}, "video.transform.reframe": {},
+        "video.transform.rotate": {}, "video.transform.scale": {},
+    }
+
+    def captions(self, name="words.srt", text="1\n00:00:00,200 --> 00:00:01,200\nEarly\n\n2\n00:00:01,400 --> 00:00:02,800\nLate\n"):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def recording(self, name="two.mkv", *extra, codec="srt"):
+        """Three seconds with a low English and a high Urdu sound track, and Urdu subtitles that are off."""
+        return self.clip(name, "-f", "lavfi", "-i", "testsrc2=s=320x160:r=15:d=3", "-f", "lavfi", "-i", "sine=300:d=3",
+                         "-f", "lavfi", "-i", "sine=2000:d=3", "-i", self.captions(), "-map", "0", "-map", "1", "-map", "2",
+                         "-map", "3", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                         "-c:s", codec, "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=urd",
+                         "-metadata:s:s:0", "language=urd", "-disposition:a:0", "default", "-disposition:s:0", "0", *extra)
+
+    def make(self, capability, path, settings=None, **more):
+        folder = tempfile.mkdtemp(dir=self.dir)
+        inputs = {"video": {"path": path}, **{port: {"path": other} for port, other in more.items()}}
+        output = adapter.invoke({"capability": capability, "inputs": inputs, "settings": settings or {},
+                                 "output_dir": folder})["outputs"]["video"]
+        return output["path"], output["props"].get("warnings", [])
+
+    def languages(self, path):
+        tracks = adapter._tracks(path)
+        return [track["language"] for track in tracks["sound"]], [track["language"] for track in tracks["subtitles"]]
+
+    def pitch(self, path, track):
+        """How often the sound of a track crosses zero in a second, which is twice its frequency."""
+        data = array.array("h", subprocess.run([FFMPEG, "-v", "error", "-i", path, "-map", f"0:a:{track}", "-ac", "1",
+                                                "-ar", "16000", "-f", "s16le", "-"], capture_output=True, check=True).stdout)
+        middle = data[8000:16000]
+        return sum((a < 0) != (b < 0) for a, b in zip(middle, middle[1:]))
+
+    def test_changing_the_picture_keeps_every_track(self):
+        source = self.recording()
+        for capability, settings in self.KEEP_ALL.items():
+            with self.subTest(capability):
+                path, warnings = self.make(capability, source, settings)
+                self.assertEqual((self.languages(path), warnings), ((["eng", "urd"], ["urd"]), []))
+                self.assertAlmostEqual(self.pitch(path, 0), 300, delta=30)
+                self.assertAlmostEqual(self.pitch(path, 1), 2000, delta=60)
+
+    def test_every_way_to_reframe_keeps_every_track(self):
+        source = self.recording()
+        faces = os.path.join(self.dir, "faces.json")
+        with open(faces, "w", encoding="utf-8") as f:
+            json.dump({"duration": 3, "faces": [{"boxes": [[0, .4, .3, .5, .6], [2.9, .4, .3, .5, .6]]}]}, f)
+        for mode in ("pad", "blur", "crop", "follow"):
+            with self.subTest(mode):
+                path, _ = self.make("video.transform.reframe", source, {"mode": mode}, **({"faces": faces} if mode == "follow" else {}))
+                self.assertEqual(self.languages(path), (["eng", "urd"], ["urd"]))
+
+    def test_converting_keeps_every_track_in_each_format(self):
+        source = self.recording()
+        for fmt, codec in (("mp4", "mov_text"), ("mov", "mov_text"), ("mkv", "subrip"), ("webm", "webvtt")):
+            with self.subTest(fmt):
+                path, warnings = self.make("video.format.convert", source, {"format": fmt})
+                self.assertEqual((self.languages(path), warnings), ((["eng", "urd"], ["urd"]), []))
+                self.assertEqual(adapter._tracks(path)["subtitles"][0]["codec"], codec)
+                if fmt in ("mkv", "webm"):      # MP4 always marks one track of each kind
+                    self.assertNotIn("default", adapter._tracks(path)["subtitles"][0]["flags"])
+                    self.assertIn("default", adapter._tracks(path)["sound"][0]["flags"])
+        path, _ = self.make("video.format.convert", self.recording("tx3g.mp4", codec="mov_text"), {"format": "mkv"})
+        self.assertEqual(adapter._tracks(path)["subtitles"][0]["codec"], "subrip")
+
+    def test_styled_subtitles_stay_styled_in_mkv(self):
+        path, _ = self.make("video.format.convert", self.recording(codec="ass"), {"format": "mkv"})
+        self.assertEqual(adapter._tracks(path)["subtitles"][0]["codec"], "ass")
+
+    def cues(self, path):
+        text = subprocess.run([FFMPEG, "-v", "error", "-i", path, "-map", "0:s:0", "-f", "srt", "-"],
+                              capture_output=True, check=True, encoding="utf-8").stdout
+        copy = self.captions("read.srt", text)
+        return [(round(start, 1), round(end, 1), words) for start, end, words in adapter._parse_subtitles(copy)]
+
+    def test_trimmed_subtitles_stay_in_time_and_end_with_the_clip(self):
+        source = self.recording()
+        path, _ = self.make("video.timeline.trim", source, {"start": 0.5, "end": 2})
+        self.assertEqual(self.cues(path), [(0.0, 0.7, "Early"), (0.9, 1.5, "Late")])
+        self.assertAlmostEqual(adapter._probe(path)["duration"], 1.5, delta=0.1)
+        path, _ = self.make("video.timeline.trim", source, {"start": 1.3, "end": 0})
+        self.assertEqual(self.cues(path), [(0.1, 1.5, "Late")])
+        path, warnings = self.make("video.timeline.trim", source, {"start": 2.85, "end": 0})     # nobody speaks there
+        self.assertEqual(self.languages(path), (["eng", "urd"], []))
+        self.assertEqual(warnings, ["The result has 0 of the 1 subtitle track."])
+
+    def test_subtitles_are_not_cut_out_of_time_when_ffmpeg_cannot_go_to_a_time(self):
+        real = adapter._probe
+        with unittest.mock.patch.object(adapter, "_probe", lambda *a, **k: {**real(*a, **k), "exact_seek": False}):
+            path, warnings = self.make("video.timeline.trim", self.recording(), {"start": 0.5, "end": 2})
+        self.assertEqual(self.languages(path), (["eng", "urd"], []))
+        self.assertEqual(warnings, ["The result has 0 of the 1 subtitle track."])
+
+    def test_a_track_that_cannot_be_read_is_left_out_with_a_warning(self):
+        # Newer iPhones save a spatial track in a format that FFmpeg cannot read, after the ordinary one.
+        with open(self.recording("phone.mp4", "-sn"), "rb") as f:
+            data = bytearray(f.read())
+        entry = data.rfind(b"mp4a")
+        setup = data.find(b"esds", entry)
+        data[entry:entry + 4], data[setup:setup + 4] = b"apac", b"free"
+        phone = os.path.join(self.dir, "iphone.mp4")
+        with open(phone, "wb") as f:
+            f.write(data)
+        self.assertNotIn(adapter._tracks(phone)["sound"][1]["codec"], adapter._readable_codecs())
+        for capability in ("video.encode.compress", "video.effects.fade", "video.timeline.trim"):
+            with self.subTest(capability):
+                path, warnings = self.make(capability, phone)
+                self.assertEqual(self.languages(path)[0], ["eng"])
+                self.assertEqual(warnings, ["The result has 1 of the 2 sound tracks."])
+
+    def test_a_second_sound_track_with_nothing_in_it_is_no_obstacle(self):
+        source = self.recording("empty.mkv", "-filter:a:1", "atrim=end=0")
+        self.assertEqual(len(adapter._tracks(source)["sound"]), 2)
+        for capability in ("video.effects.fade", "video.encode.compress", "video.timeline.trim"):
+            with self.subTest(capability):
+                path, _ = self.make(capability, source)
+                self.assertAlmostEqual(self.pitch(path, 0) if capability != "video.timeline.trim" else 300, 300, delta=30)
+
+    def test_another_channel_of_a_tv_recording_stays_out(self):
+        tv = self.clip("tv.ts", "-f", "lavfi", "-i", "testsrc2=s=160x120:d=1", "-f", "lavfi", "-i", "sine=300:d=1",
+                       "-f", "lavfi", "-i", "testsrc2=s=160x120:d=1", "-f", "lavfi", "-i", "sine=2000:d=1",
+                       "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "libx264", "-c:a", "aac",
+                       "-program", "title=One:st=0:st=1", "-program", "title=Two:st=2:st=3")
+        path, warnings = self.make("video.encode.compress", tv)
+        self.assertEqual((len(adapter._tracks(path)["sound"]), warnings), (1, []))
+
+    def test_picture_subtitles_stay_only_where_they_fit(self):
+        source = self.recording()
+        with unittest.mock.patch.object(adapter, "PICTURE_SUBTITLES", ("subrip",)):      # no tool here draws real ones
+            kept = adapter._keep_tracks(source, "mkv")
+            left = adapter._keep_tracks(source, "mp4")
+        self.assertEqual(kept[kept.index("-c:s:0") + 1], "copy")
+        self.assertNotIn("-c:s:0", left)
+
+    def test_tools_that_still_take_one_sound_track_say_so(self):
+        path, warnings = self.make("video.timeline.change-speed", self.recording(), {"factor": 2})
+        self.assertEqual(warnings[0], "The result has 1 of the 2 sound tracks.")
+        _, warnings = self.make("video.audio.mute", self.recording("plain.mp4", "-sn"))
+        self.assertEqual(warnings, [])
+
+    def test_a_burned_in_caption_is_not_shown_twice(self):
+        path, warnings = self.make("video.subtitle.burn-in", self.recording(), subtitle=self.captions())
+        self.assertEqual(self.languages(path), (["eng", "urd"], []))
+        self.assertEqual(warnings, ["The result has 0 of the 1 subtitle track."])
 
 
 class ReverseTests(VideoFixture):
@@ -5444,6 +6078,12 @@ class GreenScreenTests(VideoFixture):
                 self.near(picture[15], (0x80, 0x20, 0x60))
                 self.near(picture[5 * 16 + 8], (0xd9, 0xa0, 0x7a))
 
+    def test_a_background_picture_that_cannot_be_read_is_refused_at_once(self):
+        # its size can still be read, so only decoding it finds the damage
+        cut = cut_off_jpeg(os.path.join(self.dir, "whole.jpg"), os.path.join(self.dir, "cut.jpg"))
+        with self.assertRaisesRegex(adapter.Stop, "cannot be read"):
+            self.key(self.filmed(), background=cut)
+
     def test_without_a_background_it_is_transparent(self):
         video = self.key(self.filmed())
         self.assertEqual(video["format"], "webm")
@@ -5581,6 +6221,31 @@ class BeforeAfterTests(VideoFixture):
             self.compare(red, moving)
         with self.assertRaisesRegex(adapter.Stop, "second file has no picture"):
             self.compare(self.film("a.mp4", "red"), self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=1"), True)
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_time_slice import TimeSliceTests  # noqa: E402, F401
+
+class PercentInFolderNameTests(VideoFixture):
+    """FFmpeg reads %d and the like in a path as part of a numbering, also in the folder's name."""
+
+    def test_numbered_files_work_in_a_folder_with_a_percent_sign(self):
+        video = self.clip("a.mp4", "-f", "lavfi", "-i", "testsrc=s=64x64:d=3:r=10", "-pix_fmt", "yuv420p")
+        sound = self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=3")
+        for name, run, source, settings in (
+                ("split audio", adapter.audio_edit_split, sound, {"segment_seconds": 1}),
+                ("extract frames", adapter.video_frames_extract, video, {"fps": 5}),
+                ("split video", adapter.video_timeline_split, video, {"segment_seconds": 1}),
+                ("reverse", adapter.video_timeline_reverse, video, {})):
+            out = tempfile.mkdtemp(prefix="100% done %d ", dir=os.path.dirname(video))
+            with self.subTest(name):
+                made = run(source, settings, out)
+                self.assertTrue(all(os.path.getsize(item["path"]) for item in made.values()))
+
+    def test_numbered_escapes_folder_percent_only(self):
+        path = adapter._numbered(os.path.join("/tmp", "100% done %d"), "frame_%04d.png")
+        self.assertEqual(path, os.path.join("/tmp", "100%% done %%d", "frame_%04d.png"))
+        self.assertEqual(path % 7, os.path.join("/tmp", "100% done %d", "frame_0007.png"))
 
 
 if __name__ == "__main__":

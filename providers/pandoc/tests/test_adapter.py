@@ -23,11 +23,11 @@ class PandocTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def call(self, *requests):
+    def call(self, *requests, adapter=ADAPTER):
         bin_dir = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")
         env = {**os.environ, "CW_BIN_DIR": bin_dir}
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", adapter], input=lines, capture_output=True, text=True,
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
@@ -44,6 +44,30 @@ class PandocTests(unittest.TestCase):
             "inputs": {"document": {"path": SAMPLE_MD, "format": "md"}}, "output_dir": self.tmp,
         }})[0]["result"]["outputs"]["document"]
         self.assertGreater(os.path.getsize(docx["path"]), 1000)
+
+    def test_works_from_a_folder_with_letters_outside_english(self):
+        # On Windows the home folder carries the person's name, and CreativeWorkshop is installed inside it.
+        for name in ("Jos\u00e9", "\u0645\u062d\u0645\u062f \u0639\u0644\u06cc"):
+            home = os.path.join(self.tmp, name)
+            shutil.copytree(os.path.dirname(ADAPTER), os.path.join(home, "src"))
+            source = shutil.copy(SAMPLE_MD, os.path.join(home, name + ".md"))
+            for fmt in ("html", "docx"):
+                with self.subTest(folder=name, format=fmt):
+                    def convert(path, folder, adapter):
+                        os.makedirs(folder, exist_ok=True)
+                        reply = self.call({"method": "invoke", "params": {
+                            "capability": "document.convert.markup@1", "settings": {"format": fmt},
+                            "inputs": {"document": {"path": path, "format": "md"}}, "output_dir": folder,
+                        }}, adapter=adapter)[0]
+                        self.assertNotIn("error", reply)
+                        path = reply["result"]["outputs"]["document"]["path"]
+                        if fmt == "docx":
+                            with zipfile.ZipFile(path) as package:
+                                return package.read("word/document.xml")
+                        with open(path, "rb") as f:
+                            return f.read()
+                    self.assertEqual(convert(source, os.path.join(home, "out"), os.path.join(home, "src", "adapter.py")),
+                                     convert(SAMPLE_MD, os.path.join(self.tmp, "out"), ADAPTER))
 
     def test_html_uses_the_title_of_the_document(self):
         for front, title in (("---\ntitle: Annual report\n---\n\n", "Annual report"), ("", "Document")):

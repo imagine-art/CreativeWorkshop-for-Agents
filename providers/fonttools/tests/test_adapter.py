@@ -1,23 +1,35 @@
 """Provider tests for fontTools adapter."""
+import copy
 import io
 import json
+import math
 import os
+import random
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 
+import pathops
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTCollection, TTFont, newTable
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.ttLib.tables._k_e_r_n import KernTable_format_0
+from fontTools.ttLib.tables import otTables
+from fontTools.ttLib.woff2 import WOFF2FlavorData
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -372,6 +384,408 @@ class FontToolsTests(unittest.TestCase):
 
         static = self.invoke("font.instance.static@1")["result"]["outputs"]["font"]
         self.assertTrue(os.path.isfile(static["path"]))
+
+    def shaping_font(self, flavor=None, full_metrics=False, without=(), extra=None, features=""):
+        """A font that joins Arabic letters, kerns T and o, and raises V, so shaping shows in the output. The code points
+        in without are left out of its character map; extra maps more code points to glyphs of their own, and features
+        adds feature code."""
+        names = [".notdef", "space", "T", "o", "V", "kaf", "kaf.init", "teh", "teh.medi", "alef", "alef.fina", "beh",
+                 "alef-hebrew", "bet-hebrew", "two", "q", "x", "one-arabic", "two-arabic", "numeral-sign", "tonos",
+                 "f", "i", "f_i", "fatha", "one-urdu", "two-urdu", "parenleft", "parenright", "exclam", "comma",
+                 "tatweel", "beh.fina", "sheva"] + list((extra or {}).values())
+        codes = {0x20: "space", 0x54: "T", 0x6F: "o", 0x56: "V", 0x06A9: "kaf", 0x062A: "teh", 0x0627: "alef",
+                 0x0628: "beh", 0x05D0: "alef-hebrew", 0x05D1: "bet-hebrew", 0x32: "two", 0x71: "q", 0x78: "x",
+                 0x0661: "one-arabic", 0x0662: "two-arabic", 0x0375: "numeral-sign", 0x0384: "tonos",
+                 0x66: "f", 0x69: "i", 0x064E: "fatha", 0x06F1: "one-urdu", 0x06F2: "two-urdu", 0x28: "parenleft",
+                 0x29: "parenright", 0x21: "exclam", 0x2C: "comma", 0x0640: "tatweel", 0x05B0: "sheva"}
+        codes = {code: name for code, name in {**codes, **(extra or {})}.items() if code not in without}
+        builder = FontBuilder(1000)
+        builder.setupGlyphOrder(names)
+        builder.setupCharacterMap(codes)
+        glyphs = {}
+        for size, name in enumerate(names, 1):        # each glyph a box of its own height, so each path tells its glyph
+            pen = TTGlyphPen(None)
+            if name in ("fatha", "sheva"):            # a small mark, set on a letter by its anchor; each its own shape
+                width, height = (200, 200) if name == "fatha" else (300, 100)
+                pen.moveTo((0, 0))
+                pen.lineTo((width, 0))
+                pen.lineTo((width, height))
+                pen.lineTo((0, height))
+                pen.closePath()
+            elif name == "q":                         # reaches left of the origin and far below the descender
+                pen.moveTo((-100, -600))
+                pen.lineTo((400, -600))
+                pen.lineTo((400, 0))
+                pen.lineTo((-100, 0))
+                pen.closePath()
+            elif name != "space":
+                pen.moveTo((0, 0))
+                pen.lineTo((500, 0))
+                pen.lineTo((500, size * 40))
+                pen.lineTo((0, size * 40))
+                pen.closePath()
+            glyphs[name] = pen.glyph()
+        builder.setupGlyf(glyphs)
+        metrics = {name: (600, -100 if name == "q" else 0) for name in names}      # the left edge of each outline
+        builder.setupHorizontalMetrics(metrics)
+        builder.setupHorizontalHeader(ascent=800, descent=-200)
+        builder.setupNameTable({"familyName": "Shaping", "styleName": "Regular"})
+        builder.setupOS2()
+        builder.setupPost()
+        addOpenTypeFeaturesFromString(builder.font, """
+            languagesystem DFLT dflt; languagesystem latn dflt; languagesystem arab dflt; languagesystem hebr dflt;
+            feature kern { pos T o -200; pos V <30 150 0 0>; } kern;
+            feature init { sub kaf by kaf.init; } init;
+            feature medi { sub teh by teh.medi; } medi;
+            feature fina { sub alef by alef.fina; sub beh by beh.fina; } fina;
+            feature ccmp { sub x by .notdef; } ccmp;
+            feature liga { sub f i by f_i; } liga;
+            markClass fatha <anchor 0 0> @ABOVE;
+            markClass sheva <anchor 0 0> @BELOW;
+            feature mark { pos base beh <anchor 250 700> mark @ABOVE; pos base beh <anchor 250 -100> mark @BELOW; } mark;
+        """ + features)
+        if full_metrics:        # every glyph's width written out, as some fonts store it, instead of the short form
+            builder.font.recalcBBoxes = False
+            builder.font["hhea"].numberOfHMetrics = len(names)
+            table = DefaultTable("hmtx")
+            table.data = struct.pack(">" + "Hh" * len(names), *[value for name in names for value in metrics[name]])
+            builder.font["hmtx"] = table
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "shaping." + (flavor or "ttf"))
+        builder.font.flavor = flavor
+        builder.save(path)
+        return path
+
+    def exported(self, font, text):
+        """The glyphs of the exported SVG from left to right, each with where it is placed."""
+        reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": text})
+        self.assertNotIn("error", reply, reply)
+        with TTFont(font) as source:
+            glyph_set = source.getGlyphSet()
+            shapes = {}
+            for name in source.getGlyphOrder():
+                pen = SVGPathPen(glyph_set)
+                glyph_set[name].draw(pen)
+                shapes.setdefault(pen.getCommands(), name)
+        with open(reply["result"]["outputs"]["vector"]["path"], encoding="utf-8") as f:
+            paths = re.findall(r'<path d="([^"]*)" transform="translate\(([-\d.]+), ([-\d.]+)\)', f.read())
+        return [(shapes[d], float(x), float(y)) for d, x, y in paths]
+
+    def test_glyph_export_joins_arabic_letters_and_reads_from_the_right(self):
+        # the Urdu word for book: kaf, teh, alef, beh. Alef never joins the letter after it, so beh stands alone
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u06a9\u062a\u0627\u0628")]
+        self.assertEqual(names, ["beh", "alef.fina", "teh.medi", "kaf.init"])
+
+    def test_glyph_export_reads_hebrew_from_the_right(self):
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u05d0\u05d1")]
+        self.assertEqual(names, ["bet-hebrew", "alef-hebrew"])
+
+    def test_glyph_export_keeps_the_kerning_and_offsets_of_the_font(self):
+        (t, tx, ty), (o, ox, oy) = self.exported(self.shaping_font(), "To")
+        self.assertEqual((t, o, tx, ox, ty, oy), ("T", "o", 0, 400, 800, 800))     # o moves 200 units under the T
+        ((v, vx, vy),) = self.exported(self.shaping_font(), "V")
+        self.assertEqual((v, vx, vy), ("V", 30, 650))                                 # V moves 30 right and 150 up
+
+    def test_glyph_export_reads_web_fonts_as_before(self):
+        for flavor in ("woff", "woff2"):
+            with self.subTest(flavor=flavor):
+                self.assertEqual(self.exported(self.shaping_font(flavor), "To"), self.exported(self.shaping_font(), "To"))
+
+    def test_glyph_export_draws_the_ligatures_of_the_font(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "fi"})
+        self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), "fi")], ["f_i"])
+        self.assertEqual((reply["result"]["outputs"]["vector"]["props"]["characters"],
+                          reply["result"]["outputs"]["vector"]["props"]["paths"]), (2, 1))
+
+    def test_glyph_export_sets_a_mark_on_its_letter_and_keeps_it_in_the_picture(self):
+        # fatha sits on beh at the anchor (250, 700); its top, at 900, is above the ascender at 800
+        placed = {name: (x, y) for name, x, y in self.exported(self.shaping_font(), "\u0628\u064e")}
+        self.assertEqual(placed, {"beh": (0, 800), "fatha": (250, 100)})
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "\u0628\u064e"})
+        self.assertEqual(reply["result"]["outputs"]["vector"]["props"]["viewBox"], "0 -100 600 1100", reply)
+
+    def test_glyph_export_takes_the_invisible_joiners_urdu_uses(self):
+        # a zero-width non-joiner keeps kaf from joining teh; it has no glyph of its own and draws nothing
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u06a9\u200c\u062a\u0627\u0628")]
+        self.assertEqual(names, ["beh", "alef.fina", "teh", "kaf"])
+        self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), "T\U000e0100")], ["T"])
+
+    def test_glyph_export_refuses_visible_characters_the_font_lacks(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "T\u0600"})
+        self.assertIn("does not have these characters: '\\u0600'", reply.get("error", {}).get("message", ""), reply)
+        # a Hangul filler may be left out of a font, but HarfBuzz draws it, so a font without one would draw a box
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "T\u3164"})
+        self.assertIn("does not have these characters: '\u3164'", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_refuses_a_letter_the_font_turns_into_an_empty_box(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "Tx"})
+        self.assertIn("empty box", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_reads_latin_with_an_arabic_digit_from_the_left(self):
+        for text, order in (("T \u0661", ["T", "one-arabic"]), ("\u0661 2", ["one-arabic", "two"])):
+            with self.subTest(text=text):
+                self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), text)], order)
+
+    def test_glyph_export_lays_every_run_of_a_right_to_left_line_from_the_right(self):
+        # two Greek signs with no direction of their own, after a Hebrew letter, follow the line's direction
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u05d0\u0375\u0384")]
+        self.assertEqual(names, ["tonos", "numeral-sign", "alef-hebrew"])
+
+    def test_glyph_export_takes_direction_marks_without_counting_them(self):
+        urdu, digits = "\u06a9\u062a\u0627\u0628", "\u0661 \u0662"
+        for text, mark in ((urdu, "\u200e"), ("To", "\u200f"), (digits, "\u200f"), ("\u061cTo", ""), ("\u180e" + urdu, "")):
+            with self.subTest(text=text + mark):
+                self.assertEqual(self.exported(self.shaping_font(), text + mark),
+                                 self.exported(self.shaping_font(), text.replace("\u061c", "").replace("\u180e", "")))
+
+    def test_glyph_export_draws_the_symbols_of_a_symbol_font(self):
+        # Wingdings keeps its symbols at U+F020 and up; U+00AD is one of them there, not a soft hyphen to hide
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0xF041, 0xF0AD], symbol=True), "A\u00ad")],
+                         ["iconf041", "iconf0ad"])
+        # some symbol fonts keep a letter where it is; that one wins, as it always has here
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0x41, 0xF041], symbol=True), "A")],
+                         ["icon41"])
+        # a symbol font draws every character it maps, even one HarfBuzz would hide in text
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0x41, 0xAD], symbol=True), "A\u00ad")],
+                         ["icon41", "iconad"])
+
+    def test_glyph_export_names_an_invisible_character_a_symbol_font_lacks(self):
+        # a symbol font draws every character it is given, so a joiner it does not map is named, as it always was
+        for text in ("A\u200c", "\u200c"):
+            with self.subTest(text=text):
+                reply = self.invoke("font.convert.glyphs-to-svg@1", self.icon_font([0x41], symbol=True), {"text": text})
+                self.assertIn("does not have these characters: '\\u200c'", reply.get("error", {}).get("message", ""),
+                              reply)
+
+    def test_glyph_export_reads_the_unicode_table_when_a_font_has_a_symbol_table_too(self):
+        path = self.icon_font([0x41, 0x42])
+        with TTFont(path) as font:
+            symbols = font["cmap"].getcmap(3, 1).__class__(4)
+            symbols.platformID, symbols.platEncID, symbols.language = 3, 0, 0
+            symbols.cmap = {0x41: "icon42", 0xF041: "icon42"}
+            font["cmap"].tables.append(symbols)
+            both = os.path.join(tempfile.mkdtemp(dir=self.tmp), "both.ttf")
+            font.save(both)
+        self.assertEqual([name for name, _, _ in self.exported(both, "A")], ["icon41"])
+
+    def test_glyph_export_draws_nothing_for_a_joiner_in_a_font_whose_space_has_ink(self):
+        self.assertEqual([name for name, _, _ in self.exported(self.icon_font([0x20, 0x41]), "A\u200c")], ["icon41"])
+
+    def test_glyph_export_shapes_each_script_on_its_own(self):
+        # a Hebrew word, then the Urdu word for book: both read from the right, and the Urdu letters still join
+        names = [name for name, _, _ in self.exported(self.shaping_font(), "\u05d0\u05d1 \u06a9\u062a\u0627\u0628")]
+        self.assertEqual(names, ["beh", "alef.fina", "teh.medi", "kaf.init", "bet-hebrew", "alef-hebrew"])
+
+    def test_glyph_export_lays_out_a_line_of_two_directions(self):
+        font = self.shaping_font()
+        cases = {   # text: drawn glyphs from left to right, as (name, x); every advance is 600, and T o kern by -200
+            "\u06a9\u062a\u0627\u0628 \u06f1\u06f2": [("one-urdu", 0), ("two-urdu", 600), ("beh", 1800),
+                                                   ("alef.fina", 2400), ("teh.medi", 3000), ("kaf.init", 3600)],
+            "\u06a9\u062a\u0627\u0628 2": [("two", 0), ("beh", 1200), ("alef.fina", 1800), ("teh.medi", 2400),
+                                         ("kaf.init", 3000)],
+            "\u06a9\u062a\u0627\u0628 To": [("T", 0), ("o", 400), ("beh", 1600), ("alef.fina", 2200), ("teh.medi", 2800),
+                                          ("kaf.init", 3400)],
+            "To \u06a9\u062a\u0627\u0628 o": [("T", 0), ("o", 400), ("beh", 1600), ("alef.fina", 2200),
+                                            ("teh.medi", 2800), ("kaf.init", 3400), ("o", 4600)],
+            "\u06a9\u062a\u0627\u0628 To!": [("exclam", 0), ("T", 600), ("o", 1000), ("beh", 2200), ("alef.fina", 2800),
+                                           ("teh.medi", 3400), ("kaf.init", 4000)],
+            "\u06a9\u062a\u0627\u0628 (To)": [("parenleft", 0), ("T", 600), ("o", 1000), ("parenright", 1600),
+                                            ("beh", 2800), ("alef.fina", 3400), ("teh.medi", 4000), ("kaf.init", 4600)],
+            "\u06a9\u200c\u062a\u0627\u0628 2": [("two", 0), ("beh", 1200), ("alef.fina", 1800), ("teh", 2400),
+                                                ("kaf", 3000)],
+            "\u05d0\u05d1 T": [("T", 0), ("bet-hebrew", 1200), ("alef-hebrew", 1800)],
+            "\u0661\u0662 \u0661": [("one-arabic", 0), ("one-arabic", 1200), ("two-arabic", 1800)],
+            "\u06a9\u062a\u0627\u0628 \u06f1,\u06f2": [("one-urdu", 0), ("comma", 600), ("two-urdu", 1200), ("beh", 2400),
+                                                     ("alef.fina", 3000), ("teh.medi", 3600), ("kaf.init", 4200)],
+            "T\u202b\u05d0\u05d1\u202c o": [("T", 0), ("bet-hebrew", 600), ("alef-hebrew", 1200), ("o", 2400)],
+            "\u200e\u06a9\u062a\u0627\u0628": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800)],
+            "\u06a9\u062a\u0627\u0628 ": [("beh", 600), ("alef.fina", 1200), ("teh.medi", 1800), ("kaf.init", 2400)],
+            "2 \u06a9\u062a\u0627\u0628": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800),
+                                         ("two", 3000)],
+            "\u200c\u06a9\u062a\u0627\u0628": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800)],
+            "\u06a9\u062a\u0627\u0628\u200c": [("beh", 0), ("alef.fina", 600), ("teh.medi", 1200), ("kaf.init", 1800)],
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual([(name, x) for name, x, _ in self.exported(font, text)], want)
+        # a mark stays on its letter when Latin follows; fatha sits at the anchor (250, 700)
+        placed = {name: (x, y) for name, x, y in self.exported(font, "\u0628\u064e To")}
+        self.assertEqual(placed, {"T": (0, 800), "o": (400, 800), "beh": (1600, 800), "fatha": (1850, 100)})
+
+    def test_glyph_export_keeps_shaping_inside_each_direction(self):
+        # U+061C is a strong right-to-left mark: it splits the line, so nothing joins, ligates or kerns across it
+        font = self.shaping_font()
+        self.assertEqual([(name, x) for name, x, _ in self.exported(font, "f\u061ci")], [("f", 0), ("i", 600)])
+        self.assertEqual([(name, x) for name, x, _ in self.exported(font, "T\u061co")], [("T", 0), ("o", 600)])
+
+    def test_glyph_export_keeps_a_run_whole_across_characters_the_bidi_algorithm_removes(self):
+        # a soft hyphen and a zero-width joiner are removed from the bidi algorithm's view, but must not split a run
+        font = self.shaping_font()
+        self.assertEqual(self.exported(font, "T\u00ado"), self.exported(font, "To"))      # still kerned
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u0628\u200d\u0628")], ["beh.fina", "beh"])
+
+    def test_glyph_export_lets_joining_see_past_a_direction_change(self):
+        font = self.shaping_font()
+        # a zero-width joiner after Latin still makes the alef after it take its final form
+        self.assertEqual([name for name, _, _ in self.exported(font, "T\u200d\u0627")], ["T", "alef.fina"])
+        # a tatweel, which has no script, joins the beh after it even when it sits with the Hebrew
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u05d0 \u0640\u0628")],
+                         ["beh.fina", "tatweel", "alef-hebrew"])
+        # kaf joins teh across a left-to-right mark, which is transparent to joining though it splits the runs
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u06a9\u200e\u062a")], ["teh", "kaf.init"])
+        # letters on either side of embedding controls still join (UAX #9 section 6.1 shapes by original adjacency)
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u06a9\u202b\u0627\u202c\u0628")],
+                         ["beh", "alef.fina", "kaf.init"])
+
+    def test_glyph_export_keeps_a_mark_on_its_letter_past_a_hidden_character(self):
+        # fatha sits at beh's anchor (250, 700) with a joiner or the Arabic letter mark between them
+        for text in ("\u0628\u200c\u064e", "\u0628\u061c\u064e"):
+            with self.subTest(text=text):
+                placed = {name: (x, y) for name, x, y in self.exported(self.shaping_font(), text)}
+                self.assertEqual(placed, {"beh": (0, 800), "fatha": (250, 100)})
+
+    def test_glyph_export_keeps_a_mark_newer_than_its_unicode_data_on_its_letter(self):
+        # U+10EFC (Unicode 16) is an Arabic mark Python 3.12 does not know; on a Hebrew letter it is still a mark
+        font = self.shaping_font(extra={0x10EFC: "mark-new"}, features="""
+            markClass mark-new <anchor 0 0> @NEW;
+            feature mark { pos base alef-hebrew <anchor 250 700> mark @NEW; } mark;""")
+        placed = {name: (x, y) for name, x, y in self.exported(font, "\u05d0\U00010efc")}
+        self.assertEqual(placed, {"alef-hebrew": (0, 800), "mark-new": (250, 100)})
+
+    def test_glyph_export_keeps_a_mark_of_another_script_on_its_letter(self):
+        # a Hebrew point on an Arabic letter stays on it: the anchor is at (250, -100)
+        placed = {name: (x, y) for name, x, y in self.exported(self.shaping_font(), "\u0628\u05b0")}
+        self.assertEqual(placed, {"beh": (0, 800), "sheva": (250, 900)})
+
+    def test_glyph_export_refuses_what_it_cannot_order(self):
+        font, cases = self.shaping_font(), {
+            "T\u2066o\u2069": "isolates",                              # python-bidi does not know isolates
+            "(" * 64 + "T": "63",                                       # past the 63 open brackets rule BD16 pairs
+            "T\u2028o": "one line", "T\no": "one line",                  # line breaks, U+2028 included (class WS)
+            "T\vo": "one line", "T\fo": "one line",                      # vertical tab and form feed break lines too
+            "\u0628\u202e\u064e": "mark or control",                     # a mark cut off from its letter by U+202E
+            "\u05d0\u200e\u05b0": "mark or control",                     # or by a direction mark
+            "\u202b" * 31 + "\u202aTo": "nests direction controls",     # python-bidi stops at level 61, Unicode at 125
+        }
+        for text, words in cases.items():
+            with self.subTest(text=text):
+                reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": text})
+                self.assertIn(words, reply.get("error", {}).get("message", ""), reply)
+        # a spacing mark too, such as a Devanagari vowel sign (category Mc), which would get a dotted circle
+        devanagari = self.shaping_font(extra={0x0915: "ka", 0x093E: "sign-aa"})
+        for text in ("\u0915\u202e\u093e", "\u0915\u202b\u093e\u202c"):
+            with self.subTest(text=text):
+                reply = self.invoke("font.convert.glyphs-to-svg@1", devanagari, {"text": text})
+                self.assertIn("mark or control", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_places_brackets_by_the_bracket_pair_rule(self):
+        # the bracket-pair rule (UAX #9 N0), which python-bidi's older module lacks, gives both brackets of a pair one
+        # direction; a bracket in a right-to-left run is drawn mirrored, "(" as parenright
+        font, cases = self.shaping_font(), {
+            "T (\u05d0\u05d1) \u05d0": [("T", 0), ("parenleft", 1200), ("bet-hebrew", 1800), ("alef-hebrew", 2400),
+                                       ("parenright", 3000), ("alef-hebrew", 4200)],
+            "\u06a9\u062a\u0627\u0628 (To) T": [("T", 0), ("parenleft", 1200), ("T", 1800), ("o", 2200),
+                                              ("parenright", 2800), ("beh", 4000), ("alef.fina", 4600),
+                                              ("teh.medi", 5200), ("kaf.init", 5800)],
+            "\u202a\u05d0(\u05d0T\u05d0)\u0661": [("alef-hebrew", 0), ("parenleft", 600), ("alef-hebrew", 1200),
+                                                ("T", 1800), ("alef-hebrew", 2400), ("parenright", 3000),
+                                                ("one-arabic", 3600)],
+            "T)\u05d0(\u05d0T\u0628)\u05d0": [("T", 0), ("parenright", 600), ("alef-hebrew", 1200), ("parenleft", 1800),
+                                           ("alef-hebrew", 2400), ("T", 3000), ("beh", 3600), ("parenright", 4200),
+                                           ("alef-hebrew", 4800)],
+            # "(" under the override is a left-to-right letter, not a bracket (BD14), so ")" has no pair
+            "\u202d2(\u202c\u202a\u0628\u0661 )\u05d0": [("two", 0), ("parenleft", 600), ("alef-hebrew", 1200),
+                                                         ("parenleft", 1800), ("one-arabic", 3000), ("beh", 3600)],
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual([(name, x) for name, x, _ in self.exported(font, text)], want)
+        # U+2E55 and U+2E56 (Unicode 14) pair like any brackets, though python-bidi's mirror table predates them
+        newer = self.shaping_font(extra={0x2E55: "left-stroke", 0x2E56: "right-stroke"})
+        self.assertEqual([(name, x) for name, x, _ in self.exported(newer, "T \u2e55\u05d0\u2e56 \u05d1")],
+                         [("T", 0), ("left-stroke", 1200), ("alef-hebrew", 1800), ("right-stroke", 2400),
+                          ("bet-hebrew", 3600)])
+        # a mark after a bracket takes the bracket's direction, so it stays on its bracket
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u0661( \u0661)\u064e")],
+                         ["parenleft", "fatha", "one-arabic", "parenright", "one-arabic"])
+
+    def test_glyph_export_pairs_brackets_by_their_canonical_equivalents(self):
+        # U+2329 is canonically U+3008, so U+2329 and U+3009 are a pair (UAX #9 BD16), here around text of the other
+        # direction, which the bracket-pair rule decides; mirrored, U+3009 is drawn as U+3008 and U+2329 as U+232A
+        font = self.shaping_font(extra={0x2329: "angle-left", 0x232A: "angle-right", 0x3008: "ideo-left",
+                                        0x3009: "ideo-right"})
+        self.assertEqual([(name, x) for name, x, _ in self.exported(font, "\u06a9\u062a\u0627\u0628 \u2329To\u3009 T")],
+                         [("T", 0), ("ideo-left", 1200), ("T", 1800), ("o", 2200), ("angle-right", 2800), ("beh", 4000),
+                          ("alef.fina", 4600), ("teh.medi", 5200), ("kaf.init", 5800)])
+
+    def test_glyph_export_draws_brackets_that_take_the_direction_of_the_text_before_them(self):
+        # the brackets hold only Hebrew, and Hebrew comes before them, so the bracket-pair rule (UAX #9 N0) sets them
+        # right to left, where python-bidi's older module puts them too: drawn, mirrored, reading from the right
+        self.assertEqual([(name, x) for name, x, _ in self.exported(self.shaping_font(), "T \u05d0(\u05d1)\u05d0")],
+                         [("T", 0), ("alef-hebrew", 1200), ("parenleft", 1800), ("bet-hebrew", 2400),
+                          ("parenright", 3000), ("alef-hebrew", 3600)])
+
+    def test_glyph_export_refuses_a_bracket_the_font_cannot_mirror(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(without=(0x29,)), {"text": "\u0628("})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+        # with both brackets in the font the "(" of a right-to-left line is drawn mirrored, as ")"
+        self.assertEqual([name for name, _, _ in self.exported(self.shaping_font(), "\u0628(")], ["parenright", "beh"])
+
+    def test_glyph_export_mirrors_only_what_the_fonts_own_mirroring_covers(self):
+        # the font has no ")", but its rtlm feature mirrors "(" itself, so "(" is drawn mirrored
+        font = self.shaping_font(without=(0x29,), extra={0xE000: "parenleft-mirrored", 0x5B: "bracketleft"},
+                                 features="feature rtlm { sub parenleft by parenleft-mirrored; } rtlm;")
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u0628(")], ["parenleft-mirrored", "beh"])
+        # rtlm leaves "[" as it is and the font has no "]", so "[" would face the wrong way
+        reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": "\u0628["})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+        # an invisible mark before the bracket does not hide it from the check
+        plain = self.shaping_font(without=(0x29,))
+        reply = self.invoke("font.convert.glyphs-to-svg@1", plain, {"text": "\u0628\u200f("})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+        # U+221F mirrors to U+2BFE (Unicode 11), which python-bidi's table lacks and this font does not have
+        angle = self.shaping_font(extra={0x221F: "right-angle"})
+        reply = self.invoke("font.convert.glyphs-to-svg@1", angle, {"text": "\u05d0\u221f"})
+        self.assertIn("mirror", reply.get("error", {}).get("message", ""), reply)
+
+    def test_glyph_export_orders_code_points_newer_than_its_unicode_data(self):
+        # U+10EC2 is a Unicode 16 Arabic letter: Python 3.12 does not know it, HarfBuzz does
+        font = self.shaping_font(extra={0x10EC2: "dal-new"})
+        self.assertEqual([name for name, _, _ in self.exported(font, "T \U00010ec2\u0628")], ["T", "beh", "dal-new"])
+        # Garay digits (Unicode 16) are numbers to Unicode, not letters, so a Garay number keeps its order
+        font = self.shaping_font(extra={0x10D41: "garay-one", 0x10D42: "garay-two"})
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u05d0 \U00010d41\U00010d42")],
+                         ["garay-one", "garay-two", "alef-hebrew"])
+        # an unassigned hidden code point stays hidden, and the line keeps its kerning
+        self.assertEqual(self.exported(self.shaping_font(), "T\u2065o"), self.exported(self.shaping_font(), "To"))
+
+    def test_glyph_export_orders_hebrew_a_symbol_font_maps_directly(self):
+        # symbol fonts go through the bidi library too, so Hebrew they map directly still reads from the right
+        font = self.icon_font([0x41, 0x05D0, 0x05D1], symbol=True)
+        self.assertEqual([name for name, _, _ in self.exported(font, "\u05d0\u05d1")], ["icon5d1", "icon5d0"])
+
+    def test_glyph_export_reads_the_widths_the_font_file_holds(self):
+        self.assertEqual(self.exported(self.shaping_font(full_metrics=True), "To"), self.exported(self.shaping_font(), "To"))
+
+    def test_glyph_export_reads_a_woff2_that_stores_its_widths_in_short_form(self):
+        # WOFF2 may store hmtx in a short form of its own. fontTools 4.69.1 unpacks it into the short form of a font
+        # file and leaves the count of widths in hhea as it was, so HarfBuzz would read the wrong widths
+        path = self.shaping_font(full_metrics=True)
+        packed = path[:-len("ttf")] + "woff2"
+        with TTFont(path) as font:
+            font.flavor = "woff2"
+            font.flavorData = WOFF2FlavorData(transformedTables={"glyf", "loca", "hmtx"})
+            font.save(packed)
+        svgs = []
+        for font in (path, packed):
+            reply = self.invoke("font.convert.glyphs-to-svg@1", font, {"text": "To"})
+            self.assertNotIn("error", reply, reply)
+            with open(reply["result"]["outputs"]["vector"]["path"], encoding="utf-8") as f:
+                svgs.append(f.read())
+        self.assertEqual(svgs[0], svgs[1])
+
+    def test_glyph_export_keeps_every_drawn_line_inside_the_picture(self):
+        reply = self.invoke("font.convert.glyphs-to-svg@1", self.shaping_font(), {"text": "q"})
+        self.assertEqual(reply["result"]["outputs"]["vector"]["props"]["viewBox"], "-100 0 700 1400", reply)
 
     def build(self, icons, settings=None, codes=None):
         path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "icons.zip")
@@ -747,6 +1161,985 @@ class FontToolsTests(unittest.TestCase):
         self.assertIn("must look like", self.combine(latin, self.drawn("More", {"B": 5}), unicodes="arabic"))
         variable = self.drawn("Flex", {"B": 500}, axes=[("wght", 100, 400, 900, "Weight")])
         self.assertIn("font.instance.static", self.combine(latin, variable))
+
+
+
+class KerningInspectionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cw-font-kern-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _build_font(self, name, chars, *, fea=None, legacy_kern=None, flavor=None):
+        glyph_names = [".notdef"]
+        cmap = {}
+        for ch in chars:
+            gname = ch if (ch.isascii() and ch.isalpha()) else f"g{ord(ch):04X}"
+            if gname not in glyph_names:
+                glyph_names.append(gname)
+            cmap[ord(ch)] = gname
+
+        fb = FontBuilder(1000, isTTF=True)
+        fb.setupGlyphOrder(glyph_names)
+        fb.setupCharacterMap(cmap)
+        glyphs = {}
+        for gname in glyph_names:
+            pen = TTGlyphPen(None)
+            if gname != ".notdef":
+                pen.moveTo((50, 0))
+                pen.lineTo((50, 700))
+                pen.lineTo((550, 700))
+                pen.lineTo((550, 0))
+                pen.closePath()
+            glyphs[gname] = pen.glyph()
+        fb.setupGlyf(glyphs)
+        fb.setupHorizontalMetrics({g: (600, 50) for g in glyph_names})
+        fb.setupHorizontalHeader(ascent=800, descent=-200)
+        fb.setupNameTable({"familyName": name, "styleName": "Regular"})
+        fb.setupOS2()
+        fb.setupPost()
+        font = fb.font
+        if fea:
+            addOpenTypeFeaturesFromString(font, fea)
+        if legacy_kern:
+            kern_table = newTable("kern")
+            kern_table.version = 0
+            sub = KernTable_format_0()
+            sub.format = 0
+            sub.version = 0
+            sub.coverage = 1
+            sub.kernTable = dict(legacy_kern)
+            kern_table.kernTables = [sub]
+            font["kern"] = kern_table
+        ext = flavor or "ttf"
+        path = os.path.join(self.tmp, f"{name}.{ext}")
+        font.flavor = flavor
+        font.recalcTimestamp = False
+        font.save(path)
+        return path
+
+    def _call(self, font_path, settings=None):
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "invoke",
+            "params": {
+                "capability": "font.inspect.kerning@1",
+                "inputs": {"font": {"path": font_path}},
+                "settings": settings or {},
+                "output_dir": out_dir,
+            },
+        }
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        proc = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", ADAPTER],
+            input=json.dumps(req) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            check=True,
+        )
+        return json.loads(proc.stdout.strip())
+
+    def _run(self, font_path, settings=None):
+        resp = self._call(font_path, settings)
+        self.assertNotIn("error", resp, resp.get("error"))
+        out = resp["result"]["outputs"]["kerning"]
+        with open(out["path"], encoding="utf-8") as f:
+            return json.load(f), out["props"], out["path"]
+
+    def test_fixture_without_kerning_reports_cleanly_and_deterministically(self):
+        report1, props1, path1 = self._run(FONT)
+        report2, _, path2 = self._run(FONT)
+        self.assertFalse(report1["has_kerning"])
+        self.assertEqual(report1["effective_source"], "none")
+        self.assertEqual(report1["summary"]["pair_count"], 0)
+        self.assertEqual(props1["pair_count"], 0)
+        self.assertTrue(any("no kerning" in w.lower() for w in report1["warnings"]))
+        with open(path1, "rb") as f1, open(path2, "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+        self.assertEqual(report1, report2)
+
+    def test_gpos_format1_pairs_stats_script_coverage_and_latin_audit(self):
+        fea = """
+        languagesystem DFLT dflt;
+        languagesystem latn dflt;
+        languagesystem latn TRK;
+        feature kern {
+            pos A V -80;
+            pos T o -60;
+            pos W e -40;
+            pos L T -70;
+            pos V a -50;
+            pos r v 25;
+        } kern;
+        """
+        font_path = self._build_font("KernedSans", "AVToWeLVarv", fea=fea)
+        report, props, _ = self._run(font_path)
+        self.assertTrue(report["has_kerning"])
+        self.assertEqual(report["effective_source"], "gpos")
+        self.assertEqual(report["summary"]["pair_count"], 6)
+        self.assertEqual(report["summary"]["negative_pair_count"], 5)
+        self.assertEqual(report["summary"]["positive_pair_count"], 1)
+        self.assertEqual(report["summary"]["min_adjustment"], -80)
+        self.assertEqual(report["summary"]["max_adjustment"], 25)
+        self.assertEqual(report["summary"]["min_em_percent"], -8.0)
+        self.assertEqual(report["tightest_pairs"][0]["pair_text"], "AV")
+        self.assertEqual(report["tightest_pairs"][0]["value"], -80)
+        self.assertEqual(report["widest_pairs"][0]["pair_text"], "rv")
+        self.assertEqual(report["widest_pairs"][0]["value"], 25)
+
+        scripts = {s["script"]: s for s in report["tables"]["gpos"]["script_coverage"]}
+        self.assertIn("latn", scripts)
+        self.assertEqual(scripts["latn"]["languages"], ["TRK", "dflt"])
+        self.assertEqual(scripts["latn"]["features"], ["kern"])
+
+        audit_map = {p["pair"]: p for p in report["common_pair_audit"]["pairs"]}
+        self.assertTrue(audit_map["AV"]["kerned"])
+        self.assertEqual(audit_map["AV"]["value"], -80)
+        self.assertTrue(audit_map["To"]["kerned"])
+        self.assertFalse(audit_map["VA"]["kerned"])
+        self.assertTrue(audit_map["VA"]["supported"])
+        self.assertEqual(props["audit_kerned"], 6)
+
+    def test_gpos_format2_class_kerning_and_exception_precedence(self):
+        fea = """
+        languagesystem DFLT dflt;
+        languagesystem latn dflt;
+        @leftA = [A g00C1];
+        @rightVW = [V W];
+        feature kern {
+            pos A V -90;
+            pos @leftA @rightVW -60;
+        } kern;
+        """
+        font_path = self._build_font("ClassKern", "A\u00c1VW", fea=fea)
+        report, _, _ = self._run(font_path, {"include_all_pairs": True})
+        self.assertTrue(report["has_kerning"])
+        self.assertEqual(report["summary"]["pair_count"], 4)
+        self.assertGreater(report["tables"]["gpos"]["format2_subtables"], 0)
+        self.assertGreater(report["tables"]["gpos"]["format2_class_pairs"], 0)
+        by_pair = {(p["left_glyph"], p["right_glyph"]): p["value"] for p in report["pairs"]}
+        self.assertEqual(by_pair[("A", "V")], -90)
+        self.assertEqual(by_pair[("A", "W")], -60)
+        self.assertEqual(by_pair[("g00C1", "V")], -60)
+        self.assertEqual(by_pair[("g00C1", "W")], -60)
+
+    def test_legacy_kern_table_fallback_and_warning(self):
+        font_path = self._build_font(
+            "LegacyKern",
+            "AVToox",
+            legacy_kern={("A", "V"): -75, ("T", "o"): -45, ("o", "x"): 15},
+        )
+        report, props, _ = self._run(font_path)
+        self.assertTrue(report["has_kerning"])
+        self.assertEqual(report["effective_source"], "kern")
+        self.assertEqual(report["summary"]["pair_count"], 3)
+        self.assertEqual(props["legacy_kern_pair_count"], 3)
+        self.assertEqual(props["gpos_pair_count"], 0)
+        self.assertTrue(any("legacy kern" in w.lower() for w in report["warnings"]))
+
+    def test_gpos_and_legacy_kern_mismatch_warning(self):
+        fea = """
+        languagesystem DFLT dflt;
+        feature kern {
+            pos A V -80;
+            pos T o -55;
+        } kern;
+        """
+        font_path = self._build_font(
+            "DualKern",
+            "AVTo",
+            fea=fea,
+            legacy_kern={("A", "V"): -70},
+        )
+        report, _, _ = self._run(font_path)
+        self.assertEqual(report["effective_source"], "gpos")
+        self.assertEqual(report["summary"]["pair_count"], 2)
+        self.assertEqual(report["tightest_pairs"][0]["value"], -80)
+        self.assertTrue(any("different pair counts" in w.lower() for w in report["warnings"]))
+
+    def test_script_filter_and_vertical_kerning(self):
+        fea = """
+        languagesystem DFLT dflt;
+        languagesystem latn dflt;
+        languagesystem cyrl dflt;
+        lookup latn_kern {
+            pos A V -50;
+        } latn_kern;
+        lookup cyrl_kern {
+            pos g0410 g0412 -35;
+        } cyrl_kern;
+        feature kern {
+            script latn;
+            lookup latn_kern;
+            script cyrl;
+            lookup cyrl_kern;
+        } kern;
+        feature vkrn {
+            pos A <0 0 0 -110> V <0 0 0 0>;
+        } vkrn;
+        """
+        font_path = self._build_font("MultiScript", "AV\u0410\u0412", fea=fea)
+        latn_rep, _, _ = self._run(font_path, {"script": "latn"})
+        self.assertEqual(latn_rep["summary"]["pair_count"], 1)
+        self.assertEqual(latn_rep["tightest_pairs"][0]["pair_text"], "AV")
+
+        missing_rep, _, _ = self._run(font_path, {"script": "arab"})
+        self.assertFalse(missing_rep["has_kerning"])
+        self.assertFalse(missing_rep["tables"]["gpos"]["script_matched"])
+        self.assertTrue(any("arab" in w for w in missing_rep["warnings"]))
+
+        vert_rep, _, _ = self._run(font_path, {"direction": "vertical"})
+        self.assertTrue(vert_rep["has_kerning"])
+        self.assertEqual(vert_rep["summary"]["pair_count"], 1)
+        self.assertEqual(vert_rep["tightest_pairs"][0]["value"], -110)
+
+    def test_custom_audit_pairs_top_pairs_and_woff2(self):
+        fea = """
+        languagesystem DFLT dflt;
+        feature kern {
+            pos A V -85;
+            pos T o -45;
+            pos W e -30;
+        } kern;
+        """
+        font_path = self._build_font("WebKern", "AVToWe", fea=fea, flavor="woff2")
+        report, _, _ = self._run(font_path, {"audit_pairs": "AV, To, ZQ", "top_pairs": 1})
+        self.assertEqual(report["font"]["flavor"], "woff2")
+        self.assertEqual(len(report["tightest_pairs"]), 1)
+        self.assertEqual(report["tightest_pairs"][0]["pair_text"], "AV")
+        audit = report["common_pair_audit"]
+        self.assertEqual(audit["summary"]["checked"], 3)
+        self.assertEqual(audit["summary"]["supported"], 2)
+        self.assertEqual(audit["summary"]["kerned"], 2)
+        self.assertEqual(audit["summary"]["missing_glyphs"], 1)
+        self.assertEqual(audit["summary"]["coverage_percent"], 100.0)
+
+    @staticmethod
+    def _pairs_with_direction(report, field="pairs"):
+        return [
+            (p["left_glyph"], p["right_glyph"], p["direction"], p["value"])
+            for p in report[field]
+        ]
+
+    def test_opposing_horizontal_and_vertical_adjustments_remain_separate(self):
+        fea = """
+        languagesystem DFLT dflt;
+        feature kern {
+            lookup horizontal_first {
+                pos A V -60;
+            } horizontal_first;
+            lookup horizontal_second {
+                pos A V -20;
+            } horizontal_second;
+        } kern;
+        feature vkrn {
+            lookup vertical_first {
+                pos A <0 0 0 50> V <0 0 0 0>;
+            } vertical_first;
+            lookup vertical_second {
+                pos A <0 0 0 30> V <0 0 0 0>;
+            } vertical_second;
+        } vkrn;
+        """
+        gpos_path = self._build_font("OpposingGpos", "AV", fea=fea)
+
+        legacy_path = self._build_font("OpposingLegacy", "AV", legacy_kern={("A", "V"): -60})
+        with TTFont(legacy_path) as font:
+            subs = []
+            for coverage, value in ((1, -60), (0, 50), (1, -20), (0, 30)):
+                sub = KernTable_format_0()
+                sub.format = 0
+                sub.version = 0
+                sub.coverage = coverage
+                sub.kernTable = {("A", "V"): value}
+                subs.append(sub)
+            font["kern"].kernTables = subs
+            font.recalcTimestamp = False
+            font.save(legacy_path)
+
+        for path, source in ((gpos_path, "gpos"), (legacy_path, "kern")):
+            with self.subTest(source=source):
+                report, props, _ = self._run(path, {
+                    "direction": "both", "include_all_pairs": True, "audit_pairs": "AV,ZQ",
+                })
+                self.assertTrue(report["has_kerning"])
+                self.assertEqual(report["effective_source"], source)
+                self.assertEqual(self._pairs_with_direction(report), [
+                    ("A", "V", "horizontal", -80),
+                    ("A", "V", "vertical", 80),
+                ])
+                self.assertEqual(self._pairs_with_direction(report, "tightest_pairs"), [
+                    ("A", "V", "horizontal", -80),
+                ])
+                self.assertEqual(self._pairs_with_direction(report, "widest_pairs"), [
+                    ("A", "V", "vertical", 80),
+                ])
+                self.assertEqual([p["em_percent"] for p in report["pairs"]], [-8.0, 8.0])
+                table = report["tables"]["gpos" if source == "gpos" else "legacy_kern"]
+                self.assertEqual(table["pair_count"], 2)
+                self.assertEqual(props["pair_count"], 2)
+                summary = report["summary"]
+                self.assertEqual(summary["pair_count"], 2)
+                self.assertEqual(summary["negative_pair_count"], 1)
+                self.assertEqual(summary["positive_pair_count"], 1)
+                self.assertEqual(summary["mean_abs_adjustment"], 80.0)
+                horizontal = report["summary_by_direction"]["horizontal"]
+                vertical = report["summary_by_direction"]["vertical"]
+                self.assertEqual(horizontal["pair_count"], 1)
+                self.assertEqual(horizontal["mean_adjustment"], -80.0)
+                self.assertEqual(vertical["pair_count"], 1)
+                self.assertEqual(vertical["mean_adjustment"], 80.0)
+                audit = report["common_pair_audit"]
+                self.assertEqual(
+                    [(p["pair"], p["direction"], p["supported"], p["kerned"], p["value"]) for p in audit["pairs"]],
+                    [
+                        ("AV", "horizontal", True, True, -80),
+                        ("AV", "vertical", True, True, 80),
+                        ("ZQ", "horizontal", False, False, 0),
+                        ("ZQ", "vertical", False, False, 0),
+                    ],
+                )
+                self.assertEqual(audit["summary"]["checked"], 2)
+                self.assertEqual(audit["summary"]["supported"], 1)
+                self.assertEqual(audit["summary"]["kerned"], 1)
+
+                for direction, value in (("horizontal", -80), ("vertical", 80)):
+                    single, _, _ = self._run(path, {"direction": direction, "include_all_pairs": True})
+                    self.assertEqual(self._pairs_with_direction(single), [("A", "V", direction, value)])
+                    self.assertEqual(list(single["summary_by_direction"]), [direction])
+
+    def test_zero_specific_pair_overrides_later_class_adjustment(self):
+        fea = """
+        languagesystem DFLT dflt;
+        @leftA = [A B];
+        @rightVW = [V W];
+        feature kern {
+            pos A V 0;
+            pos @leftA @rightVW -60;
+        } kern;
+        """
+        for direction in ("horizontal", "vertical"):
+            for extension in (False, True):
+                with self.subTest(direction=direction, extension=extension):
+                    path = self._build_font("ZeroException", "ABVW", fea=fea)
+                    with TTFont(path) as font:
+                        gpos = font["GPOS"].table
+                        lookup = gpos.LookupList.Lookup[0]
+                        self.assertEqual(len(gpos.LookupList.Lookup), 1)
+                        self.assertEqual([st.Format for st in lookup.SubTable], [1, 2])
+                        if direction == "vertical":
+                            gpos.FeatureList.FeatureRecord[0].FeatureTag = "vkrn"
+                            for st in lookup.SubTable:
+                                if st.Format == 1:
+                                    records = [r for ps in st.PairSet for r in ps.PairValueRecord]
+                                else:
+                                    records = [r for c1 in st.Class1Record for r in c1.Class2Record]
+                                converted = {}
+                                for record in records:
+                                    if record.Value1 is not None:
+                                        identity = id(record.Value1)
+                                        if identity not in converted:
+                                            value = otTables.ValueRecord()
+                                            value.YAdvance = getattr(record.Value1, "XAdvance", 0)
+                                            converted[identity] = value
+                                        record.Value1 = converted[identity]
+                                st.ValueFormat1 = 8
+                        if extension:
+                            wrapped = []
+                            for st in lookup.SubTable:
+                                ext = otTables.ExtensionPos()
+                                ext.Format = 1
+                                ext.ExtensionLookupType = 2
+                                ext.ExtSubTable = st
+                                wrapped.append(ext)
+                            lookup.LookupType = 9
+                            lookup.SubTable = wrapped
+                            lookup.SubTableCount = len(wrapped)
+                        font.recalcTimestamp = False
+                        font.save(path)
+
+                    report, _, _ = self._run(path, {
+                        "direction": "both", "include_all_pairs": True, "audit_pairs": "AV,AW",
+                    })
+                    self.assertEqual(
+                        [(p["left_glyph"], p["right_glyph"], p["value"]) for p in report["pairs"]],
+                        [("A", "W", -60), ("B", "V", -60), ("B", "W", -60)],
+                    )
+                    self.assertEqual(self._pairs_with_direction(report), [
+                        ("A", "W", direction, -60),
+                        ("B", "V", direction, -60),
+                        ("B", "W", direction, -60),
+                    ])
+                    audit = report["common_pair_audit"]["pairs"]
+                    self.assertEqual(
+                        [(p["direction"], p["kerned"], p["value"]) for p in audit[:2]],
+                        [("horizontal", False, 0), ("vertical", False, 0)],
+                    )
+
+    def test_first_match_precedence_within_and_across_subtables(self):
+        fea = """
+        languagesystem DFLT dflt;
+        @leftA = [A B];
+        @rightVW = [V W];
+        feature kern {
+            lookup exceptions {
+                pos A V -10;
+                pos A W -11;
+                pos @leftA @rightVW -60;
+            } exceptions;
+            lookup additional {
+                pos A V -5;
+            } additional;
+        } kern;
+        """
+        path = self._build_font("Precedence", "ABVWY", fea=fea)
+        with TTFont(path) as font:
+            lookups = font["GPOS"].table.LookupList.Lookup
+            self.assertEqual(len(lookups), 2)
+            first = lookups[0]
+            specific = next(st for st in first.SubTable if st.Format == 1)
+            classes = next(st for st in first.SubTable if st.Format == 2)
+
+            # Within one subtable, the first A/V record is zero; a later duplicate loses.
+            records = specific.PairSet[0].PairValueRecord
+            records.sort(key=lambda r: r.SecondGlyph)
+            records[0].Value1.XAdvance = 0
+            duplicate = copy.deepcopy(records[0])
+            duplicate.Value1.XAdvance = -99
+            records.insert(1, duplicate)
+            specific.PairSet[0].PairValueCount = len(records)
+
+            # An earlier class subtable matches every valid second glyph of B.
+            # Its default class is zero, so a later specific B/Y adjustment must not apply.
+            later = copy.deepcopy(specific)
+            later.Coverage.glyphs = ["B"]
+            later.PairSet = [copy.deepcopy(specific.PairSet[0])]
+            by = copy.deepcopy(records[0])
+            by.SecondGlyph = "Y"
+            by.Value1.XAdvance = -30
+            later.PairSet[0].PairValueRecord = [by]
+            later.PairSet[0].PairValueCount = 1
+            first.SubTable = [specific, classes, later]
+            first.SubTableCount = 3
+            font.recalcTimestamp = False
+            font.save(path)
+
+        report, _, _ = self._run(path, {"include_all_pairs": True, "audit_pairs": "AV,BY"})
+        # The separate additional lookup still applies its own -5 to A/V.
+        self.assertEqual(self._pairs_with_direction(report), [
+            ("A", "V", "horizontal", -5),
+            ("A", "W", "horizontal", -11),
+            ("B", "V", "horizontal", -60),
+            ("B", "W", "horizontal", -60),
+        ])
+
+    def test_invalid_settings_report_clear_errors(self):
+        for bad_settings, expected in (
+            ({"audit_pairs": "ABC"}, "two-character"),
+            ({"script": "latin_long"}, "1-4 character"),
+            ({"direction": "diagonal"}, "horizontal, vertical, or both"),
+            ({"top_pairs": -1}, "between 0 and 500"),
+        ):
+            with self.subTest(bad_settings=bad_settings):
+                resp = self._call(FONT, bad_settings)
+                self.assertIn("error", resp)
+                self.assertIn(expected, resp["error"]["message"])
+
+
+class WebRangeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def font(self, codes, family="Test Sans", weight=400, embed=0, italic=False, width=5):
+        path = os.path.join(self.tmp, "font.ttf")
+        names = [".notdef", *(f"u{code:X}" for code in codes)]
+        pen = TTGlyphPen(None)
+        pen.moveTo((0, 0))
+        pen.lineTo((400, 0))
+        pen.lineTo((400, 500))
+        pen.closePath()
+        glyph, builder = pen.glyph(), FontBuilder(1000)
+        builder.setupGlyphOrder(names)
+        builder.setupCharacterMap(dict(zip(codes, names[1:])))
+        builder.setupGlyf({name: glyph for name in names})
+        builder.setupHorizontalMetrics({name: (600, 0) for name in names})
+        builder.setupHorizontalHeader(ascent=800, descent=-200)
+        builder.setupNameTable({"familyName": family, "styleName": "Regular"})
+        builder.setupOS2(usWeightClass=weight, usWidthClass=width, fsType=embed, fsSelection=1 if italic else 64)
+        builder.setupPost()
+        builder.save(path)
+        return path
+
+    def split(self, path, **settings):
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "font.subset.web-ranges@1", "settings": settings, "inputs": {"font": {"path": path}},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp)}}) + "\n"
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True,
+                                          text=True, encoding="utf-8").stdout)
+        if "error" in reply:
+            return reply["error"]["message"], None
+        with zipfile.ZipFile(reply["result"]["outputs"]["archive"]["path"]) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        css = files["fonts.css"].decode()
+        rules = {}
+        for name, body in re.findall(r"/\* (\S+) \*/\n@font-face \{(.*?)\n\}", css, re.S):
+            rules[name] = dict(re.findall(r"^  ([\w-]+): (.*);$", body, re.M))
+        return files, rules
+
+    @staticmethod
+    def codes(text):
+        found = set()
+        for part in text.split(", "):
+            first, _, last = part[2:].partition("-")
+            found |= set(range(int(first, 16), int(last or first, 16) + 1))
+        return found
+
+    def test_every_character_is_in_exactly_one_part(self):
+        codes = [*range(0x20, 0x7F), 0xE9, 0x11F, 0x1EA1, 0x3B1, 0x1F00, 0x416, 0x4D8, 0x5D0, 0x627, 0x905, 0xE01, 0x2200, 0x2605, 0x1680]
+        files, rules = self.split(self.font(codes))
+        self.assertEqual(set(rules), {"latin", "vietnamese", "latin-ext", "greek", "greek-ext", "cyrillic", "cyrillic-ext", "hebrew",
+                                      "arabic", "devanagari", "thai", "math", "symbols", "other"})
+        seen = [code for rule in rules.values() for code in self.codes(rule["unicode-range"])]
+        self.assertEqual(sorted(seen), sorted(codes))
+        for name, rule in rules.items():
+            file = re.search(r'url\("(.*?)"\)', rule["src"])[1]
+            with self.subTest(part=name), TTFont(io.BytesIO(files[file])) as part:
+                wanted = self.codes(rule["unicode-range"])
+                self.assertLessEqual(wanted, set(part.getBestCmap()))
+                self.assertLessEqual(set(part.getBestCmap()) - wanted, {0x20, 0x25CC, 0x200C, 0x200D})
+                self.assertEqual(part.flavor, "woff2")
+        self.assertEqual(files["fonts.css"].decode().rindex("/*"), files["fonts.css"].decode().index("/* latin */"))      # last, as it wins
+
+    def test_the_style_sheet_describes_the_font(self):
+        files, rules = self.split(self.font([65, 66], 'My "Best" Font', 700, italic=True), url="/fonts", display="optional")
+        rule = rules["latin"]
+        self.assertEqual((rule["font-family"], rule["font-weight"], rule["font-style"], rule["font-display"]),
+                         ('"My \\22 Best\\22  Font"', "700", "italic", "optional"))
+        self.assertEqual(rule["src"], 'url("/fonts/my-best-font-700-italic-latin.woff2") format("woff2")')
+        self.assertIn('url("my-best-font-700-italic-latin.woff2")', files["preview.html"].decode())       # opens from the folder
+        self.assertEqual(rule["unicode-range"], "U+41-42")
+        self.assertEqual(self.split(self.font([65]), family="Brand")[1]["latin"]["font-family"], '"Brand"')
+
+    def test_narrow_and_wide_fonts_say_so(self):
+        for width, wanted in ((1, "50%"), (3, "75%"), (4, "87.5%"), (5, None), (7, "125%"), (9, "200%")):
+            with self.subTest(width=width):
+                self.assertEqual(self.split(self.font([65], width=width))[1]["latin"].get("font-stretch"), wanted)
+
+    def test_what_the_maker_forbids_is_not_done(self):
+        for bits, words in ((0x0100, "may not be cut into parts"), (0x0108, "may not be cut into parts"), (0x0200, "only its bitmaps"),
+                            (0x0204, "only its bitmaps"), (0x0002, "may not be embedded")):
+            with self.subTest(bits=hex(bits)):
+                self.assertIn(words, self.split(self.font([65], embed=bits))[0])
+        for bits in (0, 0x0004, 0x0008):
+            self.assertIsNotNone(self.split(self.font([65], embed=bits))[1])
+
+    def test_a_family_name_cannot_leave_the_style_sheet(self):
+        name = 'A</style><script>alert("1")</script>&\\ é'
+        for files, rules in (self.split(self.font([65]), family=name), self.split(self.font([65], name))):
+            page, css = files["preview.html"].decode(), files["fonts.css"].decode()
+            self.assertEqual((page.count("</style>"), page.count("<script"), css.count("<")), (1, 0, 0))
+            written = rules["latin"]["font-family"]
+            self.assertEqual(re.sub(r"\\([0-9a-f]+) ", lambda m: chr(int(m[1], 16)), written[1:-1]), name)
+            self.assertIn(f"font:24px {written},serif", page)
+
+    def test_large_alphabets_come_in_pieces_and_parts_can_be_chosen(self):
+        path = self.font([65, 0x3B1, *range(0x4E00, 0x4E00 + 500)])
+        _, rules = self.split(path)
+        self.assertEqual(sorted(rules), ["east-asian-01", "east-asian-02", "east-asian-03", "greek", "latin"])
+        self.assertEqual(sorted(self.split(path, keep="Latin, greek")[1]), ["greek", "latin"])
+        self.assertEqual(len(self.split(path, keep="east-asian")[1]), 3)
+        self.assertIn("no part named thai. It has: east-asian, greek, latin", self.split(path, keep="latin,thai")[0])
+
+    def test_a_real_font_gets_smaller_and_a_forbidden_one_is_refused(self):
+        files, rules = self.split(FONT)
+        listed = json.loads(files["parts.json"])["parts"]
+        self.assertEqual({row["part"] for row in listed}, set(rules))
+        self.assertTrue(all(row["bytes"] == len(files[row["file"]]) for row in listed))
+        self.assertIn("may not be embedded", self.split(self.font([65], embed=2))[0])
+        self.assertIsNotNone(self.split(self.font([65], embed=8))[1])
+
+
+class FontCompareTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def font(self, name, widths, em=1000, shift=0, ascent=0.8, kern=False, version="1.0", rules=""):
+        """A font of plain blocks, given as character: width in shares of the em."""
+        path, builder = os.path.join(self.tmp, name), FontBuilder(em)
+        glyphs = {".notdef": 0.5, **{f"u{ord(char):X}": width for char, width in widths.items()}}
+        builder.setupGlyphOrder(list(glyphs))
+        builder.setupCharacterMap({ord(char): f"u{ord(char):X}" for char in widths})
+        drawn = {}
+        for glyph, width in glyphs.items():
+            pen = TTGlyphPen(None)
+            for i, (x, y) in enumerate(((0.05, 0), (width - 0.05, 0), (width - 0.05, 0.5 + (shift if glyph == "u42" else 0)))):
+                (pen.lineTo if i else pen.moveTo)((round(x * em), round(y * em)))
+            pen.closePath()
+            drawn[glyph] = pen.glyph()
+        builder.setupGlyf(drawn)
+        builder.setupHorizontalMetrics({glyph: (round(width * em), round(0.05 * em)) for glyph, width in glyphs.items()})
+        builder.setupHorizontalHeader(ascent=round(ascent * em), descent=round(-0.2 * em))
+        builder.setupNameTable({"familyName": "Blocks", "styleName": "Regular", "version": f"Version {version}"})
+        builder.setupOS2(sTypoAscender=round(0.8 * em), usWinAscent=round(0.8 * em))
+        builder.setupPost()
+        if kern:
+            addOpenTypeFeaturesFromString(builder.font, "feature kern { pos u41 u42 -50; } kern;")
+        if rules:
+            addOpenTypeFeaturesFromString(builder.font, rules)
+        builder.save(path)
+        return path
+
+    def compare(self, one, two, **settings):
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "font.inspect.compare@1", "settings": settings, "output_dir": self.tmp,
+            "inputs": {"font": {"path": one}, "other": {"path": two}}}}) + "\n"
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True,
+                                          text=True, encoding="utf-8").stdout)
+        with open(reply["result"]["outputs"]["report"]["path"], encoding="utf-8") as f:
+            return json.load(f)
+
+    def varied(self, name, rules):
+        """With an axis for its weight."""
+        path = self.font(name, self.PLAIN)
+        with TTFont(path) as font:
+            builder = FontBuilder(font=font)
+            builder.setupFvar([("wght", 100, 400, 900, "Weight")], [])
+            addOpenTypeFeaturesFromString(font, rules)
+            font.save(path)
+        return path
+
+    PLAIN = {"A": 0.6, "B": 0.55, "C": 0.5, "é": 0.5}
+
+    def test_the_same_font_in_other_units_and_formats_has_not_changed(self):
+        one = self.font("one.ttf", self.PLAIN)
+        for other in (self.font("fine.ttf", self.PLAIN, em=2000), one):
+            report = self.compare(one, other)
+            self.assertTrue(report["same_layout"])
+            self.assertEqual(report["advice"], ["Text will look and break as before."])
+            self.assertEqual(set(report["facts"]) - {"units_per_em"}, set())
+        web = os.path.join(self.tmp, "web.woff2")
+        with TTFont(one) as font:
+            font.flavor = "woff2"
+            font.save(web)
+        self.assertTrue(self.compare(one, web)["same_layout"])
+
+    def test_new_missing_wider_and_redrawn_characters(self):
+        old = self.font("old.ttf", self.PLAIN)
+        new = self.font("new.ttf", {"A": 0.65, "B": 0.55, "C": 0.5, "Ж": 0.7}, shift=0.1, version="2.0")
+        report = self.compare(old, new)
+        self.assertEqual(report["characters"], {"before": 4, "after": 4, "removed": 1, "added": 1, "new_width": 1, "redrawn": 2,
+                                                "new_kerning": 0})
+        self.assertEqual((report["removed"][0]["character"], report["added"][0]["name"]), ("é", "Cyrillic capital letter zhe"))
+        self.assertEqual(report["new_width"][0], {"character": "A", "code": "U+0041", "name": "Latin capital letter a",
+                                                  "before": 0.6, "after": 0.65})
+        self.assertEqual([row["character"] for row in report["redrawn"]], ["A", "B"])
+        self.assertFalse(report["same_layout"])
+        self.assertEqual(len(report["advice"]), 2)
+        self.assertEqual(report["facts"], {"version": {"before": "Version 1.0", "after": "Version 2.0"}})
+
+    def test_a_redrawn_letter_at_the_same_width_keeps_the_layout(self):
+        report = self.compare(self.font("old.ttf", self.PLAIN), self.font("new.ttf", self.PLAIN, shift=0.1))
+        self.assertTrue(report["same_layout"])
+        self.assertIn("1 characters were redrawn at the same width", report["advice"][0])
+        self.assertEqual(self.compare(os.path.join(self.tmp, "old.ttf"), os.path.join(self.tmp, "new.ttf"),
+                                      tolerance=10)["characters"]["redrawn"], 0)
+
+    def test_new_values_of_the_same_kerning_are_found(self):
+        def kerned(name, rule, **more):
+            return self.font(name, self.PLAIN, rules=f"feature kern {{ {rule} }} kern;", **more)
+
+        old = kerned("old.ttf", "pos u42 u43 -80;")
+        report = self.compare(old, kerned("new.ttf", "pos u42 u43 80;"))
+        self.assertIs(report["same_layout"], False)
+        self.assertEqual(report["new_kerning"], [{"pair": "BC", "before": -0.08, "after": 0.08}])
+        self.assertEqual((report["features"], report["not_checked"]), ({"removed": [], "added": []}, []))
+        self.assertIn("1 pairs of characters stand closer or farther apart", report["advice"][0])
+        # The same spaces, written with classes or in other units, are no change.
+        for other in (kerned("fine.ttf", "pos u42 u43 -160;", em=2000), kerned("class.ttf", "pos [u42] [u43] -80;"),
+                      kerned("same.ttf", "enum pos [u42] [u43] -80;")):
+            report = self.compare(old, other)
+            self.assertIs(report["same_layout"], True, report["advice"])
+        classes = "pos [u41 u42] [u43 uE9] -40; pos u41 u42 10;"
+        report = self.compare(kerned("one.ttf", classes), kerned("two.ttf", "pos u41 uE9 -10; " + classes))
+        self.assertEqual(report["new_kerning"], [{"pair": "Aé", "before": -0.04, "after": -0.01}])
+
+    def test_other_rules_that_differ_are_not_called_the_same(self):
+        ligature, optional = "feature liga { sub u41 u42 by u43; } liga;", "feature smcp { sub u41 by u42; } smcp;"
+        plain = self.font("plain.ttf", self.PLAIN)
+        report = self.compare(plain, self.font("liga.ttf", self.PLAIN, rules=ligature))
+        self.assertEqual((report["same_layout"], report["not_checked"]), (None, ["liga (ligatures)"]))
+        self.assertIn("was not checked", report["advice"][0])
+        # Rules that a variable font swaps along its axes list several others at once.
+        swap = ligature + ("lookup other { sub u41 by u42; } other; conditionset heavy { wght 600 900; } heavy; "
+                           "variation rvrn heavy { lookup other; } rvrn;")
+        self.assertEqual(self.compare(self.varied("v.ttf", swap), self.varied("w.ttf", swap))["not_checked"], [])
+        self.assertEqual(self.compare(self.varied("v.ttf", swap), self.varied("w.ttf", swap.replace("by u42", "by uE9")))["not_checked"],
+                         ["variations"])
+        same = self.compare(self.font("a.ttf", self.PLAIN, rules=ligature), self.font("b.ttf", self.PLAIN, rules=optional + ligature))
+        self.assertEqual((same["same_layout"], same["features"]["added"]), (True, ["smcp (small capitals)"]))
+        # The rule is still called liga, but does something else.
+        report = self.compare(self.font("a.ttf", self.PLAIN, rules=ligature), self.font("b.ttf", self.PLAIN, rules=ligature.replace("by u43", "by uE9")))
+        self.assertEqual((report["same_layout"], report["features"]), (None, {"removed": [], "added": []}))
+
+    def test_line_height_and_kerning(self):
+        old = self.font("old.ttf", self.PLAIN, kern=True)
+        report = self.compare(old, self.font("new.ttf", self.PLAIN, ascent=0.9))
+        self.assertEqual(report["line_height"], {"ascent": {"before": 0.8, "after": 0.9}})
+        self.assertEqual(report["features"], {"removed": ["kern (kerning)"], "added": []})
+        self.assertFalse(report["same_layout"])
+        self.assertEqual(len(report["advice"]), 2)
+
+
+class SimplifyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def run_on(self, *drawings, **settings):
+        """The painted parts of the result as (outline, attributes), bottom to top, and the facts about it."""
+        inputs = {}
+        for port, body in zip(("vector", "other"), drawings):
+            path = os.path.join(self.tmp, port + ".svg")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">{body}</svg>')
+            inputs[port] = {"path": path}
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "vector.path.simplify@1", "settings": settings, "inputs": inputs, "output_dir": self.tmp}}) + "\n"
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True,
+                                          text=True, encoding="utf-8").stdout)
+        if "error" in reply:
+            return reply["error"]["message"], None
+        out = reply["result"]["outputs"]["vector"]
+        self.root = ET.parse(out["path"]).getroot()
+        parts = []
+        for element in self.root.iter("{http://www.w3.org/2000/svg}path"):
+            path = pathops.Path()
+            parse_path(element.get("d"), path.getPen(glyphSet=None))
+            parts.append((path, element.attrib))
+        return parts, out["props"]
+
+    @staticmethod
+    def polygon(points):
+        return '<path d="M' + "L".join(f"{x:.3f} {y:.3f}" for x, y in points) + 'Z" fill="#c00"/>'
+
+    @staticmethod
+    def rim(path, steps=40):
+        """Points along an outline."""
+        found, here = [], None
+        for verb, points in path:
+            if verb == pathops.PathVerb.LINE:
+                found += [tuple(a + (b - a) * n / steps for a, b in zip(here, points[0])) for n in range(steps)]
+            elif verb == pathops.PathVerb.CUBIC:
+                p, q, r, s = here, *points
+                found += [tuple((1 - t) ** 3 * p[i] + 3 * (1 - t) ** 2 * t * q[i] + 3 * (1 - t) * t * t * r[i] + t ** 3 * s[i]
+                                for i in (0, 1)) for t in (n / steps for n in range(steps))]
+            here = points[-1] if points else here
+        return found
+
+    def test_a_circle_of_a_thousand_points_becomes_a_few_curves(self):
+        ring = [(50 + 40 * math.cos(a * math.tau / 1000), 50 + 40 * math.sin(a * math.tau / 1000)) for a in range(1000)]
+        ((shape, look),), props = self.run_on(self.polygon(ring))
+        self.assertEqual((props["points_before"], look["fill"]), (1000, "#cc0000"))
+        self.assertLess(props["points_after"], 20)
+        self.assertLess(max(abs(math.dist(p, (50, 50)) - 40) for p in self.rim(shape)), 0.2 / 100 * math.hypot(100, 100) * 1.1)
+        # Nothing betrays where the outline begins: the curve arrives in the direction in which it left.
+        points = [pts for verb, pts in shape if pts]
+        start, leaves, arrives = points[0][0], points[1][0], points[-1][-2]
+        one, two = (leaves[0] - start[0], leaves[1] - start[1]), (start[0] - arrives[0], start[1] - arrives[1])
+        self.assertAlmostEqual(math.atan2(one[1], one[0]), math.atan2(two[1], two[0]), delta=0.05)
+
+    def test_corners_stay_sharp_and_bumps_go(self):
+        noise = random.Random(4)
+        corners = [(10, 10), (90, 10), (90, 60), (50, 60), (50, 90), (10, 90)]
+        rough = [(a[0] + (b[0] - a[0]) * n / 80 + (noise.uniform(-0.12, 0.12) if n else 0),
+                  a[1] + (b[1] - a[1]) * n / 80 + (noise.uniform(-0.12, 0.12) if n else 0))
+                 for a, b in zip(corners, corners[1:] + corners[:1]) for n in range(80)]
+        ((shape, _),), props = self.run_on(self.polygon(rough), tolerance=0.3)
+        self.assertEqual((props["points_before"], props["points_after"]), (480, 6))
+        found = [pts[-1] for verb, pts in shape if pts]
+        for corner in corners:
+            self.assertLess(min(math.dist(corner, point) for point in found), 0.45, corner)
+
+    def test_holes_lines_dots_and_scaled_groups(self):
+        def ring(x, y, r, n=300, turn=1):
+            return "M" + "L".join(f"{x + r * math.cos(turn * a * math.tau / n):.4f} {y + r * math.sin(turn * a * math.tau / n):.4f}" for a in range(n))
+        wave = "M" + "L".join(f"{x / 5:.2f} {95 + 3 * math.sin(x / 40):.3f}" for x in range(500))
+        parts, props = self.run_on(f'<path fill-rule="evenodd" d="{ring(40, 40, 30)}Z{ring(40, 40, 15)}Z"/>'
+                                   f'<path d="{wave}" fill="none" stroke="#00f" stroke-width="2"/><path d="{ring(85, 15, 0.3)}Z"/>'
+                                   f'<g transform="scale(0.1)"><path d="{ring(800, 500, 100)}Z"/></g>')
+        rings, line, dot, scaled = parts
+        rings[0].fillType = pathops.FillType.EVEN_ODD
+        self.assertEqual([rings[0].contains(at) for at in ((40, 40), (62, 40), (75, 40))], [False, True, False])
+        self.assertNotIn("Z", line[1]["d"])
+        self.assertEqual((line[1]["stroke"], line[1]["fill"]), ("#0000ff", "none"))
+        self.assertAlmostEqual(abs(dot[0].area), math.pi * 0.09, delta=0.03)
+        self.assertAlmostEqual(abs(scaled[0].area), math.pi * 10000, delta=600)
+        self.assertLess(props["points_after"], props["points_before"] / 12)
+
+    @staticmethod
+    def apart(point, a, b):
+        """The distance of a point from a straight piece."""
+        way = b[0] - a[0], b[1] - a[1]
+        size = way[0] ** 2 + way[1] ** 2
+        t = min(1, max(0, ((point[0] - a[0]) * way[0] + (point[1] - a[1]) * way[1]) / size)) if size else 0
+        return math.dist(point, (a[0] + t * way[0], a[1] + t * way[1]))
+
+    def test_the_tolerance_holds_where_a_group_stretches_one_direction(self):
+        limit = 0.2 / 100 * math.hypot(100, 100)
+        bend = [(1, 1), (1, 45), (1.04, 50), (1, 55), (1, 100)]
+        wave = [(2.5 + 0.03 * math.sin(n / 5), 1 + n / 5) for n in range(480)]
+        for transform, line, apply in (
+                ("scale(20,1)", bend, lambda x, y: (20 * x, y)), ("scale(20,1)", wave, lambda x, y: (20 * x, y)),
+                ("rotate(30) scale(20,1) rotate(-20)", bend, None), ("scale(0.5,40) scale(10,.025)", wave, None),
+                ("matrix(1 0 18 1 0 0)", [(y / 50, x) for x, y in wave], lambda x, y: (x + 18 * y, y))):
+            with self.subTest(transform=transform):
+                path = '<path fill="none" stroke="#000" stroke-width="0.1" d="M' + "L".join(f"{x:.5f} {y:.5f}" for x, y in line) + '"/>'
+                ((shape, _),), props = self.run_on(f'<g transform="{transform}">{path}</g>')
+                self.assertLessEqual(props["points_after"], props["points_before"])
+                if apply is None:
+                    from fontTools.misc.transform import Transform
+                    turn = Transform().rotate(math.radians(30)).scale(20, 1).rotate(math.radians(-20)) if "rotate" in transform else Transform(5, 0, 0, 1, 0, 0)
+                    apply = lambda x, y: turn.transformPoint((x, y))
+                seen = [apply(*p) for p in self.rim(shape, 400)] + [apply(*[pts[-1] for _, pts in shape if pts][-1])]
+                for point in line:
+                    self.assertLess(min(self.apart(apply(*point), a, b) for a, b in zip(seen, seen[1:])), limit * 1.1, point)
+
+    def test_a_smaller_tolerance_keeps_more(self):
+        flower = [(50 + (30 + 8 * math.sin(9 * a)) * math.cos(a), 50 + (30 + 8 * math.sin(9 * a)) * math.sin(a))
+                  for a in (n * math.tau / 2000 for n in range(2000))]
+        off, used = [], []
+        for tolerance in (0.02, 0.2, 1.5):
+            ((shape, _),), props = self.run_on(self.polygon(flower), tolerance=tolerance)
+            used.append(props["points_after"])
+            off.append(max(min(math.dist(p, q) for q in flower) for p in self.rim(shape, 8)))
+            self.assertLess(off[-1], tolerance / 100 * math.hypot(100, 100) * 1.1 + 0.13)     # the points are that far apart
+        self.assertEqual(used, sorted(used, reverse=True))
+        self.assertIn("no outlines", self.run_on("")[0])
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_glyph_sheet import GlyphSheetTests  # noqa: E402, F401
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_edit_metrics import FontMetricsTests  # noqa: E402,F401
+
+class OffsetTests(unittest.TestCase):
+    page = 'viewBox="0 0 100 100" width="100" height="100"'
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def run_on(self, *drawings, **settings):
+        """The painted parts of the result as (outline, attributes), bottom to top, and the facts about it."""
+        inputs = {}
+        for port, body in zip(("vector", "other"), drawings):
+            path = os.path.join(self.tmp, port + ".svg")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" {self.page}>{body}</svg>')
+            inputs[port] = {"path": path}
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "vector.path.offset@1", "settings": settings, "inputs": inputs, "output_dir": self.tmp}}) + "\n"
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True,
+                                          text=True, encoding="utf-8").stdout)
+        if "error" in reply:
+            return reply["error"]["message"], None
+        out = reply["result"]["outputs"]["vector"]
+        self.root = ET.parse(out["path"]).getroot()
+        parts = []
+        for element in self.root.iter("{http://www.w3.org/2000/svg}path"):
+            path = pathops.Path()
+            parse_path(element.get("d"), path.getPen(glyphSet=None))
+            parts.append((path, element.attrib))
+        return parts, out["props"]
+
+    def test_a_border_has_the_exact_width(self):
+        circle, square = '<circle cx="50" cy="50" r="30"/>', '<rect x="30" y="30" width="40" height="40"/>'
+        for drawing, settings, area in (
+                (circle, {"distance": 5}, math.pi * 35 ** 2), (circle, {"distance": -5}, math.pi * 25 ** 2),
+                (square, {"distance": 5, "corners": "miter"}, 50 ** 2),
+                (square, {"distance": 5}, 40 ** 2 + 4 * 40 * 5 + math.pi * 25),
+                (square, {"distance": 5, "corners": "bevel"}, 50 ** 2 - 4 * 25 / 2)):
+            with self.subTest(drawing=drawing, settings=settings):
+                ((shape, look),), _ = self.run_on(drawing, keep_drawing=False, **settings)
+                self.assertAlmostEqual(abs(shape.area), area, delta=area * 0.003)
+                self.assertEqual(look["fill"], "#ffffff")
+
+    def test_the_border_is_behind_everything_visible(self):
+        drawing = ('<circle cx="30" cy="50" r="15" fill="none" stroke="#c00" stroke-width="6"/><path d="M60 50H95" stroke="#00c" '
+                   'stroke-width="4"/>')
+        parts, props = self.run_on(drawing, distance=4)
+        border = parts[0][0]
+        self.assertEqual((parts[0][1]["id"], len(parts), props["shapes"]), ("outline", 3, 1))
+        for x, y, inside in ((30, 50, True), (9, 50, True), (7, 50, False), (70, 55, True), (70, 57, False), (54, 50, False)):
+            self.assertEqual(border.contains((x, y)), inside, (x, y))
+        ring, _ = self.run_on(drawing, distance=4, fill_holes=False)
+        self.assertFalse(ring[0][0].contains((30, 50)))
+        self.assertEqual(len(list(self.run_on(drawing, distance=9)[0][0][0].contours)), 1)        # the two borders have joined
+
+    def test_the_page_grows_and_a_cut_line_is_only_a_line(self):
+        parts, props = self.run_on('<rect width="100" height="100"/>', distance=10, show="line", color="#f0f", keep_drawing=False)
+        self.assertEqual((self.root.get("viewBox"), props["width"]), ("-10.25 -10.25 120.5 120.5", 120.5))
+        self.assertEqual({key: value for key, value in parts[0][1].items() if key != "d"},
+                         {"id": "outline", "fill": "none", "stroke": "#f0f", "stroke-width": "0.5", "stroke-linejoin": "round"})
+        self.run_on('<rect x="40" y="40" width="9" height="9"/>', distance=3)
+        self.assertEqual(self.root.get("viewBox"), "0 0 100 100")
+
+    def test_the_line_is_inside_the_page_with_all_of_its_width(self):
+        square = '<rect width="100" height="100"/>'
+        for settings, box in (({"distance": 3}, "-5 -5 110 110"), ({"distance": 3, "corners": "miter"}, "-5 -5 110 110"),
+                              ({"distance": -1}, "-1 -1 102 102"), ({"distance": -10}, "0 0 100 100")):
+            with self.subTest(settings=settings):
+                self.run_on(square, show="line", line_width=4, **settings)
+                self.assertEqual(self.root.get("viewBox"), box)
+        # The tip of a pointed corner reaches farther than half of the line.
+        self.run_on('<path d="M0 0H100L50 100Z"/>', distance=1, show="line", line_width=6, corners="miter", keep_drawing=False)
+        bottom = sum(float(n) for n in self.root.get("viewBox").split()[1::2])
+        self.assertAlmostEqual(bottom, 100 + (1 + 3) * math.hypot(1, 2), delta=0.05)
+
+    def test_units_and_the_printed_size_stay_when_the_page_has_a_size_of_its_own(self):
+        """100 units on 50 mm: 6 units are 3 mm on paper, whatever the page is measured in."""
+        pixel = 25.4 / 96
+        for page, paper in (('viewBox="0 0 100 100" width="50mm" height="50mm"', 50), ('viewBox="0 0 100 100" width="2in" height="2in"', 50.8),
+                            ('viewBox="0 0 100 100" width="400" height="400"', 400 * pixel), ('viewBox="0 0 100 100"', 100 * pixel)):
+            with self.subTest(page=page):
+                self.page = page
+                parts, props = self.run_on('<rect width="100" height="100" fill="#c00"/>', distance=6)
+                self.assertEqual(self.root.get("viewBox"), "-6 -6 112 112")
+                self.assertAlmostEqual(float(self.root.get("width")) * pixel, paper * 1.12, delta=0.01)
+                self.assertAlmostEqual(props["width"], float(self.root.get("width")), delta=0.001)
+                self.assertAlmostEqual(parts[0][0].bounds[2], 106, delta=0.05)
+                # The drawing inside is as large as before.
+                zoom = 1.0
+                for group in self.root.find("*[@id='drawing']").iter("{http://www.w3.org/2000/svg}g"):
+                    numbers = [float(n) for n in re.findall(r"[-.\de]+", group.get("transform", "1").partition("(")[2])] or [1.0]
+                    zoom *= numbers[0]
+                self.assertAlmostEqual(parts[1][0].bounds[2] * zoom, 100, delta=0.01)
+        self.page = 'viewBox="0 0 100 100" width="50mm" height="50mm"'
+        self.run_on('<rect width="100" height="100"/>', distance=3, show="line", line_width=4)
+        self.assertEqual(self.root.get("viewBox"), "-5 -5 110 110")
+        self.assertAlmostEqual(float(self.root.get("width")) * pixel, 55, delta=0.01)
+        self.page = 'viewBox="0 0 200 100" width="100" height="100"'                 # fitted into the page
+        shape = self.run_on('<rect width="200" height="100"/>', distance=10, keep_drawing=False)[0][0][0]
+        self.assertAlmostEqual(shape.bounds[2] - shape.bounds[0], 220, delta=0.1)
+
+    def test_each_shape_keeps_its_colour_and_thin_ones_vanish(self):
+        drawing = ('<rect x="10" y="10" width="20" height="20" fill="#c00" fill-opacity="0.5"/><circle cx="70" cy="70" r="10" fill="#00c"/>'
+                   '<path d="M10 90H90" stroke="#0c0" stroke-width="2"/>')
+        parts, props = self.run_on(drawing, apply="each-shape", distance=-2)
+        self.assertEqual([look["fill"] for _, look in parts], ["#cc0000", "#0000cc"])
+        self.assertEqual((props["vanished"], parts[0][1]["fill-opacity"]), (1, "0.5"))
+        self.assertAlmostEqual(abs(parts[0][0].area), 16 ** 2, delta=1)
+        self.assertEqual(len(self.run_on(drawing, apply="each-shape", distance=2)[0]), 3)
+        self.assertIn("nothing is left", self.run_on('<path d="M10 90H90" stroke="red" stroke-width="2"/>', distance=-3)[0])
+        self.assertIn("distance is 0", self.run_on(drawing, distance=0)[0])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,21 @@
+capability: video.composite.titles
+version: 1.0.0
+summary: "Add animated titles to a video from a text file: names in the lower third, big titles, places and rolling credits, each at its own time."
+inputs:
+  video:  { type: Video, primary: true }
+  titles: { type: Text, description: "Each title starts with a line such as `0:05-0:10 name` (or title, place, credits), its words are on the lines below, and an empty line comes before the next one" }
+  font:   { type: Font, optional: true, description: "TTF or OTF font for all words; the built-in font covers Latin and Hindi, and other scripts use a font from the computer" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  style:         { type: string, enum: [bar, box, plain], default: bar, description: "bar puts a coloured bar beside names and a line under titles; box also puts words on a panel; plain is only words" }
+  animation:     { type: string, enum: [smooth, fade, none], default: smooth, description: "smooth slides and opens, fade only fades, none switches titles on and off" }
+  accent_color:  { type: string, default: "#FFB000", description: "colour of the bar and the line, as hex" }
+  text_color:    { type: string, default: "#FFFFFF", description: "colour of names and titles, as hex" }
+  second_color:  { type: string, default: "#E4E7EC", description: "colour of the smaller lines, as hex" }
+  panel_color:   { type: string, default: "#12151C", description: "colour of the panel of style box and behind credits, as hex" }
+  panel_opacity: { type: number, minimum: 0, maximum: 1, default: 0.8, description: "how solid the panel is; 0 leaves it out" }
+  size:          { type: number, minimum: 0.5, maximum: 2, default: 1, description: "text size; 2 is twice as large" }
+  side:          { type: string, enum: [left, right], default: left, description: "the side where names and places stand" }
+  margin:        { type: number, minimum: 0, maximum: 40, default: 8, description: "distance of names from the bottom and of places from the top, in percent of the height" }
+deterministic: true

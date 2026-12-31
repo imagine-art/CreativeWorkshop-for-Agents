@@ -8,13 +8,19 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from xml.etree import ElementTree
 
 import numpy as np
+import skimage
 from PIL import ExifTags, Image, ImageChops, ImageCms, ImageDraw, ImageOps, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
+from test_coloring_page import ColoringPageTests  # noqa: E402,F401
 from test_screen_print import ScreenPrintTests  # noqa: E402,F401
+from test_surface_maker import SurfaceMakerTests  # noqa: E402,F401
+from test_connect_dots import ConnectDots  # noqa: E402,F401
+from test_string_art import StringArt  # noqa: E402,F401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -41,6 +47,77 @@ class AdapterTestCase(unittest.TestCase):
             "capability": cap, "settings": settings or {},
             "inputs": {"image": {"path": path, "format": "png"}}, "output_dir": out_dir,
         }})[0]
+
+
+class BracketInFolderTests(unittest.TestCase):
+    def test_pictures_are_read_when_the_install_folder_has_brackets(self):
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+        with tempfile.TemporaryDirectory() as folder:
+            site = os.path.join(folder, "Projects [old]")
+            os.mkdir(site)
+            try:        # the same installed library, reached through a folder with brackets in its name
+                os.symlink(os.path.dirname(skimage.__file__), os.path.join(site, "skimage"), target_is_directory=True)
+            except OSError:
+                self.skipTest("cannot make a link here")
+            picture = os.path.join(folder, "picture.png")
+            Image.new("RGB", (8, 6), "red").save(picture)
+            script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; import adapter; "
+                      "assert adapter.skimage.__file__.startswith(sys.argv[1]); "
+                      "print(adapter._load_rgb(sys.argv[3])[0].shape)")
+            done = subprocess.run([sys.executable, "-I", "-B", "-c", script, site, source, picture],
+                                  capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("(6, 8, 3)", done.stdout)
+
+    def test_pictures_are_read_when_nested_install_folders_have_brackets(self):
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+        with tempfile.TemporaryDirectory() as folder:
+            site = os.path.join(folder, "Work [2026]", "sub [a]")
+            os.makedirs(site)
+            try:
+                os.symlink(os.path.dirname(skimage.__file__), os.path.join(site, "skimage"), target_is_directory=True)
+            except OSError:
+                self.skipTest("cannot make a link here")
+            picture = os.path.join(folder, "picture.png")
+            Image.new("RGB", (6, 4), "blue").save(picture)
+            script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; import adapter; "
+                      "assert adapter.skimage.__file__.startswith(sys.argv[1]); "
+                      "print(adapter._load_rgb(sys.argv[3])[0].shape)")
+            done = subprocess.run([sys.executable, "-I", "-B", "-c", script, site, source, picture],
+                                  capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("(4, 6, 3)", done.stdout)
+
+
+class ReaderSearchTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        self.addCleanup(sys.path.remove, os.path.dirname(ADAPTER))
+        import adapter
+        self.adapter = adapter
+        self.plugins = getattr(adapter.io, "manage_plugins", None)
+        if self.plugins is None:
+            self.skipTest("this scikit-image has no plugins")
+
+    def test_the_search_function_is_put_back_when_searching_fails(self):
+        search = self.plugins.glob
+        with mock.patch.dict(self.plugins.plugin_meta_data, clear=True), \
+                mock.patch.object(self.plugins, "_scan_plugins", side_effect=OSError("unreadable")):
+            with self.assertRaises(OSError):
+                self.adapter._find_picture_readers()
+        self.assertIs(self.plugins.glob, search)
+
+    def test_readers_that_are_already_registered_are_left_alone(self):
+        search = self.plugins.glob
+        readers = {kind: list(found) for kind, found in self.plugins.plugin_store.items()}
+        self.assertTrue(readers["imread"])
+        with mock.patch.object(self.plugins, "_scan_plugins") as scan, \
+                mock.patch.object(self.plugins, "reset_plugins") as reset:
+            self.adapter._find_picture_readers()
+        scan.assert_not_called()
+        reset.assert_not_called()
+        self.assertIs(self.plugins.glob, search)
+        self.assertEqual({kind: list(found) for kind, found in self.plugins.plugin_store.items()}, readers)
 
 
 class ScikitImageTests(AdapterTestCase):
@@ -396,6 +473,39 @@ class ScikitImageTests(AdapterTestCase):
             with open(report["path"], encoding="utf-8") as f:
                 self.assertIs(json.load(f)["identical"], identical)
             self.assertEqual((report["props"]["identical"], report["props"]["ssim"]), (identical, 1.0))
+
+
+class DeepGrayTests(AdapterTestCase):
+    """32-bit grays: whole numbers read as 16-bit, decimals from 0 (black) to 1 (white)."""
+
+    def saved(self, mode, value):
+        path = os.path.join(self.tmp, "deep.tif")
+        Image.new(mode, (64, 48), value).save(path)
+        return path
+
+    def test_a_mid_gray_stays_mid_gray(self):
+        for mode, value in (("I", 32768), ("F", 0.5)):
+            for capability in ("image.filter.denoise@1", "image.restore.deblur@1", "image.geometry.straighten@1"):
+                with self.subTest(mode=mode, capability=capability):
+                    reply = self.invoke(capability, path=self.saved(mode, value))
+                    with Image.open(reply["result"]["outputs"]["image"]["path"]) as made:
+                        self.assertAlmostEqual(float(np.asarray(made.convert("L")).mean()), 128, delta=2)
+
+    def test_screen_print_reads_the_same_depths(self):
+        ramp = np.tile(np.linspace(0, 1, 300, dtype=np.float32), (100, 1))
+        for name, values in (("float", ramp), ("whole", (ramp * 65535).astype(np.int32))):
+            with self.subTest(name):
+                path = os.path.join(self.tmp, f"{name}.tif")
+                Image.fromarray(values).save(path)
+                reply = self.invoke("image.convert.screen-print@1", path=path)
+                self.assertIn("result", reply, reply.get("error"))
+
+    def test_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value):
+                reply = self.invoke("image.filter.denoise@1", path=self.saved(mode, value))
+                self.assertIn(note, reply.get("error", {}).get("message", ""))
 
 
 class LowLightTests(AdapterTestCase):

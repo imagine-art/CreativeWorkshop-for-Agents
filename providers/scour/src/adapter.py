@@ -14,6 +14,8 @@ from xml.dom import minidom
 
 import cssselect2
 import tinycss2
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import svg_validate  # noqa: E402
 from scour import scour as scour_mod
 
 _SVG_NS = "http://www.w3.org/2000/svg"
@@ -1642,9 +1644,16 @@ def _crop_svg(svg_text, padding):
     if x0 <= x1:
         min_x, max_x = x0 - padding, x1 + padding
         min_y, max_y = y0 - padding, y1 + padding
-        w = max(1.0, max_x - min_x)
-        h = max(1.0, max_y - min_y)
-        root.attrib["viewBox"] = " ".join(f"{n:g}" if abs(float(f"{n:g}") - n) < 0.001 else f"{n:.12g}" for n in (min_x, min_y, w, h))
+        w, h = max_x - min_x, max_y - min_y
+        # A canvas needs a size both ways. Artwork without one, such as a line with no width, gets a thousandth of its
+        # longer side, shared between both sides of it, and a single point gets one unit. Small artwork stays small.
+        least = max(w, h) / 1000 or 1.0
+        if w <= 0:
+            min_x, w = min_x - (least - w) / 2, least
+        if h <= 0:
+            min_y, h = min_y - (least - h) / 2, least
+        fine = min(0.001, max(w, h) / 100000)  # short numbers where they are near enough for artwork of this size
+        root.attrib["viewBox"] = " ".join(f"{n:g}" if abs(float(f"{n:g}") - n) < fine else f"{n:.12g}" for n in (min_x, min_y, w, h))
         root.attrib["width"] = f"{w * across:g}"
         root.attrib["height"] = f"{h * down:g}"
     return ET.tostring(root, encoding="unicode", xml_declaration=False), root.attrib.get("viewBox", "")
@@ -1799,6 +1808,19 @@ def invoke(params):
             f.write(out_svg)
         return {"outputs": {"vector": {"path": out, "format": "svg", "props": {"viewBox": vb}}}}
 
+    if cap == "vector.svg.validate@1":
+        report = svg_validate.validate_svg(
+            svg_text,
+            strict=bool(s.get("strict", False)),
+            check_security=bool(s.get("check_security", True)),
+            max_issues=int(s.get("max_issues", 100)),
+        )
+        out = os.path.join(out_dir, "validation.json")
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(report, f, indent=2)
+            f.write("\n")
+        return {"outputs": {"report": {"path": out, "format": "json", "props": {"valid": report["valid"], "errors": report["error_count"], "warnings": report["warning_count"]}}}}
+
     raise ValueError(f"unsupported capability: {cap}")
 
 
@@ -1811,7 +1833,7 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1']}
+                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1', 'vector.svg.validate@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":

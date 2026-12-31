@@ -1,7 +1,7 @@
 machine: imagehash
 kind: provider
 implements: provider-protocol@1
-summary: Perceptual image hashing (pHash, dHash, aHash, wHash) for near-duplicate and similarity lookup.
+summary: Perceptual image hashing (pHash, dHash, aHash, wHash) for near-duplicate and similarity lookup, and mosaics from photos that look alike.
 
 upstream:
   repo: https://github.com/JohannesBuchner/imagehash
@@ -23,8 +23,9 @@ bindings:
   - image.organize.deduplicate@1
   - image.analyze.perceptual-hash@1
   - image.analyze.duplicates@1
+  - image.composite.photo-mosaic@1
 
-version: 0.3.0
+version: 0.4.0
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -1,0 +1,10 @@
+capability: animation.lottie.convert
+version: 1.0.0
+summary: Convert a Lottie animation between JSON and a .lottie package, or make a Telegram animated sticker (TGS) from it.
+inputs:
+  animation: { type: Animation, primary: true }
+outputs:
+  animation: { type: Animation, primary: true }
+settings:
+  format: { type: string, enum: [lottie, json, tgs], default: lottie, description: "lottie is one small package with its pictures inside, json is plain Lottie with its pictures embedded, tgs is a Telegram sticker of 512 by 512 pixels at 60 frames a second" }
+deterministic: true

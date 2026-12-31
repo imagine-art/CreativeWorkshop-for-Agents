@@ -1,0 +1,29 @@
+capability: document.pdf.mini-zine
+version: 1.0.0
+summary: Lay out up to eight PDF pages on one sheet that you cut once and fold into a small zine.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  paper:
+    type: string
+    enum: [a3, a4, a5, us-letter, us-legal]
+    default: a4
+    description: Size of the whole sheet, printed landscape on one side. Each zine page is one eighth of it.
+  margin_mm:
+    type: number
+    minimum: 0
+    maximum: 20
+    default: 4
+    description: Space in millimetres around each page, so nothing is lost on a fold or the cut.
+  binding:
+    type: string
+    enum: [left, right]
+    default: left
+    description: Spine edge when looking at the front cover. Use right for languages read from right to left.
+  guides:
+    type: boolean
+    default: true
+    description: Draw a dashed line where to cut and dotted lines where to fold.
+deterministic: true

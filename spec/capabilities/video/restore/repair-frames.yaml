@@ -1,0 +1,14 @@
+capability: video.restore.repair-frames
+version: 1.0.0
+summary: Repair single bad frames in a video, such as glitches, broken pictures and stutters, by redrawing only those from the frames around them.
+inputs:
+  video: { type: Video, primary: true, description: "up to 10 minutes" }
+outputs:
+  video: { type: Video, primary: true, description: "same length, frame times and sound; the file itself comes back when nothing needs repair" }
+  report: { type: Data, description: "JSON with the frames that were redrawn, why, and the ones left alone" }
+settings:
+  find: { type: string, enum: [both, glitches, repeats, listed], default: both, description: "glitches are frames that do not belong between their neighbours; repeats are frozen frames in the middle of movement; listed repairs only the frames in 'times'" }
+  times: { type: string, default: "", description: "with find listed: seconds or frame numbers counted from 0, with ranges, such as 1.24, 2.5-2.6, f37, f40-f42" }
+  max_gap: { type: integer, minimum: 1, maximum: 8, default: 3, description: "most bad frames in a row to redraw; longer ones are left alone, or refused when listed" }
+  sensitivity: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how small and faint a glitch may be to count; high values can also catch quick blinks and flashes" }
+deterministic: true

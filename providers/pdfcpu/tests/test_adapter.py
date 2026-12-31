@@ -43,12 +43,14 @@ class PdfcpuTests(unittest.TestCase):
     def test_describe(self):
         res = self.call({"method": "describe"})[0]["result"]
         self.assertEqual(res["provider"], "pdfcpu")
-        self.assertEqual(len(res["bindings"]), 11)
+        self.assertEqual(len(res["bindings"]), 12)
+        self.assertIn("document.pdf.page-labels@1", res["bindings"])
 
     def test_edits_keep_dates_and_repeat_byte_for_byte(self):
         cases = (("delete-pages", {"pages": "2"}), ("extract-pages", {"pages": "1"}),
                  ("rotate", {"degrees": 90}), ("watermark", {"text": "Review"}), ("page-numbers", {}),
-                 ("split", {"span": 1}), ("merge", {"extra_pdfs": SAMPLE_PDF}), ("resize-pages", {"size": "a5"}))
+                 ("split", {"span": 1}), ("merge", {"extra_pdfs": SAMPLE_PDF}), ("resize-pages", {"size": "a5"}),
+                 ("page-labels", {"sections": [{"page": 1, "prefix": "Sheet-"}]}))
 
         def run(cap, settings):
             reply = self.invoke(f"document.pdf.{cap}@1", settings=settings)
@@ -101,6 +103,353 @@ class PdfcpuTests(unittest.TestCase):
         for pages in ("3", "0", "2-1"):
             res = self.invoke("document.pdf.extract-pages@1", settings={"pages": pages})
             self.assertIn("matches no page", res.get("error", {}).get("message", ""), pages)
+
+    def book(self):
+        """Six pages with what a real document carries: bookmarks, links, a form, page numbering, a title, a file."""
+        path = os.path.join(self.tmp, "book.pdf")
+        with pikepdf.new() as pdf:
+            font = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
+                                                        BaseFont=pikepdf.Name.Helvetica))
+            for number in range(1, 7):
+                pdf.add_blank_page()
+                page = pdf.pages[-1]
+                page.obj.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+                page.obj.Contents = pdf.make_stream(f"BT /F1 12 Tf 72 700 Td (Sheet {number}) Tj ET".encode())
+            sheets = [page.obj for page in pdf.pages]
+            pdf.docinfo["/Title"], pdf.docinfo["/Author"] = "Field notes", "A. Writer"
+            pdf.attachments["notes.txt"] = b"kept with the document"
+            pdf.Root.Dests = pikepdf.Dictionary(five=pikepdf.Array([sheets[4], pikepdf.Name.Fit]))
+            pdf.Root.OpenAction = pikepdf.Array([sheets[1], pikepdf.Name.Fit])
+            pdf.Root.PageLabels = pikepdf.Dictionary(Nums=pikepdf.Array([
+                0, pikepdf.Dictionary(S=pikepdf.Name.r), 2, pikepdf.Dictionary(S=pikepdf.Name.D)]))
+            with pdf.open_outline() as outline:
+                two = pikepdf.OutlineItem("Two", 1)
+                two.children.extend([pikepdf.OutlineItem("Two, first part", 1), pikepdf.OutlineItem("Three", 2)])
+                five = pikepdf.OutlineItem("Five")
+                five.obj = pdf.make_indirect(pikepdf.Dictionary(Title="Five", Dest=pikepdf.Name("/five")))
+                six = pikepdf.OutlineItem("Six", action=pikepdf.Dictionary(
+                    S=pikepdf.Name.GoTo, D=pikepdf.Array([sheets[5], pikepdf.Name.Fit])))
+                outline.root.extend([pikepdf.OutlineItem("One", 0), two, pikepdf.OutlineItem("Four", 3), five, six])
+
+            def note(sheet, **entries):
+                made = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot, Rect=[72, 600, 200, 620],
+                                                            P=sheet, **entries))
+                sheet.Annots = pikepdf.Array(list(sheet.get("/Annots", [])) + [made])
+                return made
+
+            note(sheets[0], Subtype=pikepdf.Name.Link, Dest=pikepdf.Array([sheets[1], pikepdf.Name.Fit]))
+            note(sheets[0], Subtype=pikepdf.Name.Link, A=pikepdf.Dictionary(
+                S=pikepdf.Name.GoTo, D=pikepdf.Array([sheets[2], pikepdf.Name.Fit])))
+            # A link to a site that then turns to sheet 2: it stays, and must not keep the sheet in the file.
+            note(sheets[0], Subtype=pikepdf.Name.Link, A=pikepdf.Dictionary(
+                S=pikepdf.Name.URI, URI=pikepdf.String("https://example.org/"), Next=pikepdf.Dictionary(
+                    S=pikepdf.Name.GoTo, D=pikepdf.Array([sheets[1], pikepdf.Name.Fit]))))
+            text = {"FT": pikepdf.Name.Tx, "DA": "/F1 12 Tf 0 g"}
+            name = note(sheets[0], Subtype=pikepdf.Name.Widget, T="name", V="Ada", **text)
+            secret = note(sheets[1], Subtype=pikepdf.Name.Widget, T="secret", V="only on sheet 2", **text)
+            group = pdf.make_indirect(pikepdf.Dictionary(T="code", V="X-1", **text))
+            group.Kids = pikepdf.Array([note(sheets[1], Subtype=pikepdf.Name.Widget, Parent=group),
+                                        note(sheets[2], Subtype=pikepdf.Name.Widget, Parent=group)])
+            pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([name, secret, group]),
+                                                   CO=pikepdf.Array([secret, name]))
+            pdf.save(path, min_version="1.7")
+        return path
+
+    def sheets(self, pdf):
+        """The number written on each page, so a test can say which pages are left."""
+        return [int(page.Contents.read_bytes().split(b"(Sheet ")[1].split(b")")[0]) for page in pdf.pages]
+
+    def bookmarks(self, pdf):
+        """Each bookmark as (depth, title, the sheet it opens)."""
+        numbers = {page.objgen: sheet for page, sheet in zip(pdf.pages, self.sheets(pdf))}
+
+        def lands(holder):
+            place = holder.get("/Dest")
+            if place is None:
+                place = holder.A.D
+            if isinstance(place, pikepdf.Name):
+                place = pdf.Root.Dests[str(place)]
+            return numbers.get(place[0].objgen)
+
+        def walk(items, depth):
+            for item in items:
+                yield depth, item.title, lands(item.obj)
+                yield from walk(item.children, depth + 1)
+
+        with pdf.open_outline() as outline:
+            return list(walk(outline.root, 1))
+
+    def test_page_labels_replace_navigation_only(self):
+        source = self.book()
+        with open(source, "rb") as stream:
+            original = stream.read()
+        sections = [{"page": 1, "style": "roman"}, {"page": 3}, {"page": 5, "prefix": "A-"}]
+        result = self.invoke("document.pdf.page-labels@1", source, {"sections": sections})
+        self.assertIn("result", result, result)
+        out = result["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["sections"], 3)
+        with pikepdf.open(source) as before, pikepdf.open(out["path"]) as pdf:
+            self.assertEqual([p.label for p in pdf.pages], ["i", "ii", "1", "2", "A-1", "A-2"])
+            self.assertEqual(list(pikepdf.NumberTree(pdf.Root.PageLabels).keys()), [0, 2, 4])
+            self.assertEqual([p.Contents.read_raw_bytes() for p in pdf.pages],
+                             [p.Contents.read_raw_bytes() for p in before.pages])
+            self.assertEqual(self.bookmarks(pdf), self.bookmarks(before))
+            self.assertEqual(pdf.pages[0].Annots[0].Dest[0].objgen, pdf.pages[1].objgen)
+            self.assertEqual(str(pdf.Root.AcroForm.Fields[0].V), "Ada")
+            self.assertEqual(pdf.attachments["notes.txt"].get_file().read_bytes(), b"kept with the document")
+        with open(source, "rb") as stream:
+            self.assertEqual(stream.read(), original)
+        with self.after("extract-pages", out["path"], "2,4,5") as part:
+            self.assertEqual([p.label for p in part.pages], ["ii", "2", "A-1"])
+
+    def test_page_labels_defaults_and_styles(self):
+        source = self.book()
+        sections = [{"page": 1, "style": "upper-roman", "start": 4}, {"page": 3, "style": "letters"},
+                    {"page": 4, "style": "upper-letters"}, {"page": 5, "prefix": "جلد-", "start": 9}]
+        for settings, want in [({}, list("123456")), ({"sections": json.dumps(sections)},
+                                                     ["IV", "V", "a", "A", "جلد-9", "جلد-10"])]:
+            reply = self.invoke("document.pdf.page-labels@1", source, settings)
+            with pikepdf.open(reply["result"]["outputs"]["document"]["path"]) as pdf:
+                self.assertEqual([page.label for page in pdf.pages], want)
+
+    def test_page_labels_keep_encoded_image_and_rotation(self):
+        source = os.path.join(self.tmp, "picture.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.obj.Rotate = 90
+            image = pdf.make_stream(b"FF8020>", Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                    Width=1, Height=1, BitsPerComponent=8, ColorSpace=pikepdf.Name.DeviceRGB,
+                                    Filter=pikepdf.Name.ASCIIHexDecode)
+            page.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Pic=image))
+            page.obj.Contents = pdf.make_stream(b"q 40 0 0 40 10 20 cm /Pic Do Q")
+            pdf.save(source, compress_streams=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
+        result = self.invoke("document.pdf.page-labels@1", source, {"sections": [{"page": 1, "prefix": "Art "}]})
+        with pikepdf.open(result["result"]["outputs"]["document"]["path"]) as pdf:
+            page = pdf.pages[0]
+            self.assertEqual(page.label, "Art 1")
+            self.assertEqual(page.Rotate, 90)
+            self.assertEqual(page.Resources.XObject.Pic.read_raw_bytes(), b"FF8020>")
+            self.assertEqual(page.Resources.XObject.Pic.Filter, "/ASCIIHexDecode")
+
+    def test_page_labels_invalid_sections(self):
+        bad = [([], "nonempty"), ("not JSON", "JSON"), ([{"page": 2}], "first section"),
+               ([{"page": 1}, {"page": 1}], "after"), ([{"page": 1}, {"page": 3}], "1 to 2"),
+               ([{"page": True}], "whole page"), ([{"page": 1, "start": 0}], "starting number"),
+               ([{"page": 1, "start": 5000, "style": "roman"}], "Roman numeral"),
+               ([{"page": 1, "style": "unknown"}], "style"), ([{"page": 1, "prefix": 1}], "prefix"),
+               ([{"page": 1, "prefx": "A"}], "accepts only")]
+        for sections, reason in bad:
+            with self.subTest(sections=sections):
+                reply = self.invoke("document.pdf.page-labels@1", settings={"sections": sections})
+                self.assertIn(reason, reply["error"]["message"])
+                self.assertIn("sections", reply["error"]["data"]["fix"])
+
+    def test_page_labels_refuse_signed_and_encrypted_inputs(self):
+        path = os.path.join(self.tmp, "protected.pdf")
+        with pikepdf.open(SAMPLE_PDF) as pdf:
+            pdf.save(path, encryption=pikepdf.Encryption(owner="owner", user=""))
+            self.assertIn("password-protected", self.invoke("document.pdf.page-labels@1", path)["error"]["message"])
+            field = pdf.make_indirect(pikepdf.Dictionary(FT=pikepdf.Name.Sig, T="approval"))
+            pdf.Root.AcroForm = pikepdf.Dictionary(Fields=[field])
+            pdf.save(path)
+            self.assertIn("result", self.invoke("document.pdf.page-labels@1", path))
+            signature = pikepdf.Dictionary(Type=pikepdf.Name.Sig, Contents=b"sample", ByteRange=[0, 10, 30, 20])
+            field.V = signature
+            pdf.save(path)
+            self.assertIn("signature", self.invoke("document.pdf.page-labels@1", path)["error"]["message"])
+            field.V = pdf.make_indirect(signature)
+            pdf.save(path)
+            self.assertIn("signature", self.invoke("document.pdf.page-labels@1", path)["error"]["message"])
+
+    def pages_after(self, cap, pages):
+        return self.after(cap, self.book(), pages)
+
+    def test_delete_pages_keeps_the_rest_of_the_document(self):
+        with self.pages_after("delete-pages", "2") as pdf:
+            self.assertEqual(self.sheets(pdf), [1, 3, 4, 5, 6])
+            # The bookmark of the removed page is gone, and the one below it that leads to a kept page has moved up.
+            self.assertEqual(self.bookmarks(pdf), [(1, "One", 1), (1, "Three", 3), (1, "Four", 4), (1, "Five", 5),
+                                                   (1, "Six", 6)])
+            self.assertEqual((str(pdf.docinfo["/Title"]), str(pdf.docinfo["/Author"])), ("Field notes", "A. Writer"))
+            self.assertEqual(pdf.attachments["notes.txt"].get_file().read_bytes(), b"kept with the document")
+            # Page ii went, so the pages are called i, 1, 2, 3, 4 as before, not i, ii, 1, 2, 3.
+            self.assertEqual([page.label for page in pdf.pages], ["i", "1", "2", "3", "4"])
+            self.assertNotIn("/OpenAction", pdf.Root)       # it opened the removed page
+
+            links = [note for note in pdf.pages[0].Annots if note.Subtype == "/Link"]
+            self.assertEqual(len(links), 2)                 # the link to the removed page went with it
+            self.assertEqual(links[0].A.D[0].objgen, pdf.pages[1].objgen)
+            self.assertEqual(str(links[1].A.URI), "https://example.org/")
+
+            fields = {str(field.T): field for field in pdf.Root.AcroForm.Fields}
+            self.assertEqual(sorted(fields), ["code", "name"])
+            self.assertEqual(str(fields["name"].V), "Ada")
+            self.assertEqual([box.objgen for box in fields["code"].Kids], [pdf.pages[1].Annots[0].objgen])
+            self.assertEqual([str(field.T) for field in pdf.Root.AcroForm.CO], ["name"])
+
+            # Nothing of the removed page is left behind in the file for someone to dig out.
+            kept = b"".join(item.read_bytes() for item in pdf.objects if isinstance(item, pikepdf.Stream))
+            self.assertIn(b"Sheet 3", kept)
+            self.assertNotIn(b"Sheet 2", kept)
+            self.assertFalse([item for item in pdf.objects
+                              if isinstance(item, pikepdf.Dictionary) and "only on sheet 2" in str(item.get("/V", ""))])
+
+    def test_extract_pages_keeps_the_rest_of_the_document(self):
+        with self.pages_after("extract-pages", "3-5") as pdf:
+            self.assertEqual(self.sheets(pdf), [3, 4, 5])
+            self.assertEqual(self.bookmarks(pdf), [(1, "Three", 3), (1, "Four", 4), (1, "Five", 5)])
+            self.assertEqual(str(pdf.docinfo["/Title"]), "Field notes")
+            self.assertEqual(list(pdf.attachments), ["notes.txt"])
+            self.assertEqual([page.label for page in pdf.pages], ["1", "2", "3"])
+            self.assertEqual([str(field.T) for field in pdf.Root.AcroForm.Fields], ["code"])
+            kept = b"".join(item.read_bytes() for item in pdf.objects if isinstance(item, pikepdf.Stream))
+            self.assertFalse([sheet for sheet in (1, 2, 6) if b"Sheet %d" % sheet in kept])
+
+    def test_a_bookmark_keeps_the_ones_below_it_when_its_own_page_stays(self):
+        with self.pages_after("delete-pages", "3") as pdf:
+            self.assertEqual(self.bookmarks(pdf)[:3], [(1, "One", 1), (1, "Two", 2), (2, "Two, first part", 2)])
+            self.assertEqual([page.label for page in pdf.pages], ["i", "ii", "2", "3", "4"])
+
+    def tagged(self):
+        """Three pages with the tags a screen reader follows, a picture description, and places that have names."""
+        path = os.path.join(self.tmp, "tagged.pdf")
+        with pikepdf.new() as pdf:
+            for number in range(3):
+                pdf.add_blank_page()
+                pdf.pages[-1].obj.Contents = pdf.make_stream(b"/P <</MCID 0>> BDC EMC")
+                pdf.pages[-1].obj.StructParents = number
+            sheets = [page.obj for page in pdf.pages]
+            link = pdf.make_indirect(pikepdf.Dictionary(
+                Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=[72, 600, 200, 620],
+                Dest=pikepdf.String("second"), StructParent=3))
+            sheets[0].Annots = pikepdf.Array([link])
+            names = pdf.make_indirect(pikepdf.Dictionary(
+                Limits=[pikepdf.String("second"), pikepdf.String("third")],
+                Names=[pikepdf.String("second"), pikepdf.Array([sheets[1], pikepdf.Name.Fit]),
+                       pikepdf.String("third"), pikepdf.Array([sheets[2], pikepdf.Name.Fit])]))
+            pdf.Root.Names = pikepdf.Dictionary(Dests=pikepdf.Dictionary(Kids=[names]))
+
+            tags = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.StructTreeRoot))
+
+            def part(kind, parent, **entries):
+                return pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.StructElem, S=pikepdf.Name("/" + kind),
+                                                            P=parent, **entries))
+
+            whole = part("Document", tags)
+            first = part("P", whole, Pg=sheets[0], K=[0, pikepdf.Dictionary(Type=pikepdf.Name.OBJR, Obj=link)])
+            middle, last = part("Sect", whole), part("Sect", whole)
+            second = part("P", middle, Pg=sheets[1], K=0)
+            third = part("P", last, K=pikepdf.Dictionary(Type=pikepdf.Name.MCR, Pg=sheets[2], MCID=0))
+            # The description of a picture names no page of its own, as in a PDF written by Typst.
+            charts = [part("Figure", middle, Alt="chart of sheet 2", K=[], ID=pikepdf.String("chart2")),
+                      part("Figure", last, Alt="chart of sheet 3", K=[], ID=pikepdf.String("chart3"))]
+            middle.K, last.K = [second, charts[0]], [third, charts[1]]
+            tags.IDTree = pikepdf.Dictionary(Names=[pikepdf.String("chart2"), charts[0],
+                                                    pikepdf.String("chart3"), charts[1]])
+            whole.K = [first, middle, last]
+            tags.K = whole
+            tags.ParentTree = pikepdf.Dictionary(Nums=[0, [first], 1, [second], 2, [third], 3, first])
+            tags.ParentTreeNextKey = 4
+            pdf.Root.StructTreeRoot = tags
+            pdf.Root.MarkInfo, pdf.Root.Lang = pikepdf.Dictionary(Marked=True), "en"
+            with pdf.open_outline() as outline:
+                heading, inside = pikepdf.OutlineItem("Part two"), pikepdf.OutlineItem("Second")
+                inside.obj = pdf.make_indirect(pikepdf.Dictionary(Title="Second", Dest=pikepdf.String("second")))
+                heading.children.append(inside)
+                outline.root.extend([heading, pikepdf.OutlineItem("Third", 2)])
+            pdf.save(path, min_version="1.7")
+        return path
+
+    def after(self, cap, source, pages):
+        return pikepdf.open(self.invoke(f"document.pdf.{cap}@1", source, {"pages": pages})
+                            ["result"]["outputs"]["document"]["path"])
+
+    def described(self, pdf):
+        return sorted(str(item.Alt) for item in pdf.objects if isinstance(item, pikepdf.Dictionary) and "/Alt" in item)
+
+    def test_delete_pages_takes_the_page_out_of_the_tags_and_the_named_places(self):
+        with self.after("delete-pages", self.tagged(), "2") as pdf:
+            self.assertEqual(len(pdf.pages), 2)
+            # A screen reader still gets the two pages that are left, in order, and nothing of the one that went.
+            whole = pdf.Root.StructTreeRoot.K
+            self.assertEqual([str(part.S) for part in whole.K], ["/P", "/Sect"])
+            self.assertEqual([part.objgen for part in (whole.K[0].Pg, whole.K[1].K[0].K.Pg)],
+                             [page.objgen for page in pdf.pages])
+            self.assertEqual(list(whole.K[0].K), [0])       # the link to the removed page is no longer listed
+            self.assertEqual(self.described(pdf), ["chart of sheet 3"])
+            self.assertEqual(sorted(pikepdf.NumberTree(pdf.Root.StructTreeRoot.ParentTree).keys()), [0, 2])
+            self.assertEqual(list(pikepdf.NameTree(pdf.Root.StructTreeRoot.IDTree).keys()), ["chart3"])
+            self.assertEqual((pdf.Root.MarkInfo.Marked, str(pdf.Root.Lang)), (True, "en"))
+            self.assertNotIn("/Annots", pdf.pages[0])
+            # The name of the removed place is gone, and the other name still leads to its page.
+            places = dict(pikepdf.NameTree(pdf.Root.Names.Dests).items())
+            self.assertEqual(list(places), ["third"])
+            self.assertEqual(places["third"][0].objgen, pdf.pages[1].objgen)
+            with pdf.open_outline() as outline:             # a heading that only held the removed page goes too
+                self.assertEqual([item.title for item in outline.root], ["Third"])
+        with self.after("delete-pages", self.tagged(), "3") as pdf:
+            self.assertEqual(self.described(pdf), ["chart of sheet 2"])
+            self.assertEqual(pdf.pages[0].Annots[0].Dest, pikepdf.String("second"))
+            with pdf.open_outline() as outline:
+                self.assertEqual([(item.title, len(item.children)) for item in outline.root], [("Part two", 1)])
+        with self.after("extract-pages", self.tagged(), "1") as pdf:
+            self.assertEqual((self.described(pdf), "/Names" in pdf.Root), ([], False))
+            with pdf.open_outline() as outline:
+                self.assertEqual(list(outline.root), [])
+
+    def test_pages_keep_the_size_and_turn_that_their_folder_gave_them(self):
+        path = os.path.join(self.tmp, "folders.pdf")
+        with pikepdf.new() as pdf:
+            sheets = [pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Page)) for _ in range(4)]
+            near = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Pages, Kids=sheets[:2], Count=2,
+                                                        MediaBox=[0, 0, 300, 200], Rotate=90))
+            far = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Pages, Kids=sheets[2:], Count=2,
+                                                       MediaBox=[0, 0, 200, 300]))
+            top = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Pages, Kids=[near, far], Count=4,
+                                                       Resources=pikepdf.Dictionary(), CropBox=[10, 10, 190, 190]))
+            for sheet, folder in zip(sheets, (near, near, far, far)):
+                sheet.Parent = folder
+            near.Parent = far.Parent = pdf.Root.Pages = top
+            pdf.save(path, min_version="1.7")
+
+        def given(page, key):
+            holder = page.obj
+            while key not in holder:
+                holder = holder.Parent
+            return holder[key]
+
+        with self.after("delete-pages", path, "1,3") as pdf:
+            self.assertEqual([[int(side) for side in given(page, "/MediaBox")] for page in pdf.pages],
+                             [[0, 0, 300, 200], [0, 0, 200, 300]])
+            self.assertEqual([int(given(page, "/CropBox")[2]) for page in pdf.pages], [190, 190])
+            self.assertEqual(int(given(pdf.pages[0], "/Rotate")), 90)
+            self.assertNotIn("/Rotate", pdf.pages[1])
+
+    def test_pages_leave_a_pdf_whose_extras_are_damaged(self):
+        """A reader shows such a file without complaint, so a page can be taken out of it as well."""
+        harm = {"page numbering": lambda pdf: setattr(pdf.Root.PageLabels.Nums[1], "St", pikepdf.Name.x),
+                "numbering rules": lambda pdf: setattr(pdf.Root.PageLabels, "Nums", pikepdf.Array([0, pikepdf.Name.r])),
+                "field boxes": lambda pdf: setattr(pdf.Root.AcroForm.Fields[2], "Kids", pikepdf.Array([1])),
+                "calculation order": lambda pdf: setattr(pdf.Root.AcroForm, "CO", pikepdf.Array([1, 2])),
+                "old list of places": lambda pdf: setattr(pdf.Root, "Dests", pikepdf.Array([1])),
+                "a link": lambda pdf: setattr(pdf.pages[0].obj.Annots[0], "Dest", pikepdf.Array([1]))}
+        for part, damage in harm.items():
+            path = os.path.join(self.tmp, "damaged.pdf")
+            with pikepdf.open(self.book()) as pdf:
+                damage(pdf)
+                pdf.save(path)
+            with self.after("delete-pages", path, "2") as pdf:
+                self.assertEqual(self.sheets(pdf), [1, 3, 4, 5, 6], part)
+
+    def test_a_page_selection_means_what_it_did_before(self):
+        for cap, pages, left in (("extract-pages", "5,1", [1, 5]), ("extract-pages", "odd", [1, 3, 5]),
+                                 ("extract-pages", "2-,!4", [2, 3, 5, 6]), ("extract-pages", "l", [6]),
+                                 ("extract-pages", "1,1,3", [1, 3]), ("delete-pages", "4-", [1, 2, 3]),
+                                 ("delete-pages", "even", [1, 3, 5]), ("delete-pages", "1,l", [2, 3, 4, 5])):
+            with self.pages_after(cap, pages) as pdf:
+                self.assertEqual(self.sheets(pdf), left, (cap, pages))
+        whole = self.invoke("document.pdf.delete-pages@1", self.book(), {"pages": "1-"})
+        self.assertIn("needs at least one page", whole["error"]["message"])
 
     def test_encrypt(self):
         enc = self.invoke("document.pdf.encrypt@1", settings={"user_password": "pw1", "owner_password": "pw2"})

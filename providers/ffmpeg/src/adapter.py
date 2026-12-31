@@ -3,6 +3,7 @@
 Calls the bundled FFmpeg binary strictly as a separate subprocess (process boundary for LGPL/GPL).
 Knows only FFmpeg and the protocol; knows nothing about the rest of CreativeWorkshop.
 """
+import functools
 import html
 import json
 import math
@@ -14,27 +15,40 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import wave
 import zipfile
+import zlib
 from fractions import Fraction
 
 import imageio_ffmpeg
 from fontTools.ttLib import TTFont
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import animatic  # noqa: E402
 import areas as hiding  # noqa: E402
+import bleep as bleeps  # noqa: E402
 import camera  # noqa: E402
 import color_look  # noqa: E402
 import color_scopes  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
+import subtitle_readable  # noqa: E402
 import subtitle_sync  # noqa: E402
 import sound_mix  # noqa: E402
+import mono_compat  # noqa: E402
 import package_stream as streams  # noqa: E402
 import sprite_sheet as sprites  # noqa: E402
 import speed_ramp as ramps  # noqa: E402
 import camera_move as moves  # noqa: E402
 import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
+import chart_race  # noqa: E402
+import frame_screen as framing  # noqa: E402
+import fit_size as fitting  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import time_slice as time_slice_mod  # noqa: E402
+import title_cards  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -75,6 +89,11 @@ def _even_frame(args):
     else:
         args[-1:-1] = ["-vf", crop]
     return args
+
+
+def _numbered(folder, name):
+    """A numbered-file pattern in a folder. FFmpeg would read a % in the folder's name as part of the numbering."""
+    return os.path.join(folder.replace("%", "%%"), name)
 
 
 def _run(args, cwd=None, *, even_frame=True):
@@ -307,6 +326,141 @@ def _video_encode_args(fmt="mp4", crf=23, preset="fast"):
             "-c:a", "aac", "-b:a", "128k"] + extra
 
 
+# ---------------------------------------------------------------- the tracks of a video
+
+TRACK = re.compile(r"\s*Stream #0:(\d+)(?:\[\w+\])?(?:\(([^)]*)\))?: (Video|Audio|Subtitle): (\w+)(.*)")
+TRACK_FLAGS = ("default", "forced", "original", "comment", "dub", "hearing impaired", "visual impaired")
+PICTURE_SUBTITLES = ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub")      # only MKV holds these
+
+
+@functools.lru_cache(maxsize=None)
+def _readable_codecs():
+    listed = subprocess.run([FFMPEG, "-hide_banner", "-codecs"], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace").stdout
+    return frozenset(re.findall(r"^ D\S{5} (\w+)", listed, re.MULTILINE))
+
+
+def _tracks(path):
+    """The sound and subtitle tracks that belong to the first picture. A TV recording can hold other channels too."""
+    text = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stderr
+    channel, home, found = None, None, []
+    for line in text.splitlines():
+        if re.match(r"\s*(?:Program \d+|No Program)", line):
+            channel = line.strip()
+        track = TRACK.match(line)
+        if not track:
+            continue
+        index, language, kind, codec, rest = track.groups()
+        if kind == "Video":
+            if home is None and "(attached pic)" not in rest:
+                home = (channel,)
+            continue
+        found.append({"index": int(index), "language": language, "kind": kind, "codec": codec, "channel": channel,
+                      "flags": [flag.replace(" ", "_") for flag in TRACK_FLAGS if f"({flag})" in rest]})
+    ours = [track for track in found if home is None or track["channel"] == home[0]]
+    return {"picture": "0:V:0" if home else "0:v:0", "sound": [t for t in ours if t["kind"] == "Audio"],
+            "subtitles": [t for t in ours if t["kind"] == "Subtitle"]}
+
+
+def _sounds(tracks):
+    """The sound tracks FFmpeg can read. Newer iPhones add a spatial one that it cannot, next to an ordinary one."""
+    if len(tracks["sound"]) < 2:
+        return tracks["sound"]
+    return [track for track in tracks["sound"] if track["codec"] in _readable_codecs()] or tracks["sound"][:1]
+
+
+def _flags(kind, tracks):
+    """Keep which track plays by default. FFmpeg would otherwise turn on subtitles that were off."""
+    return [arg for n, track in enumerate(tracks)
+            for arg in (f"-disposition:{kind}:{n}", "+".join(track["flags"]) or "0")]
+
+
+def _keep_tracks(inp, fmt="mp4", *, picture=True, subtitles=True, copy_aac=False):
+    """Output arguments that keep every sound and subtitle track the format can hold.
+
+    They go after the encoder settings, and after the map of a filtered picture (then with picture=False).
+    """
+    tracks = _tracks(inp)
+    sounds, captions = _sounds(tracks), []
+    args = ["-map", tracks["picture"]] if picture else []
+    for track in sounds:
+        args += ["-map", f"0:{track['index']}"]
+    if copy_aac:
+        for n, track in enumerate(sounds):
+            args += [f"-c:a:{n}", "copy"] if track["codec"] == "aac" else [f"-c:a:{n}", "aac", f"-b:a:{n}", "192k"]
+    for track in tracks["subtitles"] if subtitles else []:
+        codec = {"webm": "webvtt", "mkv": "copy"}.get(fmt, "mov_text")
+        if track["codec"] in PICTURE_SUBTITLES:
+            if fmt != "mkv":
+                continue
+        elif track["codec"] not in _readable_codecs():
+            continue
+        elif fmt == "mkv" and track["codec"] not in ("subrip", "ass", "webvtt"):
+            codec = "srt"
+        args += ["-map", f"0:{track['index']}", f"-c:s:{len(captions)}", codec]
+        captions.append(track)
+    if captions:
+        if not any("default" in track["flags"] for track in sounds):
+            sounds = [{**track, "flags": track["flags"] + ["default"] * (n == 0)} for n, track in enumerate(sounds)]
+        args += _flags("a", sounds) + _flags("s", captions)
+        if fmt == "mkv" and inp.lower().endswith(".mkv"):
+            args += ["-map", "0:t?"]        # the fonts of styled subtitles
+    return args
+
+
+def _clock(seconds):
+    ms = round(seconds * 1000)
+    return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+
+
+def _cut_subtitles(tracks, inp, start, end, folder):
+    """The subtitles between two times, as (file, track). FFmpeg cannot do it: captions that are on screen at the
+    start would move all others, and the last ones would run on after the end."""
+    tracks = [t for t in tracks if t["codec"] in _readable_codecs() and t["codec"] not in PICTURE_SUBTITLES]
+    if not tracks:
+        return []
+    whole = [os.path.join(folder, f"whole{n}.srt") for n in range(len(tracks))]
+    _run(["-i", inp] + [arg for track, path in zip(tracks, whole)
+                        for arg in ("-map", f"0:{track['index']}", "-c:s", "srt", path)])
+    made = []
+    for n, (track, path) in enumerate(zip(tracks, whole)):
+        cues = []
+        for a, b, words in re.findall(r"(\d+:\d\d:\d\d,\d+) --> (\d+:\d\d:\d\d,\d+)\n(.*?)(?=\n\n\d+\n\d+:\d\d:\d\d,|\s*\Z)",
+                                      _read_subtitles(path), re.DOTALL):
+            a, b = max(0.0, _parse_srt_time(a) - start), _parse_srt_time(b) - start
+            b = min(b, end - start) if end else b
+            if b - a >= 0.001:
+                cues.append(f"{len(cues) + 1}\n{_clock(a)} --> {_clock(b)}\n{words}\n")
+        if not cues:        # nobody speaks here, and FFmpeg refuses an empty file
+            continue
+        own = os.path.join(folder, str(n))
+        os.mkdir(own)
+        cut = os.path.join(own, "cut.srt")
+        with open(cut, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(cues))
+        made.append((_track_subtitles(cut, own), track))
+    return made
+
+
+def _name_lost_tracks(inp, outputs):
+    """Say so when a video comes out with fewer tracks than it had. No sound at all is always asked for."""
+    before = _tracks(inp)
+    if len(before["sound"]) < 2 and not before["subtitles"]:
+        return
+    for output in outputs.values():
+        if output.get("format") not in ("mp4", "mov", "mkv", "webm"):
+            continue
+        after, notes = _tracks(output["path"]), []
+        for kind, name in (("sound", "sound"), ("subtitles", "subtitle")):
+            had, has = len(before[kind]), len(after[kind])
+            if has < had and (has or kind == "subtitles"):
+                notes.append(f"The result has {has} of the {had} {name} track{'s' if had > 1 else ''}.")
+        if notes:
+            props = output.setdefault("props", {})
+            props["warnings"] = [*props.get("warnings", []), *notes]
+
+
 # ---------------------------------------------------------------- audio handlers
 
 def _measured(value):
@@ -330,6 +484,19 @@ def audio_analyze_loudness(inp, s, out_dir):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"loudness": {"path": path, "format": "json", "props": data}}
+
+
+def audio_analyze_mono_compatibility(inp, s, out_dir):
+    info = _probe(inp)
+    try:
+        report = mono_compat.analyze(FFMPEG, inp, info["channels"], info["sample_rate"], s)
+    except mono_compat.AnalysisError as exc:
+        raise Stop(exc.code, str(exc), exc.fix) from exc
+    path = os.path.join(out_dir, "mono-compatibility.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+    return {"report": {"path": path, "format": "json", "props": {
+        "warning_intervals": report["summary"]["warning_intervals"]}}}
 
 
 def audio_analyze_clipping(inp, s, out_dir):
@@ -444,6 +611,85 @@ def audio_analyze_waveform(inp, s, out_dir):
     out = os.path.join(out_dir, "waveform.png")
     _run(["-i", inp, "-lavfi", f"showwavespic=s={w}x{h}:colors=0x{color}", "-frames:v", "1", out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
+
+
+def _transcript_words(path, length):
+    """The words of a transcript as (text, start, end). It must belong to this recording."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        words = [(word["text"], word["start"], word["end"]) for part in data["segments"] for word in part["words"]]
+        for text, start, end in words:
+            if not isinstance(text, str) or not all(type(t) in (int, float) and math.isfinite(t) for t in (start, end)):
+                raise ValueError("a word needs a text and two times")
+            if not 0 <= start <= end:
+                raise ValueError("a word ends before it starts")
+        last = max([end for _, _, end in words], default=0)
+        whole = data.get("duration", length)
+        fits = last <= length + 0.5 and abs(whole - length) <= 0.5
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+        raise Stop("audio.no-transcript", "the transcript has no words with their times",
+                   "make it with audio.transcribe.speech from this same recording") from None
+    if not fits:
+        raise Stop("audio.other-transcript", f"the transcript covers {max(last, whole):.1f} s but the recording "
+                   f"lasts {length:.1f} s, so its times would hide the wrong moments",
+                   "make a new transcript of this recording with audio.transcribe.speech")
+    return words
+
+
+def audio_edit_bleep(inp, s, out_dir, transcript=None):
+    info = _probe(inp)
+    if not info["has_audio"]:
+        raise Stop("audio.no-sound", "no sound was found in this file", "give a file that has sound")
+    wanted = bleeps.terms(str(s.get("words", "")))
+    empty = [term for term, pattern in wanted if pattern is None]
+    if empty:
+        raise Stop("audio.unclear-words", f"{empty[0]!r} holds no letter or number, so it would fit any word",
+                   "write out at least a part of the word, such as damn*")
+    try:
+        times = bleeps.moments(str(s.get("times", "")))
+    except ValueError as exc:
+        raise Stop("audio.unclear-times", str(exc), "write times as start-end, such as 12.5-13.2, 1:04-1:05.5") from None
+    if not transcript and (wanted or not times):
+        raise Stop("audio.no-transcript", "finding words needs a transcript of the recording",
+                   "make one with audio.transcribe.speech and give it as transcript, or give the moments as times")
+    out = os.path.join(out_dir, "audio.wav")
+    done = False
+    _run(["-i", inp, "-map", "0:a:0", "-c:a", info["wav_codec"], "-rf64", "auto", out])
+    try:
+        with open(out, "r+b") as file:
+            wav = bleeps.Wav(file, info["wav_codec"])
+            length = wav.frames / wav.rate
+            late = next((start for start, _ in times if start >= length), None)
+            if late is not None:
+                raise Stop("audio.unclear-times", f"{late:g} s is past the end of the recording ({length:.2f} s)",
+                           "check the times")
+            words = _transcript_words(transcript, length) if transcript else []
+            found, missing = bleeps.find([word[0] for word in words], wanted)
+            if not found and not times:
+                raise Stop("audio.nothing-to-hide", "none of the words were found in the transcript" if wanted else
+                           "no words or times to hide were given, and the transcript has no word written with stars",
+                           "look in the transcript for how the word is spelled, use a star for its endings, or give times")
+            margin = float(s.get("margin", 0.05))
+            hidden = bleeps.merge(
+                [(max(0.0, words[i][1] - margin), min(length, words[i][2] + margin), [words[i][0]]) for i in found]
+                + [(start, min(length, end), []) for start, end in times])
+            spans = [wav.span(start, end) for start, end, _ in hidden]
+            bleeps.hide(wav, spans, int(s.get("pitch", 1000)) if s.get("sound", "beep") == "beep" else None,
+                        float(s.get("volume", -3)))
+            data = {"count": len(spans), "seconds": round(sum(b - a for a, b in spans) / wav.rate, 3), "hidden": [
+                {"start": round(a / wav.rate, 4), "end": round(b / wav.rate, 4), "words": " ".join(texts)}
+                for (a, b), (_, _, texts) in zip(spans, hidden)], "not_found": missing}
+        done = True
+    finally:
+        if not done:
+            os.remove(out)
+    report = os.path.join(out_dir, "report.json")
+    with open(report, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return {"audio": _audio_out(out), "report": {"path": report, "format": "json", "props": {
+        "format": "json", "count": data["count"], "seconds": data["seconds"], "not_found": len(missing)}}}
 
 
 def audio_edit_fade(inp, s, out_dir):
@@ -840,7 +1086,17 @@ def video_analyze_compare_quality(inp, s, out_dir):
         log = _run(["-xerror", "-i", video, "-i", reference, "-filter_complex", graph,
                     "-map", "[vmaf]", "-map", "[psnr]", "-map", "[ssim]",
                     "-fps_mode", "passthrough", "-f", "null", "-"], cwd=work)
-        with open(os.path.join(work, "vmaf.json"), encoding="utf-8") as stream:
+        scores = os.path.join(work, "vmaf.json")
+        if not os.path.isfile(scores) or not os.path.getsize(scores):
+            # libvmaf can refuse the pictures while FFmpeg still exits with status 0. The one in the macOS build
+            # refuses a side of 32 pixels, as libvmaf 3.0 and 3.1 do.
+            if re.search(rf"^libvmaf ERROR \w+: invalid size \({width}x{height}\)", log, re.M):
+                raise Stop("video.reference-too-small",
+                           f"This FFmpeg cannot score a reference of {width} by {height} pixels",
+                           "Use a reference more than 32 pixels wide and more than 32 pixels high, or resize the "
+                           "input before comparing it with itself")
+            raise RuntimeError("libvmaf wrote no report: " + "\n".join(log.strip().splitlines()[-8:]))
+        with open(scores, encoding="utf-8") as stream:
             vmaf = json.load(stream)
         frames = vmaf["frames"]
         if not frames:
@@ -1039,7 +1295,7 @@ def video_color_adjust(inp, s, out_dir):
     if hue != 0.0:
         vf.append(f"hue=h={hue}")
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", ",".join(vf)] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", ",".join(vf)] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -1113,15 +1369,10 @@ def video_color_spotlight(inp, s, out_dir):
     _first_selected_pts_us(inp, start, end)
     filters = _sdr(info) + "scale=out_range=tv,format=yuv420p," + effect
     out = os.path.join(out_dir, "spotlight.mp4")
-    args = ["-i", inp, "-map", "0:V:0", "-map", "0:a:0?", "-vf", filters, "-fps_mode:v", "passthrough",
+    args = ["-i", inp, "-vf", filters, "-fps_mode:v", "passthrough",
             "-enc_time_base:v", "filter", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast",
             "-crf", "17", "-movflags", "+faststart"]
-    if info["has_audio"]:
-        if info["audio_codec"] == "aac":
-            args += ["-c:a", "copy"]
-        else:
-            args += ["-c:a", "aac", "-b:a", "192k"]
-    _run(args + [out])
+    _run(args + _keep_tracks(inp, copy_aac=True) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -1134,6 +1385,12 @@ def _camera_picture_frames(source):
     )
     counts = re.findall(r"^frame=\s*(\d+)$", result.stdout, re.MULTILINE)
     return int(counts[-1]) if result.returncode == 0 and counts else 0
+
+
+def _readable_still(path):
+    """True when FFmpeg can decode a picture from the file. With -loop 1, FFmpeg retries a picture that it cannot
+    decode forever, so a damaged one has to be found before that."""
+    return _camera_picture_frames(["-i", path]) >= 1
 
 
 def image_effects_camera_move(inp, s, out_dir):
@@ -1284,23 +1541,30 @@ def _track_end(inp, track):
 def video_effects_fade(inp, s, out_dir):
     fi, fo = float(s.get("fade_in", 0.4)), float(s.get("fade_out", 0.4))
     info = _probe(inp, exclude_cover_art=True)
-    picture_end = sound_end = info["duration"]
+    picture_end = info["duration"]
     if fo > 0 and info["has_audio"]:
-        picture_end, sound_end = _track_end(inp, "0:V:0"), _track_end(inp, "0:a:0")
-    vf, af = [], []
+        picture_end = _track_end(inp, "0:V:0")
+    vf, args = [], ["-i", inp]
     if fi > 0:
         vf.append(f"fade=t=in:st=0:d={fi}")
-        af.append(f"afade=t=in:st=0:d={fi}")
     if fo > 0:
         vf.append(f"fade=t=out:st={max(0.0, picture_end - fo):.6f}:d={min(fo, picture_end)}")
-        af.append(f"afade=t=out:st={max(0.0, sound_end - fo):.6f}:d={min(fo, sound_end)}")
+    for n, track in enumerate(_sounds(_tracks(inp))):       # each track fades out at its own end
+        af = [f"afade=t=in:st=0:d={fi}"] if fi > 0 else []
+        if fo > 0:
+            try:
+                end = _track_end(inp, f"0:{track['index']}")
+            except ValueError:
+                if not n:
+                    raise
+                continue        # a recorder can add a track and never write to it
+            af.append(f"afade=t=out:st={max(0.0, end - fo):.6f}:d={min(fo, end)}")
+        if af:
+            args += [f"-filter:a:{n}", ",".join(af)]
     out = os.path.join(out_dir, "video.mp4")
-    args = ["-i", inp, "-map", "0:V:0", "-map", "0:a:0?"]
     if vf:
         args += ["-vf", ",".join(vf)]
-    if info["has_audio"] and af:
-        args += ["-af", ",".join(af)]
-    args += _video_encode_args() + [out]
+    args += _video_encode_args() + _keep_tracks(inp) + [out]
     _run(args)
     return {"video": _video_out(out, "mp4")}
 
@@ -1372,6 +1636,69 @@ def _area_tracks(path):
                    '{"areas": [{"boxes": [[time, x, y, width, height]]}]} with seconds and fractions of the picture') from None
 
 
+def video_effects_frame_screen(inp, s, out_dir):
+    info = _probe(inp, exclude_cover_art=True) if os.path.isfile(inp) else None
+    if not info or not info["has_video"] or not info["width"]:
+        raise Stop("video.missing-picture", "No picture found in the input", "choose a screen recording")
+    length = info["duration"] or _measure(inp)
+    if length <= 0:
+        raise Stop("video.unknown-length", "Cannot read how long the video is", "convert the video to MP4 first")
+    source_w, source_h = _shown_width(info), info["height"]
+    largest = min(1.0, framing.WORK_EDGE / max(source_w, source_h))
+    width = _even(s.get("width") or source_w * largest)
+    height = _even(s.get("height") or source_h * largest)
+    padding, radius = float(s.get("padding", 0.07)), float(s.get("corner_radius", 0.025))
+    background = str(s.get("background", "#6c56e8,#f0648c"))
+    try:
+        framing.colours(background)
+    except ValueError as exc:
+        raise Stop("video.bad-colour", str(exc), "give one or two colours such as #6c56e8,#f0648c")
+    try:
+        zooms = framing.read_zooms(s.get("zooms", []))
+        if zooms and zooms[-1]["at"] >= length:
+            raise ValueError(f"a zoom starts after the video ends at {length:.1f} seconds")
+    except ValueError as exc:
+        raise Stop("video.bad-zooms", str(exc),
+                   'give zooms in time order, such as [{"at":2,"duration":3,"x":0.8,"y":0.2,"zoom":2}]')
+
+    inner_w = framing.layout(source_w, source_h, width, height, padding, radius)[2]
+    larger = framing.supersample(zooms, source_w, inner_w, width, height)
+    work_w, work_h = _even(width * larger), _even(height * larger)
+    place = framing.layout(source_w, source_h, work_w, work_h, padding, radius)
+    left, top, w, h, corner = place
+    fps = float(s.get("fps", 30))
+
+    matrix = "bt709" if info["bt709"] else "bt601"
+    screen = [_sdr(info).rstrip(","), _square(info).rstrip(","), f"fps={fps:.6f}", "setpts=PTS-STARTPTS",
+              f"scale={w}:{h}:flags=lanczos:in_color_matrix={matrix}", "setsar=1", "format=gbrp",
+              "tpad=stop=-1:stop_mode=clone"]        # a recording of a still screen may end early
+    move = framing.camera(zooms, float(s.get("ease", 0.6)), place, work_w, work_h, fps) if zooms else ""
+    after = [move, f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709", "format=yuv420p", "setsar=1"]
+    graph = (f"[0:V:0]{','.join(p for p in screen if p)}[screen];[screen][2:v]alphamerge[cut];"
+             f"[1:v][cut]overlay={left}:{top}:format=gbrp,format=gbrp,{','.join(p for p in after if p)}[out]")
+
+    out = os.path.join(out_dir, "frame-screen.mp4")
+    keep_audio = s.get("preserve_audio", True) and info["has_audio"]
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        back, mask, script = (os.path.join(stage, name) for name in ("back.png", "mask.png", "graph.txt"))
+        _run(["-filter_complex", framing.backdrop(work_w, work_h, background, place, float(s.get("shadow", 0.5))),
+              "-map", "[out]", "-frames:v", "1", back])
+        _run(["-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:d=1", "-vf",
+              f"format=gray,geq=lum='{framing.rounded(corner)}'", "-frames:v", "1", mask])
+        with open(script, "w", encoding="utf-8") as f:      # many zooms make a graph longer than Windows allows
+            f.write(graph)
+        still = ["-framerate", f"{fps:.6f}", "-loop", "1", "-i"]
+        args = _picture(inp, info) + still + [back] + still + [mask] + ["-/filter_complex", script, "-map", "[out]"]
+        if keep_audio:
+            args += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k"]
+        _run(args + ["-t", f"{length:.6f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                     "-movflags", "+faststart", out], even_frame=False)
+    result = _video_out(out, "mp4")
+    result["props"]["zooms"] = len(zooms)
+    return {"video": result}
+
+
 def video_effects_hide_areas(inp, s, out_dir, areas):
     tracks = _area_tracks(areas)
     if not tracks:
@@ -1412,11 +1739,11 @@ def video_effects_hide_areas(inp, s, out_dir, areas):
     with tempfile.TemporaryDirectory(dir=out_dir) as work:
         staged = os.path.join(work, "masked.mp4")
         args = ["-i", inp, "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{size[0]}x{size[1]}", "-r", str(rate),
-                "-i", "pipe:0", "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?"]
+                "-i", "pipe:0", "-filter_complex", graph, "-map", "[v]"]
         coverage = [[] for _ in tracks]
         masks = hiding.masks(tracks, size, rate, grow, float(s.get("linger", 0.3)), s.get("shape", "box") == "oval",
                              frame_duration=1 / (info["fps"] or rate), coverage=coverage)
-        _run_with_pictures(args + _video_encode_args(crf=19) + [staged], masks, work, coverage, offset, 90000 // rate)
+        _run_with_pictures(args + _video_encode_args(crf=19) + _keep_tracks(inp, picture=False) + [staged], masks, work, coverage, offset, 90000 // rate)
         os.replace(staged, out)
     return {"video": _video_out(out, "mp4")}
 
@@ -1424,7 +1751,7 @@ def video_effects_hide_areas(inp, s, out_dir, areas):
 def video_encode_change_fps(inp, s, out_dir):
     fps = float(s.get("fps", 24))
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", f"fps={fps}"] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", f"fps={fps}"] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -1436,16 +1763,97 @@ def video_encode_compress(inp, s, out_dir):
     args = ["-i", inp]
     if max_w > 0:
         args += ["-vf", f"scale='min({max_w},iw)':-2:flags=lanczos"]
-    args += _video_encode_args("mp4", crf=crf, preset=preset) + [out]
+    args += _video_encode_args("mp4", crf=crf, preset=preset) + _keep_tracks(inp) + [out]
     _run(args)
     return {"video": _video_out(out, "mp4")}
+
+
+def _ready_to_share(inp, info, sound):
+    """Whether the file already plays where an MP4 is asked for, so that it can be handed over as it is."""
+    return (inp.lower().endswith((".mp4", ".m4v")) and info["video_codec"] == "h264" and not info["hdr"]
+            and info["pixels"] in ("yuv420p", "yuvj420p") and (not info["has_audio"] or sound and info["audio_codec"] == "aac"))
+
+
+def _two_pass(source, look, sound, video, preset, out, log):
+    """Encode twice: the first run learns where the picture needs bits, the second spends exactly that many."""
+    common = ["-map", "0:V:0", "-vf", look, "-c:v", "libx264", "-preset", preset, "-b:v", str(video),
+              "-pix_fmt", "yuv420p", "-passlogfile", log]
+    _run(source + common + ["-pass", "1", "-an", "-f", "null", "-"])
+
+    def second(rate):
+        common[common.index("-b:v") + 1] = str(rate)
+        _run(source + common + ["-pass", "2"] + sound + ["-movflags", "+faststart", out])
+    return second
+
+
+def video_encode_fit_size(inp, s, out_dir):
+    info = _probe(inp, exclude_cover_art=True) if os.path.isfile(inp) else None
+    if not info or not info["has_video"] or not info["width"]:
+        raise Stop("video.missing-picture", "No picture found in the input", "choose a video")
+    target_mb = float(s.get("target_mb", 10))
+    if not 0 < target_mb < 1e6:
+        raise Stop("video.bad-target", "The target size must be more than 0 MB", "for example target_mb 10")
+    target = int(target_mb * fitting.MEGABYTE)
+    sound = info["has_audio"] and s.get("sound", "keep") != "remove"
+    preset, seconds = str(s.get("preset", "medium")), info["duration"]
+    out = os.path.join(out_dir, "video.mp4")
+
+    def done(width_changed, unchanged=False):
+        result = _video_out(out, "mp4")
+        result["props"].update(size_bytes=os.path.getsize(out), target_bytes=target,
+                               resized=width_changed, unchanged=unchanged)
+        return {"video": result}
+
+    if os.path.getsize(inp) <= target and _ready_to_share(inp, info, sound):
+        shutil.copyfile(inp, out)
+        return done(False, unchanged=True)
+    if seconds <= 0:
+        raise Stop("video.unknown-length", "The length of this video cannot be read", "convert it with video.format.convert first")
+
+    source = _picture(inp, info)
+    audio_map = ["-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-c:a", "aac"] if sound else ["-an"]
+    if os.path.getsize(inp) <= target:      # small enough, only the format is wrong: keep the quality, not the budget
+        _run(source + ["-map", "0:V:0", "-vf", _sdr(info) + (_square(info) or "null,").rstrip(","), "-c:v", "libx264",
+                       "-preset", preset, "-crf", "20", "-pix_fmt", "yuv420p"] + audio_map + ["-movflags", "+faststart", out])
+        if os.path.getsize(out) <= target:
+            return done(False)
+
+    fps = _playback_rate(info)
+    budget = fitting.rates(target, seconds, min(fps, 60), sound)
+    if not budget:
+        smallest = fitting.smallest_target(seconds, min(fps, 60), sound)
+        raise Stop("video.target-too-small", f"{target_mb:g} MB is too small for {seconds:.0f} seconds of video",
+                   f"ask for at least {smallest:g} MB" + (", set sound to remove" if sound else "") +
+                   ", or shorten the video with video.timeline.trim")
+    video, audio = budget
+    width, height = _shown_width(info), info["height"]
+    if s.get("resize", "auto") == "keep":
+        new_width, new_height, rate = width, height, min(fps, 60)
+    else:
+        new_width, new_height, rate = fitting.picture(width, height, fps, video)
+    resized = (new_width, new_height) != (width, height)
+    look = f"fps={rate:g}," + _sdr(info)
+    look += f"scale={new_width}:{new_height}:flags=lanczos,setsar=1" if resized else (_square(info) or "null,").rstrip(",")
+    if sound:
+        audio_map += ["-b:a", str(audio)] + ["-ac", "1" if audio <= 48_000 or info["channels"] == 1 else "2"]
+
+    with tempfile.TemporaryDirectory() as work:
+        encode = _two_pass(source, look, audio_map, video, preset, out, os.path.join(work, "pass"))
+        for _ in range(4):                  # hold the result to the promise, not to the plan
+            encode(video)
+            if os.path.getsize(out) <= target:
+                return done(resized)
+            video = fitting.next_rate(video, os.path.getsize(out), target)
+    os.remove(out)
+    raise Stop("video.target-too-small", f"This video could not be brought under {target_mb:g} MB",
+               "ask for a larger size, set sound to remove, or shorten the video")
 
 
 def video_format_convert(inp, s, out_dir):
     fmt = s.get("format", "mp4")
     crf = int(s.get("crf", 23))
     out = os.path.join(out_dir, f"video.{fmt}")
-    _run(_picture(inp, _probe(inp)) + _video_encode_args(fmt, crf=crf) + [out])
+    _run(_picture(inp, _probe(inp)) + _video_encode_args(fmt, crf=crf) + _keep_tracks(inp, fmt) + [out])
     return {"video": _video_out(out, fmt)}
 
 
@@ -1563,8 +1971,8 @@ def video_restore_clean_up(inp, s, out_dir):
     look = _sdr(info) + _square(info)
     # The clean picture needs a finer encoder setting, or its smooth areas turn into blocks again.
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-map", "0:V:0", "-map", "0:a:0?", "-vf", ",".join(steps) + "," + look + "setsar=1",
-          *_video_encode_args("mp4", crf=18), out])
+    _run(["-i", inp, "-vf", ",".join(steps) + "," + look + "setsar=1",
+          *_video_encode_args("mp4", crf=18), *_keep_tracks(inp), out])
     made = _video_out(out, "mp4")
     made["props"]["comb_lines_removed"] = woven
     return {"video": made}
@@ -1574,7 +1982,7 @@ def video_stabilize_deshake(inp, s, out_dir):
     # FFmpeg only takes multiples of 16. The next one up still searches as far as was asked.
     rx, ry = (-(-int(s.get(name, 16)) // 16) * 16 for name in ("rx", "ry"))
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", f"deshake=rx={rx}:ry={ry}"] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", f"deshake=rx={rx}:ry={ry}"] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -1761,9 +2169,10 @@ def _slide_picture(picture, path, width, height, fit):
     else:
         shape = (f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
                  f"crop={width}:{height}")
-    # premultiply puts see-through parts on black
+    # See-through parts go on black. The premultiply filter is undone when the next file is written, so this lays the picture over black.
     _run(["-i", picture, "-map", "0:V:0", "-vf",
-          f"format=rgba,premultiply=inplace=1,format=rgb24,scale=iw*sar:ih,setsar=1,{shape}",
+          "format=rgba,split[under][over];[under]drawbox=color=black:t=fill:replace=1[black];"
+          f"[black][over]overlay=format=gbrp,format=rgb24,scale=iw*sar:ih,setsar=1,{shape}",
           "-frames:v", "1", path])
 
 
@@ -1837,6 +2246,237 @@ def video_timeline_slideshow(inp, s, out_dir, audio=None, beats=None):
     result = _video_out(out, "mp4")
     result["props"].update({"pictures": len(pictures), "changes": len(runs) - 1})
     return {"video": result}
+
+
+def _archive_files(zip_path):
+    """Find files of a ZIP by the name in a shot list: the full path, any case, or only the file name."""
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            entries = [e for e in zf.infolist() if not e.is_dir() and not e.filename.startswith("__MACOSX/")]
+    except zipfile.BadZipFile as exc:
+        raise animatic.Stop("pictures.unreadable", "the archive of pictures is not a ZIP file", "zip the pictures again") from exc
+
+    def plain(name):
+        return unicodedata.normalize("NFC", name.replace("\\", "/")).removeprefix("./")
+
+    def find(name, shot):
+        name = plain(name)
+        for same in (lambda n: n == name, lambda n: n.lower() == name.lower(),
+                     lambda n: n.rsplit("/", 1)[-1].lower() == name.rsplit("/", 1)[-1].lower()):
+            found = [e for e in entries if same(plain(e.filename))]
+            if len(found) > 1:
+                raise animatic.Stop("pictures.ambiguous", f"shot {shot}: the archive has {len(found)} files that could be {name}",
+                                    "write the folder too, such as scene1/" + name.rsplit("/", 1)[-1])
+            if found:
+                return found[0]
+        return None
+    return find
+
+
+def _unpack(zip_path, entry, path, shot):
+    if entry.file_size > 300 * 2 ** 20:
+        raise animatic.Stop("pictures.too_large", f"shot {shot}: {entry.filename} is larger than 300 MB", "use a smaller file")
+    try:
+        with zipfile.ZipFile(zip_path) as zf, zf.open(entry) as source, open(path, "wb") as target:
+            shutil.copyfileobj(source, target)
+    except (RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise animatic.Stop("pictures.unreadable", f"shot {shot}: {entry.filename} cannot be unpacked: {exc}",
+                            "zip the pictures again, without a password") from exc
+
+
+def _marks_script(width, height, events, size):
+    """Text in the corners and at the foot of the picture, as an ASS script. events are (start, end, style, text)."""
+    edge = round(min(width, height) * .035)
+    looks = {"Shot": 7, "Clock": 9, "Line": 2, "Card": 5}
+    lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}", "WrapStyle: 0",
+             "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+             "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+             "MarginR, MarginV, Encoding"]
+    lines += [f"Style: {name},{CAPTION_FONT},{size},&H00FFFFFF,&H00FFFFFF,&H60000000,&H60000000,0,0,0,0,100,100,0,0,4,"
+              f"0,{max(2, size * .2):.1f},{place},{edge},{edge},{edge},-1" for name, place in looks.items()]
+    lines += ["", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    lines += [f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},{style},,0,0,0,,{_ass_text(html.escape(text))}"
+              for start, end, style, text in events]
+    return "\n".join(lines) + "\n"
+
+
+def _animatic_sound(planned, voices, voice, music, level, total, rate, folder):
+    """Input arguments and the filter graph for the temporary sound, or nothing if there is none."""
+    seconds, inputs, graph, parts = float(total / rate), [], [], []
+    same = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    for shot in planned:
+        if shot["id"] in voices:
+            inputs += ["-i", voices[shot["id"]]]
+            parts.append(f"{same},adelay={round(Fraction(shot['spoken']) / rate * 48000)}S:all=1")
+    if voice:
+        inputs += ["-i", voice]
+        parts.append(same)
+    if music:
+        inputs += ["-i", music]
+        fade = min(1.0, seconds / 4)
+        parts.append(f"{same},volume={level}dB,atrim=end={seconds:.6f},"
+                     f"afade=t=out:st={seconds - fade:.6f}:d={fade:.6f}")
+    if not parts:
+        return [], []
+    for number, part in enumerate(parts, start=1):
+        graph.append(f"[{number}:a:0]{part}[a{number}]")
+    graph.append("".join(f"[a{n}]" for n in range(1, len(parts) + 1)) + f"amix=inputs={len(parts)}:normalize=0,"
+                 f"alimiter=limit=0.95:level=0,apad,atrim=end={seconds:.6f}[aout]")
+    with open(os.path.join(folder, "sound.txt"), "w", encoding="utf-8") as f:
+        f.write(";\n".join(graph))
+    return inputs, ["-/filter_complex", "sound.txt", "-map", "0:v:0", "-map", "[aout]"]
+
+
+def _sound_seconds(path, code, what):
+    try:
+        info = _probe(path)
+    except (RuntimeError, ValueError, OSError) as exc:
+        raise animatic.Stop(code, f"{what} cannot be read", "use a sound file such as WAV or MP3") from exc
+    if not info["has_audio"]:
+        raise animatic.Stop(code, f"{what} has no sound", "use a sound file such as WAV or MP3")
+    return info["duration"]
+
+
+def video_generate_animatic(inp, s, out_dir, pictures=None, voice=None, music=None):
+    rate = animatic.RATES[str(s.get("fps", "24"))]
+    planned = animatic.plan(animatic.read_shots(inp), rate, words_per_minute=float(s.get("words_per_minute", 160)))
+    width, height = animatic.frame_size(str(s.get("aspect", "16:9")), int(s.get("short_side", 720)))
+    marks = [m.strip() for m in str(s.get("burn_in", "shot,timecode,dialogue")).split(",") if m.strip()]
+    if any(m not in animatic.MARKS for m in marks):
+        raise animatic.Stop("setting.invalid", f"burn_in knows {', '.join(animatic.MARKS)}", "leave it empty for a clean picture")
+    voice, music = (os.path.abspath(path) if path else None for path in (voice, music))
+    for path, what in ((voice, "voice"), (music, "music")):
+        if path:
+            _sound_seconds(path, f"{what}.unreadable", f"the {what}")
+    find = _archive_files(pictures) if pictures else lambda name, shot: None
+    total, out = planned[-1]["end"], os.path.join(os.path.abspath(out_dir), "animatic.mp4")
+    with tempfile.TemporaryDirectory(dir=out_dir) as folder:
+        folder = os.path.abspath(folder)
+        shutil.copyfile(os.path.join(FILES, "Poppins-ExtraBold.ttf"), os.path.join(folder, "font.ttf"))
+        # look for every file and check every line before any picture is made
+        entries, voices, missing = {}, {}, []
+        for number, shot in enumerate(planned):
+            if shot["picture"]:
+                entries[number] = find(shot["picture"], shot["id"])
+                if entries[number] is None:
+                    if s.get("missing_picture", "stop") == "stop":
+                        raise animatic.Stop("pictures.missing", f"shot {shot['id']}: there is no picture {shot['picture']}"
+                                            + (" in the archive" if pictures else ", because no pictures were given"),
+                                            "add it to the archive, or set missing_picture to card")
+                    missing.append(shot["id"])
+            if shot["voice"]:
+                entry = find(shot["voice"], shot["id"])
+                if entry is None:
+                    raise animatic.Stop("voice.missing", f"shot {shot['id']}: there is no sound {shot['voice']} in the archive",
+                                        "add it to the archive with the pictures")
+                voices[shot["id"]] = f"v{number}" + os.path.splitext(entry.filename)[1]
+                path = os.path.join(folder, voices[shot["id"]])
+                _unpack(pictures, entry, path, shot["id"])
+                shot["needs"], shot["measured"] = _sound_seconds(path, "voice.unreadable", f"shot {shot['id']}: {shot['voice']}"), True
+        ends = animatic.check_dialogue(planned, rate, s.get("long_dialogue", "stop") == "run-on")
+
+        def at(frame):
+            return animatic.hundredths(frame, rate)
+        events = []
+        for shot in planned:
+            if "shot" in marks:
+                events.append((at(shot["start"]), at(shot["end"]), "Shot", shot["id"]))
+            if "dialogue" in marks and shot["dialogue"]:
+                said = f"{shot['speaker']}: {shot['dialogue']}" if shot["speaker"] else shot["dialogue"]
+                events.append((at(shot["spoken"]), at(ends[shot["id"]]), "Line", said))
+        if "timecode" in marks:
+            events += [(at(n), at(n + 1), "Clock", animatic.timecode(n, rate)) for n in range(total)]
+        with open(os.path.join(folder, "marks.ass"), "w", encoding="utf-8") as f:
+            f.write(_marks_script(width, height, events, round(min(width, height) * .045)))
+
+        made = {}
+
+        def canvas(number):
+            """The picture of a shot, as large as its closest view needs."""
+            shot, entry = planned[number], entries.get(number)
+            close = max(shot["from"][2], shot["to"][2]) if entry else 1
+            key = (entry.filename if entry else number, close)
+            if key not in made:
+                made[key] = path = os.path.join(folder, f"p{number}.png")
+                wide, high = round(width * close / 2), round(height * close / 2)
+                if entry:
+                    source = os.path.join(folder, "source" + os.path.splitext(entry.filename)[1].lower())
+                    _unpack(pictures, entry, source, shot["id"])
+                    try:
+                        _slide_picture(source, path, wide, high, str(s.get("fit", "contain")))
+                    except RuntimeError as exc:
+                        raise animatic.Stop("pictures.unreadable", f"shot {shot['id']}: {entry.filename} is not a picture that can be read",
+                                            "use PNG or JPEG") from exc
+                else:
+                    text = shot["note"] or (f"no picture: {shot['picture']}" if shot["picture"] else shot["id"])
+                    with open(os.path.join(folder, "card.ass"), "w", encoding="utf-8") as f:
+                        f.write(_marks_script(wide * 2, high * 2, [(0, 9, "Card", text)], round(min(wide, high) * .14)))
+                    _run(["-f", "lavfi", "-i", f"color=0x3A3F47:s={wide * 2}x{high * 2}:r=1",
+                          "-vf", "format=rgb24,ass=card.ass:fontsdir=.", "-frames:v", "1", path], cwd=folder)
+            return made[key]
+
+        def view(number, clock):
+            """One picture as a stream of frames. A card stays still, so that its text can be read."""
+            move = animatic.camera_filter(planned[number], clock) if entries.get(number) else None
+            return "loop=loop=-1:size=1,format=gbrp," + (f"{move},scale={width}:{height}:flags=bicubic" if move else "null")
+
+        def draw(number, target):
+            """Send every frame of one shot to the encoder."""
+            shot, frames = planned[number], planned[number]["end"] - planned[number]["start"]
+            inputs, chain = ["-i", canvas(number)], view(number, "(on-1)")      # the filter counts from 1
+            if shot["transition"] == "black":
+                chain += f",fade=t=in:start_frame=0:nb_frames={shot['blend']}"
+            if number + 1 < len(planned) and planned[number + 1]["transition"] == "black":
+                dark = min(planned[number + 1]["blend"], frames)
+                chain += f",fade=t=out:start_frame={frames - dark}:nb_frames={dark}"
+            graph = f"[0:v]{chain}[v]"
+            if shot["transition"] == "dissolve":        # the shot before holds its last frame and fades away
+                before = planned[number - 1]
+                inputs += ["-i", canvas(number - 1)]
+                graph = (f"[0:v]{chain}[new];[1:v]{view(number - 1, str(before['end'] - before['start'] - 1))},format=gbrap,"
+                         f"fade=t=out:start_frame=0:nb_frames={shot['blend'] + 1}:alpha=1,"
+                         f"trim=start_frame=1:end_frame={shot['blend'] + 1},setpts=PTS-STARTPTS[old];[new][old]overlay=format=gbrp:eof_action=pass[v]")
+            done = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"] + inputs
+                                  + ["-filter_complex", graph, "-map", "[v]", "-frames:v", str(frames), "-f", "rawvideo",
+                                     "-pix_fmt", "rgb24", "-"], stdout=target, stderr=subprocess.PIPE)
+            if done.returncode:
+                raise RuntimeError(f"shot {shot['id']} was not drawn: " + done.stderr[-600:].decode("utf-8", "replace"))
+
+        sound, mix = _animatic_sound(planned, voices, voice, music, float(s.get("music_level", -14)), total, rate, folder)
+        args = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                "-s", f"{width}x{height}", "-framerate", f"{rate.numerator}/{rate.denominator}", "-i", "-"] + sound + mix
+        args += ["-vf", ("ass=marks.ass:fontsdir=.," if events else "") + "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"]
+        args += _video_encode_args("mp4", crf=20)
+        args += ["-ar", "48000", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", out]
+        with open(os.path.join(folder, "encoder.log"), "w+b") as log:
+            encoder = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, cwd=folder)
+            try:
+                for number in range(len(planned)):
+                    draw(number, encoder.stdin)
+                encoder.stdin.close()
+                encoder.wait()
+            except (RuntimeError, OSError):
+                if encoder.poll() is None:
+                    raise
+            finally:
+                if encoder.poll() is None:
+                    encoder.kill()
+                    encoder.wait()
+            if encoder.returncode:
+                log.seek(0)
+                raise RuntimeError("ffmpeg failed: " + log.read()[-800:].decode("utf-8", "replace"))
+    captions, listing = os.path.join(out_dir, "animatic.srt"), os.path.join(out_dir, "timing.json")
+    with open(captions, "w", encoding="utf-8", newline="\n") as f:
+        f.write(animatic.subtitles(planned, ends, rate))
+    report = animatic.timing(planned, ends, rate, missing)
+    with open(listing, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, ensure_ascii=False)
+    result = _video_out(out, "mp4")
+    result["props"].update({"frames": total, "shots": len(planned)})
+    return {"video": result,
+            "subtitle": {"path": captions, "format": "srt", "props": {"cues": sum(1 for shot in planned if shot["dialogue"])}},
+            "timing": {"path": listing, "format": "json", "props": {"frames": total, "shots": len(planned)}}}
 
 
 def video_timeline_loop(inp, s, out_dir):
@@ -2113,7 +2753,27 @@ def video_timeline_trim(inp, s, out_dir):
     start, end = _trim_times(inp, s)
     out = os.path.join(out_dir, "video.mp4")
     before, rest = _seek(_probe(inp), start)
-    args = [*before, "-i", inp]
+    tracks = _tracks(inp)
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        # Where the times have to be found while reading, FFmpeg cannot put captions in time with the picture.
+        captions = [] if rest else _cut_subtitles(tracks["subtitles"], inp, start, end, stage)
+        args = [*before, "-i", inp]
+        for path, _ in captions:
+            args += ["-i", path]
+        args += ["-map", tracks["picture"]]
+        for track in _sounds(tracks):
+            args += ["-map", f"0:{track['index']}"]
+        for n, (_, track) in enumerate(captions):
+            args += ["-map", f"{n + 1}:0", f"-metadata:s:s:{n}", f"language={track['language'] or 'und'}"]
+        if captions:
+            args += ["-c:s", "mov_text"] + _flags("s", [track for _, track in captions])
+        args += _trim_limits(start, end, rest) + _video_encode_args() + [out]
+        _run(args)
+    return {"video": _video_out(out, "mp4")}
+
+
+def _trim_limits(start, end, rest):
+    args = []
     if rest:
         args += ["-ss", f"{rest:.6f}"]
         if end > start:     # -t here sometimes makes FFmpeg wait for itself forever, so let the filters stop
@@ -2121,9 +2781,7 @@ def video_timeline_trim(inp, s, out_dir):
             args += ["-vf", f"trim=end={stop}", "-af", f"atrim=end={stop}"]
     elif end > start:
         args += ["-t", f"{end - start:.4f}"]
-    args += _video_encode_args() + [out]
-    _run(args)
-    return {"video": _video_out(out, "mp4")}
+    return args
 
 
 def video_transform_crop(inp, s, out_dir):
@@ -2134,7 +2792,7 @@ def video_transform_crop(inp, s, out_dir):
     x_expr = "(iw-ow)/2" if x < 0 else str(x)
     y_expr = "(ih-oh)/2" if y < 0 else str(y)
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", f"crop={w}:{h}:{x_expr}:{y_expr}:exact=1"] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", f"crop={w}:{h}:{x_expr}:{y_expr}:exact=1"] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2157,15 +2815,15 @@ def video_transform_reframe(inp, s, out_dir, faces=None):
     out = os.path.join(out_dir, "video.mp4")
     if mode == "pad":
         vf = f"{look}scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:black"
-        _run(["-i", inp, "-vf", vf] + _video_encode_args() + [out])
+        _run(["-i", inp, "-vf", vf] + _video_encode_args() + _keep_tracks(inp) + [out])
     elif mode == "blur":
-        _run(["-i", inp, "-filter_complex", f"[0:v]{look}{_blur_fill(tw, th)}[v]", "-map", "[v]", "-map", "0:a:0?"]
-             + _video_encode_args(crf=19) + [out])
+        _run(["-i", inp, "-filter_complex", f"[0:v]{look}{_blur_fill(tw, th)}[v]", "-map", "[v]"]
+             + _video_encode_args(crf=19) + _keep_tracks(inp, picture=False) + [out])
     elif mode == "follow":
         _follow(inp, faces, look, tw, th, out, out_dir)
     else:
         vf = f"{look}scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos,crop={tw}:{th},setsar=1"
-        _run(["-i", inp, "-vf", vf] + _video_encode_args(crf=19) + [out])
+        _run(["-i", inp, "-vf", vf] + _video_encode_args(crf=19) + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2209,7 +2867,7 @@ def _follow(inp, faces, look, tw, th, out, out_dir):
         edges = [0.0] + [c for c in json.load(f)["cuts_seconds"] if 0 < c < duration] + [duration + 1]
     shots = list(zip(edges, edges[1:]))
     paths = camera.plan(moves, shots, size, frame, centre=0.5 if sideways else 0.42)
-    whole = ["-map", "[v]", "-map", "0:a:0?"] + _video_encode_args(crf=19) + [os.path.abspath(out)]
+    whole = ["-map", "[v]"] + _video_encode_args(crf=19) + _keep_tracks(inp, picture=False) + [os.path.abspath(out)]
     if not any(paths):
         _run(["-i", inp, "-filter_complex", f"[0:v]{look}{_blur_fill(tw, th)}[v]"] + whole)
         return
@@ -2240,7 +2898,7 @@ def video_transform_rotate(inp, s, out_dir):
     vf = {"cw90": "transpose=1", "ccw90": "transpose=2", "180": "hflip,vflip",
           "hflip": "hflip", "vflip": "vflip"}[mode]
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", vf] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", vf] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2260,7 +2918,7 @@ def video_transform_scale(inp, s, out_dir):
     else:
         raise ValueError("provide width, height, or factor")
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", f"scale={expr}:flags=lanczos"] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", f"scale={expr}:flags=lanczos"] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2361,20 +3019,66 @@ def _ff_escape(text):
     return str(text).replace("\\", "\\\\").replace(":", "\\:").replace("'", r"\'\''")
 
 
+def audio_edit_split_pauses(inp, s, out_dir):
+    threshold = float(s.get("threshold_db", -40))
+    minimum = float(s.get("min_duration", 2))
+    padding = float(s.get("padding", 0.1))
+    if not (-90 <= threshold <= 0 and 0.05 <= minimum <= 60 and 0 <= padding <= 30):
+        raise ValueError("check threshold_db, min_duration and padding")
+    out = os.path.join(out_dir, "takes.zip")
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        # Decode once to get a sample clock even for sources without a duration header.
+        source = os.path.join(work, "recording.wav")
+        _run(["-i", inp, "-map", "0:a:0", "-c:a", "pcm_s16le", source])
+        result = audio_analyze_silence(source, {"threshold_db": threshold, "min_duration": minimum}, work)
+        with open(result["silences"]["path"], encoding="utf-8") as f:
+            gaps = json.load(f)["silences"]
+        stage = os.path.join(work, "clips")
+        os.mkdir(stage)
+        takes = []
+        with wave.open(source, "rb") as audio:
+            rate, total = audio.getframerate(), audio.getnframes()
+            first = 0
+            for gap in gaps + [{"start": total / rate, "end": total / rate}]:
+                start = min(total, max(first, round(gap["start"] * rate)))
+                end = min(total, max(start, round(gap["end"] * rate)))
+                pad = min(round(padding * rate), (end - start) // 2)
+                if start > first:
+                    stop = start + pad
+                    name = f"take-{len(takes) + 1:04d}.wav"
+                    audio.setpos(first)
+                    with wave.open(os.path.join(stage, name), "wb") as clip:
+                        clip.setnchannels(audio.getnchannels())
+                        clip.setsampwidth(audio.getsampwidth())
+                        clip.setframerate(rate)
+                        while audio.tell() < stop:
+                            data = audio.readframes(min(65536, stop - audio.tell()))
+                            if not data:
+                                raise ValueError("recording ended before the last take")
+                            clip.writeframesraw(data)
+                    takes.append({"file": name, "start": first / rate, "end": stop / rate})
+                first = end if end == total else end - pad
+        if not takes:
+            raise ValueError("no takes found, try a lower silence threshold")
+        _pack_zip(stage, out, {"takes": takes})
+    return {"archive": {"path": out, "format": "zip",
+                        "props": {"format": "zip", "count": len(takes), "bytes": os.path.getsize(out)}}}
+
+
 def audio_edit_split(inp, s, out_dir):
     seg = max(0.25, float(s.get("segment_seconds", 1.0)))
     fmt = str(s.get("format", "wav")).lower()
     codec, lossy = _audio_codec(fmt, inp)
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
-        pattern = os.path.join(stage, f"part_%04d.{fmt}")
+        pattern = _numbered(stage, f"part_%04d.{fmt}")
         args = ["-i", inp, "-vn", "-f", "segment", "-segment_time", f"{seg:.3f}", "-c:a", codec]
         if lossy:
             _encode_lossy(args, codec, "192k", pattern)
         elif fmt == "flac":
             # Cut straight to FLAC, every part keeps its place in the recording and has no length. Cut to WAV first.
             args[-1] = _probe(inp)["wav_codec"]
-            _run(args + [os.path.join(stage, "part_%04d.wav")])
+            _run(args + [_numbered(stage, "part_%04d.wav")])
             waves = sorted(name for name in os.listdir(stage) if name.endswith(".wav"))
             for at in range(0, len(waves), 50):  # many files a run, within the command line limit of Windows
                 batch = waves[at:at + 50]
@@ -2401,7 +3105,7 @@ def video_frames_extract(inp, s, out_dir):
     look = f"fps={fps}:eof_action=pass," + _sdr(info) + _square(info)
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
-        pattern = os.path.join(stage, f"frame_%04d.{fmt}")
+        pattern = _numbered(stage, f"frame_%04d.{fmt}")
         _run(_picture(inp, info) + ["-vf", look.rstrip(","), "-frames:v", str(max_frames), pattern])
         out = os.path.join(out_dir, "frames.zip")
         files = _pack_zip(stage, out, {"fps": fps, "format": fmt})
@@ -2537,7 +3241,7 @@ def video_timeline_split(inp, s, out_dir):
     seg = max(0.5, float(s.get("segment_seconds", 1.0)))
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
-        pattern = os.path.join(stage, "clip_%04d.mp4")
+        pattern = _numbered(stage, "clip_%04d.mp4")
         args = ["-i", inp, "-f", "segment", "-segment_time", f"{seg:.3f}", "-reset_timestamps", "1",
                 "-segment_time_delta", "0.001",  # rounding can put a cut just after its frame, which skips it
                 "-force_key_frames", f"expr:gte(t,n_forced*{seg:.3f})"]
@@ -2573,7 +3277,19 @@ def _with_directions(text, asked):
     return "\n".join(lines)
 
 
-COLOUR = re.compile(r"(?:[A-Za-z]+|(?:#|0x)?[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?)(?:@(?:0x[0-9A-Fa-f]{2}|\d*\.?\d+))?")
+# a name or 6 or 8 hex digits, then an opacity as FFmpeg writes it. No part can match the same digits two ways,
+# so a long setting is refused at once
+COLOUR = re.compile(r"(?:[A-Za-z]+|(?:#|0x)?[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?)"
+                    r"(?:@(?:0x[0-9A-Fa-f]+|\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))?")
+
+
+def _colour(value, name):
+    """A colour setting, refused unless it is only a colour: FFmpeg would read anything after it as more of the filter."""
+    colour = _long_hex(value)
+    if not COLOUR.fullmatch(colour):
+        raise ValueError(f"{name} {value!r} is not a colour. Use a name such as white or a hex colour such as #ffffff, "
+                         "with @0.5 after it for half opacity")
+    return colour
 
 
 def _rgba(color):
@@ -2641,8 +3357,9 @@ def video_composite_text_overlay(inp, s, out_dir):
     # FFmpeg would draw a Windows line break as two
     text = re.sub("\r\n|[\r\v\f\x85\u2028\u2029]", "\n", str(s.get("text", "Sample Title")))
     size = int(s.get("font_size", 28))
-    color = _long_hex(str(s.get("color", "white")).strip()) or "white"
-    box_color = _long_hex(str(s.get("box_color", "black@0.5")).strip())
+    color = _colour(str(s.get("color", "white")).strip() or "white", "color")
+    box_color = str(s.get("box_color", "black@0.5")).strip()
+    box_color = box_color and _colour(box_color, "box_color")
     pos = s.get("position", "bottom")
     m = int(s.get("margin", 16))
     info = _probe(inp)
@@ -2670,7 +3387,7 @@ def video_composite_text_overlay(inp, s, out_dir):
                     f.write(script)
                 # run inside the folder: relative names need no escaping on any system
                 _run(["-i", os.path.abspath(inp), "-vf", _square(info) + "ass=title.ass:fontsdir=."]
-                     + _video_encode_args() + [out], cwd=stage)
+                     + _video_encode_args() + _keep_tracks(inp) + [out], cwd=stage)
             return {"video": _video_out(out, "mp4")}
     # the margin gives way before the text does
     x_expr, y_expr = (f"'max(0,min({side}-text_{side},{expr}))'" for side, expr in zip("wh", coords[pos]))
@@ -2681,7 +3398,7 @@ def video_composite_text_overlay(inp, s, out_dir):
     if box_color:
         parts += ["box=1", f"boxcolor={box_color}", "boxborderw=8"]
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", _square(info) + "drawtext=" + ":".join(parts)] + _video_encode_args() + [out])
+    _run(["-i", inp, "-vf", _square(info) + "drawtext=" + ":".join(parts)] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2927,9 +3644,7 @@ def video_composite_overlay(inp, s, out_dir):
     args = ["-i", inp] + _picture(ov_path, ov_info) + ["-filter_complex", fc, "-map", "[v]"]
     if info["duration"]:  # a longer overlay would hold the video on its last frame until it ends
         args += ["-t", f"{info['duration']:.3f}"]
-    if info["has_audio"]:
-        args += ["-map", "0:a?"]
-    args += _video_encode_args("mp4") + [out]
+    args += _video_encode_args("mp4") + _keep_tracks(inp, picture=False) + [out]
     _run(args)
     return {"video": _video_out(out, "mp4")}
 
@@ -2945,7 +3660,7 @@ def _reversed_picture(inp, info, folder):
     exact = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p"]
     look = f"{_sdr(info)}{_square(info)}fps={fps:g}:start_time=0,crop=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"
     _run(["-i", inp, "-map", "0:V:0", "-vf", look, *exact, "-g", "1", "-f", "segment",
-          "-segment_time", f"{(frames - 0.5) / fps:.6f}", "-reset_timestamps", "1", os.path.join(folder, "a%05d.mkv")],
+          "-segment_time", f"{(frames - 0.5) / fps:.6f}", "-reset_timestamps", "1", _numbered(folder, "a%05d.mkv")],
          even_frame=False)
     pieces = sorted(name for name in os.listdir(folder) if re.fullmatch(r"a\d+\.mkv", name))
     for name in pieces:
@@ -2966,7 +3681,7 @@ def _reversed_sound(inp, length, folder):
     os.mkdir(audio)
     _run(["-i", inp, "-map", "0:a:0", "-af", f"{SOUND_FROM_START},apad,atrim=end={length:.6f}",
           "-c:a", "pcm_f32le", "-f", "segment", "-segment_time", str(REVERSE_AUDIO_SECONDS),
-          "-reset_timestamps", "1", os.path.join(audio, "%08d.wav"), *_picture_in_play()])
+          "-reset_timestamps", "1", _numbered(audio, "%08d.wav"), *_picture_in_play()])
     listing = os.path.join(audio, "reverse.txt")
     pieces = sorted(os.listdir(audio), reverse=True)
     with open(listing, "w", encoding="ascii") as index:
@@ -3056,8 +3771,8 @@ def video_transform_flatten_360(inp, s, out_dir):
             f.writelines(f"{n / fps:.6f} v360 yaw {wrapped(pan + turn * n / steps):.4f};\n" for n in range(steps + 1))
         look = f"fps={fps:g}:start_time=0,sendcmd=f=turn.cmd,{look}"
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", os.path.abspath(inp), "-map", "0:V:0", "-map", "0:a:0?", "-vf", f"{_sdr(info)}{look},setsar=1",
-          *_video_encode_args("mp4"), os.path.abspath(out)], cwd=out_dir)
+    _run(["-i", os.path.abspath(inp), "-vf", f"{_sdr(info)}{look},setsar=1",
+          *_video_encode_args("mp4"), *_keep_tracks(inp), os.path.abspath(out)], cwd=out_dir)
     if turn:
         os.remove(script)
     return {"video": _video_out(out, "mp4")}
@@ -3130,6 +3845,9 @@ def video_composite_green_screen(inp, s, out_dir, background=None):
     wide, high = _even(_shown_width(info)), _even(info["height"])
     fps = _playback_rate(info)
     still = scene["video_codec"] in ("png", "mjpeg", "webp", "bmp", "tiff") and scene["duration"] < 0.1
+    if still and not _readable_still(background):
+        raise Stop("video.no-background", "the background picture cannot be read: it may be damaged or cut off",
+                   "save the picture again as a JPEG or PNG, or choose a video")
     # A short background starts again, and a picture stays, until the main video ends.
     source = (["-loop", "1", "-framerate", f"{fps:g}"] if still else ["-stream_loop", "-1"]) + ["-i", background]
     graph = (f"[1:V:0]{_sdr(scene)}{_square(scene)}scale={wide}:{high}:force_original_aspect_ratio=increase:flags=lanczos,"
@@ -3232,6 +3950,96 @@ def _ass_script(cues, s, width, height):
 
 
 
+TITLES_FIX = "write each title as a line such as 0:05-0:10 name, its words on the lines below, and an empty line before the next"
+
+
+def _title_faces(font, folder):
+    """Copy the fonts of the titles into a folder. Returns the family and weight of the strong and the light letters, and
+    the characters that each of the two has."""
+    faces, letters = [], []
+    names = [font] * 2 if font else [os.path.join(FILES, name) for name in ("Poppins-ExtraBold.ttf", "Poppins-Medium.ttf")]
+    for number, path in enumerate(names):
+        if not os.path.isfile(path):
+            raise Stop("provider.missing-font", "the title fonts are not downloaded yet", "run: bin/cw add ffmpeg")
+        try:
+            with TTFont(path, fontNumber=0) as face:
+                family = face["name"].getDebugName(1)
+                bold = -1 if "OS/2" in face and face["OS/2"].fsSelection & 32 else 0
+                letters.append(set(face.getBestCmap() or {}))
+        except Exception as exc:
+            raise Stop("video.bad-font", "the font cannot be read", "give a TTF or OTF font") from exc
+        if not family or "," in family or not letters[-1]:
+            raise Stop("video.bad-font", "the font has no usable name or no letters", "give another TTF or OTF font")
+        faces.append((family, bold))
+        shutil.copyfile(path, os.path.join(folder, f"title{number}{os.path.splitext(path)[1].lower()}"))
+    return faces, dict(zip(("Strong", "Light"), letters))
+
+
+def _draw_lines(items, faces, folder, width, height):
+    """Draw every line alone on a black frame, and return where its ink is: left, top, right, bottom."""
+    wide, high = _even(width * 2), _even(max(height, 400))
+    boxes = []
+    for first in range(0, len(items), 100):
+        part = items[first:first + 100]
+        events = [f"Dialogue: 0,{title_cards.stamp(n / 25)},{title_cards.stamp((n + 1) / 25)},{style},,0,0,0,,"
+                  f"{{\\an7\\pos({width // 4},{high // 4})\\fs{size:.2f}\\bord0\\shad0}}{title_cards.escaped(text)}" for n, (style, size, text) in enumerate(part)]
+        with open(os.path.join(folder, "measure.ass"), "w", encoding="utf-8") as f:
+            f.write(title_cards.script(wide, high, faces, events))
+        log = _run(["-f", "lavfi", "-i", f"color=black:s={wide}x{high}:r=25", "-frames:v", str(len(part)), "-vf",
+                    "ass=measure.ass:fontsdir=.,format=gray,bbox=min_val=60", "-f", "null", "-"], cwd=folder)
+        lost = re.findall(r"failed to find any fallback with glyph 0x([0-9A-Fa-f]+)", log)
+        if lost:
+            shown = " ".join(dict.fromkeys(chr(int(code, 16)) for code in lost))
+            raise Stop("video.missing-letters", f"no font on this computer can draw: {shown}", "give a font that has these letters as the font input")
+        found = {int(n): tuple(map(int, box)) for n, *box in re.findall(r"n:(\d+) .*?x1:(-?\d+) x2:(-?\d+) y1:(-?\d+) y2:(-?\d+)", log)}
+        for n, (_, _, text) in enumerate(part):
+            if n not in found:
+                raise Stop("video.missing-letters", f"{text!r} has nothing that can be drawn", "use other words, or give a font that has them")
+            x1, x2, y1, y2 = found[n]
+            boxes.append((x1 - width // 4, y1 - high // 4, x2 + 1 - width // 4, y2 + 1 - high // 4))
+    return boxes
+
+
+def video_composite_titles(inp, s, out_dir, titles=None, font=None):
+    if not titles:
+        raise Stop("video.no-titles", "the text file with the titles is missing", "give it as the titles input: " + TITLES_FIX)
+    info = _probe(inp, exclude_cover_art=True)
+    if not info["has_video"]:
+        raise Stop("video.missing-picture", "this file has no picture to write titles on", "choose a video")
+    length = info["duration"] or _measure(inp)
+    if length <= 0:
+        raise Stop("video.unknown-length", "Cannot read how long the video is", "convert the video to MP4 first")
+    width, height = _shown_width(info) // 2 * 2, info["height"] // 2 * 2
+    if min(width, height) < 64:
+        raise Stop("video.picture-too-small", "the picture must be at least 64 pixels wide and high", "use a larger video")
+    look = {name: _hex(s.get(f"{name}_color", default), f"{name}_color") for name, default in
+            (("accent", "#FFB000"), ("text", "#FFFFFF"), ("second", "#E4E7EC"), ("panel", "#12151C"))}
+    look.update(style=s.get("style", "bar"), animation=s.get("animation", "smooth"), opacity=float(s.get("panel_opacity", 0.8)),
+                size=float(s.get("size", 1)), side=s.get("side", "left"), margin=float(s.get("margin", 8)))
+    out = os.path.join(os.path.abspath(out_dir), "titles.mp4")
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        faces, letters = _title_faces(font, stage)
+        try:
+            listed = title_cards.read_titles(_read_subtitles(titles))
+            notes = title_cards.set_times(listed, length)
+            ruler = title_cards.Ruler(lambda items: _draw_lines(items, faces, stage, width, height),
+                                      lambda style, text: all(ord(char) in letters[style] for char in text if not char.isspace()))
+            events = title_cards.compose(listed, width, height, look, ruler)
+        except title_cards.TitleError as exc:
+            raise Stop("video.bad-titles", str(exc), TITLES_FIX) from exc
+        with open(os.path.join(stage, "titles.ass"), "w", encoding="utf-8") as f:
+            f.write(title_cards.script(width, height, faces, events))
+        sound = ["-c:a", "copy"] if info["audio_codec"] == "aac" else ["-c:a", "aac", "-b:a", "192k"]
+        # run inside the folder: relative names need no escaping on any system
+        _run(["-i", os.path.abspath(inp), "-map", "0:V:0", "-map", "0:a:0?", "-vf",
+              f"{_sdr(info)}{_square(info)}crop={width}:{height}:0:0,ass=titles.ass:fontsdir=."]
+             + _video_encode_args("mp4", crf=19) + sound + [out], cwd=stage)
+    made = _video_out(out, "mp4")
+    made["props"].update(titles=[{"kind": title["kind"], "start": round(title["start"], 2), "end": round(title["end"], 2),
+                                  "words": title["lines"][0]} for title in listed], notes=notes)
+    return {"video": made}
+
+
 def video_subtitle_sync(inp, s, out_dir, video=None):
     if not video:
         raise ValueError("give the video whose soundtrack the captions should follow")
@@ -3251,13 +4059,33 @@ def video_subtitle_sync(inp, s, out_dir, video=None):
     return {"subtitle": {"path": out, "format": fmt, "props": {"format": fmt}}}
 
 
+def video_subtitle_make_readable(inp, s, out_dir):
+    text = _read_subtitles(inp)
+    if os.path.splitext(inp)[1].lower() in (".ass", ".ssa") or text.lstrip().startswith("[Script Info]"):
+        raise Stop("subtitle.unsupported-format", "ASS subtitles place and time their text in ways this cannot keep",
+                   "convert the file to SRT or WebVTT with video.subtitle.convert first")
+    vtt = bool(re.match(r"WEBVTT(?:\s|$)", text))
+    fmt = "vtt" if vtt else "srt"
+    made, report = subtitle_readable.make_readable(
+        text, vtt, int(s.get("max_line_length", 42)), int(s.get("max_lines", 2)),
+        float(s.get("reading_speed", 17)), float(s.get("min_seconds", 1)))
+    out, notes = os.path.join(out_dir, f"readable.{fmt}"), os.path.join(out_dir, "report.json")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(made)
+    with open(notes, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    return {"subtitle": {"path": out, "format": fmt, "props": {"format": fmt}},
+            "report": {"path": notes, "format": "json", "props": {"still_hard_to_read": len(report["still_hard_to_read"])}}}
+
+
 def video_subtitle_burn_in(inp, s, out_dir, subtitle=None):
     sub_path = subtitle or str(s.get("subtitles_path") or "").strip()
     info = _probe(inp)
     if not info["has_video"]:
         raise ValueError("this file has no picture to write captions on")
     out = os.path.join(out_dir, "subtitled.mp4")
-    sound = ["-c:a", "copy"] if info["audio_codec"] == "aac" else ["-c:a", "aac", "-b:a", "192k"]
+    # The words become part of the picture. Subtitle tracks would show them a second time.
+    tracks = _keep_tracks(inp, subtitles=False, copy_aac=True)
     if sub_path:
         empty = _read_subtitles(sub_path).strip() in ("", "WEBVTT")
         with tempfile.TemporaryDirectory(dir=out_dir) as stage:
@@ -3270,7 +4098,7 @@ def video_subtitle_burn_in(inp, s, out_dir, subtitle=None):
                 sub_path = plain
             cues = _parse_subtitles(sub_path, keep_tags=True)
         if empty and subtitle:      # nobody speaks: the video is already right
-            _run(["-i", inp, "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"] + sound + ["-movflags", "+faststart", out])
+            _run(["-i", inp, "-c:v", "copy"] + tracks + ["-movflags", "+faststart", out])
             return {"video": _video_out(out, "mp4")}
     else:
         cues = [(0.0, max(0.5, info["duration"] or 2.0), html.escape(str(s.get("text", "Sample caption"))))]
@@ -3281,8 +4109,8 @@ def video_subtitle_burn_in(inp, s, out_dir, subtitle=None):
             f.write(_ass_script(cues, s, _shown_width(info), info["height"]))
         shutil.copyfile(os.path.join(FILES, "Poppins-ExtraBold.ttf"), os.path.join(stage, "caption.ttf"))
         # run inside the folder: relative names need no escaping on any system
-        _run(["-i", inp, "-map", "0:v:0", "-map", "0:a:0?", "-vf", _square(info) + "ass=captions.ass:fontsdir=."]
-             + _video_encode_args("mp4", crf=19) + sound + [out], cwd=stage)
+        _run(["-i", inp, "-vf", _square(info) + "ass=captions.ass:fontsdir=."]
+             + _video_encode_args("mp4", crf=19) + tracks + [out], cwd=stage)
     return {"video": _video_out(out, "mp4")}
 
 
@@ -3295,6 +4123,39 @@ def video_audio_replace(inp, s, out_dir, audio):
          + ["-af", "apad", "-c:a", "aac", "-b:a", str(s.get("bitrate", "192k")), "-ar", "48000", "-ac", "2",
             "-shortest", "-movflags", "+faststart", out])
     return {"video": _video_out(out, "mp4")}
+
+
+def video_generate_chart_race(inp, s, out_dir):
+    width = _even(int(s.get("width", 1280)))
+    height = _even(int(s.get("height", 720)))
+    fps = int(s.get("fps", 30))
+    background = str(s.get("background", "#10121a"))
+    try:
+        names, moments, rows = chart_race.read_table(inp)
+        drawing, total = chart_race.script(
+            names, moments, rows, width=width, height=height, fps=fps, background=background,
+            bars=int(s.get("bars", 10)), seconds_per_row=float(s.get("seconds_per_row", 1.0)),
+            hold=float(s.get("hold", 1.5)), title=str(s.get("title", "")), prefix=str(s.get("prefix", "")),
+            suffix=str(s.get("suffix", "")), decimals=int(s.get("decimals", 0)), colors=str(s.get("colors", "")),
+            text_color=str(s.get("text_color", "#ffffff")), font=CAPTION_FONT)
+        chart_race.ass_color(background)
+    except ValueError as exc:
+        raise Stop("video.bad-table", str(exc),
+                   "give a CSV with the time in the first column and one column of numbers for each bar")
+    except OverflowError as exc:
+        raise Stop("video.too-long", str(exc), "use fewer rows or fewer seconds per row")
+    out = os.path.join(out_dir, "chart-race.mp4")
+    canvas = f"color=c=0x{_long_hex(background)[1:]}:size={width}x{height}:rate={fps}"
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        with open(os.path.join(stage, "race.ass"), "w", encoding="utf-8") as f:
+            f.write(drawing)
+        shutil.copyfile(os.path.join(FILES, "Poppins-ExtraBold.ttf"), os.path.join(stage, "race.ttf"))
+        # run inside the folder: relative names need no escaping on any system
+        _run(["-f", "lavfi", "-i", canvas, "-vf", "ass=race.ass:fontsdir=.", "-frames:v", str(total)]
+             + _video_encode_args("mp4", crf=19) + [out], cwd=stage)
+    result = _video_out(out, "mp4")
+    result["props"].update({"bars": len(names), "rows": len(rows)})
+    return {"video": result}
 
 
 def video_generate_audiogram(inp, s, out_dir, cover=None):
@@ -3310,6 +4171,9 @@ def video_generate_audiogram(inp, s, out_dir, cover=None):
     wave_w, wave_h = bars * pitch, _even(short * 0.26)
     args = ["-i", inp]
     if cover:
+        if not _readable_still(cover):
+            raise Stop("video.bad-cover", "the cover picture cannot be read: it may be damaged or cut off",
+                       "save the cover again as a JPEG or PNG, or leave it out")
         side = _even(short * 0.52)
         args += ["-loop", "1", "-framerate", "30", "-t", f"{seconds:.3f}", "-i", cover]
         scene = (f"[1:v]split[a][b];[a]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
@@ -3529,13 +4393,11 @@ def video_color_apply_lut(inp, s, out_dir):
     out = os.path.join(out_dir, "graded.mp4")
     if intensity >= 0.999:
         vf = f"lut3d=file={ff_lut}"
-        _run(["-i", inp, "-vf", vf] + _video_encode_args("mp4") + [out])
+        _run(["-i", inp, "-vf", vf] + _video_encode_args("mp4") + _keep_tracks(inp) + [out])
     else:
         fc = f"[0:v]split[orig][grade];[grade]lut3d=file={ff_lut}[graded];[graded][orig]blend=all_expr='A*{intensity:.3f}+B*{1.0 - intensity:.3f}'[v]"
         args = ["-i", inp, "-filter_complex", fc, "-map", "[v]"]
-        if _probe(inp)["has_audio"]:
-            args += ["-map", "0:a?"]
-        args += _video_encode_args("mp4") + [out]
+        args += _video_encode_args("mp4") + _keep_tracks(inp, picture=False) + [out]
         _run(args)
     return {"video": _video_out(out, "mp4")}
 
@@ -3762,7 +4624,7 @@ def video_frames_assemble(zip_path, s, out_dir):
                         _run(["-i", src, "-frames:v", "1", dst])
                     except RuntimeError:
                         raise ValueError(UNREADABLE.format(entry.filename)) from None
-        pattern = os.path.join(stage, f"frame_%06d{ext}")
+        pattern = _numbered(stage, f"frame_%06d{ext}")
         out = os.path.join(out_dir, "assembled.mp4")
         # The first frame sets the size. Frames of another shape are fitted inside it, not stretched.
         first = _probe(pattern % 1)
@@ -4226,7 +5088,7 @@ def video_frames_to_sprite_sheet(inp, s, out_dir):
 
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
-        pattern = os.path.join(stage, "frame_%03d.png")
+        pattern = _numbered(stage, "frame_%03d.png")
         select = "+".join(f"eq(n,{index})" for index in indices)
         vf = (
             f"select='{select}',{_square(info)}{_sdr(info)}"
@@ -4254,7 +5116,7 @@ def video_frames_to_sprite_sheet(inp, s, out_dir):
             )
             _run([
                 "-framerate", "1",
-                "-i", os.path.join(sheet_dir, "tile_%03d.png"),
+                "-i", _numbered(sheet_dir, "tile_%03d.png"),
                 "-vf", f"format=rgba,{tile}",
                 "-frames:v", "1",
                 out_png,
@@ -4451,12 +5313,12 @@ def video_timeline_auto_clip(inp, s, out_dir):
             if not segments:
                 raise Stop("video.clip-silent", "removing pauses would leave nothing, because this window is silent",
                            "choose a window where someone is speaking")
-    width, height = info["width"], info["height"]
+    width, height = _shown_width(info), info["height"]
     filters = []
     for index, (seg_start, seg_end) in enumerate(segments):
         a, b = start + seg_start, start + seg_end
         zoom = clipping.PUNCH_ZOOM if punch_in and index % 2 == 1 else 1.0
-        picture = f"[0:v]trim=start={a:.4f}:end={b:.4f},setpts=PTS-STARTPTS"
+        picture = f"[0:v]trim=start={a:.4f}:end={b:.4f},{_square(info)}setpts=PTS-STARTPTS"
         if zoom > 1.0:
             picture += (f",scale=trunc(iw*{zoom}/2)*2:trunc(ih*{zoom}/2)*2:flags=lanczos,"
                         f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
@@ -4594,16 +5456,23 @@ def video_audio_match_mix(inp, s, out_dir, reference=None, blueprint=None):
     return {"video": result}
 
 
+def video_frames_time_slice(inp, s, out_dir):
+    return time_slice_mod.render_time_slice(inp, s, out_dir, FFMPEG, _probe, _sdr, _square, Stop)
+
+
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
+    "audio.analyze.mono-compatibility": ("audio", audio_analyze_mono_compatibility),
     "audio.analyze.clipping": ("audio", audio_analyze_clipping),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
     "audio.analyze.spectrogram": ("audio", audio_analyze_spectrogram),
     "audio.analyze.waveform": ("audio", audio_analyze_waveform),
+    "audio.edit.bleep": ("audio", audio_edit_bleep),
     "audio.edit.concat": ("audio", audio_edit_concat),
     "audio.edit.fade": ("audio", audio_edit_fade),
     "audio.edit.pitch-shift": ("audio", audio_edit_pitch_shift),
     "audio.edit.remove-silence": ("audio", audio_edit_remove_silence),
+    "audio.edit.split-pauses": ("audio", audio_edit_split_pauses),
     "audio.edit.split": ("audio", audio_edit_split),
     "audio.edit.tempo": ("audio", audio_edit_tempo),
     "audio.edit.trim": ("audio", audio_edit_trim),
@@ -4650,13 +5519,16 @@ HANDLERS = {
     "video.composite.green-screen": ("video", video_composite_green_screen),
     "video.composite.before-after": ("video", video_composite_before_after),
     "video.composite.stack": ("video", video_composite_stack),
+    "video.composite.titles": ("video", video_composite_titles),
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),
+    "video.effects.frame-screen": ("video", video_effects_frame_screen),
     "video.effects.hide-areas": ("video", video_effects_hide_areas),
     "video.encode.change-frame-rate": ("video", video_encode_change_fps),
     "video.encode.package-stream": ("video", video_encode_package_stream),
     "video.encode.compress": ("video", video_encode_compress),
+    "video.encode.fit-size": ("video", video_encode_fit_size),
     "video.format.convert": ("video", video_format_convert),
     "video.format.to-animation": ("video", video_format_to_animation),
     "video.restore.clean-up": ("video", video_restore_clean_up),
@@ -4665,11 +5537,15 @@ HANDLERS = {
     "video.frames.extract": ("video", video_frames_extract),
     "video.frames.thumbnail": ("video", video_frames_thumbnail),
     "video.frames.to-sprite-sheet": ("video", video_frames_to_sprite_sheet),
+    "video.frames.time-slice": ("video", video_frames_time_slice),
+    "video.generate.animatic": ("shots", video_generate_animatic),
     "video.generate.audiogram": ("audio", video_generate_audiogram),
+    "video.generate.chart-race": ("table", video_generate_chart_race),
     "video.stabilize.deshake": ("video", video_stabilize_deshake),
     "video.subtitle.add-track": ("video", video_subtitle_add_track),
     "video.subtitle.burn-in": ("video", video_subtitle_burn_in),
     "video.subtitle.convert": ("subtitle", video_subtitle_convert),
+    "video.subtitle.make-readable": ("subtitle", video_subtitle_make_readable),
     "video.subtitle.sync": ("subtitle", video_subtitle_sync),
     "video.timeline.apply-edit-blueprint": ("video", video_timeline_apply_edit_blueprint),
     "video.timeline.auto-clip": ("video", video_timeline_auto_clip),
@@ -4702,7 +5578,11 @@ def invoke(params):
         raise LookupError(capability)
     port, fn = HANDLERS[capability]
     inputs = {name: ref["path"] for name, ref in params["inputs"].items()}
-    return {"outputs": fn(inputs.pop(port), params.get("settings") or {}, params["output_dir"], **inputs)}
+    source = inputs.pop(port)
+    outputs = fn(source, params.get("settings") or {}, params["output_dir"], **inputs)
+    if port == "video":
+        _name_lost_tracks(source, outputs)
+    return {"outputs": outputs}
 
 
 def describe(_params):
@@ -4737,7 +5617,7 @@ def main():
         except LookupError as exc:
             response = _error(request_id, "provider.unsupported",
                               f"ffmpeg does not implement {exc}", "check the bindings in machine.yaml")
-        except Stop as exc:
+        except (Stop, animatic.Stop) as exc:
             response = _error(request_id, exc.code, str(exc), exc.fix)
         except Exception as exc:
             response = _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}",

@@ -1,0 +1,21 @@
+source: github.com/d2lang/d2
+name: D2
+discovered: '2026-12-30'
+via:
+- contributor
+language: Go
+license: MPL-2.0
+forms:
+- cli
+- library
+integration: cli
+install: https://github.com/d2lang/d2/releases
+activity:
+  stars: 26329
+  last_push: '2026-12-30'
+  latest_release: v0.12.1
+  archived: false
+status: integrated
+selected_for:
+- design.diagram.from-text
+notes: 'design: Diagrams from text, as one program without a browser. Several automatic layouts and a hand-drawn look.'
