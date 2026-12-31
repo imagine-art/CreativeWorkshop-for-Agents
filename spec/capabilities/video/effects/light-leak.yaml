@@ -1,0 +1,47 @@
+capability: video.effects.light-leak
+version: 1.0.0
+summary: Add film light leaks to a video, soft coloured light that drifts in from the edges, pulses and fades.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  style:
+    type: string
+    enum: [amber, red-orange, blue-violet, rainbow]
+    default: amber
+    description: colours of the light
+  strength:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.5
+    description: how bright the light gets; 0 adds none
+  frequency:
+    type: number
+    minimum: 0.05
+    maximum: 2
+    default: 0.3
+    description: leaks per second; 0.3 is about one every three seconds
+  side:
+    type: string
+    enum: [left, right, top, bottom, random]
+    default: random
+    description: edge that the light comes from
+  softness:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.6
+    description: from bands with a clear edge (0) to a wide glow (1)
+  seed:
+    type: integer
+    minimum: 0
+    maximum: 2147483647
+    default: 1
+    description: another number gives other leaks at other moments
+deterministic: true

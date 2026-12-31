@@ -45,6 +45,7 @@ import slideshow as slides  # noqa: E402
 import chart_race  # noqa: E402
 import frame_screen as framing  # noqa: E402
 import fit_size as fitting  # noqa: E402
+import light_leak  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import time_slice as time_slice_mod  # noqa: E402
@@ -1775,6 +1776,10 @@ def video_effects_hide_areas(inp, s, out_dir, areas):
         _run_with_pictures(args + _video_encode_args(crf=19) + _keep_tracks(inp, picture=False) + [staged], masks, work, coverage, offset, 90000 // rate)
         os.replace(staged, out)
     return {"video": _video_out(out, "mp4")}
+
+
+def video_effects_light_leak(inp, s, out_dir):
+    return light_leak.render(inp, s, out_dir, sys.modules[__name__])
 
 
 def video_encode_change_fps(inp, s, out_dir):
@@ -5579,6 +5584,7 @@ HANDLERS = {
     "video.effects.fade": ("video", video_effects_fade),
     "video.effects.frame-screen": ("video", video_effects_frame_screen),
     "video.effects.hide-areas": ("video", video_effects_hide_areas),
+    "video.effects.light-leak": ("video", video_effects_light_leak),
     "video.encode.change-frame-rate": ("video", video_encode_change_fps),
     "video.encode.package-stream": ("video", video_encode_package_stream),
     "video.encode.compress": ("video", video_encode_compress),
