@@ -1,0 +1,43 @@
+capability: font.edit.metrics
+version: 1.0.0
+summary: Adjust a font's vertical line-height metrics (ascender, descender, line gap) and uniform horizontal tracking while preserving glyph outlines.
+inputs:
+  font: { type: Font, primary: true }
+outputs:
+  font: { type: Font, primary: true }
+settings:
+  line_height_scale:
+    type: number
+    minimum: 0.5
+    maximum: 2.5
+    default: 1.0
+    description: multiplier applied to vertical ascender and descender metrics (1.0 leaves vertical metrics unchanged)
+  ascender_delta:
+    type: integer
+    minimum: -2000
+    maximum: 2000
+    default: 0
+    description: additional font-unit offset added to ascender after scaling
+  descender_delta:
+    type: integer
+    minimum: -2000
+    maximum: 2000
+    default: 0
+    description: additional font-unit offset added to descender (negative values deepen the descender)
+  line_gap:
+    type: integer
+    minimum: -1
+    maximum: 2000
+    default: -1
+    description: explicit line gap in font units (-1 keeps the font's existing line gap)
+  tracking:
+    type: integer
+    minimum: -500
+    maximum: 1000
+    default: 0
+    description: uniform letter-spacing in font units, added after every glyph that has a width
+  use_typo_metrics:
+    type: boolean
+    default: true
+    description: set OS/2 fsSelection bit 7 (USE_TYPO_METRICS) so browsers and OSes render consistent line heights (fonts with an OS/2 table older than version 2 cannot carry it)
+deterministic: true

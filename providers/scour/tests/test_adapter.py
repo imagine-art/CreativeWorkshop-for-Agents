@@ -1080,5 +1080,8 @@ class TestScourAdapter(unittest.TestCase):
         self.assertEqual((props["width"], props["elements"], props["colors"]), ("200", 2, 2))
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_svg_validate import SvgValidateTests  # noqa: E402, F401
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,22 @@
+source: github.com/psd-tools/psd-tools
+name: psd-tools
+discovered: '2026-12-29'
+via:
+- contribution:image.layers.export
+language: Python
+license: MIT
+forms:
+- library
+- cli
+integration: library
+install: pip install psd-tools[composite]
+activity:
+  stars: 1505
+  last_push: '2026-12-27'
+  latest_release: 1.29.0
+  archived: false
+status: integrated
+selected_for:
+- image.layers.export
+notes: 'Reads PSD layers with their masks, groups, clipping, blend modes and effects, and renders them without
+  Photoshop. Drop shadows, strokes and overlays are drawn; glows, bevels and satin are not yet.'
