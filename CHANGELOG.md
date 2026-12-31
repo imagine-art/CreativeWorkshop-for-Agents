@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `audio.analyze.delivery-check` says whether a recording meets the levels for Apple Podcasts, audiobooks on Audible or broadcast, and how to fix what fails.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
 - Fading and trimming MP3 and AAC recordings that do not store their length work. Before, a fade-out could silence the last seconds or do nothing, and a trim near the end could be refused.
 - Moving a mono recording to the left or right keeps it as loud as it was. The whole recording became 3 dB quieter before, even for the smallest move.

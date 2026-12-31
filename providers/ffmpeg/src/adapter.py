@@ -30,6 +30,7 @@ import bleep as bleeps  # noqa: E402
 import camera  # noqa: E402
 import color_look  # noqa: E402
 import color_scopes  # noqa: E402
+import delivery  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
 import subtitle_readable  # noqa: E402
@@ -489,6 +490,29 @@ def audio_analyze_loudness(inp, s, out_dir):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return {"loudness": {"path": path, "format": "json", "props": data}}
+
+
+def audio_analyze_delivery_check(inp, s, out_dir):
+    info = _probe(inp)
+    if not info["has_audio"]:
+        raise Stop("audio.no-sound", "this file has no sound to check", "give a recording or a video that has sound")
+    destination = s.get("destination", "apple-podcasts")
+    loudness = audio_analyze_loudness(inp, {}, out_dir)["loudness"]["props"]
+    os.remove(os.path.join(out_dir, "loudness.json"))
+    measured = {**loudness, **delivery.levels(FFMPEG, inp, info["sample_rate"]), "sample_rate": info["sample_rate"]}
+    checks = delivery.checks(destination, measured)
+    report = {"ready": all(check["ok"] for check in checks), "destination": destination, "checks": checks,
+              "measured": {name: measured[name] for name in ("integrated_lufs", "true_peak_dbtp", "peak_db", "rms_db",
+                                                           "noise_floor_db", "sample_rate", "duration")},
+              "rules": delivery.DESTINATIONS[destination]["source"]}
+    failed = [check for check in checks if not check["ok"]]
+    if failed and s.get("on_fail", "report") == "stop":
+        raise Stop("audio.not-ready", "; ".join(f"{c['check']} is {c['found']}, needs {c['needs']}" for c in failed),
+                   "; ".join(c["fix"] for c in failed))
+    path = os.path.join(out_dir, "delivery-check.json")
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2)
+    return {"report": {"path": path, "format": "json", "props": {"ready": report["ready"], "destination": destination}}}
 
 
 def audio_analyze_mono_compatibility(inp, s, out_dir):
@@ -5517,6 +5541,7 @@ def video_frames_time_slice(inp, s, out_dir):
 HANDLERS = {
     "audio.analyze.loudness": ("audio", audio_analyze_loudness),
     "audio.analyze.mono-compatibility": ("audio", audio_analyze_mono_compatibility),
+    "audio.analyze.delivery-check": ("audio", audio_analyze_delivery_check),
     "audio.analyze.clipping": ("audio", audio_analyze_clipping),
     "audio.analyze.silence": ("audio", audio_analyze_silence),
     "audio.analyze.spectrogram": ("audio", audio_analyze_spectrogram),

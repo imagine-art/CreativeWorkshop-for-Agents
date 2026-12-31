@@ -101,6 +101,7 @@ for Windows and other clients.
 | Which language is spoken in a recording | `audio.transcribe.detect-language` |
 | Captions where each word lights up | `video.subtitle.burn-in --subtitle words.vtt --style highlight --font-size 0` |
 | Will Reels, Shorts and TikTok accept this video? | `video.analyze.social-ready` |
+| Is this recording loud and quiet enough for a podcast, audiobook or broadcast? | `audio.analyze.delivery-check` |
 | Vertical 9:16 crop that follows people's faces | `video.transform.reframe-smart` |
 | 9:16 vertical Reel / TikTok / Shorts, whole picture over blur | `video.social.vertical-reel` |
 | Video compression with web fast-start | `video.encode.compress` |
