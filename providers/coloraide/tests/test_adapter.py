@@ -18,6 +18,7 @@ import adapter  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_palettes import PaletteTests  # noqa: E402,F401
+from test_palette_title import PaletteTitleTests  # noqa: E402,F401
 
 
 class Adapter(unittest.TestCase):
