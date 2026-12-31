@@ -4112,6 +4112,12 @@ def _from_the_start(text, ext):
     return cue.sub(fix, text)
 
 
+def _caption_count(text, fmt):
+    if fmt == "ass":
+        return sum(line.startswith("Dialogue:") for line in text.splitlines())
+    return sum(1 for line in text.splitlines() if CUE_TIMES.match(line))
+
+
 def video_subtitle_extract(inp, s, out_dir):
     fmt = s.get("format", "srt")
     tracks = _tracks(inp)["subtitles"]
@@ -4132,17 +4138,19 @@ def video_subtitle_extract(inp, s, out_dir):
         raw = os.path.join(stage, "track" + ext)
         _run(["-i", inp, "-map", f"0:{track['index']}", "-c:s", codec, "-avoid_negative_ts", "disabled", raw])
         text = _from_the_start(_read_subtitles(raw), ext)
-        lines = [line for line in text.split("\n") if (line.startswith("Dialogue:") if ext == ".ass" else CUE_TIMES.match(line))]
-        if not lines:
-            raise Stop("video.no-subtitles", f"subtitle track {_name_subtitles(number, track)} is empty",
-                       "choose another one with track, or make subtitles from the speech with video.subtitle.generate")
-        with open(raw, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-        if ext == "." + fmt:
-            os.replace(raw, out)
-        else:
-            video_subtitle_convert(raw, {"format": fmt}, out_dir)
-    props = {"format": fmt, "track": number, "language": track["language"] or "und", "captions": len(lines)}
+        count = _caption_count(text, ext[1:])
+        if count:
+            with open(raw, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            if ext != "." + fmt:
+                # An ASS drawing can disappear when saved as plain text. Count what the reader receives.
+                raw = video_subtitle_convert(raw, {"format": fmt}, stage)["subtitle"]["path"]
+                count = _caption_count(_read_subtitles(raw), fmt)
+        if not count:
+            raise Stop("video.no-subtitles", f"subtitle track {_name_subtitles(number, track)} has no captions in {fmt.upper()}",
+                       "choose another track, or use ASS to keep drawings")
+        os.replace(raw, out)
+    props = {"format": fmt, "track": number, "language": track["language"] or "und", "captions": count}
     asked = s.get("language")
     others = [_name_subtitles(n, other) for n, other in enumerate(tracks, 1)
               if n != number and (not asked or _language(other["language"]) == _language(asked))]

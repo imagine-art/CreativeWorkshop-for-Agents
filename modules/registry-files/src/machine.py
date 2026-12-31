@@ -35,7 +35,7 @@ MEANS = {
     "tts": "aloud", "voiceover": "aloud",
     "caption my": "add caption", "caption this": "add caption", "caption a": "add caption",
     "subtitle my": "add caption", "subtitle this": "add caption", "subtitle a": "add caption",
-    "make subtitles": "transcribe speech", "create subtitles": "transcribe speech", "subtitles for": "transcribe speech",
+    "make subtitles for": "transcribe speech", "create subtitles for": "transcribe speech",
     "remove noise": "denoise", "speed up": "speed", "slow down": "speed", "file size": "compress shrink", "color blind": "simulate cvd",
     "smaller": "resize compress shrink", "shrink": "compress", "reduce": "compress", "bigger": "scale resize",
     "vertical": "reframe vertical", "portrait": "reframe vertical", "caption": "subtitle", "subs": "subtitle",

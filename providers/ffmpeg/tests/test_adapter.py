@@ -6304,6 +6304,21 @@ class SubtitleExtractTests(VideoFixture):
         self.assertEqual(props["captions"], 1)
         self.assertIn("Open", self.take(path)[0])
 
+    def test_caption_count_matches_the_saved_file_after_converting_ass(self):
+        styled = ("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                  "Dialogue: 0,0:00:00.00,0:00:00.80,Default,,0,0,0,,First\n"
+                  "Dialogue: 0,0:00:01.00,0:00:01.80,Default,,0,0,0,,{\\p1}m 0 0 l 5 5{\\p0}\n"
+                  "Dialogue: 0,0:00:02.00,0:00:02.80,Default,,0,0,0,,Last\n")
+        path = self.video("drawing.mkv", ("ass", styled, {}))
+        for fmt in ("srt", "vtt"):
+            with self.subTest(format=fmt):
+                text, props = self.take(path, format=fmt)
+                self.assertIn("First", text)
+                self.assertIn("Last", text)
+                self.assertEqual(props["captions"], text.count("-->"))
+        self.assertEqual(self.take(path, format="ass")[1]["captions"], 3)
+
     def test_takes_the_track_with_all_the_words_unless_told_otherwise(self):
         def words(text):
             return f"1\n00:00:00,200 --> 00:00:01,200\n{text}\n"
