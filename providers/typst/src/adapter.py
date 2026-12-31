@@ -177,6 +177,8 @@ def crossword(inp, s, out_dir):
 
 
 def invoke(params):
+    if params["capability"].split("@")[0] == "document.generate.greeting-card":
+        return {"outputs": greeting_card(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if params["capability"].split("@")[0] == "document.generate.labels":
         return {"outputs": labels(params)}
     if params["capability"].split("@")[0] == "document.generate.photo-calendar":
@@ -200,6 +202,14 @@ def invoke(params):
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": getattr(typst, "__version__", "0.15.2"),
             "bindings": [f"{k}@1" for k in HANDLERS]}
+
+
+def greeting_card(inputs, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import greeting_card as cards
+    photos = {"front": inputs["photo"]["path"], "inside_left": (inputs.get("inside_photo") or {}).get("path"),
+              "back": (inputs.get("back_photo") or {}).get("path")}
+    return cards.write(photos, s, out_dir, (inputs.get("font") or {}).get("path"), UNDATED, _language)
 
 
 METHODS = {"describe": describe, "invoke": invoke}
