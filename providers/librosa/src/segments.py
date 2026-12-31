@@ -5,6 +5,7 @@ import os
 import warnings
 
 import librosa
+import fit_music
 import numpy as np
 
 
@@ -62,6 +63,8 @@ def analyze(y, sr, settings, out_dir):
     duration = float(len(y)) / float(sr) if sr > 0 else 0.0
     if duration <= 0.0 or len(y) == 0:
         raise ValueError("audio recording is empty")
+    if float(np.abs(y).max()) < 1e-4:
+        raise fit_music.Stop("audio.silent", "the recording is silent", "choose a file with sound")
 
     hop = 512
     with warnings.catch_warnings():
