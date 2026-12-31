@@ -1,7 +1,9 @@
 """rapidocr provider: offline image OCR and searchable PDF generation using PP-OCRv4 ONNX."""
 import json
+import math
 import os
 import sys
+from array import array
 from collections import Counter
 from difflib import SequenceMatcher
 
@@ -20,11 +22,26 @@ def _engine():
     return _OCR
 
 
+def _from_32bit(image):
+    """32-bit grays as 16-bit ones: whole numbers 0 to 65535, or decimals from 0 (black) to 1 (white)."""
+    low, high = image.getextrema()
+    if image.mode == "I":
+        if low < 0 or high > 65535:
+            raise ValueError("this picture has whole-number values outside 0 to 65535, so it cannot be read as a "
+                             "16-bit gray. Save it as an unsigned 16-bit TIFF")
+        return image.convert("I;16")
+    # The extrema skip values that are not a number; one of those spoils the sum.
+    if not (math.isfinite(sum(array("f", image.tobytes()))) and low >= -0.125 and high <= 2.0):
+        raise ValueError("this picture's float values are not all between -0.125 and 2: 0 is black and 1 is white. "
+                         "Save it with values from 0 to 1, or as a 16-bit TIFF")
+    return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")     # both conversions clip
+
+
 def _load(path):
     """Hand the engine what it misreads as an upright 8-bit image.
 
     It ignores the EXIF orientation tag, so boxes would not fit what viewers show, reads CMYK as RGBA,
-    and clips 16-bit grey to white.
+    clips 16-bit grey to white, and cannot read 32-bit grey at all.
     """
     with Image.open(path) as im:
         tagged = im.getexif().get(ExifTags.Base.Orientation, 1) != 1
@@ -32,6 +49,8 @@ def _load(path):
             im = ImageOps.exif_transpose(im)
         if im.mode == "CMYK":
             return im.convert("RGB")
+        if im.mode in ("I", "F"):
+            im = _from_32bit(im)
         if im.mode.startswith("I;16"):
             return Image.fromarray((np.asarray(im) >> 8).astype(np.uint8))
         return im if tagged else path

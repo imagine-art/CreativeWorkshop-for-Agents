@@ -1,0 +1,21 @@
+source: github.com/rism-digital/verovio
+name: Verovio
+discovered: '2026-12-30'
+via:
+- contributor
+language: C++
+license: LGPL-3.0-or-later
+forms:
+- library
+- cli
+integration: library
+install: pip install verovio
+activity:
+  stars: 1011
+  last_push: '2026-12-28'
+  latest_release: 6.5.0
+  archived: false
+status: integrated
+selected_for:
+- design.typeset.sheet-music
+notes: 'design: Engraves MusicXML, MEI, ABC and Humdrum as SVG, with its own music fonts and transposition.'

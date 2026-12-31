@@ -1,0 +1,23 @@
+capability: video.generate.travel-map
+version: 1.0.0
+summary: Make a travel map video from a list of places, with a plane, car, train or ship that draws the route.
+inputs:
+  stops: { type: Text, primary: true, description: "one place on each line, in order: a city such as Lahore or Paris, France; the way to get there before it, such as train: Ankara; other places as Camp @ 35.88, 76.51 (north, then east); = gives another name to show" }
+  font:  { type: Font, optional: true, description: "font for the names, for letters that the built-in fonts do not have" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  travel_by:       { type: string, enum: [plane, car, bus, train, ship, bike, walk], default: plane, description: "how to travel when a line does not say it" }
+  title:           { type: string, default: "", description: "words above the map" }
+  style:           { type: string, enum: [light, dark, vintage], default: light, description: "colours of the map" }
+  color:           { type: string, default: "#e4572e", description: "colour of the route and the vehicle as hex" }
+  camera:          { type: string, enum: [follow, still], default: follow, description: "follow the vehicle, or show the whole journey all the time" }
+  distance:        { type: string, enum: [km, miles, "off"], default: km, description: "counter for the distance; it adds up the shortest ways over the globe, not the roads" }
+  countries:       { type: boolean, default: true, description: "write the names of countries, in English" }
+  seconds_per_leg: { type: number, minimum: 0.5, maximum: 30.0, default: 3.0, description: "seconds from one place to the next" }
+  pause:           { type: number, minimum: 0.0, maximum: 10.0, default: 0.7, description: "seconds at each place" }
+  hold:            { type: number, minimum: 0.0, maximum: 30.0, default: 2.0, description: "seconds that the whole journey stays on screen at the end" }
+  width:           { type: integer, minimum: 320, maximum: 3840, default: 1280, description: "video width in pixels; an odd number becomes one less" }
+  height:          { type: integer, minimum: 240, maximum: 3840, default: 720, description: "video height in pixels; an odd number becomes one less" }
+  fps:             { type: integer, minimum: 10, maximum: 60, default: 30, description: "frames per second" }
+deterministic: true

@@ -1,0 +1,15 @@
+capability: design.typeset.math
+version: 1.0.0
+summary: Draw math formulas and equations written in LaTeX as sharp graphics. For slides, worksheets, posts and videos, with steps lined up at the equals sign.
+inputs:
+  source: { type: Any, primary: true, description: "a text or .tex file with one formula on each line, or a sentence with formulas between $ signs" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the formulas, with their letters as outlines" }
+settings:
+  color:      { type: string, default: "#000000", description: "colour of the formulas, as hex; \\color{red} in a formula changes a part" }
+  background: { type: string, default: transparent, description: "a hex colour, or transparent" }
+  align:      { type: string, enum: [auto, center, left, relation], default: auto, description: "relation puts the first = or other relation of every line below each other; auto does so when every line has one, and centres otherwise" }
+  numbers:    { type: boolean, default: false, description: "write (1), (2), (3) next to the lines" }
+  size:       { type: integer, minimum: 8, maximum: 400, default: 48, description: "letter size in pixels" }
+  margin:     { type: integer, minimum: 0, maximum: 1000, default: 24, description: "empty space around the formulas in pixels" }
+deterministic: true

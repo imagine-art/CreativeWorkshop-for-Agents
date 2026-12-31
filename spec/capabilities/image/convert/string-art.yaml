@@ -1,0 +1,14 @@
+capability: image.convert.string-art
+version: 1.0.0
+title: Make string art instructions from a picture
+summary: Turn a portrait or simple picture into a round nail-and-thread design, with a preview, a nail template and the order to wind the thread.
+inputs:
+  image: { type: Image, primary: true, description: "one clear subject with strong light and shade; the centre square is used" }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with preview.png, template.svg, the numbered nail ring, steps.txt, the nails to wind between in order, and report.json" }
+settings:
+  nails:    { type: integer, minimum: 60, maximum: 360, default: 200, description: "nails around the ring" }
+  lines:    { type: integer, minimum: 50, maximum: 6000, default: 2000, description: "most straight runs of thread; it stops earlier when more would not help" }
+  diameter: { type: integer, minimum: 150, maximum: 1500, default: 400, description: "ring size in millimetres" }
+  strength: { type: integer, minimum: 5, maximum: 60, default: 18, description: "how much one thread darkens the board, in percent; lower for finer thread" }
+deterministic: true

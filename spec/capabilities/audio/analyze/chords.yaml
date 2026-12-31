@@ -1,0 +1,12 @@
+capability: audio.analyze.chords
+version: 1.0.0
+summary: Find the chords of a song with their times, as data and as a chord sheet to play along with.
+inputs:
+  audio: { type: Audio, primary: true, description: "a song or an instrument that plays chords; drums and singing may be in it" }
+outputs:
+  chords: { type: Data, primary: true, description: "every chord with its start, end, root, kind and notes, and how long each one sounds in total" }
+  sheet: { type: Text, description: "the same chords to read, four in a line with their times" }
+settings:
+  sevenths: { type: boolean, default: false, description: "also tell seventh chords such as G7, Cmaj7 and Am7 apart; useful for jazz and soul, less steady for busy rock songs" }
+  shortest: { type: number, minimum: 0.1, maximum: 10, default: 0.5, description: "the shortest chord in seconds; raise it when passing notes make too many changes" }
+deterministic: true

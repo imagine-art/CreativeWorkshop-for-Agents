@@ -458,6 +458,191 @@ class AttachTests(unittest.TestCase):
         self.assertIn("gone.csv", self.attach(self.saved("table.csv"), os.path.join(self.tmp, "gone.csv")))
 
 
+class RemoveAttachmentsTests(unittest.TestCase):
+    secret = b"internal-only-record-42\n" * 20
+    public = b"month,total\nMay,10\n"
+    report = "internal, résumé.txt"
+    keep = "public.csv"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def source(self, customize=lambda pdf: None):
+        path = os.path.join(self.tmp, "source.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(250, 350))
+            page.Contents = pdf.make_stream(b"0 0 1 rg 20 40 80 100 re f")
+            page.Rotate = 90
+            link = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link,
+                Rect=pikepdf.Array([20, 40, 100, 140]), A=pikepdf.Dictionary(S=pikepdf.Name.URI,
+                    URI=pikepdf.String("https://example.com"))))
+            page.Annots = pikepdf.Array([link])
+            pdf.add_blank_page(page_size=(400, 500))
+            pdf.attachments[self.report] = pikepdf.AttachedFileSpec(pdf, self.secret, filename=self.report,
+                relationship=pikepdf.Name.Data, description="Internal notes")
+            pdf.attachments[self.keep] = pikepdf.AttachedFileSpec(pdf, self.public, filename=self.keep,
+                relationship=pikepdf.Name.Supplement, description="Published summary")
+            pdf.Root.PageMode = pikepdf.Name.UseAttachments
+            customize(pdf)
+            pdf.save(path, deterministic_id=True)
+        return path
+
+    def remove(self, source, **settings):
+        folder = tempfile.mkdtemp(dir=self.tmp)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "document.pdf.detach-attachments@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": folder}}
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                          capture_output=True, text=True, encoding="utf-8").stdout)
+        if "error" in reply:
+            self.assertEqual(os.listdir(folder), [])
+            return reply["error"]["message"]
+        self.assertEqual(os.listdir(folder), ["attachments-removed.pdf"])
+        return reply["result"]["outputs"]["document"]
+
+    def page_content(self, pdf):
+        return [(page.Contents.read_bytes(), list(page.MediaBox), int(page.obj.get("/Rotate", 0)))
+                for page in pdf.pages]
+
+    def embedded_bytes(self, pdf):
+        return [obj.read_bytes() for obj in pdf.objects if isinstance(obj, pikepdf.Stream)
+                and str(obj.get("/Type", "")) == "/EmbeddedFile"]
+
+    def test_remove_exact_name_keeps_pages_links_association_and_remainder(self):
+        source = self.source()
+        with open(source, "rb") as f:
+            before = f.read()
+        made = self.remove(source, names=json.dumps([self.report], ensure_ascii=False))
+        self.assertEqual(made["props"]["removed"], [self.report])
+        self.assertEqual(made["props"]["remaining"], [self.keep])
+        with pikepdf.open(source) as old, pikepdf.open(made["path"]) as pdf:
+            self.assertEqual(self.page_content(old), self.page_content(pdf))
+            self.assertEqual(str(pdf.pages[0].Annots[0].A.URI), "https://example.com")
+            self.assertEqual(list(pdf.attachments), [self.keep])
+            spec = pdf.attachments[self.keep]
+            self.assertEqual(spec.get_file().read_bytes(), self.public)
+            self.assertEqual(str(spec.obj.AFRelationship), "/Supplement")
+            self.assertEqual(str(spec.obj.Desc), "Published summary")
+            self.assertEqual([str(item.UF) for item in pdf.Root.AF], [self.keep])
+            self.assertNotIn(self.secret, self.embedded_bytes(pdf))
+            self.assertIn(self.public, self.embedded_bytes(pdf))
+            self.assertEqual(str(pdf.Root.PageMode), "/UseAttachments")
+        with open(source, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_default_removes_all_named_data_not_pages(self):
+        source = self.source()
+        made = self.remove(source)
+        self.assertEqual(set(made["props"]["removed"]), {self.report, self.keep})
+        with pikepdf.open(source) as old, pikepdf.open(made["path"]) as pdf:
+            self.assertEqual(self.page_content(old), self.page_content(pdf))
+            self.assertEqual(list(pdf.attachments), [])
+            self.assertEqual(self.embedded_bytes(pdf), [])
+            self.assertNotIn("/AF", pdf.Root)
+            self.assertNotIn("/PageMode", pdf.Root)
+
+    def test_multiple_unicode_comma_names_are_exact_and_repeatable(self):
+        source = self.source()
+        raw = json.dumps([self.keep, self.report], ensure_ascii=False)
+        one, two = self.remove(source, names=raw), self.remove(source, names=raw)
+        with open(one["path"], "rb") as a, open(two["path"], "rb") as b:
+            self.assertEqual(a.read(), b.read())
+        self.assertEqual(one["props"]["removed"], [self.keep, self.report])
+
+    def test_rejects_unknown_case_and_bad_selection_before_removing(self):
+        source = self.source()
+        for selection, message in [('["public.CSV"]', "not found"), ('["public.csv","missing"]', "not found"),
+                                   ('["public.csv","public.csv"]', "only once"), ('[]', "non-empty"),
+                                   ('[1]', "non-empty"), ('{}', "non-empty"), ('public.csv', "JSON list")]:
+            with self.subTest(selection=selection):
+                self.assertIn(message, self.remove(source, names=selection))
+        with pikepdf.open(source) as pdf:
+            self.assertEqual(set(pdf.attachments), {self.report, self.keep})
+
+    def test_refuses_selected_file_also_referenced_by_page_annotation(self):
+        def annotate(pdf):
+            page = pdf.pages[0]
+            annot = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot,
+                Subtype=pikepdf.Name.FileAttachment, Rect=pikepdf.Array([5, 5, 15, 15]),
+                FS=pdf.attachments[self.report].obj))
+            page.Annots.append(annot)
+        source = self.source(annotate)
+        self.assertIn("still referenced elsewhere", self.remove(source, names=json.dumps([self.report])))
+
+    def test_refuses_selected_file_also_associated_with_page(self):
+        source = self.source(lambda pdf: setattr(pdf.pages[1], "AF", pikepdf.Array([pdf.attachments[self.report].obj])))
+        self.assertIn("still referenced elsewhere", self.remove(source, names=json.dumps([self.report])))
+
+    def test_refuses_shared_stream_through_another_name(self):
+        def share(pdf):
+            pdf.attachments["alias.txt"] = pikepdf.AttachedFileSpec(pdf, b"other", filename="alias.txt")
+            pdf.attachments["alias.txt"].obj.EF = pdf.attachments[self.report].obj.EF
+        source = self.source(share)
+        self.assertIn("still referenced elsewhere", self.remove(source, names=json.dumps([self.report])))
+
+    def test_refuses_same_payload_in_distinct_remaining_attachment(self):
+        source = self.source(lambda pdf: pdf.attachments.__setitem__("duplicate.txt",
+            pikepdf.AttachedFileSpec(pdf, self.secret, filename="duplicate.txt")))
+        self.assertIn("same data", self.remove(source, names=json.dumps([self.report])))
+
+    def test_unrelated_page_attachment_preserved_but_remove_all_refused(self):
+        def other(pdf):
+            spec = pikepdf.AttachedFileSpec(pdf, b"page note", filename="page-note.txt")
+            page = pdf.pages[0]
+            page.Annots.append(pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot,
+                Subtype=pikepdf.Name.FileAttachment, Rect=pikepdf.Array([5, 5, 15, 15]), FS=spec.obj)))
+        source = self.source(other)
+        self.assertIn("outside the attachment panel", self.remove(source))
+        made = self.remove(source, names=json.dumps([self.report]))
+        with pikepdf.open(made["path"]) as pdf:
+            self.assertEqual(pdf.pages[0].Annots[1].FS.EF.F.read_bytes(), b"page note")
+            self.assertEqual(list(pdf.attachments), [self.keep])
+
+    def test_remove_all_accepts_identical_payloads_when_both_names_selected(self):
+        def duplicate(pdf):
+            pdf.attachments["copy.txt"] = pikepdf.AttachedFileSpec(pdf, self.secret, filename="copy.txt")
+        made = self.remove(self.source(duplicate))
+        self.assertEqual(len(made["props"]["removed"]), 3)
+        with pikepdf.open(made["path"]) as pdf:
+            self.assertEqual(self.embedded_bytes(pdf), [])
+
+    def test_removes_alternate_platform_file_streams(self):
+        alternate = b"alternate-platform confidential contents"
+        def platform(pdf):
+            stream = pdf.make_stream(alternate, Type=pikepdf.Name.EmbeddedFile)
+            pdf.attachments[self.report].obj.EF.DOS = stream
+        made = self.remove(self.source(platform), names=json.dumps([self.report]))
+        with pikepdf.open(made["path"]) as pdf:
+            self.assertNotIn(alternate, self.embedded_bytes(pdf))
+            self.assertEqual(self.embedded_bytes(pdf), [self.public])
+
+    def test_no_named_files_is_a_clear_failure(self):
+        self.assertIn("no named document attachments", self.remove(SAMPLE_PDF))
+
+    def test_signed_pdf_is_refused(self):
+        def sign(pdf):
+            signature = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Sig,
+                ByteRange=pikepdf.Array([0, 10, 20, 30]), Contents=pikepdf.String(b"signature")))
+            field = pdf.make_indirect(pikepdf.Dictionary(FT=pikepdf.Name.Sig, V=signature))
+            pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([field]))
+        self.assertIn("signed", self.remove(self.source(sign)))
+
+    def test_encrypted_pdf_with_empty_reader_password_is_refused(self):
+        source = self.source()
+        protected = os.path.join(self.tmp, "protected.pdf")
+        with pikepdf.open(source) as pdf:
+            pdf.save(protected, encryption=pikepdf.Encryption(owner="owner-password", user=""))
+        self.assertIn("decrypt", self.remove(protected))
+
+    def test_existing_conformance_fixture_with_direct_file_spec(self):
+        path = os.path.join(ROOT, "conformance", "fixtures", "document", "attachments.pdf")
+        made = self.remove(path)
+        with pikepdf.open(made["path"]) as pdf:
+            self.assertEqual(list(pdf.attachments), [])
+            self.assertEqual(self.embedded_bytes(pdf), [])
+
+
 class PosterTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -565,6 +750,30 @@ class PosterTests(unittest.TestCase):
         self.assertIn("200 is the most", self.poster(page, width=9000)[0])
         with open(self.poster(page)[0], "rb") as one, open(self.poster(page)[0], "rb") as two:
             self.assertEqual(one.read(), two.read())
+
+
+class PopupNoteTests(unittest.TestCase):
+    def test_a_comment_window_is_not_counted_as_an_annotation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "notes.pdf")
+            with pikepdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(200, 200))
+                note = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Text, Rect=[10, 10, 30, 30], Contents="check this"))
+                popup = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Popup, Rect=[40, 40, 140, 100], Parent=note))
+                note.Popup = popup
+                page.obj.Annots = pikepdf.Array([note, popup])
+                pdf.save(path)
+            request = {"jsonrpc": "2.0", "id": 0, "method": "invoke", "params": {
+                "capability": "document.extract.annotations@1", "settings": {},
+                "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": folder}}
+            reply = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                   capture_output=True, text=True, encoding="utf-8").stdout
+            with open(json.loads(reply)["result"]["outputs"]["annotations"]["path"], encoding="utf-8") as stream:
+                report = json.load(stream)
+        self.assertEqual(report["annotation_count"], 1)
+        self.assertEqual([item["type"] for item in report["annotations"]], ["Text"])
 
 
 if __name__ == "__main__":

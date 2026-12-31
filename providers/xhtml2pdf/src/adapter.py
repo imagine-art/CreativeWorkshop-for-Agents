@@ -357,7 +357,35 @@ def _read_page(path, encoding):
         return data.decode("cp1252", "replace")
 
 
+# Every document format arrives here as a Document. Read as HTML, the others gave pages of file code.
+_CONTAINERS = {b"%PDF-": "a PDF", b"PK\x03\x04": "a zipped document such as DOCX, ODT or EPUB",
+               b"{\\rtf": "an RTF document", b"\xd0\xcf\x11\xe0": "an old Office document"}
+_MARKUP = {".md": "Markdown", ".markdown": "Markdown", ".rst": "reStructuredText", ".tex": "LaTeX", ".typ": "Typst"}
+
+
+class NotHtml(ValueError):
+    """The input is a document of another kind."""
+
+    def __init__(self, kind, fix):
+        super().__init__(f"this is {kind}, not an HTML page")
+        self.fix = fix
+
+
+def _require_html(path):
+    with open(path, "rb") as f:
+        head = f.read(8)
+    for magic, kind in _CONTAINERS.items():
+        if head.startswith(magic):
+            fix = "it is already a PDF" if magic == b"%PDF-" else "convert it to HTML first, then try again"
+            raise NotHtml(kind, fix)
+    ending = os.path.splitext(path)[1].lower()
+    if ending in _MARKUP:
+        fix = "run recipes/document/convert/markdown-to-pdf.yaml" if _MARKUP[ending] == "Markdown" else "convert it to HTML first, then try again"
+        raise NotHtml(f"{_MARKUP[ending]}", fix)
+
+
 def html_to_pdf(inp, s, out_dir):
+    _require_html(inp)
     enc = str(s.get("encoding", "utf-8")).strip() or "utf-8"
     html_text = _read_page(inp, enc)
     out = os.path.join(out_dir, "document.pdf")
@@ -429,6 +457,8 @@ def main():
                 resp = _error(rid, "protocol.unknown-method", f"unknown method {req.get('method')!r}", "use describe or invoke")
             else:
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
+        except NotHtml as exc:
+            resp = _error(rid, "input.unsupported", str(exc), exc.fix)
         except MissingResource as exc:
             resp = _error(rid, "provider.failed", str(exc),
                           "embed images as <img> tags with data: URLs and paste stylesheets into a <style> tag, or remove the links, then try again")
