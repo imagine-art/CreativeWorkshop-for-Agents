@@ -19,6 +19,7 @@ from pathlib import PureWindowsPath
 from urllib.parse import unquote, unquote_plus
 
 import fitz
+import pymupdf
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import table_of_contents  # noqa: E402
 from fitz import mupdf
@@ -433,6 +434,98 @@ def _require_unlocked(doc):
         raise PasswordProtected("this PDF is password-protected; run document.pdf.decrypt on it first")
 
 
+def _shapes(page):
+    """Every line, rectangle and outline drawn on a page, as (corners of each piece, whether it is plain, line width, whether it is
+    a mask: an outline that cuts out what is painted after it).
+    A curve counts with its control points. One drawing often holds many shapes, such as all letters of a line."""
+    for drawing in page.get_drawings(extended=True):
+        if drawing["type"] == "group":
+            continue
+        width, mask, shape = drawing.get("width") or 0, drawing["type"] == "clip", []
+        for kind, *points in drawing.get("items", ()):
+            if kind in ("re", "qu"):
+                quad = points[0].quad if kind == "re" else points[0]
+                corners = [quad.ul, quad.ur, quad.lr, quad.ll]
+                yield [(a, b) for a, b in zip(corners, corners[1:] + corners[:1])], kind == "re", width, mask
+                continue
+            if shape and abs(shape[-1][-1] - points[0]) > 1e-3:
+                yield shape, len(shape) == 1 and len(shape[0]) == 2, width, mask
+                shape = []
+            shape.append(tuple(points))
+        if shape:
+            yield shape, len(shape) == 1 and len(shape[0]) == 2, width, mask
+
+
+def _enters(piece, area):
+    """Whether a straight line, or the hull of a curve, comes into an area."""
+    if len(piece) > 2:
+        xs, ys = zip(*piece)
+        return min(xs) <= area.x1 and max(xs) >= area.x0 and min(ys) <= area.y1 and max(ys) >= area.y0
+    (x0, y0), (x1, y1) = piece
+    first, last = 0.0, 1.0
+    for start, way, low, high in ((x0, x1 - x0, area.x0, area.x1), (y0, y1 - y0, area.y0, area.y1)):
+        if not way:
+            if not low <= start <= high:
+                return False
+            continue
+        near, far = sorted(((low - start) / way, (high - start) / way))
+        first, last = max(first, near), min(last, far)
+    return first <= last
+
+
+class _ShapeFilter(mupdf.PdfSanitizeFilterOptions2):
+    def __init__(self, area, removed, kept):
+        super().__init__()
+        self.use_virtual_culler()
+        self.area, self.removed, self.kept = area, removed, kept
+
+    def culler(self, _, box, kind):
+        # The redaction itself takes care of letters, pictures and shadings. Without its mask, a colour would flood the page.
+        if kind not in (mupdf.FZ_CULL_PATH_FILL, mupdf.FZ_CULL_PATH_STROKE, mupdf.FZ_CULL_PATH_FILL_STROKE):
+            return 0
+        box = fitz.Rect(box.x0, box.y0, box.x1, box.y1)
+        if box.x0 > self.area.x1 or box.x1 < self.area.x0 or box.y0 > self.area.y1 or box.y1 < self.area.y0:
+            return 0
+        # MuPDF only says how far a shape reaches. When two shapes reach equally far, or one is unknown, remove it.
+        return int(any(self._same(box, *shape) for shape in self.removed) or not any(self._same(box, *shape) for shape in self.kept))
+
+    @staticmethod
+    def _same(box, shape, width):
+        room = 0.1 + 10 * width     # a pointed corner reaches up to ten line widths further
+        return all(-0.1 <= gap <= room for gap in (shape.x0 - box.x0, shape.y0 - box.y0, box.x1 - shape.x1, box.y1 - shape.y1))
+
+
+def _remove_cut_shapes(page, area):
+    """Remove the drawings that go on outside the area of an unturned page, such as a signature: a redaction only removes those inside it.
+
+    What a line that passes through does below the box, or a background around it, can be seen from the rest. So
+    these stay, and with them the tables and coloured pages. Returns whether a mask with a shape of its own stays below the box.
+    """
+    pdf_page, shown = page._pdf_page(), mupdf.FzMatrix()
+    mupdf.pdf_page_transform(pdf_page, mupdf.FzRect(), shown)
+    # From the page as PyMuPDF counts it to the file's own places. page.transformation_matrix forgets a cropped page.
+    stored = ~fitz.Matrix(shown)
+    removed, kept, masked = [], [], False
+    for pieces, plain, width, mask in _shapes(page):
+        near = area + (-width / 2, -width / 2, width / 2, width / 2)
+        points = [point for piece in pieces for point in piece]
+        if plain:
+            told = any(near.x0 <= x <= near.x1 and near.y0 <= y <= near.y1 for x, y in points)
+        else:
+            told = any(_enters(piece, near) for piece in pieces)
+        if mask:
+            masked |= told and not plain
+            continue
+        xs, ys = zip(*points)
+        (removed if told else kept).append(((fitz.Rect(min(xs), min(ys), max(xs), max(ys)) * stored).normalize(), width))
+    if not removed:
+        return masked
+    options = pymupdf._make_PdfFilterOptions(recurse=1, instance_forms=1, sanitize=1, sopts=_ShapeFilter(
+        (area * stored).normalize(), removed, kept))
+    mupdf.pdf_filter_page_contents(pdf_page.doc(), pdf_page, options)
+    return masked
+
+
 def pdf_redact(inp, s, out_dir):
     terms = [t.strip() for t in str(s.get("terms") or "").split(",") if t.strip()]
     box_str = str(s.get("box") or "").strip()
@@ -452,7 +545,7 @@ def pdf_redact(inp, s, out_dir):
         return any(plain.search(text) for text in (_plain_text(str(v)) for v in values if v) for plain in plain_terms)
 
     out = os.path.join(out_dir, "redacted.pdf")
-    redactions = 0
+    redactions, unseen, drawn, masked = 0, list(terms), [], []
     with fitz.open(inp) as doc:
         _require_unlocked(doc)
         page_count = len(doc)
@@ -471,11 +564,22 @@ def pdf_redact(inp, s, out_dir):
             raise ValueError(f"{where} whose words cannot be searched; cover them with box instead")
         for idx, page in enumerate(doc, start=1):
             changed = boxed = False
+            # Work on the page as it is stored: PyMuPDF covers the wrong place on a page that is both turned and cropped.
+            turn, visible, upright = page.rotation, page.rect, page.derotation_matrix
+            if turn:
+                page.set_rotation(0)
+                unit = page.rect.width / page.cropbox.width     # the matrix forgets that a file can count in larger units
+                upright = fitz.Matrix(*upright[:4], upright.e * unit, upright.f * unit)
             spoken_terms = list(terms)
             read = _read(page) if terms else None
             hits = []
             for term in terms:
-                hits += _find(page, term, read)
+                found = _find(page, term, read)
+                hits += found
+                if found and term in unseen:
+                    unseen.remove(term)
+            if terms and not read[1].strip() and (rect is None or page_num not in (0, idx)) and page.get_cdrawings():
+                drawn.append(idx)
             if hits:
                 _remove_words(page, hits, read[2], fill)
                 read = _read(page)
@@ -488,13 +592,15 @@ def pdf_redact(inp, s, out_dir):
                 changed = True
             if rect is not None and (page_num == 0 or page_num == idx):
                 # The box is meant on the page as it is shown. A page can be stored turned, and everything below counts from there.
-                area = (rect * page.derotation_matrix).normalize()
-                if rect.is_empty or not rect.intersects(page.rect):
+                area = (rect * upright).normalize()
+                if rect.is_empty or not rect.intersects(visible):
                     raise ValueError(f"box must cover a nonempty area on page {idx}")
                 # Include the underlying glyphs and their accessibility text where the box cuts through a word.
                 for flags in (fitz.TEXTFLAGS_WORDS, fitz.TEXTFLAGS_WORDS | fitz.TEXT_IGNORE_ACTUALTEXT):
                     spoken_terms.extend(word[4] for word in page.get_text("words", flags=flags)
                                         if area.intersects(fitz.Rect(word[:4])))
+                if _remove_cut_shapes(page, area):
+                    masked.append(idx)
                 page.add_redact_annot(area, fill=fill)
                 page.apply_redactions()
                 redactions += 1
@@ -515,6 +621,8 @@ def pdf_redact(inp, s, out_dir):
             for xref in doomed:
                 _clear_value(doc, xref)
             redactions += _drop(page.first_widget, page.delete_widget, lambda w: w.xref in doomed)
+            if turn:
+                page.set_rotation(turn)
         for i, (entry, xref) in enumerate(zip(doc.get_toc(), doc.get_outline_xrefs())):
             if mentions(entry[1]):
                 doc.set_toc_item(i, title="[redacted]")
@@ -538,10 +646,19 @@ def pdf_redact(inp, s, out_dir):
             if mentions(page.get_text()) or any(_find(page, term, read) for term in terms):
                 raise ValueError(f"page {idx} still has a term that could not be removed; cover it with box instead")
         doc.save(out, garbage=4, deflate=True, no_new_id=True)
-    return {"document": {"path": out, "format": "pdf",
-                         "props": {"format": "pdf", "pages": page_count, "redactions": redactions,
-                                   "unsearchable_pages": unsearchable,
-                                   "bytes": os.path.getsize(out)}}}
+    props = {"format": "pdf", "pages": page_count, "redactions": redactions, "unsearchable_pages": unsearchable,
+             "bytes": os.path.getsize(out)}
+    if rect is not None and terms == ["Confidential"]:
+        unseen = []         # the default: only the box was asked for
+    warnings = [f"{term!r} is not in the text of any page, so nothing was covered for it. Words in pictures or drawn as "
+                "shapes cannot be found: look at the pages, and cover such words with box" for term in unseen]
+    warnings += [f"Page {n} has drawings but no text. If it shows words, they are drawn as shapes and were not searched: "
+                 "cover them with box" for n in drawn]
+    warnings += [f"A shape that cuts out a drawing on page {n} is still in the file below the box. If that shape is "
+                 "private, turn the page into a picture first" for n in masked]
+    if warnings:
+        props["warnings"] = warnings
+    return {"document": {"path": out, "format": "pdf", "props": props}}
 
 
 def _picture_usage(doc):
