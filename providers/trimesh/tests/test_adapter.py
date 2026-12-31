@@ -702,6 +702,81 @@ class TrimeshTests(unittest.TestCase):
         parts = [(trimesh.creation.box(), (2 * n, 0, 0)) for n in range(501)]
         self.assertIn("500", self.pieces(self.kit(*parts))[0])
 
+    def collada(self, up="Y_UP", picture=""):
+        """Two boxes of 1 x 2 x 3, a red one and a blue one that stands 10 further along x."""
+        def numbers(rows):
+            return " ".join(f"{value:g}" for value in np.ravel(rows))
+
+        box = trimesh.creation.box((1, 2, 3))
+        colors = {"red": "0.8 0 0 1", "blue": "0 0 0.8 1"}
+        effects = "".join(
+            f'<effect id="{name}-fx"><profile_COMMON><technique sid="t"><lambert><diffuse><color>{color}</color></diffuse></lambert>'
+            '</technique></profile_COMMON></effect>' for name, color in colors.items())
+        materials = "".join(f'<material id="{name}"><instance_effect url="#{name}-fx"/></material>' for name in colors)
+        nodes = "".join(
+            f'<node id="n-{name}"><translate>{x} 0 0</translate><instance_geometry url="#box"><bind_material><technique_common>'
+            f'<instance_material symbol="skin" target="#{name}"/></technique_common></bind_material></instance_geometry></node>'
+            for x, name in ((0, "red"), (10, "blue")))
+        images = f'<library_images><image id="i"><init_from>{picture}</init_from></image></library_images>' if picture else ""
+        path = os.path.join(self.tmp, "model.dae")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                '<?xml version="1.0"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">'
+                f'<asset><up_axis>{up}</up_axis></asset>{images}<library_effects>{effects}</library_effects>'
+                f'<library_materials>{materials}</library_materials><library_geometries><geometry id="box"><mesh>'
+                f'<source id="p"><float_array id="pa" count="{box.vertices.size}">{numbers(box.vertices)}</float_array>'
+                f'<technique_common><accessor source="#pa" count="{len(box.vertices)}" stride="3"><param name="X" type="float"/>'
+                '<param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>'
+                '<vertices id="v"><input semantic="POSITION" source="#p"/></vertices>'
+                f'<triangles count="{len(box.faces)}" material="skin"><input semantic="VERTEX" source="#v" offset="0"/>'
+                f'<p>{numbers(box.faces)}</p></triangles></mesh></geometry></library_geometries><library_visual_scenes>'
+                f'<visual_scene id="s">{nodes}</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#s"/></scene></COLLADA>')
+        return path
+
+    def test_collada_keeps_its_parts_colours_and_place(self):
+        path = self.collada()
+        for fmt in ("glb", "ply", "stl", "3mf"):
+            with self.subTest(fmt):
+                made = self.invoke("3d.format.convert@1", {"format": fmt}, path)["result"]["outputs"]["mesh"]
+                self.assertNotIn("warnings", made["props"])
+                mesh = trimesh.load(made["path"], force="mesh")
+                np.testing.assert_allclose(mesh.extents, [11, 2, 3], atol=1e-5)
+                if fmt in ("glb", "ply"):
+                    colors = mesh.visual.to_color().vertex_colors if mesh.visual.kind == "texture" else mesh.visual.vertex_colors
+                    left = mesh.vertices[:, 0] < 5
+                    self.assertTrue((colors[left][:, 0] > 150).all() and (colors[left][:, 2] == 0).all(), colors[left][0])
+                    self.assertTrue((colors[~left][:, 2] > 150).all() and (colors[~left][:, 0] == 0).all(), colors[~left][0])
+
+    def test_collada_stands_on_y_whatever_it_calls_up(self):
+        for up, size in (("Y_UP", [11, 2, 3]), ("Z_UP", [11, 3, 2]), ("X_UP", [2, 11, 3])):
+            path = self.collada(up)
+            for cap in ("3d.format.convert@1", "3d.mesh.decimate@1"):
+                with self.subTest(cap, up=up):
+                    mesh = trimesh.load(self.invoke(cap, {"keep": 1} if "decimate" in cap else {}, path)["result"]["outputs"]["mesh"]["path"], force="mesh")
+                    np.testing.assert_allclose(mesh.extents, size, atol=1e-5)
+                    self.assertAlmostEqual(mesh.volume, 12, places=4)       # turned, not mirrored
+
+    def test_solids_with_a_plain_colour_can_be_combined(self):
+        glb = self.invoke("3d.format.convert@1", {}, self.collada())["result"]["outputs"]["mesh"]["path"]
+        plain = os.path.join(self.tmp, "plain.glb")
+        box = trimesh.creation.box((1, 2, 3))
+        box.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(baseColorFactor=[200, 0, 0, 255]))
+        box.export(plain)
+        for path, volume in ((plain, 6), (glb, 12), (self.collada(), 12)):
+            with self.subTest(os.path.basename(path)):
+                made = self.combine(path, path, operation="overlap")
+                self.assertAlmostEqual(made["props"]["volume"], volume, places=3)
+                colors = trimesh.load(made["path"], force="mesh").visual.vertex_colors
+                self.assertTrue(((colors[:, 0] > 150) | (colors[:, 2] > 150)).all(), colors[0])
+
+    def test_collada_names_the_pictures_it_loses(self):
+        path = self.collada(picture="wood.png")
+        warnings = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]["warnings"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("wood.png", warnings[0])
+        Image.new("RGB", (4, 4)).save(os.path.join(self.tmp, "wood.png"))
+        self.assertNotIn("warnings", self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"])
+
 
 class SlicesTests(unittest.TestCase):
     def setUp(self):

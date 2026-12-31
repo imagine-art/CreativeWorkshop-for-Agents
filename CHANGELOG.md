@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Joining, cutting and overlapping 3D models works for models with a plain colour and no texture. It stopped with an error before.
+- Collada models (`.dae`) open. They were listed as a 3D file, but every 3D tool refused them. They stand upright in the result, and a picture that is missing is named.
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - The scikit-image utilities work when the CreativeWorkshop folder has square brackets in its path. Before, none of them could read a picture.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.

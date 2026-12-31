@@ -16,6 +16,9 @@ upstream:
     - repo: https://github.com/elalish/manifold
       version: "4.0.0"
       license: Apache-2.0
+    - repo: https://github.com/pycollada/pycollada
+      version: "0.9.3"
+      license: BSD-3-Clause
 integration: library
 
 runtime:
