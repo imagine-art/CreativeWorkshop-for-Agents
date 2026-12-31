@@ -37,6 +37,7 @@ import dither as dither_mod  # noqa: E402
 import duotone as duotone_mod  # noqa: E402
 from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
+from prompt_compose import compose_prompt  # noqa: E402
 import jigsaw  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
@@ -2256,6 +2257,7 @@ SPECIAL = (
     "design.typeset.text-image",
     "design.brand.extract-kit",
     "design.brand.apply-kit",
+    "design.prompt.compose",
     "material.texture.channel-pack",
 )
 
@@ -2274,6 +2276,9 @@ def invoke(params):
     if capability == "design.brand.apply-kit":
         return {"outputs": {"image": design_brand_apply_kit(
             params["inputs"]["source"]["path"], params["inputs"]["kit"]["path"], settings, output_dir)}}
+
+    if capability == "design.prompt.compose":
+        return {"outputs": compose_prompt(params["inputs"]["idea"]["path"], settings, output_dir)}
 
     if capability == "image.animated.extract-frames":
         return {"outputs": {"archive": animated_extract_frames(params["inputs"]["image"]["path"], settings, output_dir)}}

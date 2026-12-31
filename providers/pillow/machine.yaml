@@ -76,6 +76,7 @@ bindings:
   - design.typeset.text-image@1
   - design.brand.extract-kit@1
   - design.brand.apply-kit@1
+  - design.prompt.compose@1
   - material.texture.channel-pack@1
 
 version: 0.5.0
