@@ -14,6 +14,22 @@ def kind(line):
     return None
 
 
+def picture_metadata(text, stream):
+    """Read only the chosen stream's side data and the decoded picture, never titles or other tracks."""
+    details = []
+    selected = side_data = False
+    for row in text.splitlines():
+        if row.startswith("[Parsed_showinfo_") and "side data - " in row:
+            details.append(row)
+        elif row.lstrip().startswith("Stream #") or row == "Stream mapping:":
+            selected, side_data = row == stream, False
+        elif selected and row.strip() == "Side data:":
+            side_data = True
+        elif side_data and row.strip().lower().startswith(("content light level", "mastering display", "dovi configuration record:")):
+            details.append(row)
+    return "\n".join(details)
+
+
 def dolby_vision_only(text):
     """Dolby Vision profile 5 has no ordinary HDR picture underneath, so this conversion would shift its colours."""
     return bool(re.search(r"DOVI configuration record:.*?profile:\s*5\b", text))

@@ -215,6 +215,17 @@ class HdrToSdrPlanTests(unittest.TestCase):
         self.assertEqual(hdr_to_sdr.peak_nits(screen + "\nMaxCLL=0, MaxFALL=0"), 4000)
         self.assertIsNone(hdr_to_sdr.peak_nits("Video: h264"))
 
+    def test_only_the_selected_video_supplies_hdr_metadata(self):
+        picture = "  Stream #0:1: Video: hevc"
+        text = ("  Stream #0:0: Video: mjpeg (attached pic)\n    Side data:\n      Content light level metadata: MaxCLL=200\n"
+                + picture + "\n    Metadata:\n      title : MaxCLL=400\n    Side data:\n"
+                "      Mastering display metadata: max_luminance=1200.000000\n"
+                "      DOVI configuration record: version: 1.0, profile: 5, level: 6\n"
+                "  Stream #0:2: Video: hevc\n    Side data:\n      Content light level metadata: MaxCLL=800\n")
+        data = hdr_to_sdr.picture_metadata(text, picture)
+        self.assertEqual(hdr_to_sdr.peak_nits(data), 1200)
+        self.assertTrue(hdr_to_sdr.dolby_vision_only(data))
+
     def test_only_dolby_vision_profile_5_is_refused(self):
         self.assertTrue(hdr_to_sdr.dolby_vision_only("DOVI configuration record: version: 1.0, profile: 5, level: 6"))
         self.assertFalse(hdr_to_sdr.dolby_vision_only("DOVI configuration record: version: 1.0, profile: 8, level: 6"))
@@ -1638,6 +1649,17 @@ class FFmpegAdapterTests(unittest.TestCase):
         subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.hdr_clip(), "-c", "copy",
                         "-metadata", "title=My Video: vacation", source], check=True, capture_output=True)
         self.assertIn("result", self.hdr_to_sdr(source))
+
+    def test_hdr_to_sdr_ignores_brightness_and_dolby_vision_claims_in_titles(self):
+        video = self.hdr_clip(light=600)
+        for title in ("MaxCLL=200", "DOVI configuration record: profile: 5"):
+            with self.subTest(title):
+                source = os.path.join(self.tmp, "named.mp4")
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-i", video, "-c", "copy",
+                                "-metadata", "title=" + title, source], check=True, capture_output=True)
+                result = self.hdr_to_sdr(source)
+                self.assertIn("result", result)
+                self.assertEqual(result["result"]["outputs"]["video"]["props"]["peak_nits"], 600)
 
     def test_hdr_to_sdr_reads_the_peak_from_the_file_and_lets_you_set_it(self):
         video = self.hdr_clip(light=600)

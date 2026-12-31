@@ -4538,13 +4538,12 @@ def video_color_hdr_to_sdr(inp, s, out_dir):
     if not source:
         raise Stop("video.not-hdr", "This video is not HDR, so there is nothing to convert",
                    "use it as it is, or check it with media.probe.info")
-    if tones.dolby_vision_only(text):
+    metadata = tones.picture_metadata(text, line)
+    if tones.dolby_vision_only(metadata):
         raise Stop("video.dolby-vision", "Dolby Vision profile 5 cannot be converted with true colours",
                    "export the video as HDR10 or HLG first")
     curve = str(s.get("look", "natural"))
-    if curve not in tones.CURVES:
-        raise Stop("video.bad-look", f"Unknown look: {curve}", "choose natural, bright or soft")
-    peak = int(s.get("peak_nits") or tones.peak_nits(text) or tones.USUAL_PEAK)
+    peak = int(s.get("peak_nits") or tones.peak_nits(metadata) or tones.USUAL_PEAK)
     look = tones.chain(line, curve, peak, float(s.get("saturation", 1)))
 
     out = os.path.join(out_dir, "sdr.mp4")
