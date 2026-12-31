@@ -12,7 +12,17 @@ import numpy as np
 from PIL import ExifTags, Image, ImageOps
 from rapidocr_onnxruntime import RapidOCR
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import captions  # noqa: E402
+
 _OCR = None
+
+
+class Stop(Exception):
+    """The file is fine but cannot give what was asked; says why and what to do instead."""
+    def __init__(self, code, message, fix):
+        super().__init__(message)
+        self.code, self.fix = code, fix
 
 
 def _engine():
@@ -119,6 +129,46 @@ def _is_upright(text, box):
     return len(text) > 2 and box.height > 1.5 * box.width
 
 
+def _stamp(seconds, mark):
+    whole = round(seconds * 1000)
+    return f"{whole // 3600000:02d}:{whole // 60000 % 60:02d}:{whole // 1000 % 60:02d}{mark}{whole % 1000:03d}"
+
+
+def _read_captions(path, s, out_dir):
+    fmt, position = s.get("format", "srt"), s.get("position", "bottom")
+    # The engine enlarges a wide strip by default, which is several times slower and joins words.
+    engine = RapidOCR(det_limit_type="max", det_limit_side_len=captions.SIZE)
+    cues, left_out, length = captions.read(engine, path, position, float(s.get("min_confidence", 0.6)))
+    if not length:
+        raise Stop("video.missing-picture", "this file has no picture that can be read", "choose a video, or convert it to MP4 first")
+    if not cues and left_out:
+        raise Stop("video.no-captions", "the only text there never changes, so it is no caption: " + ", ".join(left_out[:5]),
+                   "choose another position, or read one picture of the video with image.analyze.text")
+    if not cues:
+        where = "in the picture" if position == "anywhere" else f"in the {position} part of the picture"
+        raise Stop("video.no-captions", f"no captions in English or Chinese were found {where}",
+                   "choose another position. For subtitles from the speech, use video.subtitle.generate")
+    out = os.path.join(out_dir, f"captions.{fmt}")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("WEBVTT\n\n" if fmt == "vtt" else "")
+        for n, cue in enumerate(cues, 1):
+            times = " --> ".join(_stamp(cue[key], "." if fmt == "vtt" else ",") for key in ("start", "end"))
+            text = cue["text"].replace("&", "&amp;").replace("<", "&lt;") if fmt == "vtt" else cue["text"]
+            f.write(("" if fmt == "vtt" else f"{n}\n") + f"{times}\n{text}\n\n")
+    props, warnings = {"format": fmt, "captions": len(cues)}, []
+    unclear = [cue for cue in cues if cue["score"] < 0.9]
+    if len(unclear) > len(cues) / 2:
+        warnings.append("most captions were hard to read, so many words may be wrong. Only English and Chinese can be read, not other alphabets")
+    elif unclear:
+        shown = ", ".join(_stamp(cue["start"], ".") for cue in unclear[:10])
+        warnings.append(f"check the words at {shown}" + (f" and {len(unclear) - 10} more places" if len(unclear) > 10 else ""))
+    if left_out:
+        warnings.append("left out text that stays on screen, such as a logo: " + ", ".join(left_out[:5]))
+    if warnings:
+        props["warnings"] = warnings
+    return {"subtitle": {"path": out, "format": fmt, "props": props}}
+
+
 def invoke(params):
     cap = params["capability"]
     s = params.get("settings") or {}
@@ -188,6 +238,9 @@ def invoke(params):
         return {"outputs": {"document": {"path": out, "format": "pdf",
                                          "props": {"pages": pages, "ocr_lines": total_lines}}}}
 
+    if cap == "video.subtitle.read-from-picture@1":
+        return {"outputs": _read_captions(params["inputs"]["video"]["path"], s, out_dir)}
+
     raise ValueError(f"unsupported capability: {cap}")
 
 
@@ -200,7 +253,7 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'rapidocr', "upstream_version": '1.4.4', "bindings": ['image.analyze.text@1', 'document.ocr.searchable-pdf@1']}
+                res = {"provider": 'rapidocr', "upstream_version": '1.4.4', "bindings": ['image.analyze.text@1', 'document.ocr.searchable-pdf@1', 'video.subtitle.read-from-picture@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":
@@ -212,7 +265,7 @@ def main():
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": res}) + "\n")
         except Exception as exc:
             err = {"code": -32000, "message": str(exc),
-                   "data": {"code": "rapidocr.failed", "message": str(exc), "fix": ""}}
+                   "data": {"code": getattr(exc, "code", "rapidocr.failed"), "message": str(exc), "fix": getattr(exc, "fix", "")}}
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "error": err}) + "\n")
         sys.stdout.flush()
 
