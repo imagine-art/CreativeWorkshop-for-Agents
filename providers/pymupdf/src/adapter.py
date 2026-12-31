@@ -424,9 +424,13 @@ def _has_attachments(doc):
             or any(a.type[0] == fitz.PDF_ANNOT_FILE_ATTACHMENT for page in doc for a in page.annots()))
 
 
+class PasswordProtected(ValueError):
+    """The PDF needs a password before its pages can be read."""
+
+
 def _require_unlocked(doc):
     if doc.needs_pass:
-        raise ValueError("this PDF is password-protected; run document.pdf.decrypt on it first")
+        raise PasswordProtected("this PDF is password-protected; run document.pdf.decrypt on it first")
 
 
 def pdf_redact(inp, s, out_dir):
@@ -2236,9 +2240,11 @@ def _print_images(page, min_dpi, issues):
         if not width or not height or not math.isfinite(width + height):
             issues.append({"code": "unknown_image_dpi", "image": number})
             continue
-        dpi = [round(72 * image["width"] / width, 2), round(72 * image["height"] / height, 2)]
+        dpi = [72 * image["width"] / width, 72 * image["height"] / height]
         if min(dpi) < min_dpi:
-            issues.append({"code": "low_image_dpi", "image": number, "dpi": dpi,
+            # Keep near-threshold failures distinguishable from a passing value.
+            shown = [v if v < min_dpi <= round(v, 2) else round(v, 2) for v in dpi]
+            issues.append({"code": "low_image_dpi", "image": number, "dpi": shown,
                            "pixels": [image["width"], image["height"]]})
     return len(images)
 
@@ -2498,6 +2504,8 @@ def main():
                 fix = "use an unlocked PDF with 1 to 8 pages and no layers, and change the setting that the message names"
             elif capability == "image.convert.cross-stitch":
                 fix = "use an ordinary picture such as a PNG or JPEG, and change the setting that the message names"
+            elif isinstance(exc, PasswordProtected):
+                fix = "run document.pdf.decrypt with its password, then run this again on the unlocked copy"
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", fix)
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
