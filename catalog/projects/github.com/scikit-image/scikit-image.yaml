@@ -23,6 +23,7 @@ selected_for:
 - image.enhance.low-light
 - image.filter.denoise
 - image.filter.edge-detect
+- image.convert.oil-painting
 - image.geometry.perspective
 - image.geometry.straighten
 - material.generate.procedural
