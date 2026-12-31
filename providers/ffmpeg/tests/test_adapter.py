@@ -107,6 +107,22 @@ class ChartRaceTests(unittest.TestCase):
         names, _, rows = chart_race.read_table(self.table("Year;A;B\n1;2;3\n2;4;5\n"))
         self.assertEqual((names, rows), (["A", "B"], [[2.0, 3.0], [4.0, 5.0]]))
 
+    def test_comma_decimals_require_valid_thousands_groups(self):
+        _, _, rows = chart_race.read_table(self.table("Year;A;B\n2020;1.234.567,8;0,25\n2021;2,1;3\n"))
+        self.assertEqual(rows[0], [1234567.8, 0.25])
+        for number in ("1.23,4", "1.2.3,4", "1..234,5", "1.23.456,7"):
+            with self.subTest(number=number), self.assertRaisesRegex(ValueError, "row 2"):
+                chart_race.read_table(self.table(f"Year;A;B\n2020;{number};1\n2021;3;4\n"))
+
+    def test_comma_decimals_are_not_read_as_thousands(self):
+        _, _, rows = chart_race.read_table(self.table("Year;A;B\n2020;1,5;12\n2021;2,25;1.234,5\n"))
+        self.assertEqual(rows, [[1.5, 12.0], [2.25, 1234.5]])
+        _, _, rows = chart_race.read_table(self.table('Year,A,B\n2020,"1,200","1,234,567.5"\n2021,3,4\n'))
+        self.assertEqual(rows[0], [1200.0, 1234567.5])
+        for text in ('Year,A,B\n2020,"1,5",2\n2021,3,4\n', "Year\tA\tB\n2020\t2,25\t2\n2021\t3\t4\n"):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "decimal point"):
+                chart_race.read_table(self.table(text))
+
     def test_tables_that_cannot_race_are_refused_with_the_reason(self):
         for text, reason in (("Year,A,B\n1,2,3\n", "two rows"), ("Year,A\n1,2\n2,3\n", "two named"),
                              ("Year,A,A\n1,2,3\n2,3,4\n", "same name"), ("Year,A,B\n1,x,3\n2,3,4\n", "not a number"),
@@ -2605,6 +2621,70 @@ class FFmpegAdapterTests(unittest.TestCase):
         out = self.run_with("video.transform.reframe@1", {"video": wide, "faces": faces},
                             {"mode": "follow", "aspect": "1:1", "width": 144})["result"]["outputs"]["video"]["path"]
         self.assertSquare(self.white_box(out))
+
+    def test_resized_and_cropped_clips_show_at_the_size_that_was_asked_for(self):
+        plain = self.wide_clip("square-pixels.mp4", size="256x144", aspect="1", box="100:100")
+        wide = self.wide_clip()          # the same picture, stored 180 across and shown 256 across
+        for clip in (plain, wide):
+            for cap, settings, size in (
+                    ("video.transform.scale@1", {"width": 128}, (128, 72)),
+                    ("video.transform.scale@1", {"width": 0, "height": 72}, (128, 72)),
+                    ("video.transform.scale@1", {"width": 0, "factor": 0.5}, (128, 72)),
+                    ("video.encode.compress@1", {"max_width": 200}, (200, 112)),
+                    ("video.transform.crop@1", {"width": 999, "height": 120}, (256, 120)),
+                    ("video.transform.crop@1", {"width": 100, "height": 120, "x": 78, "y": 12}, (100, 120))):
+                with self.subTest(clip=os.path.basename(clip), cap=cap, settings=settings):
+                    out = self.invoke(cap, "video", clip, settings)["result"]["outputs"]["video"]
+                    self.assertEqual((out["props"]["width"], out["props"]["height"]), size)
+                    self.assertSquare(self.white_box(out["path"]))
+            with self.subTest(clip=os.path.basename(clip), stretched=True):
+                out = self.invoke("video.transform.scale@1", "video", clip, {"width": 200, "height": 200})["result"]["outputs"]["video"]
+                self.assertEqual((out["props"]["width"], out["props"]["height"]), (200, 200))
+                for side, expected in zip(self.white_box(out["path"]), (78, 139)):      # 100 of 256 and 100 of 144
+                    self.assertAlmostEqual(side, expected, delta=2)
+
+    def test_an_upright_clip_with_non_square_pixels_is_measured_as_it_is_shown(self):
+        turned = os.path.join(self.tmp, "wide-upright.mp4")      # shown 101x180
+        subprocess.run([FFMPEG, "-y", "-display_rotation", "90", "-i", self.wide_clip(), "-c", "copy", turned],
+                       check=True, capture_output=True)
+        for cap, settings, size in (("video.transform.scale@1", {"width": 50}, (50, 90)),
+                                    ("video.encode.compress@1", {"max_width": 80}, (80, 142)),
+                                    ("video.transform.crop@1", {"width": 90, "height": 90}, (90, 90))):
+            with self.subTest(cap=cap):
+                out = self.invoke(cap, "video", turned, settings)["result"]["outputs"]["video"]
+                self.assertEqual((out["props"]["width"], out["props"]["height"]), size)
+                self.assertSquare(self.white_box(out["path"]))
+
+    def test_sizes_follow_the_video_and_not_a_cover_image_that_comes_first(self):
+        cover, last, first = (os.path.join(self.tmp, name) for name in ("small.png", "cover-last.mp4", "cover-first.mp4"))
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", cover], check=True, capture_output=True)
+        subprocess.run([FFMPEG, "-y", "-i", self.wide_clip("shown.mp4", size="256x144", aspect="1", box="100:100"), "-i", cover, "-map", "0",
+                        "-map", "1", "-c", "copy", "-disposition:v:1", "attached_pic", last], check=True, capture_output=True)
+        with open(last, "rb") as f:
+            data = f.read()
+        tracks, tags = data.index(b"trak", data.rindex(b"moov")) - 4, data.rindex(b"udta") - 4
+        with open(first, "wb") as f:        # FFmpeg writes the cover last, so move it
+            f.write(data[:tracks] + data[tags:] + data[tracks:tags])
+        facts = subprocess.run([FFMPEG, "-hide_banner", "-i", first], capture_output=True, text=True).stderr
+        self.assertLess(facts.index("64x64"), facts.index("256x144"))
+        for cap, settings, size in (("video.encode.compress@1", {"max_width": 128}, (128, 72)),
+                                    ("video.transform.scale@1", {"width": 0, "factor": 0.5}, (128, 72)),
+                                    ("video.transform.crop@1", {"width": 200, "height": 140}, (200, 140))):
+            with self.subTest(cap=cap):
+                out = self.invoke(cap, "video", first, settings)["result"]["outputs"]["video"]
+                self.assertEqual((out["props"]["width"], out["props"]["height"]), size)
+                self.assertSquare(self.white_box(out["path"]))
+
+    def test_compress_explains_a_limit_smaller_than_one_pixel_pair(self):
+        error = self.invoke("video.encode.compress@1", "video", self.video, {"max_width": 1})["error"]["data"]
+        self.assertEqual(error["code"], "video.width-too-small")
+        self.assertIn("max_width", error["fix"])
+
+    def test_compress_adds_no_pixels_to_a_clip_that_is_narrow_enough(self):
+        out = self.invoke("video.encode.compress@1", "video", self.wide_clip(), {"max_width": 256})["result"]["outputs"]["video"]
+        self.assertEqual((out["props"]["width"], out["props"]["height"]), (180, 144))
+        facts = subprocess.run([FFMPEG, "-hide_banner", "-i", out["path"]], capture_output=True, text=True).stderr
+        self.assertRegex(facts, r"SAR 64:45\b")
 
     def white_shape(self, picture):
         """The width and height of the white area in the pixels of a picture, as an image viewer shows it."""
@@ -5187,6 +5267,30 @@ class CameraMoveTests(unittest.TestCase):
                 self.assertIn(preset, text)
             for setting in ("strength", "easing", "fps", "keyframes"):
                 self.assertIn(setting + ":", text)
+
+
+class AssDrawingTests(unittest.TestCase):
+    def test_the_shapes_drawn_in_an_ass_file_are_not_shown_as_words(self):
+        line = "Dialogue: 0,0:00:0{0}.00,0:00:0{0}.90,Default,,0,0,0,,{1}\n"
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "signs.ass")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+                        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                        + line.format(1, "{\\p1}m 0 0 l 100 0 100 40 0 40{\\p0}")
+                        + line.format(2, "{\\an8\\pos(10,10)\\p4}m 0 0 l 9 9{\\p0}Shop, open")
+                        + line.format(3, "Plain, with commas"))
+            for fmt in ("srt", "vtt"):
+                made = adapter.video_subtitle_convert(path, {"format": fmt}, tempfile.mkdtemp(dir=folder))["subtitle"]
+                with open(made["path"], encoding="utf-8") as f:
+                    text = f.read()
+                self.assertNotIn("m 0 0", text, fmt)
+                self.assertEqual(text.count("-->"), 2, text)        # the line that was only a drawing is gone
+                self.assertIn("Shop, open", text)
+                self.assertIn("Plain, with commas", text)
+            made = adapter.video_subtitle_convert(path, {"format": "ass"}, tempfile.mkdtemp(dir=folder))["subtitle"]
+            with open(made["path"], encoding="utf-8") as f:
+                self.assertEqual(f.read().count("m 0 0"), 2)        # ASS can draw them, so they stay
 
 
 class SubtitleSyncTests(unittest.TestCase):
