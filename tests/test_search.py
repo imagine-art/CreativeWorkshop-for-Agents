@@ -15,6 +15,8 @@ FIRST = {
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
     "brighten a dark photo": "image.enhance.low-light",
+    "turn a photo into a cartoon": "image.convert.cartoon",
+    "cartoon": "image.convert.cartoon",
     "photo too dark": "image.enhance.low-light",
     "convert nef to png": "image.format.develop-raw",
     "develop raw photo": "image.format.develop-raw",
@@ -115,6 +117,7 @@ FIRST = {
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",
     "miniature effect": "image.filter.tilt-shift",
+    "cartoon effect": "image.convert.cartoon",
     "remove echo": "audio.restore.dereverb",
     "remove echo from a recording": "audio.restore.dereverb",
     "wide angle distortion": "image.restore.lens-correction",

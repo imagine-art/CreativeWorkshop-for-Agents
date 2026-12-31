@@ -1,0 +1,44 @@
+# Turn a photo into a cartoon
+
+`image.convert.cartoon` turns a photo into a cartoon. It smooths fine texture while keeping edges, then fills
+the picture with a small set of solid colours taken from the photo. Small speckles join the areas around them,
+while dark details such as eyes and noses are kept. Dark outlines follow the boundaries between colours, the
+main contours of the photo and the edge of a transparent cutout. The same input and settings always give the
+same result.
+
+```bash
+cw run image.convert.cartoon photo.jpg -o cartoon.png
+cw run image.convert.cartoon portrait.jpg --style portrait --colors 14 -o portrait-cartoon.png
+cw run image.convert.cartoon pet.jpg --style bold --colors 6 --outlines bold --ink black -o bold-cartoon.png
+cw run image.convert.cartoon photo.jpg --style retro --ink brown -o retro-cartoon.png
+cw run image.convert.cartoon cutout.png --background white -o cutout-on-white.png
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `style` | `classic` | `classic`: balanced flat colours and outlines. `bold`: fewer, larger regions and thicker outlines. `portrait`: keeps more small features and draws fewer lines across subtle skin tones. `retro`: warm, slightly faded solid colours. |
+| `colors` | `10` | A whole number from 2 to 32. The most fill colours to use; a simple picture may use fewer. Outlines, their soft edges and a white background can add other colours. |
+| `detail` | `0.5` | From `0` (simplest shapes) to `1` (most small areas and inner outlines). |
+| `outlines` | `medium` | `none`, `thin`, `medium` or `bold`. The width grows with the size of the picture. |
+| `ink` | `dark` | `dark`: nearly black. `black`: pure black. `brown`: dark brown. |
+| `vibrance` | `0.65` | `0` gives a grey cartoon, `0.5` keeps the photo's colour strength and `1` makes colours more vivid. |
+| `background` | `preserve` | `preserve` keeps the original transparency. `white` composites transparent parts onto opaque white. |
+
+The result is an 8-bit PNG with the same dimensions as the upright input. Photos stored sideways are turned
+using their orientation tag. Colour profiles and print resolution are kept. Fully transparent pictures are
+refused, and colours hidden under fully transparent pixels do not affect the cartoon. A picture of a single
+flat colour stays flat and returns a warning.
+
+## Choosing another art effect
+
+- `image.convert.coloring-page` makes black outlines on white paper for colouring by hand.
+- `image.convert.paint-by-numbers` makes a numbered page with a colour key.
+- `image.adjust.posterize` reduces the tones of each colour channel without joining areas or drawing outlines.
+- `design.comic.page` lays out finished pictures into comic panels.
+
+## Limits
+
+Pictures longer than 1200 pixels are analysed on a reduced copy, and the solid regions and outlines are then
+drawn at the original size. Very small details may disappear in that reduction. For an animation or a file with
+several pages, only the first picture is converted and a warning is returned. A 16-bit input is saved as an
+8-bit PNG, which is enough for the limited set of cartoon colours.

@@ -1,0 +1,16 @@
+capability: image.convert.cartoon
+version: 1.0.0
+summary: Turn a photo into a cartoon, with a small set of solid flat colour regions and bold dark outlines.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or illustration; transparent parts stay transparent unless background is white" }
+outputs:
+  image: { type: Image, primary: true, description: "an 8-bit PNG cartoon with the same size as the upright input; props list the fill colours, outline width, background and any warnings" }
+settings:
+  style:      { type: string, enum: [classic, bold, portrait, retro], default: classic, description: "classic makes balanced flat colours and outlines; bold makes simpler regions and thicker outlines; portrait keeps more small facial features; retro uses warm, slightly faded solid colours" }
+  colors:     { type: integer, minimum: 2, maximum: 32, default: 10, description: "the most fill colours to use, chosen from the photo; outlines are added separately" }
+  detail:     { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how many small areas and inner outlines to keep: 0 gives the simplest shapes, 1 keeps eyes, petals and other fine details" }
+  outlines:   { type: string, enum: ["none", thin, medium, bold], default: medium, description: "width of the outlines relative to the picture; none draws only the flat colours" }
+  ink:        { type: string, enum: [dark, black, brown], default: dark, description: "colour of the outlines: dark is nearly black, black is pure black, brown is dark brown" }
+  vibrance:   { type: number, minimum: 0, maximum: 1, default: 0.65, description: "colour strength: 0 is grey, 0.5 keeps the photo's colour strength, 1 makes colours more vivid" }
+  background: { type: string, enum: [preserve, white], default: preserve, description: "preserve keeps the transparency of a cutout; white puts the cartoon onto an opaque white background" }
+deterministic: true
