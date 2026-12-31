@@ -20,6 +20,7 @@
 - **Change the picture:** cut people out without a green screen, or replace a green screen. Remove a passer-by, replace a sign or screen, and put a title behind a person.
 - **Match a reference:** copy the colour, cut rhythm or sound of a video you like.
 - **Hand over:** open a cut list in Resolve or Premiere, or package a video for streaming.
+- New: `document.extract.bookmarks` exports the bookmarks of a PDF with their level and page, as JSON or CSV.
 
 **New for photos and pictures**
 

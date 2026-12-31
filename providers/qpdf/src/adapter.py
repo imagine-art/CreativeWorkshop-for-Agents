@@ -19,6 +19,16 @@ PROVIDER = "qpdf"
 MULTILINE, PASSWORD, COMB = 1 << 12, 1 << 13, 1 << 24  # text field flags
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tools run isolated: name our own folder
+import outline  # noqa: E402
+
+
+def extract_bookmarks(inp, s, out_dir):
+    with _open(inp) as pdf:
+        entries = outline.read(pdf, int(s.get("max_level", 0)))
+    return {"bookmarks": outline.write(entries, s.get("format", "json"), out_dir)}
+
+
 def _open(path):
     try:
         return pikepdf.open(path)
@@ -541,6 +551,7 @@ def poster(inp, s, out_dir):
 
 
 HANDLERS = {
+    "document.extract.bookmarks": extract_bookmarks,
     "document.pdf.attach": attach,
     "document.pdf.detach-attachments": remove_attachments,
     "document.pdf.repair": repair,
