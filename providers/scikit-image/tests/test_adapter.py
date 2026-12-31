@@ -21,6 +21,7 @@ from test_screen_print import ScreenPrintTests  # noqa: E402,F401
 from test_surface_maker import SurfaceMakerTests  # noqa: E402,F401
 from test_connect_dots import ConnectDots  # noqa: E402,F401
 from test_string_art import StringArt  # noqa: E402,F401
+from test_dust import DustTests  # noqa: E402,F401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")

@@ -605,6 +605,38 @@ def restore_deblur(inp, s, out_dir):
     return _save_png(result, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
 
 
+def restore_dust(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import dust
+    arr, several = _read(inp)
+    if several:
+        with Image.open(inp) as im:
+            if im.format != "MPO":      # a phone photo holds a small second picture; the first one is the photo
+                raise ValueError("this file holds an animation or several pages; give one picture")
+    deep, gray = arr.dtype.itemsize > 1, arr.ndim == 2
+    del arr
+    rgb, alpha = _load_rgb(inp)
+    result, marks, found = dust.clean(rgb if alpha is None else _spread(rgb, alpha), s)
+    if alpha is not None:       # hidden pixels keep their own colour
+        result = np.where(marks[..., None], result, rgb)
+    icc, dpi = _profile(inp), _resolution(inp)
+    if gray and alpha is None:      # a gray scan stays gray
+        out = os.path.join(out_dir, "image.png")
+        Image.fromarray(util.img_as_ubyte(np.clip(result[..., 0], 0, 1))).save(out, **({"dpi": dpi} if dpi else {}))
+        outputs = {"image": {"path": out, "format": "png",
+                             "props": {"width": int(marks.shape[1]), "height": int(marks.shape[0]), "format": "png"}}}
+    else:
+        outputs = _save_png(result, alpha, out_dir, icc=icc, dpi=dpi)
+    mask = os.path.join(out_dir, "defects.png")
+    Image.fromarray((marks * 255).astype(np.uint8)).save(mask)
+    outputs["image"]["props"].update(found)
+    if deep:
+        outputs["image"]["props"]["warnings"] = ["The result has 8 bits per colour; the input has 16."]
+    outputs["mask"] = {"path": mask, "format": "png",
+                       "props": {"width": int(marks.shape[1]), "height": int(marks.shape[0]), "format": "png"}}
+    return outputs
+
+
 def geometry_straighten(inp, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
     import straighten
@@ -670,6 +702,7 @@ HANDLERS = {
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
+    "image.restore.dust-scratches": restore_dust,
     "image.convert.string-art": string_art.make,
     "image.filter.edge-detect": filter_edge_detect,
     "image.geometry.perspective": geometry_perspective,
