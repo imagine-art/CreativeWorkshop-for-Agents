@@ -37,7 +37,7 @@ bindings:
   - video.audio.sync@1
   - video.timeline.multicam@1
 
-version: 0.5.0
+version: 0.5.1
 status: experimental
 license: Apache-2.0
 maintainers: []

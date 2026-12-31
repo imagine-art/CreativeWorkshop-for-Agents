@@ -275,7 +275,9 @@ class RepairFrames(unittest.TestCase):
         results = [open(self.run_on(path)[0], "rb") for _ in range(2)]
         for file in results:
             self.addCleanup(file.close)
-        self.assertEqual(results[0].read(), results[1].read())
+        first = results[0].read()
+        self.assertEqual(first, results[1].read())
+        self.assertIn(b" mbtree=0 ", first)      # with it on, files differ too rarely for two runs to show it
 
     def ask(self, path, **settings):
         request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
