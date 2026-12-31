@@ -345,6 +345,7 @@ signature (`Image → Vector`), so placement never hides anything.
 | `Video`, `ImageSequence`, `Subtitle` | video | lossless/mezzanine codec (FFV1, ProRes); numbered frames; SRT/VTT |
 | `Audio` | audio | WAV, FLAC |
 | `Vector` | vector | SVG |
+| `Toolpath` | vector | G-code (the moves of a pen plotter or laser cutter) |
 | `Mesh`, `Scene`, `PointCloud` | 3d | glTF, USD, PLY |
 | `Animation` | animation | Lottie JSON (checked only for inputs expecting Animation), `.lottie` |
 | `Rig` | animation | `.rig`: a zip of `rig.json` (bones, joints, layer to bone) plus one PNG per layer |
