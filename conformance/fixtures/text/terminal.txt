@@ -1,0 +1,5 @@
+$ echo hello
+hello
+@pause 0.5
+$ ls
+\e[34mpictures\e[0m  notes.txt
