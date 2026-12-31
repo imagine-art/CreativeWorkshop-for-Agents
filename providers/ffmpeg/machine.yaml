@@ -94,6 +94,7 @@ bindings:
   - video.effects.camera-move@1
   - video.effects.fade@1
   - video.effects.frame-screen@1
+  - video.effects.pixel-sort@1
   - video.effects.hide-areas@1
   - video.encode.change-frame-rate@1
   - video.encode.compress@1

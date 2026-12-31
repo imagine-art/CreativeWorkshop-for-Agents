@@ -1,0 +1,50 @@
+capability: video.effects.pixel-sort
+version: 1.0.0
+summary: Give a video the pixel sorting glitch, where runs of pixels are put in order and smear into dripping streaks.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  direction:
+    type: string
+    enum: [horizontal, vertical]
+    default: vertical
+    description: streaks along the rows or down the columns
+  sort_by:
+    type: string
+    enum: [brightness, hue, saturation]
+    default: brightness
+    description: what puts the pixels of a run in order
+  low:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.25
+    description: pixels darker than this stay where they are
+  high:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.8
+    description: pixels brighter than this stay where they are
+  reverse:
+    type: boolean
+    default: false
+    description: put the largest value first, at the top or left
+  motion:
+    type: string
+    enum: [stable, flow]
+    default: stable
+    description: keep the brightness limits still, or let them move up and down so that the streaks grow and shrink
+  amount:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 1
+    description: share of the rows or columns that take part, the same ones in every frame
+deterministic: true

@@ -37,6 +37,7 @@ import subtitle_sync  # noqa: E402
 import sound_mix  # noqa: E402
 import mono_compat  # noqa: E402
 import package_stream as streams  # noqa: E402
+import pixel_sort  # noqa: E402
 import sprite_sheet as sprites  # noqa: E402
 import speed_ramp as ramps  # noqa: E402
 import camera_move as moves  # noqa: E402
@@ -1556,6 +1557,10 @@ def video_effects_camera_move(inp, s, out_dir, *, image_input=False):
             stream.write(filters)
         _run(args + ["-/filter:v", graph, out], even_frame=False)
     return {"video": _video_out(out, "mp4")}
+
+
+def video_effects_pixel_sort(inp, s, out_dir):
+    return pixel_sort.render(inp, s, out_dir, sys.modules[__name__])
 
 
 def _track_end(inp, track):
@@ -5578,6 +5583,7 @@ HANDLERS = {
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),
     "video.effects.frame-screen": ("video", video_effects_frame_screen),
+    "video.effects.pixel-sort": ("video", video_effects_pixel_sort),
     "video.effects.hide-areas": ("video", video_effects_hide_areas),
     "video.encode.change-frame-rate": ("video", video_encode_change_fps),
     "video.encode.package-stream": ("video", video_encode_package_stream),
