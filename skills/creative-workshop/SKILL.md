@@ -91,6 +91,7 @@ for Windows and other clients.
 | Task | Utility or Recipe |
 | :--- | :--- |
 | Offline AI background removal + tight crop | `image.product.clean-cutout` |
+| Can this GIF play faster, backwards, or only a part of it? | `image.animated.retime` |
 | Size-capped WebP compression (default 150 KB, sRGB-safe) | `image.compress.web-budget` |
 | Photo to clean SVG vector logo | `image.logo.from-photo` |
 | One clip to a full post kit: captioned vertical reel, square cut, SRT, cover, platform check | `video.social.post-kit` (give `-o` a folder) |

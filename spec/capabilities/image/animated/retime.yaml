@@ -1,0 +1,14 @@
+capability: image.animated.retime
+version: 1.0.0
+summary: Make an animated GIF, WebP or PNG faster or slower, play it backwards or there and back, cut out a part of it or change how often it repeats.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "the animation in the format of the input" }
+settings:
+  speed: { type: number, minimum: 0.1, maximum: 10, default: 1.0, description: "2 plays twice as fast, 0.5 half as fast. When frames would be shorter than viewers can show, some are left out so that the length stays right" }
+  direction: { type: string, enum: [forward, reverse, boomerang], default: forward, description: "boomerang plays forwards and then backwards" }
+  start_seconds: { type: number, minimum: 0, maximum: 3600, default: 0.0, description: "keep from this moment of the original" }
+  end_seconds: { type: number, minimum: 0, maximum: 3600, default: 0.0, description: "keep up to this moment of the original; 0 keeps to the end" }
+  repeat: { type: string, enum: [keep, forever, once], default: keep, description: "how often the result plays" }
+deterministic: true

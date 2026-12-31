@@ -38,6 +38,7 @@ import duotone as duotone_mod  # noqa: E402
 from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 import jigsaw  # noqa: E402
+from retime import retime  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
 
@@ -2247,6 +2248,7 @@ SPECIAL = (
     "image.animated.extract-frames",
     "image.animated.assemble",
     "image.animated.color-adjust",
+    "image.animated.retime",
     "animation.sprite.pack",
     "animation.sprite.unpack",
     "color.profile.inspect",
@@ -2286,6 +2288,10 @@ def invoke(params):
 
     if capability == "image.animated.color-adjust":
         return {"outputs": {"image": animated_color_adjust(params["inputs"]["image"]["path"], settings, output_dir)}}
+
+    if capability == "image.animated.retime":
+        return {"outputs": {"image": retime(params["inputs"]["image"]["path"], settings, output_dir, reading=_reading,
+                                            playback_frames=_playback_frames, to_8bit=_to_8bit, gif_frame=_gif_frame)}}
 
     if capability == "animation.sprite.pack":
         return {"outputs": {"sprite_sheet": sprite_pack(params["inputs"]["frames"]["path"], settings, output_dir)}}
