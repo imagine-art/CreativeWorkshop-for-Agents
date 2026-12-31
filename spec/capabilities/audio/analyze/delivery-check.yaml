@@ -1,0 +1,14 @@
+capability: audio.analyze.delivery-check
+version: 1.0.0
+summary: Check a finished recording against the audio rules for Apple Podcasts, audiobooks on Audible or broadcast, and say how to fix what fails.
+inputs:
+  audio: { type: Audio, primary: true }
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: "JSON with ready, the measured levels, one entry in checks per rule (check, ok, found, needs and, when it fails, fix) and the address of the published rules. Passing does not mean the service accepts the file: how it sounds is judged by people."
+settings:
+  destination: { type: string, enum: [apple-podcasts, audiobook, broadcast], default: apple-podcasts, description: "audiobook follows the levels of ACX for Audible; broadcast follows EBU R 128" }
+  on_fail: { type: string, enum: [report, stop], default: report, description: "report writes the findings; stop ends the run with an error, for automated pipelines" }
+deterministic: true
