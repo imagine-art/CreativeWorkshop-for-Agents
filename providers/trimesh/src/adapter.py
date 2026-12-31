@@ -12,6 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loose_parts  # noqa: E402
+import materials  # noqa: E402
 import papercraft  # noqa: E402
 import papersheets  # noqa: E402
 import hollow  # noqa: E402
@@ -66,12 +67,16 @@ def _paint_as_texture(mesh):
         baseColorTexture=skin.material.image, metallicFactor=0.0))
 
 
-def _load_mesh(path):
-    return _flatten_scene(trimesh.load_scene(path))
+def _load_mesh(path, *, keep_materials=False):
+    return _flatten_scene(trimesh.load_scene(path), keep_materials=keep_materials)
 
 
-def _flatten_scene(scene):
-    """Bake node transforms into the vertices and keep the colours of each part."""
+def _flatten_scene(scene, *, keep_materials=False):
+    """Bake node transforms into the vertices and keep the colours of each part.
+
+    Joined parts share one picture, which cannot repeat a texture or hold more than its colours. With keep_materials,
+    a model of several materials is joined by shape alone, and _export_mesh gives each part its own material again.
+    """
     parts = [part for part in scene.geometry.values() if isinstance(part, trimesh.Trimesh) and len(part.faces)]
     for part in parts:
         if part.visual.kind == "face":
@@ -80,6 +85,10 @@ def _flatten_scene(scene):
         for part in parts:
             if part.visual.kind != "texture":
                 _paint_as_texture(part)
+        if keep_materials:
+            placed = [part for part in scene.dump() if isinstance(part, trimesh.Trimesh) and len(part.faces)]
+            if len(placed) > 1:
+                return materials.join(placed)
     loaded = scene.to_mesh()
     if isinstance(loaded, trimesh.Scene):
         geoms = list(loaded.geometry.values())
@@ -147,6 +156,17 @@ def _write_obj(model, parts, out):
 
 
 def _export_mesh(mesh, out_dir, fmt, *, stable_plate=False):
+    parts = materials.split(mesh)
+    if parts and fmt in ("glb", "gltf", "obj"):
+        made = _export_scene(trimesh.Scene(parts), out_dir, fmt)
+        made["mesh"]["props"]["watertight"] = bool(_welded(mesh).is_watertight)     # parts can close each other
+        return made
+    if parts and fmt == "ply":
+        for part in parts:
+            _color_corners_by_material(part)
+        mesh = trimesh.util.concatenate(parts)
+    elif parts:         # the other formats hold the shape alone
+        mesh = trimesh.Trimesh(mesh.vertices, mesh.faces, process=False)
     out = os.path.join(out_dir, f"mesh.{fmt}")
     options = {"embed_buffers": True} if fmt == "gltf" else {}
     if fmt == "ply" and mesh.visual.kind == "texture":      # PLY holds no picture: give each corner its colour
@@ -213,7 +233,7 @@ def analyze_measure(inp, s, out_dir):
 
 def mesh_repair(inp, s, out_dir):
     fmt = s.get("format", "glb")
-    mesh = _load_mesh(inp)
+    mesh = _load_mesh(inp, keep_materials=True)
     mesh.merge_vertices()
     mesh.update_faces(mesh.nondegenerate_faces())
     mesh.update_faces(mesh.unique_faces())
@@ -231,15 +251,18 @@ def mesh_repair(inp, s, out_dir):
     kept, added = shape.faces[:len(before)], shape.faces[len(before):]
     if len(added):
         # Notes that a file has for each face, such as the two spare bytes in an STL, do not cover the new ones.
+        owners = materials.owners(mesh, seamed[added])
         mesh.face_attributes.clear()
     order = (kept[:, :, None] == before[:, None, :]).argmax(axis=2)      # a flipped face lists its corners in reverse
     mesh.faces = np.vstack((np.take_along_axis(np.asarray(mesh.faces), order, axis=1), seamed[added]))
+    if len(added) and owners is not None:
+        mesh.face_attributes[materials.OWNER] = owners
     return _export_mesh(mesh, out_dir, fmt)
 
 
 def mesh_transform(inp, s, out_dir):
     fmt = s.get("format", "glb")
-    mesh = _load_mesh(inp)
+    mesh = _load_mesh(inp, keep_materials=True)
     if s.get("center", True):
         mesh.apply_translation(-mesh.bounding_box.centroid)
     scale = float(s.get("scale", 1.0))
@@ -312,7 +335,7 @@ def _scene_parts(scene):
 
 def _export_scene(scene, out_dir, fmt):
     if fmt in ("ply", "stl"):
-        return _export_mesh(_flatten_scene(scene), out_dir, fmt)
+        return _export_mesh(_flatten_scene(scene, keep_materials=True), out_dir, fmt)
     out = os.path.join(out_dir, f"mesh.{fmt}")
     options = {"embed_buffers": True} if fmt == "gltf" else {}
     if fmt == "obj":
@@ -425,7 +448,7 @@ def mesh_decimate(inp, s, out_dir):
 
 def format_convert(inp, s, out_dir):
     fmt = str(s.get("format", "glb")).lower()
-    mesh = _load_mesh(inp)
+    mesh = _load_mesh(inp, keep_materials=True)
     return _export_mesh(mesh, out_dir, fmt)
 
 
