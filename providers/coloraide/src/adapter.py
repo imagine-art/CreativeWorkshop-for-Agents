@@ -567,7 +567,10 @@ def palette_convert_format(params):
     if to == "palette":
         content = (json.dumps({"colors": entries, "count": len(entries)}, indent=2) + "\n").encode()
     elif to == "gpl":
-        content = palettes.write_gpl(entries, os.path.splitext(os.path.basename(source))[0])
+        stem = os.path.splitext(os.path.basename(source))[0]
+        if re.fullmatch(r"[0-9a-f]{64}", stem):     # the store's copy: its name is a code, not the user's
+            stem = ""
+        content = palettes.write_gpl(entries, stem)
     elif to == "css":
         content = palettes.write_css(entries, settings["prefix"])
     else:

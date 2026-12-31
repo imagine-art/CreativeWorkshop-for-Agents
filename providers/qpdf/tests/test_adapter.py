@@ -752,5 +752,29 @@ class PosterTests(unittest.TestCase):
             self.assertEqual(one.read(), two.read())
 
 
+class PopupNoteTests(unittest.TestCase):
+    def test_a_comment_window_is_not_counted_as_an_annotation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "notes.pdf")
+            with pikepdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(200, 200))
+                note = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Text, Rect=[10, 10, 30, 30], Contents="check this"))
+                popup = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Popup, Rect=[40, 40, 140, 100], Parent=note))
+                note.Popup = popup
+                page.obj.Annots = pikepdf.Array([note, popup])
+                pdf.save(path)
+            request = {"jsonrpc": "2.0", "id": 0, "method": "invoke", "params": {
+                "capability": "document.extract.annotations@1", "settings": {},
+                "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": folder}}
+            reply = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                   capture_output=True, text=True, encoding="utf-8").stdout
+            with open(json.loads(reply)["result"]["outputs"]["annotations"]["path"], encoding="utf-8") as stream:
+                report = json.load(stream)
+        self.assertEqual(report["annotation_count"], 1)
+        self.assertEqual([item["type"] for item in report["annotations"]], ["Text"])
+
+
 if __name__ == "__main__":
     unittest.main()

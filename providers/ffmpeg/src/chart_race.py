@@ -14,10 +14,20 @@ COLORS = ("#4c8dff", "#ff5d8f", "#ffb020", "#2ec4a6", "#a879ff", "#ff7847",
           "#39b8e8", "#8ac926", "#f25f5c", "#c9a227", "#6c7ae0", "#d65db1")
 
 
-def _number(cell, row, name):
-    text = cell.strip().replace(",", "").replace(" ", "")
+def _number(cell, row, name, decimal_comma):
+    text = cell.strip().replace(" ", "")
     if not text:
         return None
+    # Spreadsheets that separate cells with semicolons write 1,5 for one and a half, and 1.234,5.
+    if decimal_comma and text.count(",") == 1 and text.rfind(",") > text.rfind("."):
+        if "." in text and not re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+,\d+", text):
+            raise ValueError(f"row {row}, column {name!r}: {cell.strip()!r} has invalid thousands groups")
+        text = text.replace(".", "").replace(",", ".")
+    elif "," in text:
+        if not re.fullmatch(r"[+-]?\d{1,3}(,\d{3})+(\.\d*)?", text):
+            raise ValueError(f"row {row}, column {name!r}: {cell.strip()!r} is not a number; "
+                             "write decimals with a decimal point")
+        text = text.replace(",", "")
     try:
         value = float(text)
     except ValueError:
@@ -29,11 +39,12 @@ def _number(cell, row, name):
 
 def read_table(path):
     """(names, moments, rows of values). An empty cell keeps the value above it, or zero before the first."""
-    try:
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            text = f.read()
+    with open(path, "rb") as f:
+        data = f.read()
+    try:        # Excel saves "Unicode Text" as UTF-16
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     except UnicodeDecodeError:
-        raise ValueError("the table is not UTF-8 text; save it as CSV UTF-8") from None
+        raise ValueError("the table is not UTF-8 or UTF-16 text; save it as CSV UTF-8") from None
     first = text.split("\n", 1)[0]
     delimiter = max(",;\t", key=first.count)
     lines = [line for line in csv.reader(text.splitlines(), delimiter=delimiter) if any(c.strip() for c in line)]
@@ -51,7 +62,7 @@ def read_table(path):
         if len(line) > len(names) + 1 and any(c.strip() for c in line[len(names) + 1:]):
             raise ValueError(f"row {number} has more cells than the heading")
         cells = (line[1:] + [""] * len(names))[:len(names)]
-        values = [_number(cell, number, name) for cell, name in zip(cells, names)]
+        values = [_number(cell, number, name, delimiter == ";") for cell, name in zip(cells, names)]
         last = [old if new is None else new for old, new in zip(last, values)]
         moments.append(line[0].strip())
         rows.append(last)

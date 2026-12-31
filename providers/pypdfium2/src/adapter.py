@@ -181,6 +181,33 @@ def _page_text(textpage):
     return _clean(" ".join([*parts, text[start:]]))
 
 
+def _upright(pdf, index):
+    """The page, turned in memory so that most of its text is upright. PDFium mixes up the lines of other text.
+
+    The page's own rotation does not tell: some pages are shown turned to make sideways text upright, others hold upright text.
+    """
+    page = pdf[index]
+    textpage, line, turns = page.get_textpage(), pdfium_c.FS_MATRIX(), [0] * 4
+    for n in range(textpage.count_chars()):
+        if pdfium_c.FPDFText_GetMatrix(textpage, n, line) and (line.a or line.b):
+            sideways = abs(line.b) > abs(line.a)
+            turns[sideways + 2 * ((line.b if sideways else line.a) < 0)] += 1
+    textpage.close()
+    turn = turns.index(max(turns))      # in quarters, against the clock
+    if turn:
+        left, bottom, right, top = page.get_bbox()
+        width, height = (top - bottom, right - left) if turn % 2 else (right - left, top - bottom)
+        back = {1: (0, -1, 1, 0, -bottom, right), 2: (-1, 0, 0, -1, right, top), 3: (0, 1, -1, 0, top, -left)}[turn]
+        pdfium_c.FPDFPage_TransFormWithClip(page, pdfium_c.FS_MATRIX(*back), None)
+        page.set_mediabox(0, 0, width, height)
+        page.set_cropbox(0, 0, width, height)
+    if turn or page.get_rotation():
+        page.set_rotation(0)
+        page.close()
+        page = pdf[index]       # PDFium only sees the change in a page it opens again
+    return page
+
+
 def extract_text(inp, s, out_dir):
     pdf = _open(inp)
     try:
@@ -188,7 +215,7 @@ def extract_text(inp, s, out_dir):
         indices = _parse_pages(s.get("pages", ""), total)
         chunks = []
         for idx in indices:
-            page = pdf[idx]
+            page = _upright(pdf, idx)
             tp = page.get_textpage()
             try:
                 chunks.append(_page_text(tp))
