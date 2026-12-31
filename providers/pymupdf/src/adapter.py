@@ -20,6 +20,7 @@ from urllib.parse import unquote, unquote_plus
 
 import fitz
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deep_gray  # noqa: E402
 import table_of_contents  # noqa: E402
 from fitz import mupdf
 from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence
@@ -1119,10 +1120,8 @@ def _plain_picture(image):
     """Upright 8-bit gray or RGB on white, as PNG data, and its size."""
     image = ImageOps.exif_transpose(image)
     profile = image.info.get("icc_profile")
-    if image.mode.startswith("I;16"):           # convert() would clip 16-bit grays to white
-        image = image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
-    elif image.mode in ("I", "F"):
-        raise ValueError("its pixels are measurements, not a picture; save it as an ordinary PNG first")
+    if image.mode.startswith(("I", "F")):
+        image = deep_gray.eight_bit(image)
     elif image.mode == "CMYK" and profile:
         image = ImageCms.profileToProfile(image, ImageCms.ImageCmsProfile(io.BytesIO(profile)),
                                           ImageCms.createProfile("sRGB"), outputMode="RGB")
