@@ -35,7 +35,6 @@
 
 - Split a song into vocals, drums, bass and the rest, or keep only the voice.
 - Read a script aloud in a natural voice, and write a transcript in 100 languages.
-- New: `image.web.screen-densities` exports one picture at every iOS and Android screen density, in the folders each expects.
 - Remove background noise with AI, reduce room echo, and fit a song to an exact length.
 
 **New for documents, design and 3D**
@@ -43,6 +42,7 @@
 - **PDF:** fill in forms, one copy per row of a list if you like. Compare two versions, check a file before printing, and make booklets, posters and bookmarks.
 - **Design:** build a brand kit from a logo, turn your handwriting into a font, and export artwork for embroidery, laser cutting and icon fonts.
 - **3D:** render a model, join or cut solid shapes, unfold a model to paint on it or to build it from paper, and make smaller files for the web.
+- New: `image.web.screen-densities` exports one picture at every iOS and Android screen density, in the folders each expects.
 
 **Fixed**
 
