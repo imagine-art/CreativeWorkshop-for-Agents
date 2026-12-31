@@ -2241,6 +2241,7 @@ NEEDS_PIXELS = (
 )
 
 SPECIAL = (
+    "image.organize.sort-by-date",
     "image.convert.jigsaw",
     "image.compress.web-budget",
     "image.format.convert",
@@ -2258,7 +2259,6 @@ SPECIAL = (
     "image.analyze.histogram",
     "image.analyze.palette",
     "design.typeset.text-image",
-    "image.organize.sort-by-date",
     "design.brand.extract-kit",
     "design.brand.apply-kit",
     "material.texture.channel-pack",
@@ -2269,6 +2269,9 @@ def invoke(params):
     capability = params["capability"].split("@")[0]
     settings = params.get("settings", {})
     output_dir = params["output_dir"]
+
+    if capability == "image.organize.sort-by-date":
+        return {"outputs": sort_by_date(params["inputs"]["photos"]["path"], settings, output_dir)}
 
     if capability == "image.segment.sheet-panels":
         return {"outputs": {"archive": extract_sheet_panels(params["inputs"]["image"], settings, output_dir)}}
@@ -2294,9 +2297,6 @@ def invoke(params):
 
     if capability == "animation.sprite.pack":
         return {"outputs": {"sprite_sheet": sprite_pack(params["inputs"]["frames"]["path"], settings, output_dir)}}
-
-    if capability == "image.organize.sort-by-date":
-        return {"outputs": sort_by_date(params["inputs"]["photos"]["path"], settings, output_dir)}
 
     if capability == "color.profile.inspect":
         return {"outputs": {"info": inspect_color_profile(params["inputs"]["profile"]["path"], output_dir)}}
