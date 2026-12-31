@@ -29,6 +29,7 @@ import areas as hiding  # noqa: E402
 import bleep as bleeps  # noqa: E402
 import camera  # noqa: E402
 import color_look  # noqa: E402
+import color_script  # noqa: E402
 import color_scopes  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
@@ -995,6 +996,10 @@ def video_analyze_detect_scenes(inp, s, out_dir):
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"count": len(cuts), "cuts_seconds": cuts}, f, indent=2)
     return {"cuts": {"path": path, "format": "json", "props": {"count": len(cuts)}}}
+
+
+def video_analyze_color_script(inp, s, out_dir):
+    return color_script.render(inp, s, out_dir, sys.modules[__name__])
 
 
 def _edit_video_info(path):
@@ -5551,6 +5556,7 @@ HANDLERS = {
     "image.effects.before-after": ("image", image_effects_before_after),
     "image.effects.camera-move": ("image", image_effects_camera_move),
     "video.analyze.color-scopes": ("video", video_analyze_color_scopes),
+    "video.analyze.color-script": ("video", video_analyze_color_script),
     "video.analyze.detect-scenes": ("video", video_analyze_detect_scenes),
     "video.analyze.color-look-blueprint": ("video", video_analyze_color_look_blueprint),
     "video.analyze.compare-quality": ("video", video_analyze_compare_quality),

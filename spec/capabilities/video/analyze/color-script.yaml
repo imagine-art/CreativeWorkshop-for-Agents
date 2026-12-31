@@ -1,0 +1,52 @@
+capability: video.analyze.color-script
+version: 1.0.0
+summary: Show how the colours of a film change, as a strip with the main colours of every shot from start to end, plus the numbers for each shot.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  script:
+    type: Archive
+    primary: true
+settings:
+  colors_per_shot:
+    type: integer
+    minimum: 1
+    maximum: 6
+    default: 3
+    description: most colours to show for each shot; a plain shot gets fewer
+  by:
+    type: string
+    enum: [shot, interval]
+    default: shot
+    description: one block per shot, or one block per fixed length of time
+  threshold:
+    type: number
+    minimum: 0
+    maximum: 100
+    default: 10
+    description: how large a change starts a new shot; lower finds more shots
+  interval:
+    type: number
+    minimum: 0.1
+    maximum: 600
+    default: 1
+    description: seconds per block when going by interval
+  width:
+    type: integer
+    minimum: 480
+    maximum: 3840
+    default: 1600
+    description: width of the strip in pixels
+  height:
+    type: integer
+    minimum: 80
+    maximum: 1080
+    default: 240
+    description: height of the strip in pixels, with the times
+  labels:
+    type: boolean
+    default: true
+    description: write the start times under the blocks
+deterministic: true
