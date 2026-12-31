@@ -27,6 +27,7 @@ bindings:
   - image.geometry.crop@1
   - image.geometry.flip@1
   - image.geometry.trim@1
+  - image.convert.jigsaw@1
   - image.geometry.auto-orient@1
   - image.geometry.pad@1
   - image.geometry.slice@1
@@ -48,7 +49,9 @@ bindings:
   - image.adjust.levels@1
   - image.adjust.threshold@1
   - image.adjust.tint@1
+  - image.adjust.duotone@1
   - image.adjust.white-balance@1
+  - image.filter.bloom@1
   - image.filter.blur@1
   - image.restore.lens-correction@1
   - image.filter.sharpen@1
@@ -56,6 +59,7 @@ bindings:
   - image.filter.glitch@1
   - image.filter.tilt-shift@1
   - image.filter.vignette@1
+  - image.filter.dither@1
   - image.color.convert-profile@1
   - image.composite.border@1
   - image.composite.blend@1
@@ -74,7 +78,7 @@ bindings:
   - design.brand.apply-kit@1
   - material.texture.channel-pack@1
 
-version: 0.4.3
+version: 0.5.0
 status: experimental
 license: Apache-2.0           # this adapter; Pillow itself is MIT-CMU
 maintainers: []

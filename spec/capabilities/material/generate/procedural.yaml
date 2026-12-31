@@ -1,0 +1,24 @@
+capability: material.generate.procedural
+version: 1.0.0
+summary: Draw a seamless texture of a brick wall, tiles, wooden floor, stone, terrazzo, marble, plaster or fabric in your colours, with all maps for a 3D scene.
+inputs:
+  palette: { type: Palette, primary: true, description: "colours of the bricks, boards or threads, and one for the gaps, see joint_color" }
+outputs:
+  color: { type: Image, primary: true, description: "the surface in even light, without shadows" }
+  normal: { type: Image, description: "the direction each point faces, for the light" }
+  height: { type: Image, description: "how high each point is, in 16 bits, for displacement; white is high" }
+  roughness: { type: Image, description: "black is a mirror, white is matt" }
+  occlusion: { type: Image, description: "the soft shade in gaps" }
+settings:
+  style: { type: string, enum: [bricks, tiles, planks, flagstones, terrazzo, marble, plaster, woven], default: bricks, description: "what the surface is made of; planks is a wooden floor, woven is fabric" }
+  size: { type: integer, minimum: 64, maximum: 4096, default: 1024, description: "width and height in pixels" }
+  count: { type: integer, minimum: 2, maximum: 24, default: 4, description: "bricks, tiles or stones from side to side, or boards from top to bottom; for the others, a larger number makes the pattern finer" }
+  joint: { type: number, minimum: 0, maximum: 1, default: 0.3, description: "how wide the gaps or veins are; plaster has none" }
+  joint_color: { type: string, enum: [last, first, darkest, lightest], default: last, description: "which colour of the palette is for the gaps, the veins of marble and the stains of plaster" }
+  variation: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how much brightness differs between the pieces and inside them" }
+  wear: { type: number, minimum: 0, maximum: 1, default: 0.3, description: "0 is new and straight, 1 is old, crooked and chipped" }
+  polish: { type: number, minimum: 0, maximum: 1, default: 0, description: "0 is natural, 1 shines like glass" }
+  depth: { type: number, minimum: 0, maximum: 10, default: 1, description: "how deep the relief looks" }
+  green: { type: string, enum: [up, down], default: up, description: "up is the OpenGL way of glTF files, down is the DirectX way; the guide lists which program wants which" }
+  seed: { type: integer, minimum: 0, maximum: 1000000, default: 1, description: "another number gives another surface of the same kind" }
+deterministic: true

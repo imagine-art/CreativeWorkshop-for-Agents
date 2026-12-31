@@ -24,7 +24,6 @@ selected_for:
 - 3d.render.turntable
 - 3d.texture.bake
 - 3d.uv.unwrap
-- material.generate.procedural
 could_add:
 - 3d.animate.retarget
 - 3d.mesh.decimate
