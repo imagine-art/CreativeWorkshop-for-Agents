@@ -104,19 +104,23 @@ def _riser(rate, count, tone, rng):
 
 
 def _impact(rate, count, tone, rng):
-    """A hit: a hard crack, a body that drops in pitch, and a dark tail."""
+    """A hit: a hard crack, a body that drops in pitch, and the rumble of a large dark room behind it."""
     seconds = count / rate
     top, bottom = _glide(110, 260, tone), _glide(32, 62, tone)
 
     def fall(speed):
         return lambda x: math.exp(-x * seconds * speed)
 
-    body = _sweep(rate, count, lambda x: bottom + (top - bottom) * math.exp(-x * seconds * 26), fall(max(3.2, 4.5 / seconds)))
-    crack = _shaped(_filtered(_noise(rng, count), rate, lambda x: _glide(1800, 6000, tone), 0.8, "band"), fall(70))
+    body = _sweep(rate, count, lambda x: bottom + (top - bottom) * math.exp(-x * seconds * 8), fall(max(2.2, 4.5 / seconds)))
+    body = [math.tanh(1.8 * v) / math.tanh(1.8) for v in body]
+    crack = _shaped(_filtered(_noise(rng, count), rate, lambda x: _glide(1800, 6000, tone), 0.8, "band"), fall(45))
 
-    def tail():
-        return _shaped(_filtered(_noise(rng, count), rate, lambda x: _glide(1200 + 1500 * tone, 120, x ** 0.5), 0.7, "low"), fall(max(5.0, 6 / seconds)))
-    return _mixed(body, [0.9 * v for v in crack], [0.8 * v for v in tail()]), [0.8 * v for v in tail()]
+    def room():
+        air = _noise(rng, count)
+        rumble = _shaped(_filtered(air, rate, lambda x: _glide(420 + 700 * tone, 70, x ** 0.5), 0.9, "low"), fall(max(1.2, 4.5 / seconds)))
+        hall = _shaped(_filtered(air, rate, lambda x: _glide(2600 + 2500 * tone, 300, x ** 0.4), 0.7, "low"), fall(max(2.4, 6 / seconds)))
+        return [4.2 * a + b for a, b in zip(rumble, hall)]
+    return _mixed(body, [0.4 * v for v in crack], room()), room()
 
 
 def _sub_drop(rate, count, tone, rng):

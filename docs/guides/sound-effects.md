@@ -13,7 +13,7 @@ The input is any data file. Only the settings count, its content is not read.
 | --- | --- | --- |
 | `whoosh` | air that passes by, loudest just before the middle | camera moves, slides, fast cuts |
 | `riser` | noise and a tone that climb to the last moment | the seconds before a reveal |
-| `impact` | a hard crack, a falling body and a dark tail | titles that land, hits |
+| `impact` | a hard crack, a falling body and the rumble of a dark room; give it 3 seconds or more, because at 1 second it sounds like a drum | titles that land, hits |
 | `sub-drop` | a deep tone that slides down | the moment after an impact |
 | `click` | a short tap | buttons, typing, small text |
 | `swell` | a soft chord that breathes in and out | logos, calm reveals |
