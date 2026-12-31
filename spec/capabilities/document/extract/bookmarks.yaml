@@ -1,0 +1,14 @@
+capability: document.extract.bookmarks
+version: 1.0.0
+summary: Export the bookmarks of a PDF (its outline or clickable contents) with their level and page, and show which ones lead nowhere.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  bookmarks:
+    type: Data
+    primary: true
+    description: "JSON with count, broken and bookmarks: title, level, page (from 1, or null), label when the PDF numbers its pages its own way, and url for web links; or a CSV of the same"
+settings:
+  format: { type: string, enum: [json, csv], default: json, description: "csv opens in a spreadsheet" }
+  max_level: { type: integer, minimum: 0, maximum: 32, default: 0, description: "leave out deeper levels; 0 keeps all" }
+deterministic: true
