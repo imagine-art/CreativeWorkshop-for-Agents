@@ -35,6 +35,26 @@ class AdapterTestCase(unittest.TestCase):
         return [json.loads(line) for line in out.splitlines()]
 
 
+class LockedPdfTests(AdapterTestCase):
+    def test_a_password_protected_pdf_is_not_called_invalid(self):
+        path = os.path.join(self.tmp, "locked.pdf")
+        with fitz.open() as doc:
+            doc.new_page()
+            doc.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="open", owner_pw="own")
+        for capability, settings in (("document.pdf.redact", {"terms": "a"}), ("document.pdf.compress", {})):
+            error = self.call({"method": "invoke", "params": {
+                "capability": capability + "@1", "settings": settings, "inputs": {"document": {"path": path}},
+                "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]["error"]["data"]
+            self.assertIn("document.pdf.decrypt", error["fix"], capability)
+
+    def test_a_missing_file_is_not_treated_as_a_locked_pdf_because_of_its_name(self):
+        path = os.path.join(self.tmp, "this PDF is password-protected.pdf")
+        error = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.compress@1", "settings": {}, "inputs": {"document": {"path": path}},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]["error"]["data"]
+        self.assertNotIn("document.pdf.decrypt", error["fix"])
+
+
 class PyMuPdfTests(AdapterTestCase):
     def test_redacts_matching_text_permanently(self):
         res = self.call({"method": "invoke", "params": {
@@ -930,6 +950,21 @@ class PreflightTests(AdapterTestCase):
         self.assertEqual(out["props"]["pages"], len(report["pages"]))
         self.assertEqual(out["props"]["pages_with_issues"], len(report["pages_with_issues"]))
         return report
+
+    def test_compare_image_dpi_before_rounding_for_display(self):
+        path = os.path.join(self.tmp, "near-limit.pdf")
+        image = io.BytesIO()
+        Image.new("RGB", (300, 300), "blue").save(image, "PNG")
+        with fitz.open() as doc:
+            for width in (72.001, 72, 71.999):
+                page = doc.new_page()
+                page.insert_image(fitz.Rect(0, 0, width, 72), stream=image.getvalue(), keep_proportion=False)
+            doc.save(path)
+        pages = self.report(path, min_dpi=300)["pages"]
+        failures = [(p["page"], issue["dpi"]) for p in pages for issue in p["issues"]
+                    if issue["code"] == "low_image_dpi"]
+        self.assertEqual([number for number, _ in failures], [1])
+        self.assertLess(failures[0][1][0], 300)
 
     def test_print_proof_flags_only_the_wider_sheet_and_reports_each_reason(self):
         path = os.path.join(os.path.dirname(__file__), "fixtures", "preflight.pdf")
@@ -1865,6 +1900,84 @@ class ScanCleanupTests(AdapterTestCase):
                 reply = self.clean(source, dpi=72)
                 self.assertIn("page 1 is not an image-only scan", reply.get("error", {}).get("message", ""))
                 self.assertEqual(os.listdir(self.tmp), ["annotated.pdf"])
+
+
+class SpreadTests(AdapterTestCase):
+    def split(self, rotation=0, **settings):
+        path = os.path.join(self.tmp, "book.pdf")
+        with fitz.open() as book:
+            book.new_page(width=100, height=100)
+            for _ in range(3):
+                page = book.new_page(width=200, height=100)
+                page.draw_rect((0, 0, 100, 100), fill=(1, 0, 0), color=None)
+                page.draw_rect((100, 0, 200, 100), fill=(0, 0, 1), color=None)
+                page.set_rotation(rotation)
+            book.save(path)
+        return self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": settings,
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+
+    def test_cropped_rotated_pages_reassemble_pixel_for_pixel(self):
+        path = os.path.join(self.tmp, "cropped.pdf")
+        with fitz.open() as book:
+            originals = []
+            for unit in (1, 2):
+                for crop in (False, True):
+                    for angle in (0, 90, 180, 270):
+                        page = book.new_page(width=200, height=100)
+                        page.draw_rect((20, 10, 100, 80), fill=(1, 0, 0), color=None)
+                        page.draw_rect((100, 25, 175, 90), fill=(0, 0, 1), color=None)
+                        if crop:
+                            page.set_cropbox(fitz.Rect(10, 5, 190, 95))
+                        page.set_rotation(angle)
+                        book.xref_set_key(page.xref, "UserUnit", str(unit))
+                        originals.append(page.get_pixmap())
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {"split_percent": 40},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertEqual(len(doc), 2 * len(originals))
+            for i, original in enumerate(originals):
+                fold = original.width * 2 // 5
+                for j, (start, stop) in enumerate(((0, fold), (fold, original.width))):
+                    half = doc[2 * i + j].get_pixmap()
+                    self.assertEqual((half.width, half.height), (stop - start, original.height))
+                    pixels = original.samples
+                    expected = b"".join(pixels[y + start * 3:y + stop * 3]
+                                        for y in range(0, len(pixels), original.stride))
+                    self.assertEqual(half.samples, expected)
+
+    def test_hidden_layers_are_not_exposed(self):
+        path = os.path.join(self.tmp, "layers.pdf")
+        with fitz.open() as book:
+            layer = book.add_ocg("Private", on=0)
+            book.new_page().insert_text((40, 50), "Hidden", oc=layer)
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        self.assertIn("layers", reply["error"]["message"])
+
+    def test_cover_and_three_spreads(self):
+        reply = self.split(keep_cover=True)
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertEqual(len(doc), 7)
+            self.assertEqual([p.get_pixmap().pixel(50, 50) for p in doc][1:], [(255, 0, 0), (0, 0, 255)] * 3)
+
+    def test_offset_fold_and_right_first(self):
+        reply = self.split(right_to_left=True, split_percent=40)
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertEqual([p.rect.width for p in doc], [60, 40] + [120, 80] * 3)
+            self.assertEqual(doc[2].get_pixmap().pixel(70, 50), (0, 0, 255))
+
+    def test_upside_down_scan(self):
+        reply = self.split(rotation=180, keep_cover=True)
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertEqual(doc[1].get_pixmap().pixel(50, 50), (0, 0, 255))
+
+    def test_reject_edge(self):
+        self.assertIn("error", self.split(split_percent=100))
 
 
 class CompareTests(AdapterTestCase):
@@ -2884,6 +2997,97 @@ class ImagesToPdfTests(AdapterTestCase):
                 self.assertFalse(os.path.exists(os.path.join(self.tmp, "pictures.pdf")))
 
 
+class BlankPageTests(AdapterTestCase):
+    def cleaned(self, *draw, **settings):
+        """A PDF with one page per function, and the text and the list of what is left."""
+        path = os.path.join(self.tmp, "scan.pdf")
+        with fitz.open() as doc:
+            for number, paint in enumerate(draw, 1):
+                page = doc.new_page()
+                if paint:
+                    paint(page)
+            doc.set_toc([[1, f"Page {n}", n] for n in range(1, len(draw) + 1)])
+            doc.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.remove-blank-pages@1", "settings": settings,
+            "inputs": {"document": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+        if "error" in reply:
+            return reply["error"]["message"]
+        out = reply["result"]["outputs"]["document"]
+        with fitz.open(out["path"]) as doc:
+            self.assertEqual(len(doc), out["props"]["pages"])
+            self.toc = doc.get_toc()
+        return out["props"]["removed_pages"]
+
+    @staticmethod
+    def text(words="Chapter one", size=12, color=(0, 0, 0)):
+        return lambda page: page.insert_text((200, 400), words, fontsize=size, color=color)
+
+    @staticmethod
+    def scan(paper=235, specks=0, ghost=0, shadow=False):
+        """An empty sheet as a scanner sees it."""
+        def paint(page):
+            import random
+            chance = random.Random(3)
+            image = Image.new("L", (1240, 1754), paper)
+            draw = ImageDraw.Draw(image)
+            if ghost:
+                for y in range(200, 1500, 40):
+                    for x in range(150, 1050, 24):
+                        draw.rectangle((x, y, x + 14, y + 18), fill=paper - ghost)
+            if shadow:
+                draw.rectangle((0, 0, 24, 1754), fill=30)
+            for _ in range(specks):
+                x, y = chance.randrange(1238), chance.randrange(1752)
+                draw.rectangle((x, y, x + 1, y + 1), fill=40)
+            data = io.BytesIO()
+            image.save(data, "PNG")
+            page.insert_image(page.rect, stream=data.getvalue())
+        return paint
+
+    def test_empty_pages_go_and_written_ones_stay(self):
+        self.assertEqual(self.cleaned(self.text(), None, self.text("7", 9), None), [2, 4])
+        self.assertEqual([title for _, title, page in self.toc if page > 0], ["Page 1", "Page 3"])
+        self.assertEqual(self.cleaned(self.text(), self.text("Two")), [])
+
+    def test_scanned_paper_that_is_not_clean_is_still_empty(self):
+        sheets = {"gray": self.scan(200), "specks": self.scan(specks=40), "other side": self.scan(ghost=28),
+                  "shadow": self.scan(shadow=True)}
+        for name, sheet in sheets.items():
+            with self.subTest(sheet=name):
+                self.assertEqual(self.cleaned(self.text(), sheet), [2])
+
+    def test_faint_dark_and_thin_content_stays(self):
+        pages = {"line": lambda page: page.draw_line((100, 300), (400, 300), width=0.5),
+                 "gray words": self.text("a short remark in gray", 11, (0.5, 0.5, 0.5)),
+                 "white on yellow paper": lambda page: (page.draw_rect(page.rect, fill=(0.9, 0.85, 0.6)),
+                                                        self.text("signed on Monday")(page)),
+                 "black": lambda page: page.draw_rect(page.rect, fill=(0, 0, 0)),
+                 "note": lambda page: page.add_text_annot((300, 300), "check this")}
+        for name, paint in pages.items():
+            with self.subTest(page=name):
+                self.assertEqual(self.cleaned(self.text(), paint, None), [3])
+
+    def test_no_tolerance_keeps_every_mark(self):
+        def at(place, words, color=(0, 0, 0)):
+            return lambda page: page.insert_text(place, words, fontsize=11, color=color)
+        pages = {"footer": at((75, 833), "Page 2 of 9"), "pale words": at((40, 400), "a pale remark", (0.9, 0.9, 0.9)),
+                 "yellow words": at((40, 400), "a yellow remark", (1, 1, 0.8)), "corner": at((580, 10), "x"),
+                 "hairline": lambda page: page.draw_line((2, 2), (2, 60), width=0.1, color=(0.8, 0.8, 0.8)),
+                 "speck": self.scan(paper=255, specks=1), "black": lambda page: page.draw_rect(page.rect, fill=(0, 0, 0))}
+        for name, paint in pages.items():
+            with self.subTest(page=name):
+                self.assertEqual(self.cleaned(self.text(), paint, None, tolerance=0), [3])
+        self.assertEqual(self.cleaned(self.text(), None, self.scan(255), self.scan(200), tolerance=0), [2, 3, 4])
+
+    def test_tolerance_pairs_and_nothing_left(self):
+        number = self.text("12", 9)
+        self.assertEqual(self.cleaned(self.text("Many words " * 4), number), [])
+        self.assertEqual(self.cleaned(self.text("Many words " * 4), number, tolerance=0.05), [2])
+        words = self.text()
+        self.assertEqual(self.cleaned(words, None, None, None, None, words, None, keep_pairs=True), [3, 4, 7])
+        self.assertIn("every page is empty", self.cleaned(None, None))
+
 class CrossStitchTests(AdapterTestCase):
     def stitch(self, image, **settings):
         path = os.path.join(self.tmp, "picture.png")
@@ -2991,6 +3195,182 @@ class CrossStitchTests(AdapterTestCase):
         self.assertEqual([cross_stitch.skeins(n, 14, 2) for n in (1, 2282, 2284)], [1, 1, 2])
         self.assertEqual(len(set(cross_stitch.SIGNS)), len(cross_stitch.SIGNS))
         self.assertGreaterEqual(len(cross_stitch.SIGNS), 40)
+
+
+class PrintMarksTests(AdapterTestCase):
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "print-marks.pdf")
+    settings = {"length_mm": 6.35, "gap_mm": 5.85}  # 36 pt per edge with padding
+
+    def mark(self, path, settings=None):
+        return self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.print-marks@1",
+            "settings": self.settings if settings is None else settings,
+            "inputs": {"document": {"path": path, "format": "pdf"}},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }})[0]
+
+    def test_original_pixels_boxes_links_and_page_order(self):
+        with open(self.fixture, "rb") as original:
+            before = hashlib.sha256(original.read()).digest()
+        result = self.mark(self.fixture)["result"]["outputs"]["document"]
+        self.assertEqual(result["props"]["marks"], 16)
+        self.assertEqual(result["props"]["pages"], 2)
+        with fitz.open(self.fixture) as source, fitz.open(result["path"]) as marked:
+            self.assertEqual(source.get_toc(), marked.get_toc())
+            self.assertEqual(source.metadata["title"], marked.metadata["title"])
+            for old, new in zip(source, marked):
+                self.assertEqual(old.rotation, new.rotation)
+                self.assertAlmostEqual(new.rect.width - old.rect.width, 72, places=3)
+                self.assertAlmostEqual(new.rect.height - old.rect.height, 72, places=3)
+                for box in ("TrimBox", "BleedBox", "ArtBox"):
+                    self.assertEqual(source.xref_get_key(old.xref, box),
+                                     marked.xref_get_key(new.xref, box))
+                self.assertEqual(old.get_text(), new.get_text())
+                visible = fitz.Rect(36, 36, 36 + old.rect.width, 36 + old.rect.height)
+                a = old.get_pixmap(matrix=fitz.Matrix(2, 2)).pil_image()
+                b = new.get_pixmap(matrix=fitz.Matrix(2, 2), clip=visible).pil_image()
+                self.assertIsNone(ImageChops.difference(a, b).getbbox())
+                lines = new.get_drawings()[-1]["items"]
+                self.assertEqual(len(lines), 8)
+                # The raw PDF path must align to the original, unrotated trim corners,
+                # with the gap measured from the old crop, not from the bleed.
+                def coords(name):
+                    return tuple(map(float, source.xref_get_key(old.xref, name)[1][1:-1].split()))
+                cx0, cy0, cx1, cy1 = coords("CropBox")
+                tx0, ty0, tx1, ty1 = coords("TrimBox")
+                gap = 5.85 * 72 / 25.4
+                expected = [
+                    (x, a, x, b) for x in (tx0, tx1)
+                    for a, b in ((cy0 - gap - 18, cy0 - gap), (cy1 + gap, cy1 + gap + 18))
+                ] + [
+                    (a, y, b, y) for y in (ty0, ty1)
+                    for a, b in ((cx0 - gap - 18, cx0 - gap), (cx1 + gap, cx1 + gap + 18))
+                ]
+                raw = marked.xref_stream(new.get_contents()[-1]).decode("ascii")
+                actual = [tuple(map(float, match)) for match in re.findall(
+                    r"(-?[\d.]+) (-?[\d.]+) m (-?[\d.]+) (-?[\d.]+) l", raw)]
+                self.assertEqual(len(actual), len(expected))
+                for got, want in zip(actual, expected):
+                    for x, y in zip(got, want):
+                        self.assertAlmostEqual(x, y, places=5)
+                # get_drawings returns unrotated, top-left coordinates.
+                unrotated = visible * new.derotation_matrix
+                for kind, start, end in lines:
+                    self.assertEqual(kind, "l")
+                    self.assertAlmostEqual(abs(start - end), 18, places=3)
+                    self.assertFalse(unrotated.contains(start))
+                    self.assertFalse(unrotated.contains(end))
+                    self.assertTrue((new.rect * new.derotation_matrix).contains(start))
+                    self.assertTrue((new.rect * new.derotation_matrix).contains(end))
+            links, new_links = source[0].get_links(), marked[0].get_links()
+            self.assertEqual(len(links), len(new_links))
+            for old, new in zip(links, new_links):
+                self.assertEqual(old["kind"], new["kind"])
+                self.assertEqual(old.get("uri"), new.get("uri"))
+                self.assertEqual(old.get("page"), new.get("page"))
+                self.assertEqual(new["from"], old["from"] + (36, 36, 36, 36))
+                if "to" in old:
+                    self.assertEqual(new["to"], old["to"] + (36, 36))
+            # Originally invisible red artwork must not reappear in the new margin.
+            image = marked[0].get_pixmap().pil_image()
+            self.assertEqual(image.getpixel((25, 400)), (255, 255, 255))
+        with open(self.fixture, "rb") as original:
+            self.assertEqual(hashlib.sha256(original.read()).digest(), before)
+        second = self.mark(self.fixture)["result"]["outputs"]["document"]
+        with open(result["path"], "rb") as first, open(second["path"], "rb") as other:
+            self.assertEqual(first.read(), other.read())
+
+    def test_default_boxes_inherited_crop_rotation_and_user_unit(self):
+        path = os.path.join(self.tmp, "units.pdf")
+        with fitz.open() as doc:
+            for rotation in (0, 90, 180, 270):
+                p = doc.new_page(width=200, height=300)
+                p.insert_text((40, 60), "Unscaled text")
+                p.set_rotation(rotation)
+                doc.xref_set_key(p.xref, "UserUnit", "2")
+                parent = int(doc.xref_get_key(p.xref, "Parent")[1].split()[0])
+                doc.xref_set_key(parent, "CropBox", "[10 10 190 290]")
+                doc.xref_set_key(parent, "MediaBox", "[0 0 200 300]")
+                doc.xref_set_key(p.xref, "MediaBox", "null")
+            doc.save(path)
+        result = self.mark(path)["result"]["outputs"]["document"]
+        with fitz.open(path) as source, fitz.open(result["path"]) as marked:
+            for old, new in zip(source, marked):
+                self.assertEqual(old.rotation, new.rotation)
+                self.assertAlmostEqual(new.rect.width - old.rect.width, 72, places=3)
+                self.assertAlmostEqual(new.rect.height - old.rect.height, 72, places=3)
+                self.assertEqual(old.get_text(), new.get_text())
+                for name in ("TrimBox", "BleedBox"):
+                    self.assertEqual(marked.xref_get_key(new.xref, name)[1], "[10 10 190 290]")
+                self.assertEqual(len(new.get_drawings()[-1]["items"]), 8)
+
+    def test_rejects_invalid_geometry_annotations_and_settings(self):
+        for key, value in (("TrimBox", "[0 0 400 400]"),
+                           ("BleedBox", "[20 20 20 40]"),
+                           ("UserUnit", "0")):
+            with self.subTest(key=key):
+                path = os.path.join(self.tmp, key + ".pdf")
+                with fitz.open() as doc:
+                    p = doc.new_page(width=200, height=300)
+                    doc.xref_set_key(p.xref, key, value)
+                    doc.save(path)
+                self.assertIn("error", self.mark(path))
+        path = os.path.join(self.tmp, "annotation.pdf")
+        with fitz.open() as doc:
+            p = doc.new_page(width=200, height=300)
+            p.add_rect_annot(fitz.Rect(5, 5, 15, 15))
+            doc.xref_set_key(p.xref, "CropBox", "[20 20 180 280]")
+            doc.save(path)
+        response = self.mark(path)
+        self.assertIn("annotation outside", response["error"]["message"])
+        for settings in ({"length_mm": 0}, {"gap_mm": 31}, {"gap_mm": True},
+                         {"length_mm": "5"}, {"gap_mm": float("nan")}):
+            with self.subTest(settings=settings):
+                self.assertIn("error", self.mark(self.fixture, settings))
+
+    def test_preserves_unsigned_form_and_rejects_encrypted_or_signed_pdf(self):
+        path = os.path.join(self.tmp, "form.pdf")
+        with fitz.open() as doc:
+            p = doc.new_page(width=200, height=300)
+            widget = fitz.Widget()
+            widget.field_type = fitz.PDF_WIDGET_TYPE_TEXT
+            widget.field_name = "name"
+            widget.field_value = "Printed name"
+            widget.rect = fitz.Rect(30, 40, 160, 70)
+            p.add_widget(widget)
+            doc.save(path)
+        result = self.mark(path)["result"]["outputs"]["document"]
+        with fitz.open(result["path"]) as doc:
+            widget = doc[0].first_widget
+            self.assertEqual(widget.field_name, "name")
+            self.assertEqual(widget.field_value, "Printed name")
+            self.assertEqual(widget.rect, fitz.Rect(66, 76, 196, 106))
+        encrypted = os.path.join(self.tmp, "encrypted.pdf")
+        with fitz.open(path) as doc:
+            doc.save(encrypted, encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="fixture-owner")
+        self.assertIn("decrypt", self.mark(encrypted)["error"]["message"])
+        signed = os.path.join(self.tmp, "signature.pdf")
+        with fitz.open(path) as doc:
+            # A synthetic signature dictionary, not an actual cryptographic signature.
+            doc.xref_set_key(doc.pdf_catalog(), "Perms", "<</DocMDP <</Type /Sig>>>>")
+            doc.save(signed)
+        self.assertIn("signed", self.mark(signed)["error"]["message"])
+
+    def test_blank_page_and_default_settings(self):
+        path = os.path.join(self.tmp, "blank.pdf")
+        with fitz.open() as doc:
+            doc.new_page(width=200, height=300)
+            doc.save(path)
+        result = self.mark(path, {})["result"]["outputs"]["document"]
+        with fitz.open(result["path"]) as doc:
+            page = doc[0]
+            self.assertEqual(doc.xref_get_key(page.xref, "TrimBox")[1], "[0 0 200 300]")
+            self.assertEqual(len(page.get_drawings()[-1]["items"]), 8)
+            self.assertEqual(page.get_text(), "")
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_table_of_contents import PdfTableOfContentsTests  # noqa: E402, F401
 
 
 class GrayscaleTests(AdapterTestCase):

@@ -1,0 +1,13 @@
+capability: audio.mix.microphones
+version: 1.0.0
+summary: Mix the separate microphones of a podcast, interview or meeting into one clean conversation. Opens the microphone of whoever speaks, removes the other voices it picks up and makes all speakers equally loud.
+inputs:
+  recordings: { type: Archive, primary: true, description: "ZIP with 2 to 16 sound files, one per microphone, that all start at the same moment, up to 3 hours long" }
+outputs:
+  audio:  { type: Audio, primary: true, description: "the conversation as a 48 kHz WAV file" }
+  report: { type: Data, description: "JSON with how long and how loud each person speaks, and how much each microphone hears of the others" }
+settings:
+  turn_down: { type: number, minimum: 3, maximum: 60, default: 20, description: "how much quieter a microphone gets while its own speaker is silent, in decibels" }
+  even:      { type: boolean, default: true, description: "make every speaker equally loud" }
+  spread:    { type: number, minimum: 0, maximum: 1, default: 0, description: "place the speakers from left to right in the order of the file names. 0 writes one channel, 1 uses the full width of stereo" }
+deterministic: true

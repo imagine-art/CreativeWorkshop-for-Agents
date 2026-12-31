@@ -611,6 +611,14 @@ class PdfcpuTests(unittest.TestCase):
         res = self.invoke("document.pdf.extract-pages@1", source, {"pages": "1 2"})
         self.assertIn("error", res)     # never read as page 12
 
+    def test_split_parts_are_not_named_after_a_stored_copy(self):
+        stored = shutil.copy(SAMPLE_PDF, os.path.join(self.tmp, "a1" * 32 + ".pdf"))
+        res = self.invoke("document.pdf.split@1", stored)
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+            names = ["page_1.pdf", "page_2.pdf"]
+            self.assertEqual(archive.namelist(), names + ["manifest.json"])
+            self.assertEqual(json.loads(archive.read("manifest.json"))["files"], names)
+
     def test_split_pages_are_listed_in_page_order(self):
         for span, expected in ((1, [str(n) for n in range(1, 13)]), (5, ["1-5", "6-10", "11-12"])):
             res = self.invoke("document.pdf.split@1", self.pdf(12), {"span": span})
@@ -683,6 +691,22 @@ class PdfcpuTests(unittest.TestCase):
         out = self.invoke("document.pdf.rotate@1", settings={"pages": "2,5"})["result"]["outputs"]["document"]
         self.assertEqual(out["props"]["pages"], 2)
         self.assertEqual(os.listdir(os.path.dirname(out["path"])).count("selection.pdf"), 0)
+
+    def test_extracted_images_are_not_named_after_a_stored_copy(self):
+        stored = os.path.join(self.tmp, "a1" * 32 + ".pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(100, 100))
+            image = pikepdf.Stream(pdf, bytes([100]) * 16, Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                   Width=4, Height=4, ColorSpace=pikepdf.Name.DeviceGray, BitsPerComponent=8)
+            page.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=image))
+            page.obj.Contents = pikepdf.Stream(pdf, b"q 100 0 0 100 0 0 cm /Im0 Do Q")
+            pdf.save(stored)
+        res = self.invoke("document.extract.images@1", stored)
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+            names = [name for name in archive.namelist() if name != "manifest.json"]
+            self.assertEqual(json.loads(archive.read("manifest.json"))["files"], names)
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].startswith("page_1_"), names)
 
     def test_extract_images_outside_document_fails(self):
         res = self.invoke("document.extract.images@1", settings={"pages": "9"})

@@ -1,0 +1,13 @@
+capability: video.restore.texture-shimmer
+version: 1.0.0
+summary: Calm fine texture that flickers or boils, such as hair, grass, fabric and brick, while movement and edges stay sharp.
+inputs:
+  video: { type: Video, primary: true, description: "a clip at a steady frame rate, 5 to 1,800 frames and up to 30 seconds; it may contain cuts" }
+outputs:
+  video: { type: Video, primary: true, description: "same size, length and sound, as MP4" }
+  report: { type: Data, description: "how many frames changed, by how much on average, and how many had a neighbour that did not match, as at a cut or in very fast movement" }
+settings:
+  strength: { type: number, minimum: 0, maximum: 1, default: 1, description: "how much of the shimmer to remove; 0 leaves the pictures as they are" }
+  nearby_frames: { type: integer, minimum: 1, maximum: 3, default: 2, description: "how many frames before and after each frame to compare; more is calmer, slower and slightly softer" }
+  largest_change: { type: integer, minimum: 1, maximum: 64, default: 16, description: "the most a colour value may change, out of 255; lower protects strong detail, higher removes stronger shimmer" }
+deterministic: true

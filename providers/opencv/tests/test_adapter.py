@@ -5,10 +5,12 @@
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 import cv2
@@ -22,6 +24,10 @@ import adapter  # noqa: E402
 import global_motion as motion  # noqa: E402
 sys.path.insert(0, HERE)
 from test_continuation import JoinContinuation  # noqa: E402,F401
+from test_motion_blur import MotionBlur  # noqa: E402,F401
+from test_texture_shimmer import TextureShimmer  # noqa: E402,F401
+from test_twin_takes import TwinTakes  # noqa: E402,F401
+from test_lens_look import LensLook  # noqa: E402,F401
 
 SIZE = (1000, 1000)
 
@@ -51,6 +57,79 @@ def pictures(path):
                          capture_output=True, check=True).stdout
     return list(np.frombuffer(raw, np.uint8).reshape(-1, height, width, 3))
 
+
+class ActionPhoto(unittest.TestCase):
+    """A red ball thrown across a textured wall: quick at the start, slow at the end, with a still camera."""
+    SIZE, COUNT, FPS = (640, 360), 40, 20
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir = tmp.name
+        random = np.random.default_rng(3)
+        small = random.integers(90, 140, (36, 64, 3), np.uint8)
+        cls.wall = cv2.resize(small, cls.SIZE, interpolation=cv2.INTER_CUBIC)
+        cls.path = os.path.join(cls.dir, "throw.avi")
+        cls.write(cls.path, [(40 + int(560 * (1 - (1 - n / 39) ** 2)), 180) for n in range(cls.COUNT)])
+        cls.still = os.path.join(cls.dir, "still.avi")
+        cls.write(cls.still, [None] * 10)
+
+    @classmethod
+    def write(cls, path, places):
+        video = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), cls.FPS, cls.SIZE)
+        for place in places:
+            picture = cls.wall.copy()
+            if place:
+                cv2.circle(picture, place, 22, (20, 20, 230), -1)
+            video.write(picture)
+        video.release()
+
+    def make(self, path=None, **settings):
+        with tempfile.TemporaryDirectory() as out:
+            request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+                "capability": "video.frames.action-photo@1", "inputs": {"video": {"path": path or self.path}},
+                "settings": settings, "output_dir": out}}
+            reply = json.loads(subprocess.run([sys.executable, "-I", ADAPTER], input=json.dumps(request) + "\n",
+                                              capture_output=True, text=True, check=True).stdout)
+            if "error" in reply:
+                return reply["error"]["data"]
+            image = reply["result"]["outputs"]["image"]
+            return cv2.imdecode(np.fromfile(image["path"], np.uint8), cv2.IMREAD_COLOR), image["props"]
+
+    @staticmethod
+    def balls(picture):
+        red = ((picture[..., 2] > 170) & (picture[..., 1] < 80)).astype(np.uint8)
+        _, _, stats, centres = cv2.connectedComponentsWithStats(red)
+        return sorted(float(centres[i][0]) for i in range(1, len(stats)) if stats[i][4] > 200)
+
+    def test_shows_the_subject_at_each_moment_on_a_clean_background(self):
+        picture, props = self.make(moments=4)
+        self.assertEqual(props, {"width": 640, "height": 360, "moments": 4})
+        self.assertEqual(len(self.balls(picture)), 4)
+        self.assertLess(np.abs(picture[:100].astype(int) - self.wall[:100]).mean(), 4)
+
+    def test_distance_spacing_is_more_even_than_time_spacing(self):
+        by_distance = np.diff(self.balls(self.make(moments=5)[0]))
+        by_time = np.diff(self.balls(self.make(moments=5, spacing="time")[0]))
+        self.assertLess(by_distance.std(), by_time.std() / 2)
+
+    def test_fade_makes_earlier_moments_see_through(self):
+        solid = self.make(moments=4)[0]
+        faded = self.make(moments=4, fade=0.9)[0]
+        redness = [int(faded[180, round(x), 2]) - int(faded[180, round(x), 1]) for x in self.balls(solid)]
+        self.assertEqual(redness, sorted(redness))                        # each moment stronger than the one before
+        self.assertLess(redness[0], redness[-1] / 3)
+
+    def test_start_and_end_choose_the_part(self):
+        picture, _ = self.make(moments=3, start=1.0, end=1.95)
+        self.assertGreater(min(self.balls(picture)), 400)
+
+    def test_refuses_a_video_where_nothing_moves(self):
+        self.assertEqual(self.make(self.still)["code"], "input.unsuitable")
+
+    def test_refuses_a_file_that_is_not_a_video(self):
+        self.assertEqual(self.make(os.path.join(self.dir, "missing.mp4"))["code"], "input.unreadable")
 
 class ReplaceSurface(unittest.TestCase):
     """A sign whose wrong lettering keeps changing, on a wall seen by a moving camera, with someone walking past."""
@@ -989,6 +1068,214 @@ class MergeExposures(unittest.TestCase):
             self.assertEqual(photos.profile(f.read()), icc)
 
 
+class ColorDrift(unittest.TestCase):
+    @staticmethod
+    def scene(seed, height=120, width=200):
+        rng = np.random.default_rng(seed)
+        coarse = rng.integers(40, 190, (height // 12, width // 12, 3), dtype=np.uint8)
+        return cv2.GaussianBlur(cv2.resize(coarse, (width, height), interpolation=cv2.INTER_NEAREST), (5, 5), 0)
+
+    def test_known_drift_is_removed_while_the_camera_and_a_person_move(self):
+        import color_drift
+
+        for seed, pan, anchor in ((1, 0, 0), (2, 0, 15), (3, 2, 0), (4, 2, 47), (5, 3, 24)):
+            with self.subTest(seed=seed, pan=pan, anchor=anchor):
+                wide = self.scene(seed, width=400)
+                clean = np.stack([wide[:, pan * i:pan * i + 200] for i in range(48)]).copy()
+                for i, frame in enumerate(clean):
+                    frame[40:100, 20 + 2 * i:50 + 2 * i] = (45, 60, 185)
+                rng = np.random.default_rng(seed)
+                gain, offset = rng.uniform(-0.15, 0.15, 3), rng.uniform(-9, 9, 3)
+                time = (np.arange(48) - anchor)[:, None, None, None] / 47
+                drifted = np.clip(np.rint(clean * (1 + time * gain) + time * offset), 0, 255).astype(np.uint8)
+                gains, offsets, agreement = color_drift.estimate(iter(drifted), anchor, 24)
+                fixed = np.array(list(color_drift.render((f for f in drifted), gains, offsets, anchor, 1)))
+                before, after = (np.abs(v.astype(float) - clean).mean() for v in (drifted, fixed))
+                self.assertLess(after, 0.25 * before)
+                self.assertGreater(agreement, 0.5)
+                np.testing.assert_array_equal(fixed[anchor], clean[anchor])
+
+    def test_a_shot_without_drift_is_left_as_it_is(self):
+        import color_drift
+
+        still = self.scene(6)
+        frames = [still.copy() for _ in range(30)]
+        for i, frame in enumerate(frames):
+            frame[30:90, 4 * i:4 * i + 50] = (30, 200, 230)          # something bright passing by is not drift
+        gains, offsets, _ = color_drift.estimate(iter(frames), 0, 24)
+        fixed = np.array(list(color_drift.render((f for f in frames), gains, offsets, 0, 1)))
+        self.assertLess(np.abs(fixed.astype(int) - np.array(frames)).mean(), 0.3)
+
+    def test_refuses_a_cut_and_an_abrupt_light_change(self):
+        import color_drift
+
+        first, other = self.scene(7), self.scene(8)
+        with self.assertRaisesRegex(color_drift.Unsuitable, "frame 12 .*as after a cut"):
+            color_drift.estimate([first] * 12 + [other] * 12, 0, 24)
+        with self.assertRaisesRegex(color_drift.Unsuitable, "frame 12 .*abruptly"):
+            color_drift.estimate([first] * 12 + [first + 30] * 12, 0, 24)
+
+    def test_provider_keeps_frame_count_and_audio(self):
+        from surface import ffmpeg
+
+        path = os.path.join(FIXTURES, "video", "color-drift.mkv")
+        with tempfile.TemporaryDirectory() as output:
+            source = os.path.join(output, "with-audio.mkv")
+            subprocess.run([ffmpeg(), "-v", "error", "-i", path, "-f", "lavfi", "-i",
+                            "sine=frequency=440:duration=6", "-map", "0:v:0", "-map", "1:a:0",
+                            "-c:v", "copy", "-c:a", "pcm_s16le", source], check=True)
+            settings = {"anchor": 1.0, "strength": 1}
+            params = {"capability": "video.restore.color-drift@1", "inputs": {"video": {"path": source}},
+                      "settings": settings, "output_dir": output}
+            result = adapter.invoke(params)["outputs"]
+            with open(result["report"]["path"], encoding="utf-8") as file:
+                report = json.load(file)
+            self.assertEqual(report["anchor_frame"], 12)
+            self.assertEqual(report["frame_count"], 72)
+            self.assertTrue(result["video"]["props"]["has_audio"])
+
+            def background_change(filename):
+                video = cv2.VideoCapture(filename)
+                try:
+                    self.assertAlmostEqual(video.get(cv2.CAP_PROP_FPS), 12, places=2)
+                    patches = []
+                    while True:
+                        ok, frame = video.read()
+                        if not ok:
+                            break
+                        # The moving square never enters these rows.
+                        patches.append(frame[:24].astype(np.int16))
+                    self.assertEqual(len(patches), 72)
+                    return np.abs(np.array(patches) - patches[12]).mean()
+                finally:
+                    video.release()
+
+            corrected_drift = background_change(result["video"]["path"])
+            input_drift = background_change(source)
+            self.assertLess(corrected_drift, input_drift * 0.5)
+            settings["anchor"] = 20
+            with self.assertRaisesRegex(adapter.ProviderError, "anchor time"):
+                adapter.invoke(params)
+
+
+class BackgroundLock(unittest.TestCase):
+    def test_builds_exact_plate_and_preserves_every_masked_pixel(self):
+        from background_lock import build_plate, composite
+        from removal import Stack
+
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, "frames")
+            for seed in range(20):
+                with self.subTest(seed=seed):
+                    rng = np.random.default_rng(seed)
+                    original = rng.integers(30, 200, (24, 48, 3), dtype=np.uint8)
+                    with Stack(path, (24, 48, 4)) as stack:
+                        for index in range(9):
+                            picture = (original.astype(np.int16) + (index % 3 - 1) * 5).astype(np.uint8)
+                            mask = np.zeros((24, 48), dtype=np.uint8)
+                            mask[9:15, 4 * index:4 * index + 4] = 255
+                            picture[mask != 0] = (220, 30, 75)
+                            stack.add(np.dstack((picture, mask)))
+                        plate, locked, report = build_plate(stack, 3)
+                        self.assertTrue(locked.all())
+                        # The background outside the foreground's path has balanced observations.
+                        np.testing.assert_array_equal(plate[:9], original[:9])
+                        self.assertEqual(report["minimum_visible_frames"], 8)
+                        for index in range(stack.count):
+                            data = stack[index]
+                            picture, mask = data[..., :3], data[..., 3]
+                            locked = composite(picture, mask, plate, 0)
+                            np.testing.assert_array_equal(locked[mask != 0], picture[mask != 0])
+                            np.testing.assert_array_equal(locked[mask == 0], plate[mask == 0])
+                            soft = composite(picture, mask, plate, 3)
+                            np.testing.assert_array_equal(soft[mask != 0], picture[mask != 0])
+
+    def test_leaves_rarely_visible_background_out_of_the_plate(self):
+        from background_lock import build_plate
+        from removal import Stack
+
+        with tempfile.TemporaryDirectory() as work:
+            with Stack(os.path.join(work, "frames"), (12, 12, 4)) as stack:
+                for index in range(6):
+                    data = np.full((12, 12, 4), 90, dtype=np.uint8)
+                    data[..., 3] = 0
+                    data[2:4, 2:4, 3] = 255                        # never uncovered
+                    data[6:8, 6:8, 3] = 255 if index < 4 else 0    # uncovered twice
+                    data[9, 9, 3] = 255 if index < 3 else 0        # uncovered three times
+                    stack.add(data)
+                _, locked, report = build_plate(stack, 3)
+        self.assertFalse(locked[2:4, 2:4].any())
+        self.assertFalse(locked[6:8, 6:8].any())
+        self.assertTrue(locked[9, 9])
+        self.assertEqual(report, {"background_pixels": 136, "always_protected_pixels": 4,
+                                  "rarely_visible_pixels": 4, "minimum_visible_frames": 3})
+
+    def test_refuses_insufficient_visibility(self):
+        from background_lock import Unsuitable, build_plate
+        from removal import Stack
+
+        with tempfile.TemporaryDirectory() as work:
+            with Stack(os.path.join(work, "frames"), (9, 9, 4)) as stack:
+                for index in range(5):
+                    data = np.zeros((9, 9, 4), dtype=np.uint8)
+                    data[..., 3] = 255 if index < 4 else 0
+                    stack.add(data)
+                with self.assertRaisesRegex(Unsuitable, "too little of the background"):
+                    build_plate(stack, 3)
+
+    def test_camera_check_rejects_pan_and_cut(self):
+        from background_lock import CameraCheck, Unsuitable
+
+        rng = np.random.default_rng(16)
+        first = rng.integers(0, 100, (120, 160, 3), dtype=np.uint8)
+        mask = np.zeros(first.shape[:2], dtype=np.uint8)
+        motion = CameraCheck(first, mask)
+        motion.check(first, mask)
+        self.assertEqual(motion.checked, 1)
+        shifted = cv2.warpAffine(first, np.float32([[1, 0, 7], [0, 1, 0]]), (160, 120))
+        with self.assertRaisesRegex(Unsuitable, "camera appears to move"):
+            motion.check(shifted, mask)
+        with self.assertRaisesRegex(Unsuitable, "background changes too much"):
+            motion.check(first + 120, mask)
+
+    def test_encodes_video_with_sound_and_reports_plate_visibility(self):
+        from surface import Clip, ffmpeg
+
+        source = os.path.join(FIXTURES, "video", "background-wobble.mkv")
+        mask = os.path.join(FIXTURES, "video", "background-mask.mkv")
+        with tempfile.TemporaryDirectory() as output:
+            with_audio = os.path.join(output, "with-audio.mkv")
+            subprocess.run([ffmpeg(), "-v", "error", "-i", source, "-f", "lavfi", "-i",
+                            "sine=frequency=440:duration=1.75", "-map", "0:v:0", "-map", "1:a:0",
+                            "-c:v", "copy", "-c:a", "pcm_s16le", with_audio], check=True)
+            settings = {"minimum_observations": 3, "edge_softness": 0}
+            params = {"capability": "video.restore.lock-background@1",
+                      "inputs": {"video": {"path": with_audio}, "mask": {"path": mask}},
+                      "settings": settings, "output_dir": output}
+            result = adapter.invoke(params)["outputs"]
+            with open(result["report"]["path"], encoding="utf-8") as file:
+                report = json.load(file)
+            self.assertEqual(report["frame_count"], 21)
+            self.assertEqual(report["background_pixels"], 80 * 48)
+            self.assertEqual(report["minimum_visible_frames"], 18)
+            self.assertTrue(result["video"]["props"]["has_audio"])
+            video = Clip(result["video"]["path"])
+            self.assertAlmostEqual(video.fps, 12, places=2)
+            corrected = np.array(list(video), dtype=np.int16)
+            original = np.array(list(Clip(source)), dtype=np.int16)
+            self.assertEqual(corrected.shape, original.shape)
+            # Rows above the mask path show how much background is still moving.
+            after = np.abs(np.diff(corrected[:, :12], axis=0)).mean()
+            before = np.abs(np.diff(original[:, :12], axis=0)).mean()
+            self.assertLess(after, before * 0.3)
+            mismatch = os.path.join(output, "short-mask.mkv")
+            subprocess.run([ffmpeg(), "-v", "error", "-i", mask, "-t", "1",
+                            "-c:v", "copy", mismatch], check=True)
+            params["inputs"]["mask"]["path"] = mismatch
+            with self.assertRaisesRegex(adapter.ProviderError, "different frame counts"):
+                adapter.invoke(params)
+
+
 class BrightenFaces(unittest.TestCase):
     """Portraits built from the CC0 face fixture: single face, shadowed face, two-face group, and no-face scene."""
 
@@ -1246,5 +1533,467 @@ class BrightenFaces(unittest.TestCase):
         self.assertLess(int(out[:, 32:].max()), 255)
 
 
+class LongExposure(unittest.TestCase):
+    """A detailed wall behind running water, a lamp that blinks, a light crossing and someone walking past."""
+    SIZE, COUNT, FPS = (320, 200), 24, 12
+    WATER, LAMP, PATH, WALK = (slice(110, 140), slice(0, 320)), (slice(20, 40), slice(20, 40)), 70, slice(150, 200)
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir, random = tmp.name, np.random.default_rng(11)
+        wall = cv2.resize(random.integers(40, 150, (24, 36, 3), np.uint8), (360, 240), interpolation=cv2.INTER_CUBIC)
+        for x, y, size, *color in random.integers((0, 0, 8, 20, 20, 20), (360, 240, 30, 170, 170, 170), (160, 6)).tolist():
+            cv2.rectangle(wall, (x, y), (x + size, y + size // 2 + 4), color, -1)
+        cls.wall = wall
+        cls.still, cls.shaky = cls.shot("still.avi"), cls.shot("shaky.avi", shake=1)
+
+    @classmethod
+    def scene(cls, i, random):
+        """One picture of the scene, 20 pixels larger on every side than the camera sees."""
+        scene = cls.wall.copy()
+        rows, columns = cls.WATER
+        water = scene[rows.start + 20:rows.stop + 20]
+        water[:] = random.integers(40, 220, water.shape[:2] + (1,), np.uint8)
+        if i % 2:
+            scene[cls.LAMP[0].start + 20:cls.LAMP[0].stop + 20, cls.LAMP[1].start + 20:cls.LAMP[1].stop + 20] = 255
+        else:
+            scene[cls.LAMP[0].start + 20:cls.LAMP[0].stop + 20, cls.LAMP[1].start + 20:cls.LAMP[1].stop + 20] = 0
+        cv2.circle(scene, (60 + 6 * i + 20, cls.PATH + 20), 4, (255, 255, 255), -1)
+        cv2.rectangle(scene, (30 + 11 * i, cls.WALK.start + 20), (50 + 11 * i, 240), (30, 30, 170), -1)
+        return scene
+
+    @classmethod
+    def shot(cls, name, shake=0.0, pan=0.0, blank=False):
+        path, random = os.path.join(cls.dir, name), np.random.default_rng(5)
+        writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"FFV1"), cls.FPS, cls.SIZE)
+        for i in range(cls.COUNT):
+            move = cv2.getRotationMatrix2D((180, 120), shake * 0.5 * np.sin(i * 0.4), 1)
+            move[:, 2] += shake * 5 * np.sin(i * 0.9) + pan * i - 20, shake * 4 * np.cos(i * 0.6) - 20
+            frame = cv2.warpAffine(cls.scene(i, random), move, cls.SIZE, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+            writer.write(np.full_like(frame, 90) if blank else frame)
+        writer.release()
+        return path
+
+    def expose(self, video, **settings):
+        """The photo's properties and its pixels, or the error."""
+        out = tempfile.mkdtemp(dir=self.dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "video.frames.long-exposure@1", "inputs": {"video": {"path": video}},
+            "settings": settings, "output_dir": out}}
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                          capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        if "error" in reply:
+            self.assertEqual(os.listdir(out), [])
+            return reply["error"]["data"], None
+        self.assertEqual(os.listdir(out), ["long-exposure.png"])
+        image = reply["result"]["outputs"]["image"]
+        photo = cv2.imread(image["path"])
+        self.assertEqual((image["props"]["width"], image["props"]["height"]), photo.shape[1::-1])
+        return image["props"], photo.astype(float)
+
+    @staticmethod
+    def detail(photo):
+        """How crisp the wall above the water is."""
+        return cv2.Laplacian(cv2.cvtColor(photo.astype(np.uint8), cv2.COLOR_BGR2GRAY)[45:105, 30:-30], cv2.CV_64F).std()
+
+    def test_running_water_turns_smooth_and_what_stands_still_stays_sharp(self):
+        props, photo = self.expose(self.still)
+        self.assertEqual(props, {"width": 320, "height": 200, "format": "png", "pictures": 24, "seconds": 2.0,
+                                 "steadied": False})
+        one = self.scene(0, np.random.default_rng(5))[20:-20, 20:-20].astype(float)
+        self.assertGreater(one[self.WATER].std(), 40)
+        self.assertLess(photo[self.WATER].std(), 15)
+        self.assertLess(np.abs(photo - self.wall[20:-20, 20:-20])[45:105].mean(), 2)
+
+    def test_light_adds_up_as_it_does_in_a_camera(self):
+        # A lamp lit half of the time gives half of its light, which a screen shows as 188 and not as 128.
+        _, photo = self.expose(self.still)
+        self.assertAlmostEqual(photo[self.LAMP].mean(), 188, delta=3)
+
+    def test_trails_keeps_the_whole_path_of_a_light(self):
+        _, smooth = self.expose(self.still)
+        _, trails = self.expose(self.still, look="trails")
+        path = (self.PATH, slice(60, 199))
+        self.assertGreater(trails[path].min(), 240)
+        self.assertLess(smooth[path].mean(), 150)
+        self.assertEqual(trails[self.LAMP].min(), 255)
+
+    def test_empty_takes_out_whoever_walks_past(self):
+        clear = self.wall[20:-20, 20:-20][self.WALK]
+        _, smooth = self.expose(self.still)
+        _, empty = self.expose(self.still, look="empty")
+        self.assertGreater(np.abs(smooth[self.WALK] - clear)[:, 20:270].mean(), 4)        # a ghost is left
+        self.assertLess(np.abs(empty[self.WALK] - clear).mean(), 1)
+
+    def test_a_video_held_by_hand_is_lined_up(self):
+        for look in ("smooth", "trails", "empty"):
+            with self.subTest(look=look):
+                props, photo = self.expose(self.shaky, look=look)
+                loose, blurred = self.expose(self.shaky, look=look, steady=False)
+                self.assertTrue(props["steadied"] and not loose["steadied"])
+                self.assertTrue(290 < props["width"] < 320 and 175 < props["height"] < 200)     # shared part only
+                self.assertEqual((loose["width"], loose["height"]), (320, 200))
+                if look != "trails":                # every bright edge leaves its mark in trails, lined up or not
+                    self.assertGreater(self.detail(photo), 1.2 * self.detail(blurred))
+        props, photo = self.expose(self.shaky, look="empty")
+        still = self.expose(self.still, look="empty")[1]
+        found = cv2.matchTemplate(still.astype(np.uint8), photo.astype(np.uint8)[10:-10, 10:-10], cv2.TM_CCOEFF_NORMED)
+        self.assertGreater(found.max(), 0.97)
+
+    def test_part_of_a_video_and_the_same_file_every_time(self):
+        props, photo = self.expose(self.shaky, start=0.5, end=1.5)
+        self.assertEqual((props["pictures"], props["seconds"]), (12, 1.0))
+        self.assertTrue(np.array_equal(photo, self.expose(self.shaky, start=0.5, end=1.5)[1]))
+        self.assertEqual(self.expose(self.still, start=1.5, end=30)[0]["pictures"], 6)
+
+    def test_pixels_that_are_not_square_give_a_photo_with_the_shape_shown(self):
+        import surface
+        wide = os.path.join(self.dir, "wide.mkv")
+        subprocess.run([surface.ffmpeg(), "-v", "error", "-i", self.still, "-vf", "setsar=2/1", "-c:v", "ffv1", wide],
+                       check=True)
+        props, _ = self.expose(wide)
+        self.assertEqual((props["width"], props["height"]), (640, 200))
+
+    def test_requests_that_cannot_work_are_explained(self):
+        late, _ = self.expose(self.still, start=5)
+        self.assertEqual(late["code"], "input.invalid")
+        self.assertIn("2.0 seconds long", late["message"])
+        self.assertEqual(self.expose(self.still, start=1, end=0.5)[0]["code"], "input.invalid")
+        self.assertEqual(self.expose(self.still, start=1, end=1.01)[0]["code"], "input.invalid")
+        panned, _ = self.expose(self.shot("pan.avi", pan=4))
+        self.assertEqual(panned["code"], "input.unsuitable")
+        self.assertIn("another view", panned["message"])
+        blank = self.shot("blank.avi", blank=True)
+        self.assertIn("holds still", self.expose(blank)[0]["message"])
+        self.assertEqual(self.expose(blank, steady=False)[0]["pictures"], 24)
+        self.assertEqual(self.expose(ADAPTER)[0]["code"], "input.unreadable")
+
+
+class FocusStack(unittest.TestCase):
+    """A detailed scene. Its left side is near, its right side far, and each photo is sharp in one zone."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir, random = tmp.name, np.random.default_rng(5)
+        scene = cv2.resize(random.integers(60, 200, (12, 18, 3), np.uint8), (720, 480), interpolation=cv2.INTER_CUBIC)
+        for x, y, size, *color in random.integers(0, (720, 480, 30, 255, 255, 255), (700, 6)).tolist():
+            cv2.rectangle(scene, (x, y), (x + size + 4, y + size // 2 + 4), color, -1)
+        cls.scene = cv2.GaussianBlur(scene, (0, 0), 0.6)
+        cls.series = [cls.focused(at) for at in (0.15, 0.5, 0.85)]
+
+    @classmethod
+    def focused(cls, at):
+        """Sharp around one place across the picture, softer with the distance from it."""
+        distance, result = np.abs(np.linspace(0, 1, 720) - at), cls.scene.astype(np.float32)
+        for level in range(1, 9):
+            soft = cv2.GaussianBlur(cls.scene, (0, 0), level * 0.9).astype(np.float32)
+            weight = np.clip((distance - 0.17) * 14 - (level - 1), 0, 1)[None, :, None]
+            result = result * (1 - weight) + soft * weight
+        return np.rint(result).astype(np.uint8)
+
+    def stack(self, pictures, icc=None, **settings):
+        import photos
+        paths = []
+        for n, picture in enumerate(pictures):
+            paths.append(os.path.join(self.dir, f"{self._testMethodName}{n}.png"))
+            photos.write(paths[-1], picture, icc)
+        out = tempfile.mkdtemp(dir=self.dir)
+        if len(paths) > 2:
+            settings["extra_images"] = ", ".join(paths[2:])
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "image.composite.focus-stack@1", "settings": settings, "output_dir": out,
+            "inputs": {"image": {"path": paths[0]}, "following": {"path": paths[1]}}}}
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                          capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        if "error" in reply:
+            return reply["error"]["message"], None
+        image = reply["result"]["outputs"]["image"]
+        return cv2.imread(image["path"]), image["props"]
+
+    @staticmethod
+    def off(one, two):
+        return float(np.sqrt(np.mean((one.astype(float) - two) ** 2)))
+
+    def test_every_zone_is_as_sharp_as_the_scene(self):
+        result, props = self.stack(self.series)
+        self.assertEqual(result.shape, self.scene.shape)           # a tripod, so nothing is trimmed
+        best = min(self.off(photo, self.scene) for photo in self.series)
+        self.assertLess(self.off(result, self.scene), best / 4)
+        for left in range(0, 720, 120):
+            zone = np.s_[:, left:left + 120]
+            self.assertLess(self.off(result[zone], self.scene[zone]), 6, left)
+        self.assertEqual(props["photos"], 3)
+        self.assertTrue(all(share > 0.2 for share in props["sharpest_share"]), props)
+
+    def test_the_zoom_of_the_lens_and_a_moved_hand_are_undone(self):
+        moved = []
+        for photo, scale, shift in zip(self.series, (1.012, 1.0, 0.99), ((5, -3), (0, 0), (-4, 6))):
+            turn = cv2.getRotationMatrix2D((360, 240), 0.2 * shift[0], scale)
+            turn[:, 2] += shift
+            moved.append(cv2.warpAffine(photo, turn, (720, 480), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT))
+        result, props = self.stack(moved)
+        self.assertLess(props["width"], 720)
+        self.assertGreater(props["width"], 660)
+        # Trimmed, so find the place in the scene first.
+        place = cv2.minMaxLoc(cv2.matchTemplate(self.scene, result, cv2.TM_CCOEFF_NORMED))
+        self.assertGreater(place[1], 0.985)
+        unsteady, _ = self.stack(moved, align=False)
+        self.assertLess(self.off(result, self.scene[place[3][1]:, place[3][0]:][:result.shape[0], :result.shape[1]]),
+                        self.off(unsteady, self.scene))
+
+    def test_no_halos_and_the_colour_profile_stays(self):
+        white = np.full((200, 300, 3), 250, np.uint8)
+        cv2.circle(white, (150, 100), 50, (20, 20, 20), -1)
+        soft = cv2.GaussianBlur(white, (0, 0), 6)
+        result, _ = self.stack([soft, white], align=False)
+        self.assertLessEqual(int(result.max()), 250)
+        self.assertGreaterEqual(int(result.min()), 20)
+        self.assertLess(self.off(result, white), 8)
+
+    def test_photos_that_do_not_belong_together(self):
+        other = np.random.default_rng(9).integers(0, 255, (480, 720, 3), np.uint8)
+        self.assertIn("photo 1 does not show the same view", self.stack([other, self.series[1]])[0])
+        self.assertIn("different sizes: photo 1 is 720x480, others are 720x479", self.stack([self.series[0], self.series[1][:-1]])[0])
+
+    def many(self, count, size=64):
+        """A long series in which only the last photo is sharp."""
+        import photos
+        random = np.random.default_rng(3)
+        sharp = random.integers(0, 255, (size, size, 3), np.uint8)
+        paths = [os.path.join(self.dir, f"{self._testMethodName}{name}.png") for name in ("soft", "sharp")]
+        photos.write(paths[0], cv2.GaussianBlur(sharp, (0, 0), 4))
+        photos.write(paths[1], sharp)
+        return [paths[0]] * (count - 1) + [paths[1]], sharp
+
+    def test_the_longest_series_counts_every_photo(self):
+        import focus
+        paths, sharp = self.many(focus.MOST_PHOTOS)
+        out = focus.stack(paths, {"align": False}, tempfile.mkdtemp(dir=self.dir))
+        shares = out["props"]["sharpest_share"]
+        self.assertEqual((len(shares), out["props"]["photos"]), (focus.MOST_PHOTOS, focus.MOST_PHOTOS))
+        self.assertGreater(shares[-1], 0.99)                # number 299, beyond what one byte can count
+        self.assertLess(self.off(cv2.imread(out["path"]), sharp), 12)
+        with self.assertRaisesRegex(focus.Unsuitable, "300 is the most"):
+            focus.stack([*paths, paths[0]], {"align": False}, self.dir)
+
+    def test_a_long_series_needs_no_more_memory_than_a_short_one(self):
+        import focus
+        import tracemalloc
+        used = []
+        for count in (3, 12):
+            paths, _ = self.many(count, 512)
+            tracemalloc.start()
+            focus.stack(paths, {"align": False}, tempfile.mkdtemp(dir=self.dir))
+            used.append(tracemalloc.get_traced_memory()[1])
+            tracemalloc.stop()
+        self.assertLess(used[1], used[0] * 1.05)
+        with mock.patch.object(focus, "MOST_PIXELS", 512 * 512 - 1), self.assertRaisesRegex(focus.Unsuitable, "megapixels"):
+            focus.stack(paths, {}, self.dir)
+
+
+def written(wide=900, high=600, fine=4):
+    """How much of each pixel a looping signature covers, from 0 to 1: four arches, a dot over an i and an underline,
+    drawn four times larger and shrunk, so the edges are soft as a pen's are."""
+    big = np.zeros((high * fine, wide * fine), np.uint8)
+    turn = np.linspace(0, 7 * np.pi, 700)
+    path = np.stack([190 + 84 * turn / np.pi - 28 * np.sin(turn), 300 - 45 * np.cos(turn) + 18 * np.sin(turn / 3)], 1)
+    cv2.polylines(big, [np.round(path * fine).astype(np.int32)], False, 255, 4 * fine, cv2.LINE_AA)
+    cv2.circle(big, (232 * fine, 228 * fine), 3 * fine, 255, -1, cv2.LINE_AA)
+    cv2.line(big, (175 * fine, 352 * fine), (500 * fine, 344 * fine), 255, 3 * fine, cv2.LINE_AA)
+    return cv2.resize(big, (wide, high), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+
+
+def on_paper(cover, ink=(150, 60, 25), paper=(232, 238, 241), shade=True, specks=0, rules=(), seed=1):
+    """A phone photo of the signature: ink and pale blue rules multiply the paper, a shadow darkens its left half to
+    half, the sensor adds noise and the camera saves a JPEG."""
+    high, wide = cover.shape
+    picture = np.empty((high, wide, 3), np.float32)
+    picture[:] = paper
+    if rules:
+        ruled = np.zeros((high * 4, wide * 4), np.uint8)
+        drop = wide * np.tan(np.radians(1.5))              # tilted one and a half degrees: a page never lies straight
+        for y in rules:
+            cv2.line(ruled, (0, y * 4), (wide * 4, round((y + drop) * 4)), 255, 8, cv2.LINE_AA)
+        ruled = cv2.resize(ruled, (wide, high), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+        picture *= 1 - ruled[..., None] * (1 - np.array([200, 170, 150], np.float32) / 255)
+    picture *= 1 - cover[..., None] * (1 - np.array(ink, np.float32) / 255)
+    rng = np.random.default_rng(seed)
+    for _ in range(specks):
+        cv2.circle(picture, (int(rng.integers(0, wide)), int(rng.integers(0, high))), 1, (60, 60, 60), -1)
+    if shade:
+        across = np.linspace(0.5, 1.0, wide)[None, :]
+        ys, xs = np.mgrid[0:high, 0:wide]
+        picture *= (across * (1 - 0.25 * np.exp(-(((xs - 680) / 200) ** 2 + ((ys - 150) / 150) ** 2))))[..., None]
+    picture += rng.normal(0, 3, picture.shape)
+    return cv2.imdecode(cv2.imencode(".jpg", np.clip(picture, 0, 255).astype(np.uint8),
+                                     [cv2.IMWRITE_JPEG_QUALITY, 88])[1], cv2.IMREAD_COLOR)
+
+
+class LiftSignature(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp()
+        cls.cover = written()
+        cls.truth = cls.cover > 0.5
+        cls.near = cv2.dilate(cls.truth.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
+        cls.photo = cls.save("signature.jpg", on_paper(cls.cover))
+
+    @classmethod
+    def save(cls, name, picture):
+        path = os.path.join(cls.dir, name)
+        cv2.imwrite(path, picture, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        return path
+
+    def lift(self, path, **settings):
+        out = tempfile.mkdtemp(dir=self.dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "image.background.signature@1", "inputs": {"image": {"path": path}},
+            "settings": settings, "output_dir": out}}
+        reply = json.loads(subprocess.run([sys.executable, "-I", ADAPTER], input=json.dumps(request) + "\n",
+                                          capture_output=True, text=True, check=True).stdout)
+        if "error" in reply:
+            return reply["error"]["data"]
+        image = reply["result"]["outputs"]["image"]
+        image["pixels"] = cv2.imread(image["path"], cv2.IMREAD_UNCHANGED)
+        return image
+
+    def assertBox(self, box, left, top):
+        """The picture is cut 16 pixels around the strokes, give or take their soft edge."""
+        ys, xs = np.nonzero(self.truth)
+        x, y, w, h = box
+        wanted = (left + xs.min() - 16, top + ys.min() - 16, left + xs.max() + 17, top + ys.max() + 17)
+        self.assertTrue(all(abs(a - b) <= 3 for a, b in zip((x, y, x + w, y + h), wanted)), (box, wanted))
+
+    def placed(self, image):
+        """The truth and the area near it, cut to where the lifted picture came from."""
+        x, y, w, h = image["props"]["box"]
+        return self.truth[y:y + h, x:x + w], self.near[y:y + h, x:x + w]
+
+    def test_the_ink_comes_off_the_paper_and_out_of_the_shadow(self):
+        image = self.lift(self.photo)
+        pixels, props = image["pixels"], image["props"]
+        self.assertEqual(pixels.shape, (props["height"], props["width"], 4))
+        truth, near = self.placed(image)
+        alpha = pixels[..., 3]
+        drawn = alpha > 127
+        self.assertGreater((drawn & truth).sum() / (drawn | truth).sum(), 0.9)       # the strokes, no more, no less
+        self.assertEqual(((alpha > 0) & ~near).sum(), 0)                              # nothing of the paper or shadow
+        x, y, w, h = props["box"]
+        self.assertBox(props["box"], 0, 0)
+        core = cv2.erode(truth.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        middle = w // 2
+        shaded, lit = alpha[:, :middle][core[:, :middle]].mean(), alpha[:, middle:][core[:, middle:]].mean()
+        self.assertGreater(min(shaded, lit), 240)                    # as solid in the shadow as in the light
+        blue, green, red = pixels[..., :3][core].astype(int).mean(axis=0)
+        self.assertGreater(blue, red + 80)                           # the ballpoint stays blue, neither grey nor pale
+        self.assertTrue(90 < blue < 200 and red < 60, (blue, green, red))
+        self.assertRegex(props["ink"], r"^#[0-9a-f]{6}$")
+
+    def test_specks_go_and_the_dot_on_the_i_stays(self):
+        image = self.lift(self.save("specks.jpg", on_paper(self.cover, specks=300)))
+        truth, near = self.placed(image)
+        alpha = image["pixels"][..., 3]
+        self.assertLess(((alpha > 0) & ~near).sum(), 5)
+        x, y, _, _ = image["props"]["box"]
+        self.assertGreater(alpha[228 - y, 232 - x], 200)
+
+    def test_ruled_lines_go_and_the_strokes_that_cross_them_stay(self):
+        # the line at 340 runs along the underline for half its length
+        ruled = self.save("ruled.jpg", on_paper(self.cover, rules=(100, 180, 260, 340, 420, 500)))
+        kept = self.lift(ruled)
+        self.assertEqual(kept["props"]["width"], 900)                # lines stay unless asked: they run edge to edge
+        self.assertEqual(kept["props"]["lines_removed"], 0)
+        image = self.lift(ruled, lines=True)
+        self.assertEqual(image["props"]["lines_removed"], 6)
+        truth, near = self.placed(image)
+        alpha = image["pixels"][..., 3]
+        self.assertLess(((alpha > 0) & ~near).sum(), 30)
+        drawn = alpha > 127
+        self.assertGreater((drawn & truth).sum() / (drawn | truth).sum(), 0.9)
+        pieces = cv2.connectedComponents(drawn.astype(np.uint8))[0]
+        self.assertEqual(pieces, cv2.connectedComponents(self.truth.astype(np.uint8))[0])    # no stroke cut through
+
+    def test_paper_on_a_table_gives_only_the_ink(self):
+        page = cv2.imread(self.photo)
+        rng = np.random.default_rng(3)
+        dark = np.clip(np.array([40, 70, 110]) + rng.integers(0, 25, (900, 1300, 3)), 0, 255).astype(np.uint8)
+        light = np.empty((900, 1300, 3), np.float32)
+        light[:] = (150, 185, 215)
+        grain = cv2.resize(cv2.GaussianBlur(rng.normal(0, 1, (900, 40)).astype(np.float32), (0, 0), 1.5), (1300, 900),
+                           interpolation=cv2.INTER_CUBIC)
+        light = np.clip(light * (1 + 0.08 * grain)[..., None], 0, 255).astype(np.uint8)
+        for name, table, (top, left) in (("dark", dark, (150, 200)), ("wood", light, (150, 200)),
+                                         ("edge", dark.copy(), (20, 20))):
+            with self.subTest(table=name):
+                table[top:top + 600, left:left + 900] = page
+                self.assertBox(self.lift(self.save(f"table-{name}.jpg", table))["props"]["box"], left, top)
+
+    def test_one_clean_colour_or_the_whole_photo(self):
+        for asked, wanted in (("black", (0, 0, 0)), ("blue", (0x93, 0x3a, 0x1f)), ("#C81E1E", (0x1e, 0x1e, 0xc8))):
+            with self.subTest(color=asked):
+                pixels = self.lift(self.photo, color=asked)["pixels"]
+                painted = pixels[pixels[..., 3] > 0][:, :3]
+                self.assertTrue((painted == wanted).all())
+        whole = self.lift(self.photo, crop=False, margin=0)
+        self.assertEqual(whole["props"]["box"], [0, 0, 900, 600])
+        self.assertEqual(whole["pixels"].shape, (600, 900, 4))
+        core = cv2.erode(self.truth.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        self.assertGreater(whole["pixels"][..., 3][core].mean(), 240)                 # the ink where it was
+
+    def test_faint_pencil_and_red_ink(self):
+        for name, ink in (("pencil", (150, 150, 150)), ("red", (40, 40, 190))):
+            with self.subTest(ink=name):
+                image = self.lift(self.save(f"{name}.jpg", on_paper(self.cover, ink=ink)))
+                truth, near = self.placed(image)
+                drawn = image["pixels"][..., 3] > 127
+                self.assertGreater((drawn & truth).sum() / (drawn | truth).sum(), 0.85)
+                self.assertEqual(((image["pixels"][..., 3] > 0) & ~near).sum(), 0)
+        blue, green, red = (int(image["props"]["ink"][at:at + 2], 16) for at in (5, 3, 1))
+        self.assertGreater(red, blue + 80)
+
+    def test_a_photo_taken_sideways_comes_out_upright(self):
+        sideways = cv2.imencode(".jpg", cv2.rotate(cv2.imread(self.photo), cv2.ROTATE_90_COUNTERCLOCKWISE))[1].tobytes()
+        tag = b"MM\x00\x2a" + struct.pack(">IHHHII", 8, 1, 0x0112, 3, 1, 6 << 16) + b"\0" * 4   # turn right to view
+        app1 = b"Exif\0\0" + tag
+        path = os.path.join(self.dir, "sideways.jpg")
+        with open(path, "wb") as f:
+            f.write(sideways[:2] + b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + sideways[2:])
+        upright, sideways_lift = self.lift(self.photo), self.lift(path)
+        self.assertEqual(sideways_lift["props"]["box"], upright["props"]["box"])
+
+    def test_the_colour_profile_stays(self):
+        import photos
+        icc = b"\0" * 16 + b"RGB " + b"\0" * 108
+        path = os.path.join(self.dir, "profiled.png")
+        photos.write(path, cv2.imread(self.photo), icc)
+        with open(self.lift(path)["path"], "rb") as f:
+            self.assertEqual(photos.profile(f.read()), icc)
+
+    def test_the_same_photo_gives_the_same_png(self):
+        first, second = (self.lift(self.photo, lines=True)["path"] for _ in range(2))
+        with open(first, "rb") as one, open(second, "rb") as two:
+            self.assertEqual(one.read(), two.read())
+
+    def test_what_cannot_be_lifted_is_explained(self):
+        blank = self.save("blank.jpg", on_paper(np.zeros_like(self.cover)))
+        reply = self.lift(blank)
+        self.assertEqual(reply["code"], "input.unsuitable")
+        self.assertIn("no ink was found in blank.jpg", reply["message"])
+        text = os.path.join(self.dir, "notes.jpg")
+        with open(text, "w") as f:
+            f.write("not a photo")
+        self.assertEqual(self.lift(text)["code"], "input.unreadable")
+        self.assertIn("purple", self.lift(self.photo, color="purple")["message"])
+        self.assertIn("sensitivity", self.lift(self.photo, sensitivity=2)["message"])
+        self.assertIn("margin", self.lift(self.photo, margin=-1)["message"])
+
+
 if __name__ == "__main__":
+    sys.path.insert(0, HERE)
+    from test_repair_frames import RepairFrames  # noqa: F401
+
     unittest.main()
