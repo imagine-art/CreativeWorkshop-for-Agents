@@ -11,10 +11,39 @@ import unittest
 import zipfile
 
 import pikepdf
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 SAMPLE_PDF = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf")
+
+
+class TransparencyTests(unittest.TestCase):
+    def test_an_extracted_picture_keeps_its_see_through_parts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "logo.pdf")
+            with pikepdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(100, 100))
+                kind = {"Type": pikepdf.Name.XObject, "Subtype": pikepdf.Name.Image, "Width": 2, "Height": 1,
+                        "BitsPerComponent": 8}
+                mask = pikepdf.Stream(pdf, bytes([0b01000000]), ColorSpace=pikepdf.Name.DeviceGray,
+                                      **{**kind, "BitsPerComponent": 1})      # hidden, then shown
+                image = pikepdf.Stream(pdf, bytes([0, 0, 0, 0, 0, 255]), ColorSpace=pikepdf.Name.DeviceRGB,
+                                       SMask=mask, **kind)
+                page.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=image))
+                page.obj.Contents = pikepdf.Stream(pdf, b"q 100 0 0 50 0 0 cm /Im0 Do Q")
+                pdf.save(path)
+            request = {"jsonrpc": "2.0", "id": 0, "method": "invoke", "params": {
+                "capability": "document.extract.images@1", "settings": {},
+                "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": folder}}
+            env = {**os.environ, "CW_BIN_DIR": os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")}
+            reply = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                   capture_output=True, text=True, encoding="utf-8", env=env).stdout
+            with zipfile.ZipFile(json.loads(reply)["result"]["outputs"]["archive"]["path"]) as archive:
+                picture, = [name for name in archive.namelist() if name.endswith(".png")]
+                with Image.open(io.BytesIO(archive.read(picture))) as opened:
+                    colours = opened.convert("RGBA")
+        self.assertEqual([colours.getpixel((0, 0))[3], colours.getpixel((1, 0))], [0, (0, 0, 255, 255)])
 
 
 class PdfcpuTests(unittest.TestCase):
