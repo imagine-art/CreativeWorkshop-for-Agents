@@ -498,6 +498,8 @@ def extract_annotations(inp, s, out_dir):
         for page_index in pages:
             page = pdf.pages[page_index]
             for annot in page.obj.get("/Annots", []):
+                if annot.get("/Subtype") == pikepdf.Name.Popup:
+                    continue                # the window of another comment, with nothing of its own
                 item = {"page": page_index + 1,
                         "type": str(annot.get("/Subtype", "")).lstrip("/"),
                         "rect": [float(v) for v in annot.get("/Rect", [])]}

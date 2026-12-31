@@ -29,7 +29,7 @@ settings:
   page_offset:
     type: boolean
     default: true
-    description: shift displayed page numbers to include the inserted Table of Contents pages
+    description: shift displayed page numbers to include the inserted Table of Contents pages; a PDF with its own page labels always shows those labels
   font_size:
     type: number
     minimum: 8.0
