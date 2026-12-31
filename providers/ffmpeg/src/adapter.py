@@ -1401,6 +1401,27 @@ def _readable_still(path):
     return _camera_picture_frames(["-i", path]) >= 1
 
 
+def _progress_frame_count(output):
+    """The last frame count on FFmpeg's -progress pipe. An earlier count, or the word frame= in stderr, is not enough."""
+    counts = re.findall(r"^frame=\s*(\d+)\s*$", output or "", re.MULTILINE)
+    return int(counts[-1]) if counts else 0
+
+
+def _loopable_background(path):
+    """Refuse a video background with no decodable frame: -stream_loop -1 would reopen it forever."""
+    try:
+        probe = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", path,
+                               "-map", "0:V:0", "-frames:v", "1", "-progress", "pipe:1", "-f", "null", "-"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except subprocess.TimeoutExpired:
+        raise Stop("video.no-background", "no picture can be decoded from the background video",
+                   "choose a complete video, or download or copy it again") from None
+    # Progress reports the count after every block, so only the final one says whether a frame was decoded.
+    if _progress_frame_count(probe.stdout) < 1:
+        raise Stop("video.no-background", "no picture can be decoded from the background video",
+                   "choose a complete video, or download or copy it again")
+
+
 def image_effects_camera_move(inp, s, out_dir):
     return video_effects_camera_move(inp, s, out_dir, image_input=True)
 
@@ -3880,11 +3901,16 @@ def video_composite_green_screen(inp, s, out_dir, background=None):
     wide, high = _even(_shown_width(info)), _even(info["height"])
     fps = _playback_rate(info)
     still = scene["video_codec"] in ("png", "mjpeg", "webp", "bmp", "tiff") and scene["duration"] < 0.1
-    if still and not _readable_still(background):
-        raise Stop("video.no-background", "the background picture cannot be read: it may be damaged or cut off",
-                   "save the picture again as a JPEG or PNG, or choose a video")
     # A short background starts again, and a picture stays, until the main video ends.
-    source = (["-loop", "1", "-framerate", f"{fps:g}"] if still else ["-stream_loop", "-1"]) + ["-i", background]
+    if still:
+        if not _readable_still(background):
+            raise Stop("video.no-background", "the background picture cannot be read: it may be damaged or cut off",
+                       "save the picture again as a JPEG or PNG, or choose a video")
+        source = ["-loop", "1", "-framerate", f"{fps:g}"]
+    else:
+        _loopable_background(background)
+        source = ["-stream_loop", "-1"]
+    source += ["-i", background]
     graph = (f"[1:V:0]{_sdr(scene)}{_square(scene)}scale={wide}:{high}:force_original_aspect_ratio=increase:flags=lanczos,"
              f"crop={wide}:{high},setsar=1,fps={fps:g}:start_time=0,format=yuv420p[scene];"
              f"{keyed},scale={wide}:{high},setsar=1,fps={fps:g}:start_time=0[person];"
