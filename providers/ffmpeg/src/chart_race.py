@@ -39,11 +39,12 @@ def _number(cell, row, name, decimal_comma):
 
 def read_table(path):
     """(names, moments, rows of values). An empty cell keeps the value above it, or zero before the first."""
-    try:
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            text = f.read()
+    with open(path, "rb") as f:
+        data = f.read()
+    try:        # Excel saves "Unicode Text" as UTF-16
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     except UnicodeDecodeError:
-        raise ValueError("the table is not UTF-8 text; save it as CSV UTF-8") from None
+        raise ValueError("the table is not UTF-8 or UTF-16 text; save it as CSV UTF-8") from None
     first = text.split("\n", 1)[0]
     delimiter = max(",;\t", key=first.count)
     lines = [line for line in csv.reader(text.splitlines(), delimiter=delimiter) if any(c.strip() for c in line)]
