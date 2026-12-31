@@ -25,7 +25,7 @@ bindings:
   - font.shape.measure@1
   - font.shape.text@1
 
-version: 0.3.0
+version: 0.2.2
 status: experimental
 license: Apache-2.0
 maintainers: []
