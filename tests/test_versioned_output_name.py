@@ -35,5 +35,15 @@ class VersionedOutputNameTest(unittest.TestCase):
             self.assertEqual(os.path.basename(data["results"][0]["output"]), "photo.invert.png")
 
 
+    def test_mcp_handles_missing_target_gracefully(self):
+        mcp = compose(str(ROOT / "assembly" / "mcp.yaml"))["interface"]
+        with tempfile.TemporaryDirectory() as folder:
+            mcp.workspace = os.path.realpath(folder)
+            reply = mcp.handle(
+                '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"target":"image.does_not_exist@1","files":[],"output_dir":"out"}}}'
+            )
+            self.assertIn("error", reply)
+            self.assertEqual(reply["error"]["code"], -32600)
+
 if __name__ == "__main__":
     unittest.main()
