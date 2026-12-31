@@ -1,0 +1,31 @@
+machine: hyperglot
+kind: provider
+implements: provider-protocol@1
+summary: Which languages a font can write, from its characters and the way it joins and stacks them.
+
+upstream:
+  repo: https://github.com/rosettatype/hyperglot
+  package: pypi:hyperglot
+  license: Apache-2.0
+  version: "0.8.2"
+  forms: [library, cli]
+  also:
+    - repo: https://github.com/fonttools/fonttools
+      version: "4.69.1"
+      license: MIT
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+
+bindings:
+  - font.inspect.languages@1
+
+entry: src/adapter.py
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

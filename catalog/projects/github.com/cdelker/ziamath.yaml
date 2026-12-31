@@ -1,0 +1,21 @@
+source: github.com/cdelker/ziamath
+name: ziamath
+discovered: '2026-12-30'
+via:
+- contributor
+language: Python
+license: MIT
+forms:
+- library
+- cli
+integration: library
+install: pip install ziamath
+activity:
+  stars: 34
+  last_push: '2026-11-21'
+  latest_release: '0.13'
+  archived: false
+status: integrated
+selected_for:
+- design.typeset.math
+notes: 'design: Draws LaTeX and MathML formulas as SVG outlines in plain Python, with the STIX Two Math font.'

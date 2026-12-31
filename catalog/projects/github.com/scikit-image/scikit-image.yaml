@@ -18,12 +18,14 @@ status: integrated
 selected_for:
 - image.analyze.compare
 - image.analyze.sharpness
+- image.convert.coloring-page
 - image.convert.screen-print
 - image.enhance.low-light
 - image.filter.denoise
 - image.filter.edge-detect
 - image.geometry.perspective
 - image.geometry.straighten
+- material.generate.procedural
 could_add:
 - image.adjust.local-contrast
 - image.adjust.match-histogram

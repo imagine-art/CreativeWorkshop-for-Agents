@@ -26,14 +26,18 @@ from PIL import (
     ImageDraw,
     ImageEnhance,
     ImageFilter,
+    ImageMath,
     ImageFont,
     ImageOps,
     ImageStat,
 )
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from image_inputs import _float_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
+import dither as dither_mod  # noqa: E402
+import duotone as duotone_mod  # noqa: E402
+from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
+import jigsaw  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
 
@@ -744,6 +748,212 @@ def tilt_shift(image, s):
         result = ImageEnhance.Color(result).enhance(saturation)
     if contrast != 1.0:
         result = ImageEnhance.Contrast(result).enhance(contrast)
+    result.info.pop("icc_profile", None)
+    return result
+
+
+_SRGB_TO_LINEAR_LUT = [(v / 255.0) ** 2.2 for v in range(256)]
+
+
+def _parse_bloom_tint(raw):
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.lower() == "transparent":
+        raise ValueError("tint must be an opaque hex colour such as #ffaa66")
+    try:
+        rgb = ImageColor.getrgb(text)
+    except ValueError as exc:
+        raise ValueError(f"tint must be a valid colour (e.g. #ffaa66), got {text!r}") from exc
+    return ((rgb[0] / 255.0) ** 2.2, (rgb[1] / 255.0) ** 2.2, (rgb[2] / 255.0) ** 2.2)
+
+
+def _bloom_mask_lut(threshold, soft_knee):
+    knee = soft_knee * 0.5
+    lo = threshold - knee
+    hi = threshold + knee
+    lut = []
+    for v in range(256):
+        lum = v / 255.0
+        if knee <= 1e-6:
+            w = 1.0 if lum >= threshold else 0.0
+        elif lum <= lo:
+            w = 0.0
+        elif lum >= hi:
+            w = 1.0
+        else:
+            t = (lum - lo) / (hi - lo)
+            w = t * t * (3.0 - 2.0 * t)
+        lut.append(w)
+    return lut
+
+
+def _pyramid_blur_f(band_f, radius):
+    """Multi-scale float32 linear-light bloom pyramid (core + wide halo, zero 8-bit banding)."""
+    if radius <= 0.0 or (band_f.width <= 1 and band_f.height <= 1):
+        return band_f
+    w, h = band_f.size
+    target = max(1.35, radius)
+    n_steps = max(1, min(7, math.ceil(math.log2(max(1.5, target)))))
+    ratio = target ** (1.0 / n_steps)
+
+    pyramid = [band_f]
+    cur = band_f
+    scale = 1.0
+    for _ in range(n_steps):
+        scale *= ratio
+        nw = max(1, round(w / scale))
+        nh = max(1, round(h / scale))
+        if (nw, nh) == cur.size:
+            break
+        cur = cur.resize((nw, nh), Image.Resampling.BILINEAR)
+        pyramid.append(cur)
+
+    if len(pyramid) == 1:
+        return band_f
+
+    acc = pyramid[-1]
+    for lvl in reversed(pyramid[1:-1]):
+        up = acc.resize(lvl.size, Image.Resampling.BILINEAR)
+        acc = ImageMath.lambda_eval(lambda a: a["up"] * 0.65 + a["lvl"] * 0.35, up=up, lvl=lvl)
+    return acc.resize((w, h), Image.Resampling.BILINEAR)
+
+
+def _linear_to_srgb_l(band_f):
+    return ImageMath.lambda_eval(
+        lambda a: a["convert"](
+            a["min"](a["max"](a["x"], 0.0), 1.0) ** (1.0 / 2.2) * 255.0 + 0.5,
+            "L",
+        ),
+        x=band_f,
+    )
+
+
+def _composite_bloom_channel(base_f, glow_f):
+    """Filmic linear-light glow blend: identity at 0, additive in shadows, smooth rolloff in highlights."""
+    return ImageMath.lambda_eval(
+        lambda a: 1.0 - (1.0 - a["b"]) / (1.0 + a["max"](a["g"], 0.0)),
+        b=base_f,
+        g=glow_f,
+    )
+
+
+def bloom(image, s):
+    threshold = float(s.get("threshold", 0.75))
+    soft_knee = float(s.get("soft_knee", 0.25))
+    radius = float(s.get("radius", 18.0))
+    intensity = float(s.get("intensity", 0.8))
+    halation = float(s.get("halation", 0.0))
+    tint_rgb = _parse_bloom_tint(s.get("tint", ""))
+
+    if not (0.0 <= threshold <= 1.0):
+        raise ValueError("threshold must be between 0 and 1")
+    if not (0.0 <= soft_knee <= 1.0):
+        raise ValueError("soft_knee must be between 0 and 1")
+    if not (0.0 <= radius <= 200.0):
+        raise ValueError("radius must be between 0 and 200")
+    if not (0.0 <= intensity <= 3.0):
+        raise ValueError("intensity must be between 0 and 3")
+    if not (0.0 <= halation <= 1.0):
+        raise ValueError("halation must be between 0 and 1")
+
+    if intensity == 0.0 and halation == 0.0:
+        return image.copy()
+
+    mask_lut = _bloom_mask_lut(threshold, soft_knee)
+    has_alpha = _has_alpha(image)
+    alpha = None
+    alpha_f = None
+
+    # Pure grayscale fast path when no colour tint or warm halation is requested
+    if image.mode in ("L", "LA") and halation == 0.0 and tint_rgb is None:
+        if has_alpha:
+            la = image.convert("LA")
+            l_band, alpha = la.split()
+            alpha_f = alpha.point([v / 255.0 for v in range(256)], mode="F")
+        else:
+            l_band = image
+        base_f = l_band.point(_SRGB_TO_LINEAR_LUT, mode="F")
+        mask_f = l_band.point(mask_lut, mode="F")
+        if alpha_f is not None:
+            hl_f = ImageMath.lambda_eval(lambda a: a["b"] * a["m"] * a["a"], b=base_f, m=mask_f, a=alpha_f)
+        else:
+            hl_f = ImageMath.lambda_eval(lambda a: a["b"] * a["m"], b=base_f, m=mask_f)
+        blurred = _pyramid_blur_f(hl_f, radius)
+        glow_f = ImageMath.lambda_eval(lambda a: a["g"] * intensity, g=blurred)
+        out_l = _linear_to_srgb_l(_composite_bloom_channel(base_f, glow_f))
+        if alpha is not None:
+            return Image.merge("LA", (out_l, alpha))
+        return out_l
+
+    if has_alpha:
+        rgba = image.convert("RGBA")
+        r_u8, g_u8, b_u8, alpha = rgba.split()
+        rgb = Image.merge("RGB", (r_u8, g_u8, b_u8))
+        alpha_f = alpha.point([v / 255.0 for v in range(256)], mode="F")
+    else:
+        rgb = image.convert("RGB")
+        r_u8, g_u8, b_u8 = rgb.split()
+
+    lum_u8 = rgb.convert("L")
+    mask_f = lum_u8.point(mask_lut, mode="F")
+    if alpha_f is not None:
+        mask_f = ImageMath.lambda_eval(lambda a: a["m"] * a["a"], m=mask_f, a=alpha_f)
+
+    rf = r_u8.point(_SRGB_TO_LINEAR_LUT, mode="F")
+    gf = g_u8.point(_SRGB_TO_LINEAR_LUT, mode="F")
+    bf = b_u8.point(_SRGB_TO_LINEAR_LUT, mode="F")
+
+    hr = ImageMath.lambda_eval(lambda a: a["c"] * a["m"], c=rf, m=mask_f)
+    hg = ImageMath.lambda_eval(lambda a: a["c"] * a["m"], c=gf, m=mask_f)
+    hb = ImageMath.lambda_eval(lambda a: a["c"] * a["m"], c=bf, m=mask_f)
+
+    glow_r = glow_g = glow_b = None
+    if intensity > 0.0:
+        if tint_rgb is not None:
+            hl_lum = ImageMath.lambda_eval(
+                lambda a: a["r"] * 0.2126 + a["g"] * 0.7152 + a["b"] * 0.0722,
+                r=hr, g=hg, b=hb,
+            )
+            bl = _pyramid_blur_f(hl_lum, radius)
+            tr, tg, tb = tint_rgb
+            glow_r = ImageMath.lambda_eval(lambda a: a["x"] * (intensity * tr), x=bl)
+            glow_g = ImageMath.lambda_eval(lambda a: a["x"] * (intensity * tg), x=bl)
+            glow_b = ImageMath.lambda_eval(lambda a: a["x"] * (intensity * tb), x=bl)
+        else:
+            br = _pyramid_blur_f(hr, radius)
+            bg = _pyramid_blur_f(hg, radius)
+            bb = _pyramid_blur_f(hb, radius)
+            glow_r = ImageMath.lambda_eval(lambda a: a["x"] * intensity, x=br)
+            glow_g = ImageMath.lambda_eval(lambda a: a["x"] * intensity, x=bg)
+            glow_b = ImageMath.lambda_eval(lambda a: a["x"] * intensity, x=bb)
+
+    if halation > 0.0:
+        hal_src = ImageMath.lambda_eval(
+            lambda a: a["r"] * 0.2126 + a["g"] * 0.7152 + a["b"] * 0.0722,
+            r=hr, g=hg, b=hb,
+        )
+        hal_blur = _pyramid_blur_f(hal_src, radius * 1.15)
+        hr_w = halation * 1.35
+        hg_w = halation * 0.28
+        hb_w = halation * 0.03
+        if glow_r is None:
+            glow_r = ImageMath.lambda_eval(lambda a: a["h"] * hr_w, h=hal_blur)
+            glow_g = ImageMath.lambda_eval(lambda a: a["h"] * hg_w, h=hal_blur)
+            glow_b = ImageMath.lambda_eval(lambda a: a["h"] * hb_w, h=hal_blur)
+        else:
+            glow_r = ImageMath.lambda_eval(lambda a: a["g"] + a["h"] * hr_w, g=glow_r, h=hal_blur)
+            glow_g = ImageMath.lambda_eval(lambda a: a["g"] + a["h"] * hg_w, g=glow_g, h=hal_blur)
+            glow_b = ImageMath.lambda_eval(lambda a: a["g"] + a["h"] * hb_w, g=glow_b, h=hal_blur)
+
+    out_r = _linear_to_srgb_l(_composite_bloom_channel(rf, glow_r))
+    out_g = _linear_to_srgb_l(_composite_bloom_channel(gf, glow_g))
+    out_b = _linear_to_srgb_l(_composite_bloom_channel(bf, glow_b))
+
+    if alpha is not None:
+        result = Image.merge("RGBA", (out_r, out_g, out_b, alpha))
+    else:
+        result = Image.merge("RGB", (out_r, out_g, out_b))
     result.info.pop("icc_profile", None)
     return result
 
@@ -1571,6 +1781,9 @@ def _load_frames_from_zip(zip_path):
             if data.startswith(b"\0\5\x16\7"):  # Finder data that macOS zips beside each picture, as "._1.png"
                 continue
             with Image.open(io.BytesIO(data)) as im:
+                if _several_frames(im):
+                    raise ValueError(f"ZIP entry {name!r} must be a single-frame image to avoid losing pages, frames or views. "
+                                     "Extract its frames into separate images before packing or assembling")
                 im.load()
                 frames.append((name, _to_8bit(ImageOps.exif_transpose(im)).convert("RGBA")))
     if not frames:
@@ -1976,7 +2189,9 @@ IMAGE_TO_IMAGE = {
     "image.adjust.levels": levels,
     "image.adjust.threshold": threshold,
     "image.adjust.tint": tint,
+    "image.adjust.duotone": duotone_mod.apply_duotone,
     "image.adjust.white-balance": white_balance,
+    "image.filter.bloom": bloom,
     "image.filter.blur": blur,
     "image.restore.lens-correction": lens_correction,
     "image.filter.sharpen": sharpen,
@@ -1984,6 +2199,7 @@ IMAGE_TO_IMAGE = {
     "image.filter.glitch": glitch,
     "image.filter.tilt-shift": tilt_shift,
     "image.filter.vignette": vignette,
+    "image.filter.dither": dither_mod.apply_dither,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
     "image.composite.blend": composite_blend,
@@ -2012,12 +2228,16 @@ NEEDS_PIXELS = (
     "image.geometry.scale",
     "image.geometry.resize",
     "image.geometry.rotate",
+    "image.filter.bloom",
     "image.filter.blur",
     "image.filter.sharpen",
     "image.filter.tilt-shift",
+    "image.filter.dither",
+    "image.adjust.duotone",
 )
 
 SPECIAL = (
+    "image.convert.jigsaw",
     "image.compress.web-budget",
     "image.format.convert",
     "image.geometry.slice",
@@ -2058,6 +2278,9 @@ def invoke(params):
     if capability == "image.animated.extract-frames":
         return {"outputs": {"archive": animated_extract_frames(params["inputs"]["image"]["path"], settings, output_dir)}}
 
+    if capability == "image.convert.jigsaw":
+        return {"outputs": {"archive": jigsaw.make(params["inputs"]["image"]["path"], settings, output_dir)}}
+
     if capability == "image.animated.assemble":
         return {"outputs": {"image": animated_assemble(params["inputs"]["frames"]["path"], settings, output_dir)}}
 
@@ -2096,10 +2319,7 @@ def invoke(params):
     elif capability != "image.analyze.properties":      # a report is about the file itself
         # Pillow reads signed 16-bit TIFF grays as mode I. PNG only stores unsigned samples.
         if image.mode == "I" and settings.get("format") != "tiff":
-            low, high = image.getextrema()
-            if low < 0 or high > 65535:
-                raise ValueError("Integer grayscale values outside 0 to 65535 cannot be preserved in PNG. Save as TIFF.")
-            image = image.convert("I;16")
+            image = _int_to_16bit(image)
         # Only a TIFF can keep float samples as they are.
         image = (_float_to_16bit(image) if image.mode == "F" and settings.get("format") != "tiff"
                  else _plain_16bit(image))

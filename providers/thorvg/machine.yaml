@@ -1,7 +1,7 @@
 machine: thorvg
 kind: provider
 implements: provider-protocol@1
-summary: Lottie animation renderer (ThorVG) that draws every frame at any size.
+summary: Lottie animation renderer (ThorVG) that draws every frame at any size, converts between Lottie files, and recolours, rewords or retimes them.
 
 upstream:
   repo: https://github.com/thorvg/thorvg
@@ -25,8 +25,10 @@ fusable: false
 
 bindings:
   - animation.render.frames@1
+  - animation.lottie.convert@1
+  - animation.lottie.edit@1
 
-version: 0.1.0
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []

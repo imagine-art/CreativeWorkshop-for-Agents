@@ -1,9 +1,11 @@
 """Group the photos of a ZIP that show the same thing, also after resizing, saving again or a change of format."""
 import hashlib
 import io
+import lzma
 import os
 import shutil
 import zipfile
+import zlib
 
 import imagehash
 import numpy as np
@@ -15,6 +17,44 @@ COLORS = 24         # average difference of the small copies, out of 255: one sh
 
 # Read raster images directly. Ignore documents such as EPS that could start an external renderer.
 PHOTO_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP", "AVIF", "JPEG2000", "PPM", "TGA")
+
+
+# What reading a file from a ZIP and opening it can fail with when it is damaged, encrypted or no picture.
+UNREADABLE = (OSError, ValueError, SyntaxError, RuntimeError, EOFError, zlib.error, lzma.LZMAError, zipfile.BadZipFile,
+              Image.DecompressionBombError)
+
+
+def is_photo(image):
+    """One still picture of a size that can be handled."""
+    return image.width * image.height <= 50_000_000 and not _several_frames(image)
+
+
+def _several_frames(image):
+    """Whether using only the first picture would lose a frame, a page or a view.
+
+    Many phones add previews and depth maps to a JPEG, which Pillow then calls an MPO. So it does the two views of a
+    stereo photo. An extra picture only belongs to the photo if the file calls it a preview, or says nothing about it
+    and it is smaller on both sides.
+    """
+    if getattr(image, "n_frames", 1) == 1:
+        return False
+    if image.format != "MPO":
+        return True
+    width, height = image.size
+    kinds = [entry["Attribute"]["MPType"] for entry in image.mpinfo.get(0xB002, ())]
+    try:
+        for n in range(1, image.n_frames):
+            try:
+                image.seek(n)
+            except (OSError, ValueError, SyntaxError, EOFError):
+                continue                    # listed, but cut off: there is nothing to lose
+            kind = kinds[n] if n < len(kinds) else "Unknown"
+            smaller = image.width < width and image.height < height
+            if not (kind.startswith("Large Thumbnail") or kind == "Undefined" and smaller):
+                return True
+        return False
+    finally:
+        image.seek(0)
 
 
 def entries(archive):
@@ -46,8 +86,7 @@ def _photos(archive):
 def _look(data, prepare):
     """What is needed to compare a picture: its size, shape of light and dark, and colours."""
     with Image.open(io.BytesIO(data), formats=PHOTO_FORMATS) as image:
-        frames = getattr(image, "n_frames", 1)
-        if frames != 1 or image.width * image.height > 50_000_000:
+        if not is_photo(image):
             raise ValueError("expected a still image up to 50 megapixels")
         image = prepare(image)
         prints = (int(str(imagehash.phash(image)), 16) << 64) | int(str(imagehash.dhash(image)), 16)
@@ -69,7 +108,7 @@ def find(source, settings, out_dir, prepare):
             try:
                 data = archive.read(item)
                 size, prints, colors = _look(data, prepare)
-            except (OSError, ValueError, SyntaxError, RuntimeError, zipfile.BadZipFile, Image.DecompressionBombError):
+            except UNREADABLE:
                 skipped.append({"file": name, "reason": "cannot be read"})
                 continue
             photos.append({"file": name, "width": size[0], "height": size[1], "bytes": len(data), "item": item,

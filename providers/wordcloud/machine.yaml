@@ -22,6 +22,10 @@ runtime:
     - path: font/Amiri-Bold.ttf
       url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/amiri/Amiri-Bold.ttf
       sha256: cfccb794268e7d573d857e6d6a67f89cf8a053e8ffd85dfa0c8ec1bb36fc4827
+    # DejaVu, free license of Bitstream Vera and Arev: LICENSE_DEJAVU in the same directory
+    - path: font/DejaVuSans-Bold.ttf
+      url: https://raw.githubusercontent.com/matplotlib/matplotlib/v3.11.2/lib/matplotlib/mpl-data/fonts/ttf/DejaVuSans-Bold.ttf
+      sha256: b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167
   network: none
 entry: src/adapter.py
 fusable: false

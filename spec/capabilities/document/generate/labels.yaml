@@ -1,0 +1,28 @@
+capability: document.generate.labels
+version: 1.0.0
+summary: Print addresses, name badges or price tags from a list onto sheets of sticky labels, each one exactly in its place.
+inputs:
+  list: { type: Document, primary: true, description: "a CSV with headings in the first row, saved from any spreadsheet; a cell can hold several lines" }
+  font: { type: Font, optional: true, description: "a TTF or OTF to write in; without one the labels use Libertinus Serif, and installed fonts for other writing" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with one page for each sheet, to print at 100 percent (actual size)" }
+settings:
+  text: { type: string, default: "", description: "what a label says, with column names in braces and \\n between lines, such as {name}\\n{street}\\n{postcode} {city}; a line whose columns are empty is left out; empty puts every filled cell of a row on its own line" }
+  sheet: { type: string, enum: [a4-21, a4-14, a4-16, a4-18, a4-24, a4-8, a4-4, a4-65, letter-30, letter-20, letter-14, letter-10, letter-6, letter-80, letter-4, letter-8, custom], default: a4-21, description: "paper and labels on it, the sizes of Avery sheets: a4-21 L7160, a4-14 L7163, a4-16 L7162, a4-18 L7161, a4-24 L7159, a4-8 L7165, a4-4 L7169, a4-65 L7651, letter-30 5160, letter-20 5161, letter-14 5162, letter-10 5163, letter-6 5164, letter-80 5167, letter-4 5168, letter-8 5395 name badges" }
+  start: { type: integer, minimum: 1, maximum: 1000, default: 1, description: "the first free label on the first sheet, counted along the rows from the top left, to use up a sheet that was printed before" }
+  copies: { type: integer, minimum: 1, maximum: 1000, default: 1, description: "labels for each row, such as 21 to fill a sheet with one return address" }
+  headings: { type: boolean, default: true, description: "false for a list without headings, whose columns are then {1}, {2} and so on" }
+  size: { type: number, minimum: 5, maximum: 72, default: 12, description: "the largest size of the words in points; a label with more words is set smaller, down to 5, so that every line fits" }
+  align: { type: string, enum: [left, center], default: left, description: "left starts on the right for writing from right to left" }
+  padding_mm: { type: number, minimum: 0, maximum: 20, default: 2, description: "empty edge inside a label" }
+  outlines: { type: boolean, default: false, description: "draw the edge of every label, to print a test sheet on plain paper and hold it against the labels" }
+  shift_x_mm: { type: number, minimum: -10, maximum: 10, default: 0, description: "move everything to the right, or left when below 0, if your printer prints off the labels" }
+  shift_y_mm: { type: number, minimum: -10, maximum: 10, default: 0, description: "move everything down, or up when below 0" }
+  paper: { type: string, enum: [a4, letter], default: a4, description: "with sheet custom" }
+  columns: { type: integer, minimum: 1, maximum: 20, default: 3, description: "with sheet custom" }
+  rows: { type: integer, minimum: 1, maximum: 50, default: 7, description: "with sheet custom" }
+  label_width_mm: { type: number, minimum: 5, maximum: 280, default: 63.5, description: "with sheet custom" }
+  label_height_mm: { type: number, minimum: 5, maximum: 280, default: 38.1, description: "with sheet custom" }
+  gap_x_mm: { type: number, minimum: 0, maximum: 50, default: 2.54, description: "with sheet custom: space between two labels side by side" }
+  gap_y_mm: { type: number, minimum: 0, maximum: 50, default: 0, description: "with sheet custom: space between two labels above each other" }
+deterministic: true

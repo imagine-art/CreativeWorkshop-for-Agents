@@ -8,7 +8,6 @@ from random import Random
 from xml.sax.saxutils import escape
 
 import arabic_reshaper
-import matplotlib
 import numpy as np
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -73,7 +72,7 @@ def _font(given, names):
             raise Stop("font.letters", "the font has no " + " ".join(lost[:10]), "give a font with all letters of the words")
         return given
     for path in (os.path.join(FONTS, "Poppins-SemiBold.ttf"), os.path.join(FONTS, "Amiri-Bold.ttf"),
-                 os.path.join(matplotlib.get_data_path(), "fonts", "ttf", "DejaVuSans-Bold.ttf")):
+                 os.path.join(FONTS, "DejaVuSans-Bold.ttf")):
         lost = _missing(path, letters)
         if not lost:
             return path

@@ -93,6 +93,15 @@ def _float_to_16bit(image):
     return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")
 
 
+def _int_to_16bit(image):
+    """Turn 32-bit whole-number grays, which PNG and most operations cannot handle, into 16-bit ones."""
+    low, high = image.getextrema()
+    if low < 0 or high > 65535:
+        raise ValueError(f"Grayscale values from {low} to {high} fall outside 0 to 65535. "
+                         "Use TIFF output to keep the original integer samples.")
+    return image.convert("I;16")
+
+
 def _plain_16bit(image):
     """16-bit grays in the one byte order that Pillow resamples and writes as PNG. A TIFF from a scanner or a Mac
     often has the other order, and Pillow then reads each sample backwards, also in its own conversion."""
@@ -108,6 +117,8 @@ def _to_8bit(image):
     """Scale 16-bit grays to 8-bit; Pillow's own convert() clips them to white."""
     if image.mode == "F":
         image = _float_to_16bit(image)
+    elif image.mode == "I":
+        image = _int_to_16bit(image)
     if not image.mode.startswith("I;16"):
         return image
     samples = image.convert("I")
