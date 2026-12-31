@@ -10,6 +10,7 @@
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Compressing, converting, trimming, resizing and other changes to the picture of a video keep all its sound tracks and subtitles. Tools that leave one out now say so.
+- `document.extract.fonts` lists every font a PDF uses and says which ones the file does not include.
 - Setup works from PowerShell 7 on Windows.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
 

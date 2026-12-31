@@ -105,6 +105,7 @@ for Windows and other clients.
 | 9:16 vertical Reel / TikTok / Shorts, whole picture over blur | `video.social.vertical-reel` |
 | Video compression with web fast-start | `video.encode.compress` |
 | Broadcast podcast cleanup & LUFS loudness | `audio.podcast.clean-and-loud` |
+| List the fonts a PDF uses | `document.extract.fonts` |
 | Scanned PDF OCR to Markdown | `document.scan.to-markdown` |
 | PDF digital signing & verification | `document.sign.apply` / `document.sign.verify` |
 | Watertight 3D mesh repair (GLB/OBJ/STL/3MF) | `3d.print.ready-mesh` |
