@@ -329,6 +329,13 @@ def remove_attachments(inp, s, out_dir):
         "bytes": os.path.getsize(out)}}}
 
 
+def remove_active_content(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import active_content
+    with _open(inp) as pdf:
+        return active_content.write(pdf, inp, out_dir)
+
+
 def repair(inp, s, out_dir):
     linearize = bool(s.get("linearize", True))
     out = os.path.join(out_dir, "repaired.pdf")
@@ -543,6 +550,7 @@ def poster(inp, s, out_dir):
 HANDLERS = {
     "document.pdf.attach": attach,
     "document.pdf.detach-attachments": remove_attachments,
+    "document.pdf.remove-active-content": remove_active_content,
     "document.pdf.repair": repair,
     "document.pdf.flatten": flatten,
     "document.pdf.decrypt": decrypt,

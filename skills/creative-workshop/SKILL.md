@@ -106,6 +106,7 @@ for Windows and other clients.
 | Video compression with web fast-start | `video.encode.compress` |
 | Broadcast podcast cleanup & LUFS loudness | `audio.podcast.clean-and-loud` |
 | Scanned PDF OCR to Markdown | `document.scan.to-markdown` |
+| Remove scripts from a PDF | `document.pdf.remove-active-content` |
 | PDF digital signing & verification | `document.sign.apply` / `document.sign.verify` |
 | Watertight 3D mesh repair (GLB/OBJ/STL/3MF) | `3d.print.ready-mesh` |
 | WOFF2 web font subsetting | `font.web.optimize-latin` |

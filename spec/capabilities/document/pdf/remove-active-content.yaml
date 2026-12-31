@@ -1,0 +1,8 @@
+capability: document.pdf.remove-active-content
+version: 1.0.0
+summary: Remove JavaScript and automatic actions from a PDF, so that opening it runs nothing.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true, description: "a copy without scripts, program starts, form uploads or data imports; page and web links stay" }
+deterministic: true
