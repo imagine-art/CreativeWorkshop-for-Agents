@@ -651,9 +651,18 @@ class DynamicRangeTests(unittest.TestCase):
         self.assertFalse(report["is_silent"])
         self.assertAlmostEqual(report["peak_dbfs"], -6.02, delta=0.1)
         self.assertAlmostEqual(report["crest_db"], 3.01, delta=0.1)
-        self.assertAlmostEqual(report["dr_score"], 3.01, delta=0.15)
+        # DR meters count the RMS of a sine as equal to its peak, so a steady tone scores 0.
+        self.assertAlmostEqual(report["dr_score"], 0.0, delta=0.15)
         self.assertEqual(report["dr_rating"], "heavily_compressed")
         self.assertEqual(props["dr_score"], report["dr_score"])
+
+    def test_short_square_wave_can_score_below_zero(self):
+        # With a sine as the 0 dB reference, a square wave has 3 dB more power.
+        square = np.tile([0.5] * 25 + [-0.5] * 25, 441)
+        report, _, _ = self._report(self._write_wav("square.wav", square))
+        self.assertAlmostEqual(report["dr_score"], -3.01, delta=0.01)
+        self.assertAlmostEqual(report["crest_db"], 0.0, delta=0.01)
+        self.assertEqual(report["dr_rating"], "heavily_compressed")
 
     def test_dynamic_recording_scores_much_higher_than_brickwall_limited(self):
         rate = 22050
