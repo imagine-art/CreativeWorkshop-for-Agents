@@ -262,6 +262,13 @@ class FontToolsTests(unittest.TestCase):
         self.assertEqual(len(report["codepoints_hex"]), report["codepoint_count"])
         self.assertEqual(report["sample_checked"], "ABC")
 
+    def test_coverage_does_not_ask_the_font_for_line_breaks(self):
+        reply = self.invoke("font.inspect.coverage@1", settings={"text": "A\r\nB\tC"})
+        with open(reply["result"]["outputs"]["coverage"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(report["missing"], [])
+        self.assertTrue(report["all_covered"])
+
     def test_subset_of_an_otf_font_is_named_otf(self):
         otf = self.invoke("font.convert.outlines@1", settings={"target": "otf"})["result"]["outputs"]["font"]["path"]
         for source, expected in ((otf, "otf"), (FONT, "ttf")):
