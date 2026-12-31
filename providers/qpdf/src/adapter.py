@@ -329,6 +329,13 @@ def remove_attachments(inp, s, out_dir):
         "bytes": os.path.getsize(out)}}}
 
 
+def extract_fonts(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import fonts
+    with _open(inp) as pdf:
+        return fonts.write(pdf, out_dir)
+
+
 def repair(inp, s, out_dir):
     linearize = bool(s.get("linearize", True))
     out = os.path.join(out_dir, "repaired.pdf")
@@ -550,6 +557,7 @@ HANDLERS = {
     "document.pdf.poster": poster,
     "document.pdf.letterhead": letterhead,
     "document.extract.annotations": extract_annotations,
+    "document.extract.fonts": extract_fonts,
 }
 
 

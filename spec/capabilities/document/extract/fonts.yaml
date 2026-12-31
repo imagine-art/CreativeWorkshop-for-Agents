@@ -1,0 +1,8 @@
+capability: document.extract.fonts
+version: 1.0.0
+summary: List every font a PDF uses, on which pages, and whether the file includes it.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  fonts: { type: Data, primary: true, description: "JSON with each font's name, type, pages, and whether it is embedded or only a subset" }
+deterministic: true
