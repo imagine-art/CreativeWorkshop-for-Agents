@@ -1,7 +1,7 @@
 machine: xhtml2pdf
 kind: provider
 implements: provider-protocol@1
-summary: Pure-Python HTML and CSS to PDF converter using xhtml2pdf and ReportLab.
+summary: Pure-Python HTML and CSS to PDF converter using xhtml2pdf and ReportLab. Ten fonts (9 MB) for more alphabets are downloaded once on first use, checksum-verified.
 
 upstream:
   repo: https://github.com/xhtml2pdf/xhtml2pdf
@@ -9,6 +9,22 @@ upstream:
   version: "0.2.29"
   license: Apache-2.0
   forms: [library, cli]
+  also:
+    - repo: https://github.com/notofonts/latin-greek-cyrillic
+      version: Noto Sans 2.015, text font
+      license: OFL-1.1
+    - repo: https://github.com/notofonts/arabic
+      version: Noto Sans Arabic 2.013, text font
+      license: OFL-1.1
+    - repo: https://github.com/notofonts/hebrew
+      version: Noto Sans Hebrew 3.001, text font
+      license: OFL-1.1
+    - repo: https://github.com/google/fonts
+      version: NanumGothic 3.020 by NHN Corporation, text font
+      license: OFL-1.1
+    - repo: https://github.com/aosp-mirror/platform_frameworks_base
+      version: Droid Sans Fallback 1.00c, text font
+      license: Apache-2.0
 integration: library
 
 runtime:
@@ -16,13 +32,44 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none
+  files:       # for letters that the fonts built into PDF lack; the renderer needs a file for each style
+    - path: font/NotoSans-Regular.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf
+      sha256: 478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823
+    - path: font/NotoSans-Bold.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSans/hinted/ttf/NotoSans-Bold.ttf
+      sha256: 1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913
+    - path: font/NotoSans-Italic.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSans/hinted/ttf/NotoSans-Italic.ttf
+      sha256: 467e3f89eeca4108bb8710a2b9e0cf2281ac56d5b0609211a83776d0505eecb5
+    - path: font/NotoSans-BoldItalic.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSans/hinted/ttf/NotoSans-BoldItalic.ttf
+      sha256: 1b602a9d6353be42c91df097a4857b69fa2696f26703d7a33b54a15d87c2622c
+    - path: font/NotoSansArabic-Regular.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Regular.ttf
+      sha256: bdff3e5659d67e67def05b33f749683b9376ae819d65d3dd62ac4640b3aaef48
+    - path: font/NotoSansArabic-Bold.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Bold.ttf
+      sha256: 4e5462d2e8be880317b9f49b5b2da109ddb6a3563d91cc604b67f3535832a555
+    - path: font/NotoSansHebrew-Regular.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSansHebrew/hinted/ttf/NotoSansHebrew-Regular.ttf
+      sha256: cdefaf8efd47045f6820928eba84db5bed7557539328952b5f828315485e02ee
+    - path: font/NotoSansHebrew-Bold.ttf
+      url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/38b15c279c512f05d3afd06a3ff01dc171ac0d6b/fonts/NotoSansHebrew/hinted/ttf/NotoSansHebrew-Bold.ttf
+      sha256: da9226e886c245a7e11673c24dec82bded64d8574c1e1f03983bf89297d2aaa8
+    - path: font/DroidSansFallbackFull.ttf
+      url: https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/4d70bd7a928903b35c92619437c70bc382587b71/data/fonts/DroidSansFallbackFull.ttf
+      sha256: acb6440a713d880a13a21b468ba7cd43f5a2b2934972e51be791c880730777b8
+    - path: font/NanumGothic-Regular.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/nanumgothic/NanumGothic-Regular.ttf
+      sha256: 76f45ef4a6bcff344c837c95a7dcc26e017e38b5846d5ae0cdcb5b86be2e2d31
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - document.convert.html-to-pdf@1
 
-version: 0.1.3
+version: 0.1.4
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -7,6 +7,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |---|---|---|---|---|
 | <img src="https://github.com/AcademySoftwareFoundation.png?size=80" width="40" height="40" alt=""> | [AcademySoftwareFoundation](https://github.com/AcademySoftwareFoundation) | [OpenTimelineIO](https://github.com/AcademySoftwareFoundation/OpenTimelineIO) 0.18.1 | Apache-2.0 | `video.timeline.export-edit` |
 | <img src="https://github.com/adefossez.png?size=80" width="40" height="40" alt=""> | [adefossez](https://github.com/adefossez) | [demucs](https://github.com/adefossez/demucs) 4.1.0 | MIT | `audio.separate.stems`<br>`audio.separate.vocals` |
+| <img src="https://github.com/aosp-mirror.png?size=80" width="40" height="40" alt=""> | [aosp-mirror](https://github.com/aosp-mirror) | [platform_frameworks_base](https://github.com/aosp-mirror/platform_frameworks_base) Droid Sans Fallback 1.00c, text font | Apache-2.0 | `document.convert.html-to-pdf` |
 | <img src="https://github.com/ArtifexSoftware.png?size=80" width="40" height="40" alt=""> | [ArtifexSoftware](https://github.com/ArtifexSoftware) | [pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) 0.5.13 | MIT | `document.convert.pdf-to-docx` |
 | <img src="https://github.com/blender.png?size=80" width="40" height="40" alt=""> | [blender](https://github.com/blender) | [blender](https://github.com/blender/blender) 5.3.1 | GPL-3.0-or-later | `3d.mesh.remesh`<br>`3d.render.frames`<br>`3d.render.still`<br>`3d.uv.unwrap` |
 | <img src="https://github.com/cdelker.png?size=80" width="40" height="40" alt=""> | [cdelker](https://github.com/cdelker) | [ziamath](https://github.com/cdelker/ziamath) 0.13 | MIT | `design.typeset.math` |
@@ -31,6 +32,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |  |  | [skia-pathops](https://github.com/fonttools/skia-pathops) 0.9.2 | BSD-3-Clause | `design.comic.page` |
 |  |  | [fonttools](https://github.com/fonttools/fonttools) 4.69.1 | MIT | `font.generate.handwriting`<br>`font.generate.handwriting-sheet`<br>`image.vectorize.trace` |
 | <img src="https://github.com/geographiclib.png?size=80" width="40" height="40" alt=""> | [geographiclib](https://github.com/geographiclib) | [geographiclib-python](https://github.com/geographiclib/geographiclib-python) 2.1 | MIT | `video.generate.travel-map` |
+| <img src="https://github.com/google.png?size=80" width="40" height="40" alt=""> | [google](https://github.com/google) | [fonts](https://github.com/google/fonts) NanumGothic 3.020 by NHN Corporation, text font | OFL-1.1 | `document.convert.html-to-pdf` |
 | <img src="https://github.com/googlefonts.png?size=80" width="40" height="40" alt=""> | [googlefonts](https://github.com/googlefonts) | [comicneue](https://github.com/googlefonts/comicneue) Comic Neue, balloon font | OFL-1.1 | `design.comic.page` |
 |  |  | [bangers](https://github.com/googlefonts/bangers) Bangers, sound effect font | OFL-1.1 | `design.comic.page` |
 | <img src="https://github.com/h2non.png?size=80" width="40" height="40" alt=""> | [h2non](https://github.com/h2non) | [filetype.py](https://github.com/h2non/filetype.py) 1.2.0 | MIT | `media.hash.checksum`<br>`media.probe.file-type` |
@@ -72,6 +74,9 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |  |  | [latin-greek-cyrillic](https://github.com/notofonts/latin-greek-cyrillic) Noto Sans, label font | OFL-1.1 | `design.chart.map` |
 |  |  | [latin-greek-cyrillic](https://github.com/notofonts/latin-greek-cyrillic) Noto Sans 2.015, title font | OFL-1.1 | `video.effects.text-behind-subject`<br>`video.segment.remove-background` |
 |  |  | [devanagari](https://github.com/notofonts/devanagari) Noto Sans Devanagari 2.007, title font | OFL-1.1 | `video.effects.text-behind-subject`<br>`video.segment.remove-background` |
+|  |  | [latin-greek-cyrillic](https://github.com/notofonts/latin-greek-cyrillic) Noto Sans 2.015, text font | OFL-1.1 | `document.convert.html-to-pdf` |
+|  |  | [arabic](https://github.com/notofonts/arabic) Noto Sans Arabic 2.013, text font | OFL-1.1 | `document.convert.html-to-pdf` |
+|  |  | [hebrew](https://github.com/notofonts/hebrew) Noto Sans Hebrew 3.001, text font | OFL-1.1 | `document.convert.html-to-pdf` |
 | <img src="https://github.com/nvkelso.png?size=80" width="40" height="40" alt=""> | [nvkelso](https://github.com/nvkelso) | [natural-earth-vector](https://github.com/nvkelso/natural-earth-vector) 5.1.2 | CC0-1.0 | `video.generate.travel-map` |
 |  |  | [natural-earth-vector](https://github.com/nvkelso/natural-earth-vector) 5.1.2 | CC0-1.0 | `design.chart.map` |
 | <img src="https://github.com/ocrmypdf.png?size=80" width="40" height="40" alt=""> | [ocrmypdf](https://github.com/ocrmypdf) | [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF) 17.16.0 | MPL-2.0 | `document.pdf.to-pdfa` |

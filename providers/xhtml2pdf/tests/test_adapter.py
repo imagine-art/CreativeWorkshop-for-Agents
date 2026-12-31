@@ -197,7 +197,7 @@ class Xhtml2PdfTests(unittest.TestCase):
         with open(out, "wb") as f:
             f.write(b"previous PDF")
         with open(src, "w", encoding="utf-8") as f:
-            f.write(template % "price \u20b9")
+            f.write(template % "\U0001f600")
         with self.assertRaisesRegex(ValueError, "cannot draw"):
             adapter.html_to_pdf(src, {}, self.tmp)
         with open(out, "rb") as f:
@@ -211,8 +211,9 @@ class Xhtml2PdfTests(unittest.TestCase):
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
 
     def test_characters_the_font_lacks_are_refused(self):
-        res = self.convert("<h1>\u20b9500</h1><p>Caf\u00e9 \u0141</p>")
-        self.assertIn("cannot draw these characters: '\u0141\u20b9'", res["error"]["message"])
+        # Hindi and Thai need their letters put together, which the renderer cannot do.
+        res = self.convert("<h1>\u0928\u092e</h1><p>Caf\u00e9 \u0e01 \u0141</p>")
+        self.assertIn("cannot draw these characters: '\u0928\u092e\u0e01'", res["error"]["message"])
         self.assertIn("result", self.convert("<ul><li>Caf\u00e9 \u00a35 \u20ac9 \u2013 \u201cok\u201d\u2026 \u25a0 a\u202fb\u200b \u2764\ufe0f</li></ul>"))
 
     def test_embedded_font_is_used(self):
@@ -220,8 +221,52 @@ class Xhtml2PdfTests(unittest.TestCase):
             font = base64.b64encode(f.read()).decode()
         style = "<style>@font-face{font-family:Own;src:url(data:font/ttf;base64,%s)} p{font-family:Own}</style>" % font
         self.assertIn("result", self.convert(style + "<p>Creative</p>"))
-        res = self.convert(style + "<p>Caf\u00e9</p>")
-        self.assertIn("cannot draw these characters: '\u00e9'", res["error"]["message"])
+        # Only the letter that it lacks comes from another font.
+        self.assertEqual(self.fonts(self.convert(style + "<p>Caf\u00e9</p>")), {"Workshop-Sample", "NotoSans-Regular"})
+
+    def fonts(self, res):
+        """The embedded fonts that write the letters of a converted page."""
+        used = set()
+
+        def visit(text, _cm, _tm, font, _size):
+            if text.strip() and font and "+" in font["/BaseFont"]:
+                used.add(font["/BaseFont"].split("+")[1])
+        for page in PdfReader(res["result"]["outputs"]["document"]["path"]).pages:
+            page.extract_text(visitor_text=visit)
+        return used
+
+    def test_writes_many_alphabets(self):
+        for words, font in (
+                ("Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 \u20b9500", "NotoSans-Regular"), ("<b>\u041f\u0440\u0438\u0432\u0435\u0442</b>", "NotoSans-Bold"),
+                ("<i>\u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1</i>", "NotoSans-Italic"), ("<b><i>Ti\u1ebfng Vi\u1ec7t</i></b>", "NotoSans-BoldItalic"),
+                ("\u05e9\u05dc\u05d5\u05dd", "NotoSansHebrew-Regular"), ("\u4f60\u597d\uff0c\u4e16\u754c", "DroidSansFallback"),
+                ("\u3053\u3093\u306b\u3061\u306f", "DroidSansFallback"), ("\uc548\ub155\ud558\uc138\uc694", "NanumGothic")):
+            with self.subTest(words=words):
+                self.assertEqual(self.fonts(self.convert(f"<p>{words}</p>")), {font})
+
+    def test_text_that_worked_keeps_its_fonts(self):
+        self.assertEqual(self.fonts(self.convert("<p>Caf\u00e9 \u20ac9 \u201cok\u201d</p>")), set())
+
+    def test_arabic_and_urdu_letters_are_joined(self):
+        """Joined letters are stored as the shapes for the start, middle and end of a word."""
+        for words in ("\u0645\u0631\u062d\u0628\u0627", "\u067e\u0627\u06a9\u0633\u062a\u0627\u0646"):
+            for page in ("<p dir='rtl'>%s</p>", "<pre>%s</pre>", "<p style='white-space: nowrap'>%s</p>"):
+                with self.subTest(words=words, page=page):
+                    res = self.convert(page % words)
+                    self.assertEqual(self.fonts(res), {"NotoSansArabic-Regular"})
+                    text = PdfReader(res["result"]["outputs"]["document"]["path"]).pages[0].extract_text()
+                    self.assertGreaterEqual(len(re.findall("[\ufb50-\ufdff\ufe70-\ufeff]", text)), 4)
+
+    def test_chinese_and_japanese_stay_on_the_page(self):
+        """They have no spaces, so a long paragraph used to run off the page."""
+        for words in ("\u4eba\u4eba\u751f\u800c\u81ea\u7531\uff0c", "\u3059\u3079\u3066\u306e\u4eba\u9593\u306f\u3001"):
+            for page in ("<p>%s</p>", "<p>ABC %s</p>", "<table><tr><td>%s</td><td>x</td></tr></table>"):
+                with self.subTest(words=words, page=page):
+                    res = self.convert("<style>p, td { font-size: 10pt }</style>" + page % (words * 40))
+                    lines = PdfReader(res["result"]["outputs"]["document"]["path"]).pages[0].extract_text().splitlines()
+                    # Each letter is 10 points wide, and 539 fit between the margins. A comma may hang over the edge.
+                    self.assertLessEqual(max(len(re.sub("[ -~]", "", line)) for line in lines), 54)
+                    self.assertEqual("".join(lines).count(words[0] + words[1]), 40)
 
     def test_content_that_would_be_missing_stops_the_conversion(self):
         pages = {
