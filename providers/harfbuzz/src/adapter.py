@@ -29,7 +29,8 @@ def _layout(inp, text, direction):
     font = hb.Font(face)
     buf = hb.Buffer()
     buf.cluster_level = hb.BufferClusterLevel.MONOTONE_CHARACTERS
-    buf.add_str(text)
+    # one line is measured, so a line break or a tab stands for a space, not for a letter the font lacks
+    buf.add_str(re.sub(r"[\t\r\n]", " ", text))
     buf.guess_segment_properties()
     if direction in ("ltr", "rtl"):
         buf.direction = direction
