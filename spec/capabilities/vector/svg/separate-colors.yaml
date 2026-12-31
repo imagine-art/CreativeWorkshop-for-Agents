@@ -1,0 +1,14 @@
+capability: vector.svg.separate-colors
+version: 1.0.0
+summary: Split an SVG into one layer per ink colour for screen printing, vinyl, laser and pen plotting, as separate files that keep the same canvas.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  archive: { type: Archive, primary: true, description: "one SVG per colour, a layered SVG and colors.json with the colours, shape counts and area shares" }
+settings:
+  tolerance:         { type: number, minimum: 0, maximum: 30, default: 0, description: "join colours that look alike, as a colour difference where about 1 is just visible; they take the most used colour of the group" }
+  include_strokes:   { type: boolean, default: true, description: "also separate the colours of outlines; off leaves outlines out" }
+  layered_svg:       { type: boolean, default: true, description: "add layered.svg with one named layer per colour" }
+  ignore_background: { type: boolean, default: true, description: "leave out a plain rectangle that covers the whole canvas behind everything else" }
+  max_colors:        { type: integer, minimum: 1, maximum: 64, default: 32, description: "stop with a message when the drawing has more colours than this" }
+deterministic: true
