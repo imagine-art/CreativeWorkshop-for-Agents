@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `color.palette.dark-mode` saves colours that really reach `min_contrast`. Rounding to a hex code left some just below it, while the file said they passed.
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - The scikit-image utilities work when the CreativeWorkshop folder has square brackets in its path. Before, none of them could read a picture.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.

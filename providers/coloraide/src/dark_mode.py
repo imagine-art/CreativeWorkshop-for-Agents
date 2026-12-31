@@ -10,7 +10,9 @@ def _clamp(val, lo, hi):
 
 
 def _fit_srgb(oklch_color):
-    return oklch_color.convert("srgb").fit("srgb", method="oklch-chroma")
+    fitted = oklch_color.convert("srgb").fit("srgb", method="oklch-chroma")
+    # Judge the colour that is saved, after it was rounded to a hex code.
+    return Color(fitted.to_string(hex=True))
 
 
 def _surface_reference(direction, surface_lightness):
@@ -19,7 +21,7 @@ def _surface_reference(direction, surface_lightness):
     else:
         # Mirror default dark surface_lightness (0.16 -> 0.96) if caller left default
         l_surf = _clamp(1.0 - surface_lightness if surface_lightness < 0.5 else surface_lightness, 0.85, 0.99)
-    return Color("oklch", [l_surf, 0.0, 0.0]).convert("srgb").fit("srgb")
+    return _fit_srgb(Color("oklch", [l_surf, 0.0, 0.0]))
 
 
 def _tune_contrast(l_init, c_val, h_val, alpha, surface, min_contrast, direction):
