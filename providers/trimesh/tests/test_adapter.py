@@ -20,6 +20,7 @@ CUBE = os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_papercraft import PapercraftTests, PatternTests  # noqa: E402,F401
+from test_voxelize import VoxelizeTests  # noqa: E402,F401
 
 
 class TrimeshTests(unittest.TestCase):
@@ -919,6 +920,9 @@ class ReliefTests(unittest.TestCase):
         self.assertAlmostEqual(self.height(mesh, 0.2, 0.8), 1, delta=0.02)
         self.assertIn("even brightness", self.relief(self.saved(Image.new("RGB", (50, 50), "gray"), "flat.png"))[0])
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_hollow import MeshHollowTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()

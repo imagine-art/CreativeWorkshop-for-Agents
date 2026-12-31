@@ -18,7 +18,6 @@ activity:
 status: triaged
 selected_for:
 - design.layout.render-html
-- design.template.render
 notes: 'vector-design-font: Headless Chromium gives full HTML/CSS layout, web fonts and exact PNG/PDF
   output.'
 risks: 'Heavy: downloads a browser (~150 MB).'

@@ -1,0 +1,12 @@
+capability: image.compress.visually-lossless
+version: 1.0.0
+summary: Save a picture as the smallest AVIF, WebP or JPEG that still looks the same as the original, checked with a score of how alike people find the two.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  format:        { type: string, enum: [avif, webp, jpeg], default: avif, description: "avif is the smallest; jpeg opens everywhere" }
+  match:         { type: integer, minimum: 30, maximum: 95, default: 90, description: "how alike the two must look: at 90 people cannot tell them apart side by side, at 70 differences are hard to spot" }
+  pixel_density: { type: integer, minimum: 1, maximum: 3, default: 1, description: "picture pixels for each point of the screen; choose 2 for a picture made twice as large to look sharp on phones and Retina screens" }
+deterministic: true

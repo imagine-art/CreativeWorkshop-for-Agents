@@ -1,0 +1,24 @@
+machine: ocrmypdf
+kind: provider
+implements: provider-protocol@1
+summary: Strict offline PDF/A-2b archival conversion without OCR or external system binaries.
+upstream:
+  repo: https://github.com/ocrmypdf/OCRmyPDF
+  package: pypi:ocrmypdf
+  version: "17.16.0"
+  license: MPL-2.0
+  forms: [cli, library]
+integration: cli
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+bindings:
+  - document.pdf.to-pdfa@1
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
