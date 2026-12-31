@@ -191,6 +191,32 @@ class TestRapidOcrAdapter(unittest.TestCase):
                 self.assertIn("HELLO", f.read().upper(), path)
 
 
+    def test_thin_pictures_get_a_margin_instead_of_gigabytes(self):
+        # The engine scales the short side up to 736 pixels: 1 by 1000 would become 736 by 736,000.
+        for size in ((1, 1000), (1000, 1), (5, 400)):
+            with self.subTest(size=size):
+                path = os.path.join(self.tmp.name, "thin.png")
+                Image.new("RGB", size, (30, 60, 90)).save(path)
+                fitted = adapter._not_too_thin(path)
+                self.assertLessEqual(max(fitted.size), adapter.MOST_STRETCH * min(fitted.size))
+                self.assertEqual(fitted.getpixel((0, 0)), (30, 60, 90))            # the picture stays at the top left
+                self.assertEqual(fitted.getpixel((fitted.width - 1, fitted.height - 1)), (30, 60, 90))   # its own colour
+        pixels = np.zeros((300, 4, 3), np.uint8)
+        fitted = adapter._not_too_thin(pixels)
+        self.assertIsInstance(fitted, np.ndarray)
+        self.assertEqual(fitted.shape, (300, 19, 3))
+        with mock.patch.object(adapter, "_engine", return_value=lambda image: (None, None)) as engine:
+            adapter._run_ocr(pixels, 0.2)
+        self.assertEqual(engine.call_count, 1)
+
+    def test_ordinary_pictures_reach_the_engine_unchanged(self):
+        self.assertEqual(adapter._not_too_thin(self.img), self.img)
+        tall = os.path.join(self.tmp.name, "receipt.png")
+        Image.new("RGB", (300, 3000), "white").save(tall)          # 10 times as long as wide: left alone
+        self.assertEqual(adapter._not_too_thin(tall), tall)
+        pixels = np.zeros((40, 400, 3), np.uint8)
+        self.assertIs(adapter._not_too_thin(pixels), pixels)
+
     def test_32_bit_grey_images_are_read(self):
         with Image.open(self.img) as im:
             grey = np.asarray(im.convert("L"))

@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 import fitz
 import numpy as np
-from PIL import ExifTags, Image, ImageOps
+from PIL import ExifTags, Image, ImageOps, ImageStat
 from rapidocr_onnxruntime import RapidOCR
 
 _OCR = None
@@ -56,8 +56,38 @@ def _load(path):
         return im if tagged else path
 
 
+# The engine scales the short side of a picture up to 736 pixels before it looks for text, so a picture 1 pixel
+# wide would become 736 by 736,000 and need gigabytes. Past this much longer than wide (or wide than long), the
+# picture gets a margin of its own colour on the right or at the bottom: the boxes keep their place.
+MOST_STRETCH = 16
+
+
+def _not_too_thin(image_input):
+    if isinstance(image_input, np.ndarray):
+        picture = Image.fromarray(image_input)
+    elif isinstance(image_input, Image.Image):
+        picture = image_input
+    else:
+        with Image.open(image_input) as im:
+            if max(im.size) <= MOST_STRETCH * min(im.size):
+                return image_input
+            picture = im.convert("RGBA")
+    width, height = picture.size
+    if max(width, height) <= MOST_STRETCH * min(width, height):
+        return image_input
+    if picture.mode in ("RGBA", "LA", "PA", "P") or "transparency" in picture.info:
+        flat = Image.new("RGBA", picture.size, "white")
+        flat.alpha_composite(picture.convert("RGBA"))
+        picture = flat
+    picture = picture.convert("RGB")
+    side = -(-max(width, height) // MOST_STRETCH)
+    canvas = Image.new("RGB", (max(width, side), max(height, side)), tuple(ImageStat.Stat(picture).median))
+    canvas.paste(picture, (0, 0))
+    return np.asarray(canvas) if isinstance(image_input, np.ndarray) else canvas
+
+
 def _run_ocr(image_input, min_confidence):
-    result, _ = _engine()(image_input)
+    result, _ = _engine()(_not_too_thin(image_input))
     items = []
     if not result:
         return items
