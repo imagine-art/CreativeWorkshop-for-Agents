@@ -420,7 +420,24 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
-HANDLERS = {"image.background.signature": ("image", lift_signature),
+def animate_drawing(path, settings, out_dir, joints=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import animate_drawing as drawing
+    import figure
+    try:
+        return drawing.make(path, settings, out_dir, joints)
+    except figure.Unclear as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "use a picture with one whole character on plain paper, or on a transparent background") from exc
+    except figure.BadJoints as exc:
+        raise ProviderError("input.invalid", str(exc), "start from the joints that an earlier run gave and change the wrong ones") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "check the settings with: bin/cw describe animation.rig-2d.from-image") from exc
+
+
+HANDLERS = {"animation.rig-2d.from-image": ("image", animate_drawing),
+            "image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
