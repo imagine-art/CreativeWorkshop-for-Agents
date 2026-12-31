@@ -1,0 +1,19 @@
+capability: audio.mix.match-room
+version: 1.0.0
+summary: Give a studio or dubbed line the sound of another room, with that room's reverberation, microphone distance, tone and background noise, so the line fits the scene around it.
+inputs:
+  audio:     { type: Audio, primary: true, description: "the clean line, up to 30 minutes long" }
+  reference: { type: Any, description: "a sound or video file where someone speaks in the room to match, at least 3 seconds with a few pauses" }
+outputs:
+  audio:  { type: Audio, primary: true, description: "the line as heard in that room" }
+  report: { type: Data, description: "JSON with what was measured in the room and what was changed" }
+settings:
+  echo:             { type: number, minimum: 0, maximum: 2, default: 1, description: "length of the echo against the room's own; 0 adds none" }
+  distance:         { type: number, minimum: 0.25, maximum: 4, default: 1, description: "distance to the microphone against the recording's; 2 is twice as far" }
+  tone:             { type: number, minimum: 0, maximum: 1, default: 1, description: "how far to move the tone of the line toward the recording; 0 keeps it" }
+  room_noise:       { type: number, minimum: 0, maximum: 2, default: 1, description: "loudness of the added background noise against the room's own; 0 adds none" }
+  loudness:         { type: string, enum: [line, reference], default: line, description: "keep the loudness of the line, or take that of the speech in the recording" }
+  ring_out:         { type: boolean, default: true, description: "let the last echo fade after the line; off keeps the exact length" }
+  reference_start:  { type: number, minimum: 0, maximum: 86400, default: 0, description: "second at which the part of the recording to listen to begins" }
+  reference_length: { type: number, minimum: 3, maximum: 120, default: 60, description: "how many seconds of the recording to listen to" }
+deterministic: true

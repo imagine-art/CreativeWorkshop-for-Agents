@@ -1,0 +1,13 @@
+capability: video.restore.lock-background
+version: 1.0.0
+summary: Replace a wavering background with a stable plate while keeping the masked subject in motion.
+inputs:
+  video: { type: Video, primary: true, description: "one locked-off shot at a steady frame rate, up to 30 seconds" }
+  mask: { type: Video, description: "matching grayscale mask video, white to keep the original and black to lock the background" }
+outputs:
+  video: { type: Video, primary: true, description: "corrected MP4 with the first audio track, when present" }
+  report: { type: Data, description: "frame count, background visibility and camera checks" }
+settings:
+  edge_softness: { type: integer, minimum: 0, maximum: 32, default: 0, description: "pixels to blend outward around white mask areas" }
+  minimum_observations: { type: integer, minimum: 2, maximum: 30, default: 3, description: "number of frames that must show a background pixel before it is locked; others keep the original" }
+deterministic: true

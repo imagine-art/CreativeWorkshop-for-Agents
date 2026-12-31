@@ -18,7 +18,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import mic_sync  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
+from test_declip import DeclipTests  # noqa: E402,F401
 from test_fit_music import FitMusicTests  # noqa: E402,F401
+from test_loop import LoopTests  # noqa: E402,F401
+from test_mix_mics import MixMicsTests  # noqa: E402,F401
+from test_de_ess import DeEssTests  # noqa: E402,F401
+from test_match_room import MatchRoomTests  # noqa: E402,F401
 from test_multicam_clock import MulticamClockTests  # noqa: E402,F401
 from test_multicam_edit import MulticamEditTests  # noqa: E402,F401
 from test_multicam_render import RenderTests  # noqa: E402,F401
@@ -259,6 +264,95 @@ class LibrosaTests(unittest.TestCase):
                 self.assertIn(f"from {low} to {high} Hz", error["message"])
                 self.assertIn("max_hz", error["data"]["fix"])
 
+    def song(self, *played, seconds=2.0, drums=False, rate=22050, name="song.wav"):
+        """Chords as a plucked instrument plays them: every note has overtones and fades."""
+        time, parts = np.arange(int(seconds * rate)) / rate, []
+        for notes in played:
+            tone = np.zeros(len(time))
+            for note in notes:
+                for overtone in range(1, 6):
+                    tone += np.sin(2 * np.pi * 440 * 2 ** ((note - 69) / 12) * overtone * time) / overtone ** 1.5
+            parts.append(tone * np.exp(-time * 0.8))
+        sound = np.concatenate(parts)
+        if drums:
+            noise = np.random.default_rng(4)
+            for at in range(0, len(sound), rate // 2):
+                hit = noise.normal(0, 3, min(rate // 20, len(sound) - at))
+                sound[at:at + len(hit)] += hit * np.exp(-np.arange(len(hit)) / 200)
+        path = os.path.join(self.tmp, name)
+        soundfile.write(path, sound / max(np.abs(sound).max(), 1e-9) * 0.8, rate)
+        return path
+
+    C, G, AM, F = (48, 60, 64, 67), (43, 59, 62, 67), (45, 57, 60, 64), (41, 57, 60, 65)
+
+    def chords(self, path, **settings):
+        reply = self.invoke("audio.analyze.chords@1", settings, path)
+        if "error" in reply:
+            return reply["error"]["message"], None
+        files = reply["result"]["outputs"]
+        with open(files["chords"]["path"], encoding="utf-8") as f, open(files["sheet"]["path"], encoding="utf-8") as g:
+            return json.load(f), g.read()
+
+    def test_a_song_gives_its_chords_at_the_right_times(self):
+        for drums in (False, True):
+            with self.subTest(drums=drums):
+                report, sheet = self.chords(self.song(self.C, self.G, self.AM, self.F, drums=drums))
+                self.assertEqual([row["chord"] for row in report["chords"]], ["C", "G", "Am", "F"])
+                for row, start in zip(report["chords"], (0, 2, 4, 6)):
+                    self.assertAlmostEqual(row["start"], start, delta=0.2)
+                self.assertEqual(report["chords"][-1]["end"], 8)
+                self.assertEqual(report["chords"][2]["notes"], ["A", "C", "E"])
+                self.assertEqual(sheet.split()[1::2], ["C", "G", "Am", "F"])
+
+    def test_every_root_is_named(self):
+        for ending, steps in (("", (0, 4, 7)), ("m", (0, 3, 7))):
+            path = self.song(*([48 + root] + [60 + root + step for step in steps] for root in range(12)), seconds=1)
+            wanted = [name + ending for name in ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")]
+            self.assertEqual([row["chord"] for row in self.chords(path)[0]["chords"]], wanted)
+
+    def test_sevenths_are_told_apart_only_when_asked(self):
+        path = self.song((48, 60, 64, 67, 71), (45, 57, 60, 64, 67), (50, 60, 62, 65, 69), (43, 59, 62, 65, 67))
+        names = [row["chord"] for row in self.chords(path, sevenths=True)[0]["chords"]]
+        self.assertEqual(names, ["Cmaj7", "Am7", "Dm7", "G7"])
+        plain = {row["chord"] for row in self.chords(path)[0]["chords"]}
+        self.assertFalse([name for name in plain if name.endswith("7")])
+
+    def sound(self, samples):
+        path = os.path.join(self.tmp, "sound.wav")
+        soundfile.write(path, samples, 22050)
+        return path
+
+    def test_one_note_or_a_voice_is_not_a_chord(self):
+        rate = 22050
+        time = np.arange(2 * rate) / rate
+        plain = {f"{pitch} Hz": np.sin(2 * np.pi * pitch * time) for pitch in (110, 220, 440, 880)}
+        for name, sound in plain.items():
+            with self.subTest(sound=name):
+                self.assertIn("no chords found", self.chords(self.sound(sound * 0.5))[0])
+        for notes in ((57,), (48,), (48, 60), (48, 55)):              # plucked, with overtones; an octave; an open fifth
+            with self.subTest(notes=notes):
+                self.assertIn("no chords found", self.chords(self.song(notes))[0])
+        tune = self.song(*((n,) for n in (60, 62, 64, 65, 67, 69, 71, 72)), seconds=0.5)
+        self.assertIn("no chords found", self.chords(tune)[0])
+        self.assertIn("no chords found", self.chords(os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"))[0])
+        # Next to a chord, a note alone is a gap in the song.
+        mixed = self.chords(self.song(self.C, (69,), self.G))[0]["chords"]
+        self.assertEqual([row["chord"] for row in mixed], ["C", "none", "G"])
+
+    def test_a_minute_begins_after_its_last_second(self):
+        import chords
+        self.assertEqual([chords._clock(at) for at in (0, 59.94, 59.98, 60, 119.96, 125.25)],
+                         ["0:00.0", "0:59.9", "1:00.0", "1:00.0", "2:00.0", "2:05.2"])
+
+    def test_pauses_passing_chords_and_recordings_without_chords(self):
+        pause = self.song(self.C, (), self.G)
+        self.assertEqual([row["chord"] for row in self.chords(pause, shortest=0.3)[0]["chords"]], ["C", "none", "G"])
+        quick = self.song(self.C, self.C, self.F, self.G, self.G, seconds=0.4)
+        steady = self.chords(quick, shortest=0.7)[0]["chords"]
+        self.assertTrue(all(row["end"] - row["start"] >= 0.69 for row in steady), steady)
+        self.assertTrue(all(a["end"] == b["start"] and a["chord"] != b["chord"] for a, b in zip(steady, steady[1:])))
+        self.assertIn("silent", self.chords(self.recording("empty.wav", [0] * 44100))[0])
+
     def band(self, seconds=4, rate=22050, name="band.wav"):
         """A held chord on the left and drum hits on the right, and the two alone."""
         time = np.arange(int(seconds * rate)) / rate
@@ -497,6 +591,10 @@ class MicSyncTests(unittest.TestCase):
         good, bad = (json.loads(line) for line in done.stdout.splitlines())
         self.assertEqual(list(good["result"]["outputs"]), ["video", "report"])
         self.assertEqual(bad["error"]["data"]["code"], "video.no-picture")
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_segments import AudioSegmentsTests  # noqa: E402, F401
 
 
 

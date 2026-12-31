@@ -1,0 +1,33 @@
+capability: audio.analyze.segments
+version: 1.0.0
+summary: Detect structural sections in an audio or music recording and label repeating sections with timestamps and relative energy.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+    description: music or audio recording to segment into structural sections
+outputs:
+  data:
+    type: Data
+    primary: true
+    description: JSON report listing detected sections with label, start, end, duration, and energy
+settings:
+  max_segments:
+    type: integer
+    minimum: 2
+    maximum: 24
+    default: 6
+    description: target upper bound on the number of structural sections to detect
+  min_segment_seconds:
+    type: number
+    minimum: 0.5
+    maximum: 30.0
+    default: 2.0
+    description: minimum length in seconds for each section; shorter fragments are merged into neighbours
+  similarity_threshold:
+    type: number
+    minimum: 0.3
+    maximum: 0.99
+    default: 0.85
+    description: cosine similarity threshold for giving two sections the same repeating label (A, B, C)
+deterministic: true

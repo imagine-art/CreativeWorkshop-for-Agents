@@ -25,6 +25,7 @@ selected_for:
 - image.filter.edge-detect
 - image.geometry.perspective
 - image.geometry.straighten
+- material.generate.procedural
 could_add:
 - image.adjust.local-contrast
 - image.adjust.match-histogram

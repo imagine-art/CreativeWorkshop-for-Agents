@@ -1,8 +1,10 @@
 """ZXing-C++ provider: speaks provider-protocol@1 to read QR codes and barcodes in pictures."""
 import json
+import math
 import os
 import re
 import sys
+from array import array
 
 import zxingcpp
 from PIL import Image, ImageOps
@@ -11,11 +13,26 @@ PROVIDER, VERSION = "zxing-cpp", "3.2.3"
 SMALL = 800         # pictures up to this size are also read enlarged: their bars can be a pixel wide
 
 
+def _from_32bit(image):
+    """32-bit grays as 8-bit ones, darkest to lightest: files differ in range, and a code only needs contrast."""
+    # The extrema skip values that are not a number; one of those spoils the sum.
+    if image.mode == "F" and not math.isfinite(sum(array("f", image.tobytes()))):
+        raise ValueError("this picture has a value that is not a number or is infinite. Save it as a 16-bit TIFF or PNG")
+    low, high = image.getextrema()
+    if low == high:
+        return Image.new("L", image.size, 255)
+    scale = 255 / (high - low)
+    # Scaling before conversion keeps adjacent 32-bit integers distinct above 2**24.
+    return image.point(lambda value: value * scale - low * scale).convert("L")
+
+
 def _open(path):
     """The first picture in gray, upright and on white paper: a code on a transparent PNG is black on nothing."""
     with Image.open(path) as image:
         image.load()
         image = ImageOps.exif_transpose(image)
+        if image.mode in ("I", "F"):
+            image = _from_32bit(image)
         if image.mode.startswith("I;16"):
             image = image.convert("I").point(lambda value: value / 257).convert("L")
         if image.has_transparency_data:

@@ -1,0 +1,15 @@
+capability: image.convert.connect-the-dots
+version: 1.0.0
+title: Make a connect-the-dots puzzle from a picture
+summary: Turn a silhouette, logo or simple drawing into a printable connect-the-dots page with numbered dots, plus the solved answer.
+inputs:
+  image: { type: Image, primary: true, description: "a clear shape on a plain or transparent background" }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with puzzle.pdf and puzzle.png, the page to print, answer.png, with the lines drawn, and dots.json, the dot positions in order" }
+settings:
+  dots:   { type: integer, minimum: 10, maximum: 500, default: 60, description: "about how many dots; more follows the shape closer and is harder" }
+  shapes: { type: integer, minimum: 1, maximum: 12, default: 3, description: "most separate shapes to include, largest first" }
+  holes:  { type: boolean, default: true, description: "also dot the openings inside a shape, such as the eye of a letter" }
+  paper:  { type: string, enum: [a4, letter, a3], default: a4, description: "page size; it turns sideways for a wide picture" }
+  guide:  { type: integer, minimum: 0, maximum: 60, default: 0, description: "how strongly the picture shows faintly behind the dots, in percent" }
+deterministic: true

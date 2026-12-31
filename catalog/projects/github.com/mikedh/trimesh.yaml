@@ -20,6 +20,7 @@ selected_for:
 - 3d.analyze.measure
 - 3d.format.papercraft
 - 3d.mesh.boolean
+- 3d.mesh.hollow
 - 3d.mesh.repair
 - 3d.mesh.transform
 could_add:
