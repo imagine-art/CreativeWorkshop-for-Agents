@@ -110,6 +110,7 @@ bindings:
   - video.frames.time-slice@1
   - video.generate.animatic@1
   - video.generate.audiogram@1
+  - video.generate.karaoke@1
   - video.generate.chart-race@1
   - video.stabilize.deshake@1
   - video.subtitle.add-track@1

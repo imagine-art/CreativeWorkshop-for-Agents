@@ -1,0 +1,12 @@
+recipe: video.social.karaoke
+version: 1.0.0
+summary: "Turn a song into a karaoke video: take the voice out, write down the words that are sung and fill them in over the music."
+inputs: { song: Audio }
+outputs:
+  video: { type: Video,    from: $video }
+  words: { type: Subtitle, from: $words }
+steps:
+  voice: { use: audio.separate.vocals@1,      in: $inputs.song, with: { keep: vocals } }
+  music: { use: audio.separate.vocals@1,      in: $inputs.song, with: { keep: instrumental } }
+  words: { use: audio.transcribe.subtitles@1, in: $voice }
+  video: { use: video.generate.karaoke@1,     in: { audio: $music, lyrics: $words } }
