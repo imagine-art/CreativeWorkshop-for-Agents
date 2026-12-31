@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from pypdf import PdfReader
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import textobject
 from xhtml2pdf import reportlab_paragraph
 
@@ -267,6 +268,63 @@ class Xhtml2PdfTests(unittest.TestCase):
                     # Each letter is 10 points wide, and 539 fit between the margins. A comma may hang over the edge.
                     self.assertLessEqual(max(len(re.sub("[ -~]", "", line)) for line in lines), 54)
                     self.assertEqual("".join(lines).count(words[0] + words[1]), 40)
+
+    def rows(self, html):
+        """The rows of text on the page, from the top, as (height, left edge, right edge, text)."""
+        res = self.convert("<style>p, pre, td, li { font-size: 10pt }</style>" + html)
+        adapter._load_fallback()       # to know how wide the letters are
+        faces = {}
+        for name in pdfmetrics.getRegisteredFontNames():
+            inner = pdfmetrics.getFont(name).face.name
+            faces[inner.decode() if isinstance(inner, bytes) else inner] = name
+        rows = {}
+
+        def note(text, cm, tm, font, size):
+            text = text.strip("\n")
+            if text.strip():
+                face = faces[font["/BaseFont"].split("+")[-1]]
+                left, y = tm[4] * cm[0] + cm[4], round(tm[5] * cm[3] + cm[5], 1)
+                rows.setdefault(y, []).append((left, left + pdfmetrics.stringWidth(text, face, size), text))
+
+        page = PdfReader(res["result"]["outputs"]["document"]["path"]).pages[0]
+        page.extract_text(visitor_text=note)
+        return [(y, min(r[0] for r in row), max(r[1] for r in row), "".join(r[2] for r in row))
+                for y, row in sorted(rows.items(), reverse=True)]
+
+    def test_line_breaks_stay_in_chinese_japanese_and_korean(self):
+        """The renderer dropped them from text that may end a line between any two letters."""
+        for first, second in (("\u6771\u4eac", "\u5927\u962a"), ("\uc11c\uc6b8", "\ubd80\uc0b0")):
+            for page in ("<p>%s<br/>%s</p>", "<pre>%s\n%s</pre>", "<p style='white-space: pre-line'>%s\n%s</p>",
+                         "<p><b>%s</b><br/><i>%s</i></p>", "<table><tr><td>%s<br/>%s</td></tr></table>"):
+                with self.subTest(first=first, page=page):
+                    rows = self.rows(page % (first, second))
+                    self.assertEqual([row[3] for row in rows], [first, second])
+                    self.assertGreater(rows[0][0] - rows[1][0], 9)
+                    self.assertAlmostEqual(rows[0][1], rows[1][1], 1)
+            one, two = self.rows(f"<p>{first}<br/>{second}</p>"), self.rows(f"<p>{first}<br/><br/>{second}</p>")
+            self.assertGreater(two[0][0] - two[1][0], 1.5 * (one[0][0] - one[1][0]))      # the empty line has a height
+
+    def test_long_text_without_spaces_stays_on_the_page(self):
+        korean, chinese = "\ub300\ud55c\ubbfc\uad6d\ud55c\uae00\ud14c\uc2a4\ud2b8" * 26, "\u4eba\u4eba\u751f\u800c\u81ea\u7531" * 30
+        for words, short in ((korean, "\uc11c\uc6b8"), (chinese, "\u6771\u4eac")):
+            for page, before, after in (("<p>%s</p>", "", ""), ("<p><b>%s</b></p>", "", ""), (f"<p>{short}<br/>%s</p>", short, ""),
+                                        (f"<p>%s<br/>{short}</p>", "", short), (f"<pre>{short}\n%s\n{short}</pre>", short, short)):
+                with self.subTest(short=short, page=page):
+                    rows = self.rows(page % words)
+                    texts = [row[3] for row in rows]
+                    self.assertEqual("".join(texts), before + words + after)
+                    self.assertGreaterEqual(min(row[1] for row in rows), 0)
+                    self.assertLessEqual(max(row[2] for row in rows), 595)
+                    self.assertGreaterEqual(len(rows), 4)
+                    if before:
+                        self.assertEqual(texts[0], before)
+                    if after:
+                        self.assertEqual(texts[-1], after)
+
+    def test_english_words_stay_whole_between_chinese_ones(self):
+        rows = self.rows("<p>" + "\u4eba\u4eba\u751f\u800c<b>Website</b> hosting costs 2027 euro " * 9 + "</p>")
+        self.assertGreater(len(rows), 2)
+        self.assertEqual(sum(len(re.findall(r"Website|hosting|costs|2027|euro", row[3])) for row in rows), 45)
 
     def test_content_that_would_be_missing_stops_the_conversion(self):
         pages = {

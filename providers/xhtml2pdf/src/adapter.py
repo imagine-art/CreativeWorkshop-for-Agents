@@ -20,8 +20,9 @@ from reportlab.lib.fonts import addMapping
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import textobject
+from reportlab.platypus import paragraph
 from reportlab.platypus.flowables import Flowable
-from xhtml2pdf import context, files, parser, pisa, tags, xhtml2pdf_reportlab
+from xhtml2pdf import context, files, parser, pisa, reportlab_paragraph, tags, xhtml2pdf_reportlab
 from xhtml2pdf.config.resources import ResourceAccessPolicy
 from xhtml2pdf.default import DEFAULT_CSS
 from xhtml2pdf.util import getSize, shape_frag_text
@@ -29,6 +30,10 @@ from xhtml2pdf.util import getSize, shape_frag_text
 logging.getLogger("xhtml2pdf").setLevel(logging.ERROR)
 # ReportLab writes the current time and a random ID into every PDF unless asked for repeatable output.
 rl_config.invariant = 1
+# The renderer's copy of this function drops <br> and new lines, and cuts English words in two. ReportLab's does neither,
+# but has to be told that a background also makes two pieces of text different.
+reportlab_paragraph.cjkFragSplit = paragraph.cjkFragSplit
+paragraph.sameFrag = reportlab_paragraph._sameFrag
 
 PROVIDER = "xhtml2pdf"
 
@@ -95,7 +100,7 @@ def _load_fallback():
             addMapping(family, style & 1, style >> 1, face)
 
 
-_CHINESE_OR_JAPANESE = re.compile("[\u2e80-\u312f\u31a0-\ua4cf\uf900-\ufaff\uff00-\uffef\U00020000-\U0003ffff]")
+_EAST_ASIAN = re.compile("[\u1100-\u11ff\u2e80-\ua4cf\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\U00020000-\U0003ffff]")
 
 
 def _text_methods(more_fonts):
@@ -108,9 +113,9 @@ def _text_methods(more_fonts):
         return [name for name in find_fonts(self, wanted) if not _BUILT_IN.match(name)] + [*_FALLBACK, "symbol", "zapfdingbats"]
 
     def style(self, first):
-        """Chinese and Japanese have no spaces, so a long line ran off the page."""
+        """Chinese, Japanese and Korean lines may end between any two letters. Without spaces, a long one ran off the page."""
         made = style_of(self, first)
-        if any(isinstance(getattr(frag, "text", ""), str) and _CHINESE_OR_JAPANESE.search(getattr(frag, "text", "")) for frag in self.fragList):
+        if any(isinstance(getattr(frag, "text", ""), str) and _EAST_ASIAN.search(getattr(frag, "text", "")) for frag in self.fragList):
             made.wordWrap = "CJK"
         return made
 
