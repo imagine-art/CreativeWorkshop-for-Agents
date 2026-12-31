@@ -66,8 +66,14 @@ def _paint_as_texture(mesh):
         baseColorTexture=skin.material.image, metallicFactor=0.0))
 
 
+def _load_scene(path):
+    """Open a model. A 3MF names its unit; everything here, and every 3MF we write, is in millimetres."""
+    scene = trimesh.load_scene(path)
+    return scene.convert_units("millimeter") if os.path.splitext(path)[1].lower() == ".3mf" else scene
+
+
 def _load_mesh(path):
-    return _flatten_scene(trimesh.load_scene(path))
+    return _flatten_scene(_load_scene(path))
 
 
 def _flatten_scene(scene):
@@ -390,7 +396,7 @@ def mesh_decimate(inp, s, out_dir):
     if keep is not None and not (0 < float(keep) <= 1):
         raise ValueError("keep must be between 0 and 1")
 
-    scene = trimesh.load_scene(inp)
+    scene = _load_scene(inp)
     parts = _scene_parts(scene)
     if not parts:
         raise ValueError("3D scene contains no mesh geometry")
