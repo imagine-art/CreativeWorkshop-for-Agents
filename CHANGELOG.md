@@ -8,6 +8,7 @@
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - The scikit-image utilities work when the CreativeWorkshop folder has square brackets in its path. Before, none of them could read a picture.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.
+- `video.audio.delay` moves the sound of a video earlier or later, to fix lip sync. The picture is not encoded again.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Compressing, converting, trimming, resizing and other changes to the picture of a video keep all its sound tracks and subtitles. Tools that leave one out now say so.
 - `document.convert.markup` keeps every column of CSV files that use semicolons or tabs, as Excel saves them in many countries. It used to drop part of the table.

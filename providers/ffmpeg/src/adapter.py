@@ -4175,6 +4175,34 @@ def video_subtitle_burn_in(inp, s, out_dir, subtitle=None):
     return {"video": _video_out(out, "mp4")}
 
 
+def video_audio_delay(inp, s, out_dir):
+    info = _probe(inp)
+    if not info["has_audio"]:
+        raise Stop("video.no-sound", "this video has no sound to move",
+                   "add sound with video.audio.replace")
+    seconds, length = float(s.get("seconds", 0)), info["duration"]
+    if abs(seconds) >= length:
+        raise Stop("video.delay-too-long", f"moving the sound {abs(seconds):g} s would leave none of it "
+                   f"in a video of {length:.2f} s", "use a smaller number of seconds")
+    fmt = {"vp8": "webm", "h264": "mp4", "hevc": "mp4", "vp9": "mp4", "av1": "mp4",
+           "mpeg4": "mp4"}.get(info["video_codec"], "mov")
+    out = os.path.join(out_dir, f"video.{fmt}")
+    if seconds > 0:
+        move = f"adelay=delays={round(seconds * 1000)}:all=1,"
+    elif seconds < 0:
+        move = f"atrim=start={-seconds:.3f},asetpts=PTS-STARTPTS,"
+    else:
+        move = ""
+    # the picture keeps its length: silence fills the gap, and sound pushed past the end is cut
+    sound = f"{SOUND_FROM_START},{move}apad,atrim=end={length:.3f}"
+    codec = ["-c:a", "aac"]
+    if fmt == "webm":       # one filter only, so the channel layouts Opus takes join the same chain
+        sound, codec = f"{sound},{OPUS_SOUND[1]}", OPUS_SOUND[2:]
+    _run(["-i", inp, "-c:v", "copy", "-af", sound] + codec + ["-b:a", str(s.get("bitrate", "192k"))]
+         + _keep_tracks(inp, fmt) + (["-movflags", "+faststart"] if fmt != "webm" else []) + [out])
+    return {"video": _video_out(out, fmt)}
+
+
 def video_audio_replace(inp, s, out_dir, audio):
     out = os.path.join(out_dir, "video.mp4")
     picture = ["-c:v", "copy"] if _probe(inp)["video_codec"] in ("h264", "hevc") else \
@@ -5560,6 +5588,7 @@ HANDLERS = {
     "video.analyze.shot-overlap": ("video", video_analyze_shot_overlap),
     "video.analyze.sound-blueprint": ("video", video_analyze_sound_blueprint),
     "video.analyze.social-ready": ("video", video_analyze_social_ready),
+    "video.audio.delay": ("video", video_audio_delay),
     "video.audio.extract": ("video", video_audio_extract),
     "video.audio.mix-in": ("video", video_audio_mix_in),
     "video.audio.mute": ("video", video_audio_mute),
