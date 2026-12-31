@@ -20,6 +20,7 @@ selected_for:
 - image.analyze.sharpness
 - image.convert.coloring-page
 - image.convert.screen-print
+- image.convert.watercolor
 - image.enhance.low-light
 - image.filter.denoise
 - image.filter.edge-detect

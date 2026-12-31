@@ -1,0 +1,17 @@
+capability: image.convert.watercolor
+version: 1.0.0
+summary: Turn a photo into a watercolor or watercolour painting, with translucent colour washes, pigment gathered along edges and watercolour paper texture.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or illustration; transparent parts stay transparent unless background is paper" }
+outputs:
+  image: { type: Image, primary: true, description: "a PNG painting, 16-bit for 16-bit or floating-point input and 8-bit otherwise, with transparency kept by default; props tell the style, paper, background, bit depth, seed and any warnings" }
+settings:
+  style:      { type: string, enum: [classic, wet, detailed], default: classic, description: "classic makes balanced washes; wet makes broader, softer washes that bleed more; detailed keeps more of the small features" }
+  wash:       { type: number, minimum: 0, maximum: 1, default: 0.5, description: "size of the colour washes and how much the pigment varies across them: 0 is small brushes, 1 is broad loose washes" }
+  edges:      { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how much pigment gathers where colours meet; the gathered pigment has the colour of the wash, not black ink (0 turns it off)" }
+  vibrance:   { type: number, minimum: 0, maximum: 1, default: 0.5, description: "colour strength: 0 is grey, 0.5 keeps the photo's colours, 1 makes them more vivid" }
+  paper:      { type: string, enum: ["none", smooth, cold-press, rough, warm], default: cold-press, description: "none has no paper texture; smooth is fine hot-press paper; cold-press is medium grain; rough has coarse grain; warm is cream paper with cold-press grain" }
+  background: { type: string, enum: [preserve, paper], default: preserve, description: "preserve keeps the transparency of a cutout; paper paints the transparent parts onto opaque paper" }
+  border:     { type: string, enum: [full, faded], default: full, description: "full paints to every edge; faded lets the paint fade irregularly into unpainted paper or transparency near the border" }
+  seed:       { type: integer, minimum: 0, maximum: 9999, default: 0, description: "changes the uneven washes and paper pattern; the same seed always gives the same painting" }
+deterministic: true

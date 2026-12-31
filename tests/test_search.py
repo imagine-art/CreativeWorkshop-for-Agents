@@ -12,6 +12,9 @@ sys.path.insert(0, os.path.join(ROOT, "assembly"))
 from compose import compose  # noqa: E402
 
 FIRST = {
+    "watercolor": "image.convert.watercolor",
+    "watercolour painting": "image.convert.watercolor",
+    "turn a photo into a watercolor painting": "image.convert.watercolor",
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
     "brighten a dark photo": "image.enhance.low-light",
@@ -113,6 +116,7 @@ FIRST = {
     "photo to coloring book page": "image.convert.coloring-page",
 }
 NEAR_THE_TOP = {
+    "watercolor effect for a picture": "image.convert.watercolor",
     "turn a 3D model into a paper model": "3d.format.papercraft",
     "miniature effect": "image.filter.tilt-shift",
     "remove echo": "audio.restore.dereverb",
