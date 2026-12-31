@@ -435,25 +435,27 @@ def _require_unlocked(doc):
 
 
 def _shapes(page):
-    """Every line, rectangle and outline drawn on a page, as (corners of each piece, whether it is plain, line width, whether it is
-    a mask: an outline that cuts out what is painted after it).
-    A curve counts with its control points. One drawing often holds many shapes, such as all letters of a line."""
+    """The lines, rectangles and outlines of every drawing on a page. One drawing often holds many, such as all letters of a line.
+    Each shape is (corners of each piece, whether it is plain). A curve counts with its control points."""
     for drawing in page.get_drawings(extended=True):
-        if drawing["type"] == "group":
+        if drawing["type"] != "group":
+            yield drawing["type"], drawing.get("width") or 0, list(_split(drawing))
+
+
+def _split(drawing):
+    shape = []
+    for kind, *points in drawing.get("items", ()):
+        if kind in ("re", "qu"):
+            quad = points[0].quad if kind == "re" else points[0]
+            corners = [quad.ul, quad.ur, quad.lr, quad.ll]
+            yield [(a, b) for a, b in zip(corners, corners[1:] + corners[:1])], kind == "re"
             continue
-        width, mask, shape = drawing.get("width") or 0, drawing["type"] == "clip", []
-        for kind, *points in drawing.get("items", ()):
-            if kind in ("re", "qu"):
-                quad = points[0].quad if kind == "re" else points[0]
-                corners = [quad.ul, quad.ur, quad.lr, quad.ll]
-                yield [(a, b) for a, b in zip(corners, corners[1:] + corners[:1])], kind == "re", width, mask
-                continue
-            if shape and abs(shape[-1][-1] - points[0]) > 1e-3:
-                yield shape, len(shape) == 1 and len(shape[0]) == 2, width, mask
-                shape = []
-            shape.append(tuple(points))
-        if shape:
-            yield shape, len(shape) == 1 and len(shape[0]) == 2, width, mask
+        if shape and abs(shape[-1][-1] - points[0]) > 1e-3:
+            yield shape, len(shape) == 1 and len(shape[0]) == 2
+            shape = []
+        shape.append(tuple(points))
+    if shape:
+        yield shape, len(shape) == 1 and len(shape[0]) == 2
 
 
 def _enters(piece, area):
@@ -474,25 +476,48 @@ def _enters(piece, area):
 
 
 class _ShapeFilter(mupdf.PdfSanitizeFilterOptions2):
-    def __init__(self, area, removed, kept):
+    """Asks about every shape that MuPDF writes back to the page. MuPDF only says how far a shape reaches."""
+    def __init__(self, remove):
         super().__init__()
         self.use_virtual_culler()
-        self.area, self.removed, self.kept = area, removed, kept
+        self.remove = remove
 
     def culler(self, _, box, kind):
         # The redaction itself takes care of letters, pictures and shadings. Without its mask, a colour would flood the page.
         if kind not in (mupdf.FZ_CULL_PATH_FILL, mupdf.FZ_CULL_PATH_STROKE, mupdf.FZ_CULL_PATH_FILL_STROKE):
             return 0
-        box = fitz.Rect(box.x0, box.y0, box.x1, box.y1)
-        if box.x0 > self.area.x1 or box.x1 < self.area.x0 or box.y0 > self.area.y1 or box.y1 < self.area.y0:
-            return 0
-        # MuPDF only says how far a shape reaches. When two shapes reach equally far, or one is unknown, remove it.
-        return int(any(self._same(box, *shape) for shape in self.removed) or not any(self._same(box, *shape) for shape in self.kept))
+        return int(bool(self.remove((fitz.Rect(box.x0, box.y0, box.x1, box.y1), kind))))
 
-    @staticmethod
-    def _same(box, shape, width):
-        room = 0.1 + 10 * width     # a pointed corner reaches up to ten line widths further
-        return all(-0.1 <= gap <= room for gap in (shape.x0 - box.x0, shape.y0 - box.y0, box.x1 - shape.x1, box.y1 - shape.y1))
+
+def _filter_shapes(page, remove, **options):
+    pdf_page = page._pdf_page()
+    mupdf.pdf_filter_page_contents(pdf_page.doc(), pdf_page, pymupdf._make_PdfFilterOptions(
+        recurse=1, instance_forms=1, sanitize=1, sopts=_ShapeFilter(remove), **options))
+
+
+def _same(box, shape, room=math.inf):
+    """Whether MuPDF's box is that of a shape. It is wider by the same amount on every side, for the line and its corners."""
+    gaps = shape.x0 - box.x0, shape.y0 - box.y0, box.x1 - shape.x1, box.y1 - shape.y1
+    return min(gaps) >= -0.1 and max(gaps) - min(gaps) <= 0.2 and max(gaps) <= room
+
+
+def _pair(boxes, drawings):
+    """Whether to remove each of MuPDF's boxes, or None if they do not belong to the drawings one by one."""
+    verdicts, left = [], iter(boxes)
+    for kind, _, shapes in drawings:
+        again = kind == "fs"        # PyMuPDF counts filling a shape and then drawing its line as one, MuPDF as two
+        while shapes:
+            for shape, told in shapes:
+                box, painted = next(left, (None, None))
+                if box is None:
+                    return verdicts     # notes and form fields come last, and are not part of the page
+                if not _same(box, shape):
+                    return None
+                verdicts.append(told)
+            if not again or painted == mupdf.FZ_CULL_PATH_FILL_STROKE:
+                break
+            again = False
+    return verdicts if next(left, None) is None else None
 
 
 def _remove_cut_shapes(page, area):
@@ -501,28 +526,37 @@ def _remove_cut_shapes(page, area):
     What a line that passes through does below the box, or a background around it, can be seen from the rest. So
     these stay, and with them the tables and coloured pages. Returns whether a mask with a shape of its own stays below the box.
     """
-    pdf_page, shown = page._pdf_page(), mupdf.FzMatrix()
-    mupdf.pdf_page_transform(pdf_page, mupdf.FzRect(), shown)
+    shown = mupdf.FzMatrix()
+    mupdf.pdf_page_transform(page._pdf_page(), mupdf.FzRect(), shown)
     # From the page as PyMuPDF counts it to the file's own places. page.transformation_matrix forgets a cropped page.
     stored = ~fitz.Matrix(shown)
-    removed, kept, masked = [], [], False
-    for pieces, plain, width, mask in _shapes(page):
-        near = area + (-width / 2, -width / 2, width / 2, width / 2)
-        points = [point for piece in pieces for point in piece]
-        if plain:
-            told = any(near.x0 <= x <= near.x1 and near.y0 <= y <= near.y1 for x, y in points)
-        else:
-            told = any(_enters(piece, near) for piece in pieces)
-        if mask:
-            masked |= told and not plain
-            continue
-        xs, ys = zip(*points)
-        (removed if told else kept).append(((fitz.Rect(min(xs), min(ys), max(xs), max(ys)) * stored).normalize(), width))
-    if not removed:
+    drawings, masked = [], False
+    for kind, width, shapes in _shapes(page):
+        near, placed = area + (-width / 2, -width / 2, width / 2, width / 2), []
+        for pieces, plain in shapes:
+            points = [point for piece in pieces for point in piece]
+            if plain:
+                told = any(near.x0 <= x <= near.x1 and near.y0 <= y <= near.y1 for x, y in points)
+            else:
+                told = any(_enters(piece, near) for piece in pieces)
+            if kind == "clip":
+                masked |= told and not plain
+                continue
+            xs, ys = zip(*points)
+            placed.append(((fitz.Rect(min(xs), min(ys), max(xs), max(ys)) * stored).normalize(), told))
+        drawings.append((kind, width, placed))
+    if not any(told for _, _, shapes in drawings for _, told in shapes):
         return masked
-    options = pymupdf._make_PdfFilterOptions(recurse=1, instance_forms=1, sanitize=1, sopts=_ShapeFilter(
-        (area * stored).normalize(), removed, kept))
-    mupdf.pdf_filter_page_contents(pdf_page.doc(), pdf_page, options)
+    boxes = []
+    _filter_shapes(page, boxes.append, no_update=1)
+    verdicts = _pair(boxes, drawings)
+    if verdicts is None:        # Go by size. When two shapes reach equally far, or one is unknown, remove it.
+        near, verdicts = (area * stored).normalize(), []
+        for box, _ in boxes:
+            found = {told for _, width, shapes in drawings for shape, told in shapes if _same(box, shape, math.inf if told else 0.1 + 10 * width)}
+            verdicts.append(found != {False} and box.x0 <= near.x1 and box.x1 >= near.x0 and box.y0 <= near.y1 and box.y1 >= near.y0)
+    verdict = iter(verdicts)
+    _filter_shapes(page, lambda _: next(verdict))
     return masked
 
 

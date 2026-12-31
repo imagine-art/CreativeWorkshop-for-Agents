@@ -256,6 +256,37 @@ class PyMuPdfTests(AdapterTestCase):
                 self.assertIn((None, (0.8, 0.9, 1.0)), [(line, tuple(round(v, 1) for v in fill)) for line, fill, _ in colours if fill and line is None])
                 self.assertEqual(sum(count for line, _, count in colours if line == (0, 0, 1)), 3)
 
+    def test_box_keeps_a_frame_around_a_signature(self):
+        """MuPDF counts the corners of a line up to ten times its width, so a frame can seem as large as the signature."""
+        twice = b"q .8 1 .8 rg 20 20 60 30 re f 0 1 0 RG 20 20 60 30 re S Q"       # filled, then outlined
+        for left, top, right, bottom in ((95, 105, 285, 195), (107, 117, 273, 183), (100, 110, 280, 190), (91, 101, 289, 199)):
+            for extra in ("", "twice", "field"):
+                with self.subTest(left=left, extra=extra):
+                    source = os.path.join(self.tmp, "framed.pdf")
+                    with fitz.open() as doc:
+                        page = doc.new_page(width=400, height=300)
+                        if extra == "twice":
+                            page.draw_line((0, 0), (1, 1))
+                            doc.update_stream(page.get_contents()[0], twice)
+                        page.draw_rect((left, top, right, bottom), color=(0, 0, 1), width=1)
+                        page.draw_polyline([(110, 150), (145, 120), (200, 180), (220, 130), (270, 175)], color=(1, 0, 0), width=2)
+                        if extra == "field":
+                            field = fitz.Widget()
+                            field.field_type, field.field_name, field.rect = fitz.PDF_WIDGET_TYPE_TEXT, "n", fitz.Rect(20, 20, 90, 40)
+                            field.border_color, field.border_width = (0, 0, 0), 1
+                            page.add_widget(field)
+                        doc.save(source)
+                    res = self.call({"method": "invoke", "params": {
+                        "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": "165,130,215,168"},
+                        "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                    }})[0]["result"]["outputs"]["document"]
+                    with fitz.open(source) as before, fitz.open(res["path"]) as after:
+                        was, now = before[0].get_pixmap(), after[0].get_pixmap()
+                        for place in ((135, top), (250, bottom), (left, 140), (right, 140)):
+                            self.assertEqual(now.pixel(*place), was.pixel(*place))
+                            self.assertNotEqual(now.pixel(*place), (255, 255, 255))
+                        self.assertNotIn((1.0, 0.0, 0.0), [drawing["color"] for drawing in after[0].get_drawings()])
+
     def test_says_when_words_may_be_left(self):
         source, masked = (os.path.join(self.tmp, name) for name in ("outlines.pdf", "masked.pdf"))
         with fitz.open() as doc:
