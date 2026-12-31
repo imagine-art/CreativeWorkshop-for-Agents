@@ -1,0 +1,53 @@
+capability: video.frames.shot-board
+version: 1.0.0
+summary: Make a storyboard sheet of a finished video with one sharp frame per shot, labelled with shot number, start time and length.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  archive:
+    type: Archive
+    primary: true
+settings:
+  threshold:
+    type: number
+    minimum: 0
+    maximum: 100
+    default: 10
+    description: how large a change starts a new shot; lower finds more shots
+  min_shot:
+    type: number
+    minimum: 0
+    maximum: 60
+    default: 0.4
+    description: shortest shot in seconds; anything shorter joins the shot next to it
+  columns:
+    type: integer
+    minimum: 1
+    maximum: 8
+    default: 4
+    description: pictures next to each other
+  tile_width:
+    type: integer
+    minimum: 120
+    maximum: 960
+    default: 320
+    description: width of each picture in pixels
+  labels:
+    type: boolean
+    default: true
+    description: write the shot number, start time and length under each picture
+  max_shots:
+    type: integer
+    minimum: 1
+    maximum: 200
+    default: 60
+    description: most shots on the sheet; the longest ones are kept
+  sample_per_shot:
+    type: integer
+    minimum: 1
+    maximum: 20
+    default: 5
+    description: how many frames of each shot to compare before the sharpest is chosen
+deterministic: true

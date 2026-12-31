@@ -105,6 +105,7 @@ bindings:
   - video.frames.assemble@1
   - video.frames.contact-sheet@1
   - video.frames.extract@1
+  - video.frames.shot-board@1
   - video.frames.thumbnail@1
   - video.frames.to-sprite-sheet@1
   - video.frames.time-slice@1
