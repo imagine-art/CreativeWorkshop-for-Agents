@@ -5721,6 +5721,24 @@ class AutoClipTests(unittest.TestCase):
         self.assertFalse(self.probe(kept["path"])["has_audio"])
 
 
+class OneDimensionalLutTests(unittest.TestCase):
+    def test_a_1d_cube_file_grades_a_video(self):
+        # a curve for each channel, which the picture tool reads: this one halves every value
+        with tempfile.TemporaryDirectory() as folder:
+            clip, lut = os.path.join(folder, "flat.mp4"), os.path.join(folder, "half.cube")
+            subprocess.run([adapter.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=0xc86428:s=64x64:d=0.2",
+                            "-pix_fmt", "yuv420p", clip], check=True)
+            with open(lut, "w", encoding="utf-8") as f:
+                f.write("# curves\nTITLE \"Half\"\nLUT_1D_SIZE 2\n0 0 0\n0.5 0.5 0.5\n")
+            for intensity in (1.0, 0.5):
+                out = tempfile.mkdtemp(dir=folder)
+                made = adapter.video_color_apply_lut(clip, {"lut_path": lut, "intensity": intensity}, out)["video"]
+                pixel = subprocess.run([adapter.FFMPEG, "-v", "error", "-i", made["path"], "-frames:v", "1", "-f",
+                                        "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout[:3]
+                self.assertLess(pixel[0], 200 - 30 * intensity, (intensity, tuple(pixel)))
+                self.assertGreater(pixel[0], 60, (intensity, tuple(pixel)))
+
+
 class VideoFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
