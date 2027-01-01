@@ -76,6 +76,21 @@ class PrintOrientTests(unittest.TestCase):
         self.assertEqual((standing["base_area"], standing["turned_degrees"]), (144, 0))
         self.assertLess(lying["support_volume"], standing["support_volume"] / 2)
 
+    def test_a_long_thin_model_keeps_its_way_without_supports(self):
+        """A channel, 4 high and 3 wide with walls of 1. On its back it needs no supports; on its side one wall hangs."""
+        for length in (100, 250, 1000):
+            channel = trimesh.boolean.difference([block((length, 3, 4)), block((length + 2, 1, 4), 0, 0, 1)], engine="manifold")
+            side = channel.copy().apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, (1, 0, 0)))
+            for start, mesh in (("back", channel), ("side", side)):
+                with self.subTest(length=length, start=start):
+                    made, report = self.turn(mesh)
+                    self.assertEqual((hanging(made, 2), report["support_volume"]), (0, 0))
+                    self.assertAlmostEqual(report["base_area"], length * 3, places=2)
+                    self.assertEqual(report["support_area_before"], 0 if start == "back" else length * 3)
+            with self.subTest(length=length, goal="other"):
+                self.assertAlmostEqual(self.turn(channel, goal="low")[1]["height"], 3, places=3)
+                self.assertAlmostEqual(self.turn(channel, goal="base")[1]["base_area"], length * 4, places=2)
+
     def test_a_tilted_model_lies_flat_again(self):
         brick = block((3, 2, 1))
         brick.apply_transform(trimesh.transformations.rotation_matrix(0.5, (1, 2, 0.3)))

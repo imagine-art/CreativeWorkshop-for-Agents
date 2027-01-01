@@ -49,11 +49,12 @@ def choose(shape, now, goal, overhang):
     widest = max(found["base_area"] for _, found in tried)
     tried = [(way, found) for way, found in tried if found["base_area"] >= widest * 0.01]
     size = float(np.linalg.norm(np.ptp(hull, axis=0)))
-    # Differences below these do not matter, so the next measure decides, and then the way the model stands now.
-    steps = {"support_volume": size ** 3 * 1e-4, "height": size * 1e-3, "base_area": size ** 2 * 1e-3}
+    # Rounding in the file, which must stay far below any real overhang, also on a long and thin model.
+    noise = {"support_volume": float(shape.area) * size * 1e-6, "height": size * 1e-6, "base_area": float(shape.area) * 1e-6}
     first = {"supports": "support_volume", "low": "height", "base": "base_area"}[goal]
-    for name in [first] + [name for name in steps if name != first]:
+    # Within 1% of the best is as good, so the next measure decides, and then the way the model stands now.
+    for name in [first] + [name for name in noise if name != first]:
         sign = -1 if name == "base_area" else 1
         best = min(sign * found[name] for _, found in tried)
-        tried = [(way, found) for way, found in tried if sign * found[name] <= best + steps[name]]
+        tried = [(way, found) for way, found in tried if sign * found[name] <= best + abs(best) * 0.01 + noise[name]]
     return tried[0][0], before, tried[0][1]
