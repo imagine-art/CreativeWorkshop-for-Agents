@@ -271,6 +271,22 @@ def lens_look(path, settings, out_dir):
         raise ProviderError("input.invalid", str(exc), "give six hex digits, such as #4D8DFF") from exc
 
 
+def hide_jump_cut(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import jump_cut
+    import surface
+    try:
+        return jump_cut.hide(path, settings, out_dir)
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except jump_cut.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), "give the times of jumps within one shot in cuts, or use "
+                                                         "video.transition.crossfade between scenes") from exc
+    except jump_cut.BadTimes as exc:
+        raise ProviderError("input.invalid", str(exc), "give seconds in cuts, such as '2.4, 7.15'") from exc
+
+
 def lift_signature(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -431,6 +447,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.analyze.track-faces": ("video", track_faces),
             "video.composite.replace-surface": ("video", replace_surface),
             "video.effects.motion-blur": ("video", add_motion_blur),
+            "video.transition.hide-jump-cut": ("video", hide_jump_cut),
             "video.composite.twin-takes": ("video", twin_takes),
             "video.frames.long-exposure": ("video", long_exposure_photo),
             "video.effects.lens-look": ("video", lens_look),

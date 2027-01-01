@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 from test_continuation import JoinContinuation  # noqa: E402,F401
 from test_motion_blur import MotionBlur  # noqa: E402,F401
 from test_texture_shimmer import TextureShimmer  # noqa: E402,F401
+from test_jump_cut import HideJumpCut  # noqa: E402,F401
 from test_twin_takes import TwinTakes  # noqa: E402,F401
 from test_lens_look import LensLook  # noqa: E402,F401
 

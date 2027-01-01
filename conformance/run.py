@@ -57,6 +57,7 @@ CAPABILITY_FIXTURES = {
     "image.background.signature": os.path.join(ROOT, "conformance", "fixtures", "image", "signature.jpg"),
     "design.code.qr-batch": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv"),
     "video.composite.twin-takes": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-first.mp4"),
+    "video.transition.hide-jump-cut": os.path.join(ROOT, "conformance", "fixtures", "video", "jump-cut.mp4"),
     "video.transform.flatten-360": os.path.join(ROOT, "conformance", "fixtures", "video", "room-360.mp4"),
     "video.restore.lock-background": os.path.join(ROOT, "conformance", "fixtures", "video", "background-wobble.mkv"),
     "video.composite.green-screen": os.path.join(ROOT, "conformance", "fixtures", "video", "green-screen.mp4"),

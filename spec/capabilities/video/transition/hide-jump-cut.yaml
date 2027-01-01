@@ -1,0 +1,12 @@
+capability: video.transition.hide-jump-cut
+version: 1.0.0
+summary: Hide the jump where a pause or mistake was cut out of a shot, by moving smoothly from one side of the cut to the other.
+inputs:
+  video: { type: Video, primary: true, description: "an edited shot with jump cuts, such as someone talking to the camera" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 with the same size, length, frame rate and sound" }
+  report: { type: Data, description: "the cuts that were hidden, from when to when the picture was redrawn, and the cuts that were left because they go to another scene" }
+settings:
+  cuts:     { type: string, default: "", description: "seconds at which the jumps are, such as '2.4, 7.15'; empty finds them" }
+  duration: { type: number, minimum: 0.05, maximum: 1.0, default: 0.3, description: "seconds the movement across each cut lasts, half of it before the cut and half after" }
+deterministic: true
