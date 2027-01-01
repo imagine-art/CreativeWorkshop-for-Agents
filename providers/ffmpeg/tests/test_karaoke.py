@@ -86,6 +86,25 @@ class Lyrics(unittest.TestCase):
         self.assertAlmostEqual(broken[-1][1], 150 / 400)
         self.assertEqual(len(karaoke.fit([karaoke.spread("\u541b\u306e\u540d\u306f\u5922\u306e\u4e2d", 0, 7)], widths, 40)), 2)
 
+    def test_a_line_is_broken_between_words_and_not_between_syllables(self):
+        head = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        (line,), _ = karaoke.read_ass(head + "Dialogue: 0,0:00:01.00,0:00:06.00,Default,,0,0,0,,"
+                                      "{\\k100}sing {\\k50}won{\\k50}der{\\k100}ful {\\k100}day")
+        self.assertEqual([karaoke.text_of(part) for part in karaoke.cut(line, 2)], ["sing ", "wonderful day"])
+        self.assertEqual([word for part in karaoke.cut(line, 2) for word in part], line)      # every syllable keeps its time
+        def widths(texts): return [10 * len(text) for text in texts]
+        for room, expected in ((180, ["sing wonderful day"]), (140, ["sing ", "wonderful day"]), (90, ["sing ", "wonderful ", "day"]),
+                               (60, ["sing ", "wonderful ", "day"])):
+            broken = karaoke.fit([line], widths, room)
+            self.assertEqual([karaoke.text_of(part) for part, _ in broken], expected, room)
+            self.assertEqual([word for part, _ in broken for word in part], line)
+        self.assertAlmostEqual(broken[1][1], 60 / 90)           # a word too wide for the line gets smaller
+
+    def test_syllables_of_writing_without_spaces_can_still_be_broken(self):
+        for text in ("\u541b\u306e\u540d\u306f", "\u0e23\u0e31\u0e01\u0e40\u0e18\u0e2d"):
+            line = [(char, n, n + 1) for n, char in enumerate(text)]
+            self.assertEqual(len(karaoke.cut(line, 2)), 2, text)
+
     def test_the_next_line_is_shown_before_it_is_sung_and_no_place_is_used_twice(self):
         lines = [[(f"line{n}", 10 + 2 * n, 11.8 + 2 * n)] for n in range(7)] + [[("late", 40, 41)]]
         for rows in (1, 2, 3, 6):

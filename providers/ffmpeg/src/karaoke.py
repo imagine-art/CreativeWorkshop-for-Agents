@@ -193,14 +193,31 @@ def text_of(words):
     return "".join(word for word, _, _ in words)
 
 
-def cut(words, count):
-    """Share the words out over `count` lines of about the same length."""
-    total, seen, out = sum(len(word) for word, _, _ in words), 0, [[]]
+def _unspaced(char):
+    """Chinese, Japanese, Thai, Lao, Burmese and Khmer put no space between words."""
+    return unicodedata.east_asian_width(char) in "WF" or "\u0e00" <= char <= "\u0eff" or "\u1000" <= char <= "\u109f" or "\u1780" <= char <= "\u17ff"
+
+
+def whole(words):
+    """The words in groups that a line must not be broken inside: the syllables of one word, each with its own time."""
+    out = []
     for word in words:
-        if out[-1] and len(out) < count and seen + len(word[0]) / 2 > total * len(out) / count:
+        last = out[-1][-1][0] if out else " "
+        if last[-1].isspace() or _unspaced(last[-1]) or _unspaced(word[0][0]):
             out.append([])
         out[-1].append(word)
-        seen += len(word[0])
+    return out
+
+
+def cut(words, count):
+    """Share the words out over `count` lines of about the same length, without breaking inside a word."""
+    total, seen, out = sum(len(word) for word, _, _ in words), 0, [[]]
+    for group in whole(words):
+        size = len(text_of(group))
+        if out[-1] and len(out) < count and seen + size / 2 > total * len(out) / count:
+            out.append([])
+        out[-1] += group
+        seen += size
     return out
 
 
@@ -215,7 +232,7 @@ def fit(lines, widths, room):
         still = []
         for n in open_lines:
             sizes = [next(wide) for _ in made[n]]
-            if max(sizes) > room and len(made[n]) < len(lines[n]):
+            if max(sizes) > room and len(made[n]) < len(whole(lines[n])):
                 parts[n] += 1
                 still.append(n)
             else:
