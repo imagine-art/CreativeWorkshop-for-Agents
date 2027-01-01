@@ -9,6 +9,10 @@ upstream:
   version: "13.0.0"
   license: MIT-CMU
   forms: [library]
+  also:
+    - repo: https://github.com/notofonts/latin-greek-cyrillic
+      version: Noto Sans 2.015, font for text on pictures
+      license: OFL-1.1
 integration: library
 
 runtime:
@@ -16,6 +20,10 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none               # the runtime blocks network access while it runs
+  files:       # for letters that Pillow's own font lacks; SIL Open Font License 1.1
+    - path: NotoSans.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf
+      sha256: bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d
 entry: src/adapter.py
 fusable: false
 
@@ -78,7 +86,7 @@ bindings:
   - design.brand.apply-kit@1
   - material.texture.channel-pack@1
 
-version: 0.5.1
+version: 0.5.2
 status: experimental
 license: Apache-2.0           # this adapter; Pillow itself is MIT-CMU
 maintainers: []

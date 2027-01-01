@@ -54,6 +54,31 @@ class VisuallyLosslessTests(unittest.TestCase):
                 with Image.open(out["path"]) as im:
                     self.assertEqual((im.format, im.size), (kind, (240, 160)))
 
+    def test_a_jpeg_keeps_the_print_resolution(self):
+        path = self.save(self.photo, "print.png", dpi=(300, 300))
+        with Image.open(self.image(path, format="jpeg", match=80)["path"]) as im:
+            self.assertEqual([round(float(n)) for n in im.info["dpi"]], [300, 300])
+
+    def test_converting_deep_gray_keeps_the_upright_print_resolution(self):
+        whole = np.asarray(self.photo.convert("L")).astype(np.uint16) * 257
+        gray = Image.fromarray(whole)
+        for orientation, expected in ((1, [300, 150]), (6, [150, 300])):
+            with self.subTest(orientation=orientation):
+                exif = Image.Exif()
+                exif[274] = orientation
+                path = self.save(gray, "gray.png", exif=exif, dpi=(300, 150))
+                with Image.open(self.image(path, format="jpeg", match=80)["path"]) as im:
+                    self.assertEqual([round(float(n)) for n in im.info["dpi"]], expected)
+
+    def test_rotated_uncompressed_gray_tiff_keeps_its_print_shape(self):
+        gray = Image.fromarray(np.asarray(self.photo.convert("L")).astype(np.uint16) * 257)
+        exif = Image.Exif()
+        exif[274] = 6
+        path = self.save(gray, "gray.tif", exif=exif, dpi=(300, 150))
+        with Image.open(self.image(path, format="jpeg", match=80)["path"]) as im:
+            self.assertEqual(im.size, (gray.height, gray.width))
+            self.assertEqual(im.info["dpi"], (150, 300))
+
     def test_deep_gray_pictures_keep_their_shades(self):
         gray = self.photo.convert("L")
         whole = np.asarray(gray).astype(np.uint16) * 257

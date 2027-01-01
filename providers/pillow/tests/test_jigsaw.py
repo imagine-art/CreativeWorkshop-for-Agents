@@ -43,7 +43,7 @@ class Jigsaw(unittest.TestCase):
                     columns, rows = jigsaw.grid(pieces, wide, high)
                     self.assertLessEqual(abs(columns * rows - pieces), max(2, 0.15 * pieces))
 
-    def test_sixteen_bit_gray_keeps_its_shades_and_other_deep_gray_is_refused(self):
+    def test_sixteen_and_thirty_two_bit_gray_keep_their_shades(self):
         shades = [0, 64, 128, 192, 255]
         for mode, order in (("I;16", "<"), ("I;16B", ">")):
             with self.subTest(mode):
@@ -53,9 +53,18 @@ class Jigsaw(unittest.TestCase):
                 with zipfile.ZipFile(jigsaw.make(path, {"pieces": 4}, self.dir)["path"]) as z, z.open("print.png") as f:
                     picture = Image.open(f).convert("L")
                     self.assertEqual([picture.getpixel((16 * n + 8, 20)) for n in range(5)], shades)
-        for mode in ("I", "F"):
-            Image.new(mode, (80, 40), 1).save(path)
-            with self.subTest(mode), self.assertRaisesRegex(ValueError, "32-bit"):
+        # 32-bit grays: whole numbers 0 to 65535, or 0 (black) to 1 (white), as the other Pillow tools read them
+        for mode, scale in (("I", 257), ("F", 1 / 255)):
+            with self.subTest(mode):
+                picture = Image.new(mode, (80, 40))
+                picture.putdata([shade * scale for _ in range(40) for shade in shades for _ in range(16)])
+                picture.save(path)
+                with zipfile.ZipFile(jigsaw.make(path, {"pieces": 4}, self.dir)["path"]) as z, z.open("print.png") as f:
+                    picture = Image.open(f).convert("L")
+                    self.assertEqual([picture.getpixel((16 * n + 8, 20)) for n in range(5)], shades)
+        for mode, value, message in (("I", 70000, "0 to 65535"), ("F", 255.0, "black is 0"), ("F", float("nan"), "not numbers")):
+            Image.new(mode, (80, 40), value).save(path)
+            with self.subTest(mode=mode, value=value), self.assertRaisesRegex(ValueError, message):
                 jigsaw.make(path, {}, self.dir)
 
     def test_cuts_join_edge_to_edge(self):

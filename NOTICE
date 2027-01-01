@@ -38,6 +38,10 @@ The title utility (video.effects.text-behind-subject) draws text with Noto Sans 
 Noto Project Authors and Vazirmatn by the Vazirmatn Project Authors (all SIL Open Font License 1.1). They are
 checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
 
+Text on pictures (image.composite.text, image.composite.watermark, design.typeset.text-image and the brand kit
+utilities) is drawn with Noto Sans by the Noto Project Authors (SIL Open Font License 1.1) when it has letters that
+Pillow's own font lacks. It is checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
+
 The HTML to PDF utility (document.convert.html-to-pdf) writes letters that the fonts built into PDF lack with Noto Sans,
 Noto Sans Arabic and Noto Sans Hebrew by the Noto Project Authors and NanumGothic by NHN Corporation (all SIL Open Font
 License 1.1), and with Droid Sans Fallback from the Android Open Source Project (Apache-2.0). They are checked by
