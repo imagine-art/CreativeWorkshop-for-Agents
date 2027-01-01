@@ -572,6 +572,41 @@ class PdfcpuTests(unittest.TestCase):
         box = self.stamp_boxes("watermark", {}, (595, 842))[0]
         self.assertGreater(box[2] - box[0], 380)
 
+    def test_stamps_leave_the_links_and_visible_area_of_turned_pages(self):
+        for turn in (90, 180, 270):
+            with self.subTest(turn=turn):
+                path = os.path.join(self.tmp, f"turned-{turn}.pdf")
+                with pikepdf.new() as pdf:
+                    for page in (pdf.add_blank_page(page_size=(595, 842)), pdf.add_blank_page(page_size=(595, 842))):
+                        page.cropbox = [40, 60, 555, 782]
+                    pdf.pages[0].Annots = pdf.make_indirect(pikepdf.Array([pdf.make_indirect(pikepdf.Dictionary(
+                        Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=[95, 120, 130, 225]))]))
+                    pdf.pages[0].Rotate = turn
+                    pdf.save(path)
+                for cap, settings in (("page-numbers", {}), ("watermark", {"on_top": True}), ("watermark", {"on_top": False})):
+                    res = self.invoke(f"document.pdf.{cap}@1", path, settings)
+                    with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as pdf:
+                        first, second = pdf.pages
+                        self.assertEqual(first.Rotate, turn)
+                        self.assertEqual([float(n) for n in first.cropbox], [40, 60, 555, 782])
+                        self.assertEqual([float(n) for n in first.Annots[0].Rect], [95, 120, 130, 225])
+                        # Where the stamp is, in the coordinates of the page before it is turned.
+                        places = []
+                        for page in (first, second):
+                            cm = next([float(n) for n in operands] for operands, operator in pikepdf.parse_content_stream(page)
+                                      if str(operator) == "cm")
+                            outer = next(iter(page.Resources.XObject.values()))
+                            places.append((cm, [float(n) for n in outer.BBox]))
+                        for cm, box in places:
+                            a, b, c, d, e, f = cm
+                            corners = [(a * x + c * y + e, b * x + d * y + f) for x in (box[0], box[2]) for y in (box[1], box[3])]
+                            self.assertAlmostEqual(min(x for x, _ in corners), 40, delta=1)
+                            self.assertAlmostEqual(max(y for _, y in corners), 782, delta=1)
+                        angle = {90: (0, 1), 180: (-1, 0), 270: (0, -1)}[turn]
+                        for got, want in zip(places[0][0][:2], angle):
+                            self.assertAlmostEqual(got, want, places=2)
+                        self.assertAlmostEqual(places[1][0][0], 1, places=2)
+
     def test_page_selection_that_cannot_be_read_is_explained(self):
         for cap in ("extract-pages", "delete-pages", "rotate"):
             for pages in ("1;2", "all", "last"):

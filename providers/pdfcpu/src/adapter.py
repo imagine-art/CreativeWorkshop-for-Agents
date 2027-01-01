@@ -566,6 +566,41 @@ def page_labels(inp, s, out_dir):
     return _doc_out(out, out_dir, {"pages": count, "sections": len(rules)})
 
 
+def _turn(page):
+    """How far readers turn a page, in degrees."""
+    node = page.obj
+    while "/Rotate" not in node and "/Parent" in node:      # a whole file can be turned at once
+        node = node["/Parent"]
+    return int(node.get("/Rotate", 0)) % 360
+
+
+def _stamp(command, text, desc, inp, out, out_dir):
+    """Stamp every page and leave all else as it is.
+
+    pdfcpu sets a turned page upright for the stamp, but not its links, comments, form fields and visible area.
+    So with turned pages it stamps empty ones of the same sizes, and the stamps are laid over the real pages.
+    """
+    def run(source, target):
+        _run([command, "add", "--mode", "text", "--", _keep_percents(text), desc, source, target], out_dir)
+
+    with pikepdf.open(inp) as pdf:
+        if not any(map(_turn, pdf.pages)):
+            return run(inp, out)
+        with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+            empty, stamped = os.path.join(tmp, "empty.pdf"), os.path.join(tmp, "stamped.pdf")
+            with pikepdf.new() as blank:
+                for page in pdf.pages:
+                    blank.add_blank_page(page_size=_shown_size(page))
+                blank.save(empty)
+            run(empty, stamped)
+            with pikepdf.open(stamped) as stamps:
+                for page, stamp in zip(pdf.pages, stamps.pages):
+                    left, bottom, right, top = map(float, page.cropbox)
+                    place = pikepdf.Rectangle(min(left, right), min(bottom, top), max(left, right), max(bottom, top))
+                    (page.add_overlay if command == "stamp" else page.add_underlay)(stamp, place)
+                pdf.save(out)
+
+
 def page_numbers(inp, s, out_dir):
     fmt = str(s.get("format", "Page %p of %P"))
     pos = str(s.get("position", "bc"))
@@ -586,7 +621,7 @@ def page_numbers(inp, s, out_dir):
     if share > 1:       # a long text gets smaller, so that it stays on the page
         points = max(1, math.floor(points / share))
     desc = desc.format(pos, points)
-    _run(["stamp", "add", "--mode", "text", "--", _keep_percents(fmt), desc, inp, out], out_dir)
+    _stamp("stamp", fmt, desc, inp, out, out_dir)
     return _doc_out(out, out_dir, source=inp)
 
 
@@ -609,7 +644,7 @@ def watermark(inp, s, out_dir):
     if over > 1:
         scale *= 0.98 / over
     desc = desc.format(opacity, scale)
-    _run([cmd, "add", "--mode", "text", "--", _keep_percents(text), desc, inp, out], out_dir)
+    _stamp(cmd, text, desc, inp, out, out_dir)
     return _doc_out(out, out_dir, source=inp)
 
 
@@ -832,10 +867,7 @@ def _shown_size(page):
     """Width and height of a page as readers show it, in points."""
     left, bottom, right, top = (float(n) for n in page.cropbox)
     wide, high = abs(right - left), abs(top - bottom)
-    node = page.obj
-    while "/Rotate" not in node and "/Parent" in node:      # a whole file can be turned at once
-        node = node["/Parent"]
-    return (high, wide) if int(node.get("/Rotate", 0)) % 180 else (wide, high)
+    return (high, wide) if _turn(page) % 180 else (wide, high)
 
 
 def _selected_numbers(inp, pages, count, out_dir):
