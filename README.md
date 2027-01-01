@@ -262,6 +262,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/Inochi2D"><img src="https://github.com/Inochi2D.png?size=52" width="26" height="26" alt="seagetch (via Inochi2D)" title="seagetch (via Inochi2D): example-models · powers 1 utility"></a>
 <a href="https://github.com/shapely"><img src="https://github.com/shapely.png?size=52" width="26" height="26" alt="shapely" title="shapely: shapely · powers 2 utilities"></a>
 <a href="https://github.com/ShiqiYu"><img src="https://github.com/ShiqiYu.png?size=52" width="26" height="26" alt="ShiqiYu" title="ShiqiYu: libfacedetection · powers 21 utilities"></a>
+<a href="https://github.com/Storia-AI"><img src="https://github.com/Storia-AI.png?size=52" width="26" height="26" alt="Storia-AI" title="Storia-AI: font-classify · powers 1 utility"></a>
 <a href="https://github.com/SYSTRAN"><img src="https://github.com/SYSTRAN.png?size=52" width="26" height="26" alt="SYSTRAN" title="SYSTRAN: faster-whisper · powers 4 utilities"></a>
 <a href="https://github.com/Tau-J"><img src="https://github.com/Tau-J.png?size=52" width="26" height="26" alt="Tau-J" title="Tau-J: rtmlib · powers 1 utility"></a>
 <a href="https://github.com/thorvg"><img src="https://github.com/thorvg.png?size=52" width="26" height="26" alt="thorvg" title="thorvg: thorvg · powers 3 utilities"></a>
@@ -273,7 +274,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>83 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>84 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License

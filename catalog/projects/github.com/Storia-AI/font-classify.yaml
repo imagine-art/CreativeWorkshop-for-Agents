@@ -1,0 +1,22 @@
+source: github.com/Storia-AI/font-classify
+name: font-classify
+discovered: '2027-01-01'
+via:
+- contributor
+language: Python
+license: MIT
+forms:
+- library
+integration: library
+install: clone + model weights
+activity:
+  stars: 150
+  last_push: '2024-03-26'
+  latest_release: none
+  archived: false
+status: integrated
+selected_for:
+- image.analyze.font-identify
+notes: 'image: Names the Google Fonts font in a picture of lettering. The ONNX model on Hugging Face is MIT licensed, is
+  about 64 MB and runs on a CPU.'
+risks: Not updated since 2024, so newer fonts are not known. The MIT license is stated with the model, not in the code repository.

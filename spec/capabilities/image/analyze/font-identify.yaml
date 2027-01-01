@@ -1,0 +1,10 @@
+capability: image.analyze.font-identify
+version: 1.0.0
+summary: What font is this? Identify the font in a picture of lettering, such as a poster, logo or screenshot, or find the nearest free alternatives to it.
+inputs:
+  image: { type: Image, primary: true, description: "lettering in one font, in Latin letters, cut out of its surroundings" }
+outputs:
+  fonts: { type: Data, primary: true, description: "font names, the likeliest first, each with its kind, a score from 0 to 1, a link to its page if it has one, and any other fonts with the same letters" }
+settings:
+  most: { type: integer, minimum: 1, maximum: 50, default: 5, description: "how many fonts to name" }
+deterministic: true

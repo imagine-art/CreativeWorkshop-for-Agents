@@ -1,0 +1,31 @@
+machine: font-classify
+kind: provider
+implements: provider-protocol@1
+summary: Names the font in a picture with font-classify, a small model that knows about 1,600 font families of Google Fonts, on the CPU. A download of about 64 MB.
+
+upstream:
+  repo: https://github.com/Storia-AI/font-classify
+  version: "86a4e77"
+  license: MIT
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: model/fonts.onnx
+      url: https://huggingface.co/storia/font-classify-onnx/resolve/86a4e773157cfc4db41844742851385bd5e5d1ca/model.onnx
+      sha256: 44aa3d46804aa55b7841a0eb6dcc9bb72badd6d01645e5c7448a70525655b7b6
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.font-identify@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
