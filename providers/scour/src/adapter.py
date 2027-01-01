@@ -1814,6 +1814,10 @@ def _svg_encoding(data):
 
 
 def invoke(params):
+    if params["capability"] == "vector.svg.sprite@1":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+        import sprite
+        return {"outputs": sprite.write(params["inputs"]["icons"]["path"], params.get("settings") or {}, params["output_dir"])}
     cap = params["capability"]
     src = params["inputs"]["vector"]["path"]
     s = params.get("settings") or {}
@@ -1887,7 +1891,7 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1', 'vector.svg.validate@1']}
+                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.sprite@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1', 'vector.svg.validate@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":

@@ -5,6 +5,8 @@ import tempfile
 import time
 import unittest
 import xml.etree.ElementTree as ET
+import warnings
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -1203,8 +1205,167 @@ class TestScourAdapter(unittest.TestCase):
         self.assertEqual((props["width"], props["elements"], props["colors"]), ("200", 2, 2))
 
 
+class SpriteTests(unittest.TestCase):
+    NS = "{http://www.w3.org/2000/svg}"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def sprite(self, files, **settings):
+        path = os.path.join(self.tmp.name, "icons.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, body in files.items():
+                archive.writestr(name, body if body.startswith("<") else self.icon(body))
+        out = adapter.invoke({"capability": "vector.svg.sprite@1", "inputs": {"icons": {"path": path}},
+                              "settings": settings, "output_dir": self.tmp.name})["outputs"]
+        with open(out["preview"]["path"], encoding="utf-8") as f:
+            self.page = f.read()
+        self.names = out["vector"]["props"]["names"]
+        return {symbol.get("id"): symbol for symbol in ET.parse(out["vector"]["path"]).getroot()}
+
+    @staticmethod
+    def icon(d, extra=""):
+        return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" {extra}><path d="{d}"/></svg>'
+
+    def test_every_icon_is_a_symbol_with_its_name_and_size(self):
+        found = self.sprite({"Arrow Left.svg": "M1 1h5", "nav/home.svg": "M2 2h5", "old/home.svg": "M3 3h5",
+                             "24.svg": "M4 4h5", "readme.txt": "<b>", "__MACOSX/._home.svg": "<b>",
+                             "sized.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="16px" height="8"><path d="M0 0"/></svg>'})
+        self.assertEqual(sorted(found), ["arrow-left", "icon-24", "nav-home", "old-home", "sized"])
+        self.assertEqual((found["nav-home"].get("viewBox"), found["sized"].get("viewBox")), ("0 0 24 24", "0 0 16 8"))
+        self.assertEqual(found["old-home"][0].get("d"), "M3 3h5")
+        self.assertEqual(self.page.count("<use href"), 5)
+        self.assertEqual(sorted(self.names), sorted(found))
+        self.assertIn("ui-a", self.sprite({"a.svg": "M0 0"}, prefix="ui-"))
+
+    def test_ids_and_classes_of_two_icons_do_not_mix(self):
+        def drawing(colour):
+            return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9">'
+                    f'<style>.cls-1{{fill:{colour};stroke:url(#a)}} path.cls-1{{opacity:.5}} rect{{fill:lime!important}}</style>'
+                    f'<defs><linearGradient id="a"><stop stop-color="{colour}"/></linearGradient><path id="b" d="M0 0"/></defs>'
+                    '<path class="cls-1" d="M1 1" id="unused"/><rect style="fill:blue;stroke:red"/><use xlink:href="#b" fill="url(#a)"/></svg>')
+        found = self.sprite({"one.svg": drawing("red"), "two.svg": drawing("navy")})
+        for name, colour in (("one", "red"), ("two", "navy")):
+            shapes = found[name]
+            path = next(e for e in shapes if e.tag == self.NS + "path")
+            self.assertEqual(path.get("style"), f"fill:{colour};stroke:url(#{name}--a);opacity:.5")
+            self.assertIsNone(path.get("id"))
+            self.assertIsNone(path.get("class"))
+            self.assertEqual(shapes.find(self.NS + "rect").get("style"), "fill:lime;stroke:red")
+            use = shapes.find(self.NS + "use")
+            self.assertEqual((use.get("{http://www.w3.org/1999/xlink}href"), use.get("fill")), (f"#{name}--b", f"url(#{name}--a)"))
+            self.assertEqual(shapes.find(f".//{self.NS}linearGradient").get("id"), f"{name}--a")
+        ids = [e.get("id") for symbol in found.values() for e in symbol.iter() if e.get("id")]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertFalse([e for symbol in found.values() for e in symbol.iter() if e.tag == self.NS + "style"])
+
+    def test_text_colour_reaches_every_painted_part(self):
+        found = self.sprite({
+            "line.svg": self.icon("M0 0", 'fill="none" stroke="#222"'),
+            "solid.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><mask id="m"><rect fill="white"/></mask>'
+                         '<path fill="#f00" mask="url(#m)"/><path style="stroke:blue;fill:none"/></svg>'}, colors="text")
+        self.assertEqual((found["line"].get("fill"), found["line"].get("stroke")), ("none", "currentColor"))
+        solid = found["solid"]
+        self.assertEqual((solid.get("fill"), solid[0][0].get("fill")), ("currentColor", "white"))
+        self.assertEqual((solid[1].get("fill"), solid[2].get("style")), ("currentColor", "stroke:currentColor;fill:none"))
+        kept = self.sprite({"line.svg": self.icon("M0 0", 'fill="none" stroke="#222"')})
+        self.assertEqual((kept["line"].get("fill"), kept["line"].get("stroke")), ("none", "#222"))
+
+    def painted(self, symbol, host):
+        """The colour of every shape when a page with that text colour uses the symbol, as inheritance decides it."""
+        found = []
+
+        def walk(elem, inherited):
+            own = {**elem.attrib, **dict(part.split(":", 1) for part in elem.get("style", "").split(";") if ":" in part)}
+            now = {key: value if (value := own.get(key, "inherit")) != "inherit" else inherited[key] for key in inherited}
+            if now["color"] == "currentColor":
+                now["color"] = inherited["color"]
+            if elem.tag in (self.NS + "path", self.NS + "rect"):
+                found.append(tuple(now["color"] if now[key] == "currentColor" else now[key] for key in ("fill", "stroke")))
+            for child in elem:
+                if child.tag not in (self.NS + "mask", self.NS + "linearGradient"):
+                    walk(child, now)
+
+        walk(symbol, {"color": host, "fill": "black", "stroke": "none"})
+        return found
+
+    def test_the_colour_of_the_page_wins_over_colours_inside_the_icon(self):
+        head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"'
+        found = self.sprite({
+            "group.svg": f'{head}><g color="red"><path fill="green"/><g style="color:lime;opacity:.5"><path stroke="currentColor"/></g></g></svg>',
+            "root.svg": f'{head} color="red" fill="currentColor"><path/><path fill="inherit"/></svg>',
+            "sheet.svg": f'{head}><style>.a{{color:red;fill:currentColor}}</style><path class="a"/></svg>',
+            "shine.svg": f'{head}><linearGradient id="g"><stop stop-color="gold"/></linearGradient><path fill="url(#g)"/>'
+                         '<rect style="fill:none;stroke:url(#g) red"/></svg>'}, colors="text")
+        for host in ("navy", "white"):
+            with self.subTest(host=host):
+                self.assertEqual(self.painted(found["group"], host), [(host, "none"), (host, host)])
+                self.assertEqual(self.painted(found["root"], host), [(host, "none")] * 2)
+                self.assertEqual(self.painted(found["sheet"], host), [(host, "none")])
+                self.assertEqual(self.painted(found["shine"], host), [(host, "none"), ("none", host)])
+        self.assertIn("opacity:.5", found["group"][0][1].get("style"))
+        kept = self.sprite({"group.svg": f'{head}><g color="red"><path fill="currentColor"/></g></svg>'})
+        self.assertEqual(self.painted(kept["group"], "navy"), [("red", "none")])
+
+    def test_only_the_fill_itself_counts_as_a_fill_of_the_icon(self):
+        def drawing(style):
+            return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" style="{style}"><path d="M1 1h5v5z"/></svg>'
+
+        found = self.sprite({
+            "plain.svg": self.icon("M1 1h5v5z"), "rule.svg": drawing("fill-rule:evenodd"),
+            "opacity.svg": drawing("fill-opacity:.5"), "red.svg": drawing("FILL : red; fill-rule:evenodd"),
+            "none.svg": drawing("fill:none;fill-rule:evenodd"), "firm.svg": drawing("fill:none !important"),
+            "sheet.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" class="a">'
+                         '<style>.a{fill-rule:evenodd}</style><path d="M1 1h5v5z"/></svg>'}, colors="text")
+        for host in ("navy", "white"):
+            for name in ("plain", "rule", "opacity", "red", "sheet"):
+                with self.subTest(host=host, name=name):
+                    self.assertEqual(self.painted(found[name], host), [(host, "none")])
+            self.assertEqual(self.painted(found["none"], host), [("none", "none")])
+        self.assertEqual((found["firm"].get("fill"), found["firm"].get("style")), (None, "fill:none!important"))
+        self.assertEqual(found["rule"].get("style"), "fill-rule:evenodd")
+
+    def test_text_colour_keeps_the_hole_in_a_mask(self):
+        def icon(style):
+            return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" style="{style}">'
+                    '<mask id="m"><rect width="9" height="9" fill="white"/><circle cx="4.5" cy="4.5" r="2"/></mask>'
+                    '<rect width="9" height="9" mask="url(#m)"/></svg>')
+
+        styled = icon("fill:#888").replace("<mask ", '<mask style="opacity:1;fill:inherit!important" ')
+        icons = self.sprite({"hole.svg": icon(""), "grey.svg": icon("fill:#888"), "css.svg": styled}, colors="text")
+        self.assertEqual(icons["css"][0].get("style"), "opacity:1;fill:#888!important")
+        for name, fill in (("hole", "black"), ("grey", "#888")):
+            symbol = icons[name]
+            self.assertEqual(symbol[0].get("fill"), fill)
+            self.assertEqual(symbol[0][0].get("fill"), "white")
+            self.assertEqual(symbol[1].get("mask"), f"url(#{name}--m)")
+
+    def test_two_files_with_one_name_in_the_zip_are_reported(self):
+        path = os.path.join(self.tmp.name, "twice.zip")
+        with warnings.catch_warnings(), zipfile.ZipFile(path, "w") as archive:
+            warnings.simplefilter("ignore", UserWarning)
+            for d in ("M1 1", "M2 2"):
+                archive.writestr("star.svg", self.icon(d))
+        with self.assertRaisesRegex(ValueError, "more than one file named star.svg"):
+            adapter.invoke({"capability": "vector.svg.sprite@1", "inputs": {"icons": {"path": path}}, "settings": {},
+                            "output_dir": self.tmp.name})
+
+    def test_what_cannot_be_an_icon_is_named(self):
+        for files, words in (({"a.svg": '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>'}, "neither a viewBox"),
+                             ({"a.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><script>x</script></svg>'}, "a holds script"),
+                             ({"a.svg": "<svg"}, "a.svg is not a valid SVG"), ({"notes.txt": "<b>"}, "no SVG files"),
+                             ({"a b.svg": "M0 0", "a-b.svg": "M0 0"}, "already named a-b")):
+            with self.subTest(words=words), self.assertRaisesRegex(ValueError, words):
+                self.sprite(files)
+        noisy = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 9 9">'
+                 '<metadata>x</metadata><i:view/><path d="M0 0" i:label="x" onclick="y()"/></svg>')
+        self.assertEqual([dict(e.attrib) for e in self.sprite({"a.svg": noisy})["a"]], [{"d": "M0 0"}])
+
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_svg_validate import SvgValidateTests  # noqa: E402, F401
+
 
 if __name__ == "__main__":
     unittest.main()

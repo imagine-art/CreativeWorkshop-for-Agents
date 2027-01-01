@@ -1,0 +1,12 @@
+capability: vector.svg.sprite
+version: 1.0.0
+summary: Combine many SVG icons into one sprite file for a website, where each icon is shown by its name.
+inputs:
+  icons: { type: Archive, primary: true, description: "ZIP of SVG files, one per icon; the file name becomes the icon's name" }
+outputs:
+  vector: { type: Vector, primary: true, description: "one SVG with a symbol for every icon" }
+  preview: { type: Document, description: "a page that shows all icons with their names and the line to use them" }
+settings:
+  colors: { type: string, enum: [keep, text], default: keep, description: "keep the colours of the icons, or let each icon take the colour of the text around it" }
+  prefix: { type: string, default: "", description: "put in front of every name, such as ui-" }
+deterministic: true
