@@ -24,6 +24,7 @@
 **New for video**
 
 - **Edit:** cut several cameras from one take, make smooth slow motion, speed ramps, loops, boomerangs and freeze frames, and turn photos into a slideshow on the beat.
+- New: `image.organize.sort-by-date` renames the photos and videos of a ZIP after the moment each was taken and can put them in a folder per year, month or day.
 - **Change the picture:** cut people out without a green screen, or replace a green screen. Remove a passer-by, replace a sign or screen, and put a title behind a person.
 - **Match a reference:** copy the colour, cut rhythm or sound of a video you like.
 - **Hand over:** open a cut list in Resolve or Premiere, or package a video for streaming.

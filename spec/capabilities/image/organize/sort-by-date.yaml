@@ -1,0 +1,16 @@
+capability: image.organize.sort-by-date
+version: 1.0.0
+summary: Put the photos and videos of a ZIP in order of when they were taken, with the date in each file name and, if wanted, a folder per year, month or day.
+inputs:
+  photos: { type: Archive, primary: true }
+outputs:
+  archive: { type: Archive, primary: true, description: "the same files, renamed; files with no known date are in the folder undated under their old names" }
+  report:
+    type: Data
+    description: "JSON with count, dated, undated and files: from, to, date and source (camera or name)"
+settings:
+  folders: { type: string, enum: [none, year, month, day], default: month }
+  keep_name: { type: boolean, default: true, description: "keep the old name after the date" }
+  from_name: { type: boolean, default: true, description: "when a file holds no date, read one from its name, as phones and chat apps write it" }
+  offset_hours: { type: number, minimum: -48, maximum: 48, default: 0.0, description: "correct a camera clock that was set wrong or left in another time zone; dates read from names are not moved" }
+deterministic: true

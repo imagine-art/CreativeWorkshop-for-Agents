@@ -94,6 +94,7 @@ for Windows and other clients.
 | Size-capped WebP compression (default 150 KB, sRGB-safe) | `image.compress.web-budget` |
 | Photo to clean SVG vector logo | `image.logo.from-photo` |
 | One clip to a full post kit: captioned vertical reel, square cut, SRT, cover, platform check | `video.social.post-kit` (give `-o` a folder) |
+| Put these trip photos in order by the day they were taken | `image.organize.sort-by-date` |
 | One recording to a full post kit: clean episode, captioned waveform videos, SRT, platform check | `audio.social.post-kit` (give `-o` a folder) |
 | Speech to timed captions, 99 languages | `audio.transcribe.subtitles` |
 | Plain text transcript of a recording | `audio.transcribe.text` |

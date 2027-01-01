@@ -20,6 +20,7 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - image.organize.sort-by-date@1
   - image.geometry.scale@1
   - image.composite.print-sheet@1
   - image.geometry.resize@1

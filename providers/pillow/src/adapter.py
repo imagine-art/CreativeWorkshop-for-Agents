@@ -35,6 +35,7 @@ from PIL import (
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dither as dither_mod  # noqa: E402
 import duotone as duotone_mod  # noqa: E402
+from sort_by_date import sort_by_date  # noqa: E402
 from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 import jigsaw  # noqa: E402
@@ -2240,6 +2241,7 @@ NEEDS_PIXELS = (
 )
 
 SPECIAL = (
+    "image.organize.sort-by-date",
     "image.convert.jigsaw",
     "image.compress.web-budget",
     "image.format.convert",
@@ -2267,6 +2269,9 @@ def invoke(params):
     capability = params["capability"].split("@")[0]
     settings = params.get("settings", {})
     output_dir = params["output_dir"]
+
+    if capability == "image.organize.sort-by-date":
+        return {"outputs": sort_by_date(params["inputs"]["photos"]["path"], settings, output_dir)}
 
     if capability == "image.segment.sheet-panels":
         return {"outputs": {"archive": extract_sheet_panels(params["inputs"]["image"], settings, output_dir)}}
