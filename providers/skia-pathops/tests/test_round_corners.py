@@ -123,6 +123,17 @@ class RoundCornersTests(unittest.TestCase):
         self.assertEqual(root[2].tag, f"{S}polyline")
         self.assertEqual(self.props, {"corners": 3, "shapes": 1, "warnings": []})
 
+    def test_a_rule_for_the_replacement_path_keeps_the_polygon(self):
+        root = self.round('<style>path{fill:none}</style><polygon id="p" fill="red" points="0,0 20,0 20,20"/>', radius=8)
+        self.assertEqual(root[1].tag, f"{S}polygon")
+        self.assertEqual(root[1].get("fill"), "red")
+        self.assertIn("#p", self.props["warnings"][0])
+
+    def test_a_rule_for_the_points_attribute_keeps_the_polygon(self):
+        root = self.round('<style>[points]{fill:red}</style><polygon id="p" fill="green" points="0,0 50,0 50,50"/>', radius=8)
+        self.assertEqual(root[1].tag, f"{S}polygon")
+        self.assertIn("#p", self.props["warnings"][0])
+
     def test_a_rule_that_needs_the_polygon_keeps_it(self):
         root = self.round('<style>g > polygon{fill:red}</style><g><polygon id="p" points="0,0 50,0 50,50"/></g>')
         self.assertEqual(root[1][0].tag, f"{S}polygon")

@@ -164,6 +164,9 @@ class _Sheets:
         """The declarations of plain rules such as `polygon { ... }`, or None if a rule is too involved to carry over."""
         found = {}
         for selectors, body in self.rules:
+            # Replacement loses geometry attributes and adds d. Either can change a match.
+            if "[" in selectors:
+                return None
             for selector in map(str.strip, selectors.split(",")):
                 if not re.search(rf"(?<![\w.#-]){tag}(?![\w-])", selector):
                     continue
@@ -247,7 +250,8 @@ def _round_shape(doc, elem, radius, least, chamfer, sheets):
     d, corners = round_path("M" + " ".join(f"{px!r} {py!r}" for px, py in points) + ("Z" if closed else ""), radius, least, chamfer)
     if corners:
         rules = sheets.for_tag(tag)
-        if rules is None:
+        # A new path would also pick up rules that never applied to the original shape.
+        if rules is None or sheets.for_tag("path") != {}:
             return f"a style sheet rule needs it to stay a {tag}"
         _become_path(doc, elem, d, without, rules)
     return corners
