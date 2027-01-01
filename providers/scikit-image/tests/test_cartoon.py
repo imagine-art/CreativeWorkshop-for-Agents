@@ -288,6 +288,42 @@ class CartoonTests(unittest.TestCase):
         self.assertTrue((a[80, 50, :3] < 30).all())
         self.assertGreater(int(a[80, 100, 0]), 200)
 
+    def test_grey_blue_and_white_keep_contrast(self):
+        arr = np.full((160, 240, 3), 255, np.uint8)
+        arr[:, :120] = (0, 0, 255)
+        a, props, _ = self.ok(self.save(arr), {"vibrance": 0, "outlines": "none"})
+        blue = a[20:140, 20:100].astype(int)
+        white = a[20:140, 140:220].astype(int)
+        self.assertGreater(float(white.mean() - blue.mean()), 100)
+        for side in (a,):
+            np.testing.assert_array_equal(side[..., 0], side[..., 1])
+            np.testing.assert_array_equal(side[..., 0], side[..., 2])
+        self.assertGreater(props["colors"], 1)
+
+    def test_uniform_translucent_picture_keeps_colours_and_outlines(self):
+        arr = np.full((160, 240, 3), 255, np.uint8)
+        arr[:, :120] = (0, 0, 255)
+        alpha = np.full((160, 240), 102, np.uint8)
+        src = self.save(np.dstack([arr, alpha]), "translucent.png")
+        opaque = self.save(arr, "opaque.png")
+        for settings in ({}, {"vibrance": 0}, {"vibrance": 0, "outlines": "none"}):
+            with self.subTest(settings=settings):
+                a, props, _ = self.ok(src, settings)
+                ref, ref_props, _ = self.ok(opaque, settings)
+                self.assertEqual(a.shape, (160, 240, 4))
+                self.assertTrue((a[..., 3] == 102).all())
+                np.testing.assert_array_equal(a[..., :3], ref)
+                self.assertEqual(props["palette"], ref_props["palette"])
+                if settings.get("outlines") != "none":
+                    self.assertLess(int(a[20:140, 115:125, :3].max(axis=-1).min()), 40)
+
+        cut = np.dstack([arr, alpha])
+        cut[:20] = 0
+        a, _, _ = self.ok(self.save(cut, "cut.png"))
+        self.assertFalse(a[:20].any())
+        self.assertTrue((a[20:, :, 3] == 102).all())
+        self.assertTrue((a[20, 20:220, :3].max(axis=-1) < 40).all())
+
     def test_transparent_single_pixel_in_large_picture(self):
         arr = np.zeros((1500, 1500, 4), np.uint8)
         arr[-1, -1] = (220, 40, 30, 255)
@@ -377,14 +413,12 @@ class CartoonTests(unittest.TestCase):
             self.assertEqual(props["colors"], 1)
             np.testing.assert_array_equal(a, np.full((140, 150, 3), colour, np.uint8))
 
-    def test_animation_uses_first_frame_and_warns(self):
+    def test_animation_is_rejected(self):
         first = Image.fromarray(scene(140, 130))
         second = Image.new("RGB", first.size, (10, 20, 200))
         path = os.path.join(self.tmp, "anim.gif")
         first.save(path, save_all=True, append_images=[second], duration=100, loop=0)
-        a, props, _ = self.ok(path)
-        self.assertTrue(any("first" in n for n in props["warnings"]))
-        self.assertGreater(int(a[65, 50, 0]), int(a[65, 50, 2]))
+        self.fails(path, message="single-frame")
 
     def test_invalid_settings_and_files(self):
         src = self.save(scene())

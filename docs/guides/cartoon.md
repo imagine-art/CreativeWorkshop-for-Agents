@@ -39,6 +39,5 @@ flat colour stays flat and returns a warning.
 ## Limits
 
 Pictures longer than 1200 pixels are analysed on a reduced copy, and the solid regions and outlines are then
-drawn at the original size. Very small details may disappear in that reduction. For an animation or a file with
-several pages, only the first picture is converted and a warning is returned. A 16-bit input is saved as an
+drawn at the original size. Very small details may disappear in that reduction. Animations and files with several pages are rejected; choose one still picture before converting. A 16-bit input is saved as an
 8-bit PNG, which is enough for the limited set of cartoon colours.

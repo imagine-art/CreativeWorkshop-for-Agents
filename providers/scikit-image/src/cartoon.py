@@ -323,7 +323,7 @@ def _edges(labels, palette, threshold, alpha):
     h, w = labels.shape
     dist = np.sqrt(((palette[:, None, :] - palette[None, :, :]) ** 2).sum(-1))
     edges = np.zeros((h, w), bool)
-    visible = np.ones((h, w), bool) if alpha is None else alpha > 0.5
+    visible = np.ones((h, w), bool) if alpha is None else alpha > 0
     for axis in (0, 1):
         if axis == 0:
             a, b = (slice(None, -1), slice(None)), (slice(1, None), slice(None))
@@ -351,7 +351,7 @@ def _structural_edges(lab, alpha, detail, line_factor):
         edges |= feature.canny(layer, sigma=sigma, low_threshold=high * 0.6,
                                high_threshold=high, mode="nearest")
     if alpha is not None:
-        edges &= alpha > 0.5
+        edges &= alpha > 0
     if edges.any():
         comp, count = ndimage.label(edges, structure=np.ones((3, 3), bool))
         sizes = np.bincount(comp.ravel(), minlength=count + 1)
@@ -371,7 +371,7 @@ def _dark_features(lab, alpha, detail):
     broad = ndimage.gaussian_filter(light, sp * 6.0, mode="nearest")
     found = ((broad - fine) >= (32.0 - 16.0 * detail)) & (fine < 45.0)
     if alpha is not None:
-        found &= alpha > 0.5
+        found &= alpha > 0
     if found.any():
         comp, count = ndimage.label(found, structure=np.ones((3, 3), bool))
         sizes = np.bincount(comp.ravel(), minlength=count + 1)
