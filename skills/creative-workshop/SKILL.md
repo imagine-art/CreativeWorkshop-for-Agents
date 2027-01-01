@@ -100,6 +100,7 @@ for Windows and other clients.
 | Speech to JSON with word times and confidence | `audio.transcribe.speech` |
 | Which language is spoken in a recording | `audio.transcribe.detect-language` |
 | Captions where each word lights up | `video.subtitle.burn-in --subtitle words.vtt --style highlight --font-size 0` |
+| Did any file in this delivery change since it was sent? | `media.hash.manifest` |
 | Will Reels, Shorts and TikTok accept this video? | `video.analyze.social-ready` |
 | Vertical 9:16 crop that follows people's faces | `video.transform.reframe-smart` |
 | 9:16 vertical Reel / TikTok / Shorts, whole picture over blur | `video.social.vertical-reel` |

@@ -22,8 +22,9 @@ fusable: false
 bindings:
   - media.probe.file-type@1
   - media.hash.checksum@1
+  - media.hash.manifest@1
 
-version: 0.1.2
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []
