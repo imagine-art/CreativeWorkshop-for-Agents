@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 
@@ -62,6 +63,22 @@ class BarcodeTests(unittest.TestCase):
         self.assertIn("has 2", self.invoke("SKU-1\n\nSKU-2\n")["error"]["message"])
         padded = self.invoke("\n  SKU-1  \n\n")
         self.assertEqual(padded["result"]["outputs"]["vector"]["props"]["code"], "SKU-1")
+
+    def test_code128_preserves_separators_at_the_ends(self):
+        for code in ("\x1d10ABC", "10ABC\x1d", "\x1e10ABC\x1f"):
+            with self.subTest(code=code):
+                vector = self.invoke(code + "\r\n")["result"]["outputs"]["vector"]
+                self.assertEqual(vector["props"]["code"], code)
+                ET.parse(vector["path"])
+
+    def test_separators_inside_a_code_do_not_end_the_line(self):
+        code = "10LOT42\x1d21SERIAL7"           # a GS1 separator, after a value that can have any length
+        vector = self.invoke(code + "\r\n")["result"]["outputs"]["vector"]
+        self.assertEqual(vector["props"]["code"], code)
+        words = [node.text for node in ET.parse(vector["path"]).iter() if node.tag.endswith("text")]      # valid XML
+        self.assertEqual(words, ["10LOT42 21SERIAL7"])
+        for end in "\r\f\u2028":
+            self.assertIn("has 2", self.invoke(f"SKU-1{end}SKU-2")["error"]["message"])
 
     def test_wrong_check_digit_or_extra_digits_are_rejected(self):
         for symbology, good in (("ean13", "4006381333931"), ("ean8", "96385074"), ("upca", "036000291452")):
