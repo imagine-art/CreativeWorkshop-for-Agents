@@ -118,6 +118,12 @@ class LibrosaTests(unittest.TestCase):
         beats = self.invoke("audio.analyze.beats@1", path=path)["result"]["outputs"]["beats"]
         self.assertEqual((beats["props"]["tempo_bpm"], beats["props"]["beat_count"]), (0.0, 0))
 
+    def test_a_steady_tone_reports_no_tempo(self):
+        path = self.recording("tone.wav", self.note(440, 5))
+        self.assertEqual(self.report("audio.analyze.beats@1", path)["tempo_bpm"], 0.0)
+        tempo = self.invoke("audio.analyze.tempo@1", path=path)["result"]["outputs"]["tempo"]
+        self.assertEqual(tempo["props"]["bpm"], 0.0)
+
     def test_tempo_follows_a_90_bpm_click_track(self):
         path = os.path.join(self.tmp, "clicks.wav")
         sample_rate = 22050

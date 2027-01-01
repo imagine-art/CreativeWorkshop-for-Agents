@@ -94,9 +94,10 @@ def analyze_beats(inp, s, out_dir):
 def analyze_tempo(inp, s, out_dir):
     y, sr = _load(inp, out_dir)
     onset_envelope = librosa.onset.onset_strength(y=y, sr=sr)
-    # With no onsets librosa still returns its prior (about 120 BPM), so report 0 like beat tracking does.
+    # With no beat to follow, as in silence or a steady tone, librosa still estimates a number, so report 0
+    # like beat tracking does.
     bpm = 0.0
-    if onset_envelope.any():
+    if len(librosa.beat.beat_track(y=y, sr=sr)[1]):
         bpm = float(librosa.feature.tempo(onset_envelope=onset_envelope, sr=sr)[0])
     report = {"bpm": round(bpm, 2), "duration_sec": round(float(len(y) / sr), 3), "sample_rate": int(sr)}
     out = os.path.join(out_dir, "tempo.json")
