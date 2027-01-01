@@ -2237,6 +2237,42 @@ def _shield_captions(text, ext, shields):
     return "\n".join(lines)
 
 
+_TOP_COMMAND = r"\{\\an[789]\}"
+# A WebVTT caption on one of the first lines of the picture. Negative numbers count from the bottom.
+_TOP_CUE = re.compile(r"-->.*\sline:(?:0|1|2|[12]?\d(?:\.\d+)?%)(?:,[a-z]+)?(?=\s|$)")
+
+
+def _mark_top_captions(text, ext, mark):
+    """Put a mark in the captions shown at the top, which FFmpeg forgets on the way to another format."""
+    if ext != ".vtt":
+        return re.sub(rf"({_TOP_COMMAND})", lambda found: found[1] + mark, text)
+    lines = text.split("\n")
+    for n, line in enumerate(lines[:-1]):
+        if _TOP_CUE.search(line) and lines[n + 1]:
+            lines[n + 1] = mark + lines[n + 1]
+    return "\n".join(lines)
+
+
+def _place_top_captions(text, fmt, mark):
+    """Say at the top again, in the words of the new format, and take the marks out."""
+    if fmt == "ass":
+        def line(found):
+            shown = found[2].replace(mark, "")
+            return found[1] + (shown if re.search(_TOP_COMMAND, shown) else r"{\an8}" + shown)
+        return re.sub(rf"(?m)^(Dialogue:(?:[^,\n]*,){{9}})([^\n]*{mark}[^\n]*)", line, text)
+    blocks = re.split(r"(\r?\n\r?\n)", text)
+    for n, block in enumerate(blocks):
+        if mark not in block:
+            continue
+        block = block.replace(mark, "")
+        if fmt == "vtt":
+            block = re.sub(r"(-->[^\r\n]*)", r"\1 line:0", block, count=1)
+        elif not re.search(_TOP_COMMAND, block):
+            block = re.sub(r"(-->[^\r\n]*\r?\n)", r"\1{\\an8}", block, count=1)
+        blocks[n] = block
+    return "".join(blocks)
+
+
 def video_subtitle_convert(inp, s, out_dir):
     fmt = s.get("format", "vtt")
     codec = {"srt": "srt", "vtt": "webvtt", "ass": "ass"}[fmt]
@@ -2248,6 +2284,8 @@ def video_subtitle_convert(inp, s, out_dir):
             if ext in (".ass", ".ssa") and fmt != "ass":
                 text = _without_drawings(text)
             shields = _free_characters(text)
+            mark = next(chr(n) for n in range(0x10FE00, 0x10FF00) if chr(n) not in text)
+            text = _mark_top_captions(text, ext, mark)
             with open(source, "w", encoding="utf-8", newline="\n") as f:
                 f.write(_shield_captions(text, ext, shields))
         _run(["-i", source, "-c:s", codec, out])
@@ -2258,6 +2296,8 @@ def video_subtitle_convert(inp, s, out_dir):
         amp, left, right = (shields[char] for char in "&<>")
         text = re.sub(rf"{amp}(?={_CHARACTER_REFERENCE})", "&amp;", text)
         text = re.sub(rf"{left}(/?[A-Za-z][^{left}{right}\r\n]*){right}", r"&lt;\1&gt;", text)
+    if shields:
+        text = _place_top_captions(text, fmt, mark)
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(text.translate({ord(shield): _CAPTION_TEXT[fmt].get(char, char) for char, shield in shields.items()}))
     return {"subtitle": {"path": out, "format": fmt, "props": {"format": fmt}}}

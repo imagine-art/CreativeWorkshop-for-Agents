@@ -4306,6 +4306,31 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertIn(literal, subrip)
         self.assertIn(literal, converted(subrip, "srt", "vtt"))
 
+    def test_subtitle_conversion_keeps_captions_at_the_top(self):
+        def converted(text, ext, fmt):
+            path = os.path.join(self.tmp, f"top.{ext}")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            out = self.invoke("video.subtitle.convert@1", "subtitle", path, {"format": fmt})["result"]["outputs"]["subtitle"]["path"]
+            with open(out, encoding="utf-8") as f:
+                return f.read()
+
+        srt = "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}Up\n\n2\n00:00:03,000 --> 00:00:04,000\nDown\n"
+        vtt = "WEBVTT\n\n00:01.000 --> 00:02.000 line:0 align:start\nUp\n\n00:03.000 --> 00:04.000 line:-1\nDown\n"
+        made = converted(srt, "srt", "vtt")
+        self.assertIn("00:02.000 line:0\nUp\n", made)
+        self.assertIn("00:04.000\nDown", made)
+        for text, ext in (srt, "srt"), (vtt, "vtt"):
+            with self.subTest(ext=ext):
+                self.assertIn("\n{\\an8}Up\n", converted(text, ext, "srt"))
+                self.assertIn("\nDown", converted(text, ext, "srt"))
+                ass = converted(text, ext, "ass")
+                self.assertIn(",,{\\an8}Up", ass)
+                self.assertIn(",,Down", ass)
+                self.assertIn("00:02.000 line:0\nUp\n", converted(ass, "ass", "vtt"))
+        self.assertIn(" line:0\nUp", converted(vtt.replace("line:0", "line:10%"), "vtt", "vtt"))
+        self.assertNotIn("line:", converted(vtt.replace("line:0", "line:85%"), "vtt", "vtt").split("Up")[0])
+
     def test_an_added_track_keeps_every_character(self):
         srt = "1\n00:00:00,000 --> 00:00:01,000\n{\\an8}C:\\new {x} a < b and c > d <i>it</i>\nR&D <3\n"
         vtt = "WEBVTT\n\n00:00.000 --> 00:01.000\nC:\\new {x} a &lt; b and c &gt; d <i>it</i>\nR&amp;D &lt;3\n"
