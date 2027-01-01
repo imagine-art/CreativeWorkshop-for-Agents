@@ -392,6 +392,24 @@ def brighten_faces(path, settings, out_dir):
                             "check the settings with: bin/cw describe image.adjust.brighten-faces") from exc
 
 
+def correct_red_eyes(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import photos
+    import portrait
+    import red_eye
+    try:
+        return {"image": red_eye.correct(path, settings, out_dir, _detector)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "save the photo as an 8-bit or 16-bit PNG, JPEG or TIFF first") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "check the settings with: bin/cw describe image.restore.red-eye") from exc
+
+
 def action_photo(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -423,6 +441,7 @@ def stack_focus(path, settings, out_dir, following):
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
+            "image.restore.red-eye": ("image", correct_red_eyes),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),

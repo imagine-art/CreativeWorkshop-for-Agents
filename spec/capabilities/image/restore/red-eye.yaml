@@ -1,0 +1,12 @@
+capability: image.restore.red-eye
+version: 1.0.0
+summary: Remove red eyes from a flash photo, making the red pupils dark again while the glint, the iris and the rest of the photo stay as they are.
+inputs:
+  image: { type: Image, primary: true, description: "photo of one or more people taken with a flash" }
+outputs:
+  image: { type: Image, primary: true, description: "the photo with dark pupils, or unchanged if no red eyes are found" }
+settings:
+  strength: { type: number, minimum: 0, maximum: 1, default: 1, description: "how much of the red to take out; 1 leaves none" }
+  eyes: { type: string, default: "", description: "red eyes to correct by hand, as x1,y1;x2,y2 in pixels or as parts from 0 to 1, for example when a face is seen from the side; blank finds them" }
+  size: { type: number, minimum: 0, maximum: 0.5, default: 0, description: "how far around each point in eyes to look, as a part of the photo's shorter side; 0 chooses it" }
+deterministic: true

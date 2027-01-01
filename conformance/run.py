@@ -55,6 +55,7 @@ CAPABILITY_FIXTURES = {
     "design.typeset.sheet-music": os.path.join(ROOT, "conformance", "fixtures", "text", "song.txt"),
     "document.generate.labels": os.path.join(ROOT, "conformance", "fixtures", "data", "addresses.csv"),
     "image.background.signature": os.path.join(ROOT, "conformance", "fixtures", "image", "signature.jpg"),
+    "image.restore.red-eye": os.path.join(ROOT, "conformance", "fixtures", "image", "red-eyes.jpg"),
     "design.code.qr-batch": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv"),
     "video.composite.twin-takes": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-first.mp4"),
     "video.transform.flatten-360": os.path.join(ROOT, "conformance", "fixtures", "video", "room-360.mp4"),
