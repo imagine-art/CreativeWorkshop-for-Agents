@@ -29,6 +29,7 @@ FIXTURES = {
     "Animation": os.path.join(ROOT, "conformance", "fixtures", "animation", "sample.json"),
     "Text": os.path.join(ROOT, "conformance", "fixtures", "text", "sample.txt"),
     "Vector": os.path.join(ROOT, "conformance", "fixtures", "vector", "mark.svg"),
+    "Drawing": os.path.join(ROOT, "conformance", "fixtures", "drawing", "part.dxf"),
     "Video": os.path.join(ROOT, "conformance", "fixtures", "video", "clip.mp4"),
     "Audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "tone.wav"),
     "Subtitle": os.path.join(ROOT, "conformance", "fixtures", "subtitle", "sample.srt"),

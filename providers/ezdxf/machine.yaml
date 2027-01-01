@@ -1,7 +1,7 @@
 machine: ezdxf
 kind: provider
 implements: provider-protocol@1
-summary: ezdxf, which writes DXF drawings for cutting machines and CAD, and pystitch, which writes embroidery files. usvg reads the SVG, and Shapely joins and offsets its shapes.
+summary: ezdxf, which converts between SVG and DXF drawings for cutting machines and CAD, and pystitch, which writes embroidery files. usvg reads the SVG, and Shapely joins and offsets its shapes.
 
 upstream:
   repo: https://github.com/mozman/ezdxf
@@ -56,10 +56,11 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - drawing.convert.svg@1
   - vector.convert.dxf@1
   - vector.convert.embroidery@1
 
-version: 0.2.1
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []

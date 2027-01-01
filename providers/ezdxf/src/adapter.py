@@ -13,6 +13,7 @@ from ezdxf import units as dxf_units  # noqa: E402
 
 import artwork  # noqa: E402
 import cut  # noqa: E402
+import dxf_to_svg  # noqa: E402
 import embroidery  # noqa: E402
 
 PROVIDER = "ezdxf"
@@ -162,7 +163,11 @@ def convert_dxf(inp, s, out_dir):
     return {"drawing": {"path": path, "format": "dxf", "props": props}}
 
 
-HANDLERS = {"vector.convert.dxf": convert_dxf, "vector.convert.embroidery": embroidery.convert}
+HANDLERS = {
+    "drawing.convert.svg": ("drawing", dxf_to_svg.convert),
+    "vector.convert.dxf": ("vector", convert_dxf),
+    "vector.convert.embroidery": ("vector", embroidery.convert),
+}
 
 
 class Unsupported(Exception):
@@ -173,8 +178,9 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise Unsupported(cap)
-    return {"outputs": HANDLERS[cap](params["inputs"]["vector"]["path"],
-                                     params.get("settings") or {}, params["output_dir"])}
+    input_key, fn = HANDLERS[cap]
+    return {"outputs": fn(params["inputs"][input_key]["path"],
+                          params.get("settings") or {}, params["output_dir"])}
 
 
 def describe(_params):
@@ -208,7 +214,7 @@ def main():
         except Unsupported as exc:
             resp = _error(rid, "provider.unsupported", f"ezdxf does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is an SVG with shapes or lines")
+            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid SVG or DXF drawing with visible geometry")
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 

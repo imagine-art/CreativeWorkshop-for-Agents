@@ -1,0 +1,19 @@
+capability: drawing.convert.svg
+version: 1.0.0
+summary: Convert a CAD or laser-cutter DXF drawing into a layered SVG vector at its real size.
+inputs:
+  drawing: { type: Drawing, primary: true, description: "a DXF drawing from CAD, laser-cutting, or CNC software" }
+outputs:
+  vector: { type: Vector, primary: true, description: "an SVG with one group per layer, matching the drawing's real-world size" }
+settings:
+  layers: { type: string, enum: [preserve, single], default: preserve, description: "preserve puts each DXF layer in its own named SVG group; single flattens all geometry into one group" }
+  include_hidden: { type: boolean, default: false, description: "include layers that are turned off or frozen in the DXF" }
+  include_text: { type: boolean, default: true, description: "include TEXT and MTEXT annotations as SVG text elements" }
+  stroke_width: { type: number, minimum: 0.01, maximum: 50, default: 0.25, description: "stroke width in millimetres when an entity has no explicit lineweight or when uniform_stroke is enabled" }
+  uniform_stroke: { type: boolean, default: false, description: "use stroke_width for every line instead of reading DXF lineweights" }
+  padding: { type: number, minimum: 0, maximum: 500, default: 0, description: "blank margin around the drawing in millimetres" }
+  background: { type: string, enum: [transparent, white, black], default: transparent, description: "optional canvas background behind the drawing" }
+  units: { type: string, enum: [mm, inch, px], default: mm, description: "unit for the SVG width and height attributes; viewBox coordinates match this unit" }
+  default_units: { type: string, enum: [mm, cm, m, inch, foot], default: mm, description: "real-world unit to assume when the DXF header leaves $INSUNITS unset (unitless)" }
+  precision: { type: integer, minimum: 1, maximum: 6, default: 3, description: "decimal places kept in SVG coordinates" }
+deterministic: true
