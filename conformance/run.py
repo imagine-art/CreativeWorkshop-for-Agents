@@ -67,6 +67,7 @@ CAPABILITY_FIXTURES = {
     "image.composite.long-screenshot": os.path.join(ROOT, "conformance", "fixtures", "image", "scroll-first.png"),
     "font.generate.handwriting": os.path.join(ROOT, "conformance", "fixtures", "image", "handwriting.png"),
     "image.analyze.codes": os.path.join(ROOT, "conformance", "fixtures", "image", "codes.png"),
+    "image.geometry.separate-photos": os.path.join(ROOT, "conformance", "fixtures", "image", "flatbed-scan.jpg"),
     "video.timeline.split-scenes": os.path.join(ROOT, "conformance", "fixtures", "video", "scenes.mp4"),
     "video.generate.chart-race": os.path.join(ROOT, "conformance", "fixtures", "data", "chart-race.csv"),
     "video.generate.travel-map": os.path.join(ROOT, "conformance", "fixtures", "text", "journey.txt"),

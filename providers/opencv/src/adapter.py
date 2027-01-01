@@ -287,6 +287,24 @@ def lift_signature(path, settings, out_dir):
         raise ProviderError("input.invalid", str(exc), "check the settings and the size of the photo") from exc
 
 
+def separate_photos(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import photos
+    import portrait
+    import separate
+    try:
+        return {"archive": separate.separate(path, settings, out_dir)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except (separate.Unsuitable, portrait.Unsuitable) as exc:
+        fix = getattr(exc, "fix", None) or "scan the photos again as an 8-bit or 16-bit PNG, JPEG or TIFF, at 600 dpi or less"
+        raise ProviderError("input.unsuitable", str(exc), fix) from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "check the settings with: bin/cw describe image.geometry.separate-photos") from exc
+
+
 def join_continuation(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -422,6 +440,7 @@ def stack_focus(path, settings, out_dir, following):
 
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
+            "image.geometry.separate-photos": ("image", separate_photos),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),

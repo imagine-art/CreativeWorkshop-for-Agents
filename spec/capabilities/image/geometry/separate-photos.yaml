@@ -1,0 +1,14 @@
+capability: image.geometry.separate-photos
+version: 1.0.0
+summary: Cut a flatbed scan of several photos into one picture each, every photo turned straight by its own edges, and return them in a ZIP archive.
+inputs:
+  image: { type: Image, primary: true, description: "one scan of photos lying apart on the scanner, with some of the lid showing around each of them" }
+outputs:
+  archive: { type: Archive, primary: true, description: "the photos in reading order as photo-01, photo-02 and so on, at the full quality of the scan; it reports where each one lay, how far it was turned and how many of its four edges were found" }
+settings:
+  background: { type: string, enum: [auto, light, dark], default: auto, description: "what shows around the photos: the scanner lid is found by itself, or say whether it is light or dark when a scan is mostly one photo" }
+  straighten: { type: boolean, default: true, description: "turn each photo straight by its edges; when false each photo is cut upright as it lay, with the lid in its corners" }
+  trim: { type: number, minimum: 0, maximum: 10, default: 0.5, description: "percent of each photo's shorter side to take off every edge, which removes the thin line of lid and shadow that a cut at the very edge leaves" }
+  smallest: { type: number, minimum: 2, maximum: 90, default: 10, description: "smallest thing to keep as a photo, as a percent of the scan's shorter side; raise it to skip stamps and scraps, lower it for very small prints" }
+  format: { type: string, enum: [png, jpeg], default: png, description: "file format of each photo: png keeps every pixel as scanned, jpeg gives smaller files" }
+deterministic: true
