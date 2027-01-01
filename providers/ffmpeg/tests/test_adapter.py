@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_animatic import AnimaticFilmTests, AnimaticPlanTests  # noqa: E402,F401
 from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
+from test_chapter_times import ChaptersFollowTheNewTiming  # noqa: E402,F401
 import areas  # noqa: E402
 import camera  # noqa: E402
 import adapter  # noqa: E402
