@@ -201,17 +201,18 @@ def _washes(lab, radius):
 
 def _saturate(rgb, vibrance):
     """Change chroma without changing hue, limiting the change before any channel clips."""
+    if vibrance < 0.5:
+        # Fade toward each pixel's luma so saturated colours stay distinct from white.
+        grey = (rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=F))[..., None]
+        return np.clip(grey + (rgb - grey) * (2.0 * vibrance), 0.0, 1.0).astype(F)
     high = rgb.max(axis=-1, keepdims=True)
     low = rgb.min(axis=-1, keepdims=True)
     span = high - low
     saturation = np.divide(span, high, out=np.zeros_like(span), where=high > 1e-6)
-    if vibrance >= 0.5:
-        # Muted colours gain more than colours that are already strong.
-        gain = 1.0 + (vibrance - 0.5) * 2.0 * (0.18 + 0.42 * (1.0 - saturation))
-        allowed = np.divide(high, span, out=np.ones_like(span) * 100, where=span > 1e-6)
-        gain = np.minimum(gain, np.maximum(allowed, 1.0))
-    else:
-        gain = vibrance * 2.0
+    # Muted colours gain more than colours that are already strong.
+    gain = 1.0 + (vibrance - 0.5) * 2.0 * (0.18 + 0.42 * (1.0 - saturation))
+    allowed = np.divide(high, span, out=np.ones_like(span) * 100, where=span > 1e-6)
+    gain = np.minimum(gain, np.maximum(allowed, 1.0))
     return np.clip(high - (high - rgb) * gain, 0.0, 1.0).astype(F)
 
 
