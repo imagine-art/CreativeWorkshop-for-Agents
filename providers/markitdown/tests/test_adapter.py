@@ -1,5 +1,7 @@
+import base64
 import csv
 import datetime
+import io
 import json
 import os
 import sys
@@ -10,6 +12,9 @@ from unittest import mock
 
 import openpyxl
 import openpyxl.chart
+import pptx
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.oxml.ns import qn
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import adapter  # noqa: E402
@@ -235,6 +240,73 @@ class TestMarkitdownAdapter(unittest.TestCase):
         with open(r_json["outputs"]["document"]["path"], encoding="utf-8") as f:
             parsed = json.load(f)
         self.assertEqual(len(parsed["rows"]), 2)
+
+    def read_slide(self, fill):
+        """The Markdown of a presentation with one slide, which `fill` puts things on."""
+        deck = pptx.Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[5])
+        slide.shapes.title.text = "Our shop"
+        fill(slide)
+        path = os.path.join(self.tmp.name, "deck.pptx")
+        deck.save(path)
+        return adapter._extract_markdown(path)
+
+    @staticmethod
+    def write(frame, *pieces):
+        """Write pieces of text, each with the address it links to or None."""
+        for text, address in pieces:
+            run = frame.paragraphs[0].add_run()
+            run.text = text
+            if address:
+                run.hyperlink.address = address
+
+    def test_links_on_slides_keep_their_address(self):
+        site = "https://example.com/my_shop?a=1&b=2"
+
+        def fill(slide):
+            box = slide.shapes.add_textbox(0, 2000000, 5000000, 500000)
+            # PowerPoint cuts a link in pieces where its looks or its language change
+            self.write(box.text_frame, ("See ", None), ("our ", site), ("shop", site), (" or ", None),
+                       ("https://example.com/b", "https://example.com/b"), (".", None))
+            table = slide.shapes.add_table(2, 2, 0, 3000000, 5000000, 500000).table
+            for cell, text in zip(table.iter_cells(), ("Name", "Site", "Shop_1")):
+                cell.text = text
+            self.write(table.cell(1, 1).text_frame, ("open", site), (" <now>", None))
+            self.write(slide.notes_slide.notes_text_frame, ("source", "https://example.com/source"))
+
+        text = self.read_slide(fill)
+        self.assertIn(f"See [our shop]({site}) or <https://example.com/b>.\n", text)
+        self.assertIn(f"| Shop\\_1 | [open]({site}) <now> |", text)
+        self.assertIn("### Notes:\n[source](https://example.com/source)", text)
+
+    def test_buttons_and_pictures_on_slides_keep_their_address(self):
+        picture = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+        def fill(slide):
+            slide.shapes.title.click_action.hyperlink.address = "https://example.com/"
+            button = slide.shapes.add_shape(MSO_SHAPE.OVAL, 0, 2000000, 1000000, 500000)
+            button.click_action.hyperlink.address = "https://example.com/join"
+            self.write(button.text_frame, ("Join ", None), ("(terms)", "https://example.com/terms"))
+            image = slide.shapes.add_picture(io.BytesIO(picture), 0, 3000000)
+            image.click_action.hyperlink.address = "https://example.com/photo"
+
+        text = self.read_slide(fill)
+        self.assertIn("# [Our shop](https://example.com/)\n", text)
+        self.assertIn("[Join](https://example.com/join) [(terms)](https://example.com/terms)\n", text)
+        self.assertRegex(text, r"\n\[!\[[^\]]+\]\(Picture\d+\.jpg\)\]\(https://example\.com/photo\)\n")
+
+    def test_links_to_other_slides_stay_text(self):
+        def fill(slide):
+            button = slide.shapes.add_shape(MSO_SHAPE.OVAL, 0, 2000000, 1000000, 500000)
+            button.text_frame.text = "Start"
+            button.click_action.target_slide = slide
+            box = slide.shapes.add_textbox(0, 3000000, 5000000, 500000)
+            self.write(box.text_frame, ("Next", "https://example.com/"))
+            link = box.text_frame.paragraphs[0].runs[0]._r.rPr.hlinkClick
+            link.set(qn("r:id"), "")            # as PowerPoint writes a link to the next slide
+            link.set("action", "ppaction://hlinkshowjump?jump=nextslide")
+
+        self.assertIn("# Our shop\nStart\nNext", self.read_slide(fill))
 
     def test_skips_chart_sheets(self):
         path = os.path.join(self.tmp.name, "chart.xlsx")

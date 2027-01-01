@@ -27,6 +27,7 @@
 - Setup works from PowerShell 7 on Windows.
 - Reverb, echo and chorus no longer cut the peaks of loud music off flat, which crackles.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
+- Turning PowerPoint files into Markdown keeps the addresses of links in text, tables, notes, buttons and pictures. Only the words of a link were left before.
 - Converting older web pages keeps their text when they name an encoding such as `windows-1251` or `Shift_JIS`. Russian, Japanese, Arabic and other text became unreadable before, without a warning.
 
 ## 0.2.0 (2026-12-29)
