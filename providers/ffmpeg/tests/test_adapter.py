@@ -5018,6 +5018,19 @@ class PackageStreamTests(unittest.TestCase):
         self.assertIn("default: [1080, 720, 480]", text)
 
 
+class VideoSideDataTests(unittest.TestCase):
+    def test_video_side_data(self):
+        first = "  Stream #0:0: Video: h264, yuv420p, 640x360, 25 fps\n"
+        second = "  Stream #0:1: Video: vp9, yuv420p, 320x240\n"
+        flags = "    Metadata:\n      alpha_mode : 1\n    Side data:\n      displaymatrix: rotation of -90.00 degrees\n"
+        for tail, alpha, width in ((second + flags, False, 640), (flags + second, True, 360)):
+            result = subprocess.CompletedProcess([], 1, stderr=first + tail)
+            with patch.object(adapter.subprocess, "run", return_value=result):
+                info = adapter._probe("two.mkv")
+            self.assertEqual(info["alpha"], alpha)
+            self.assertEqual(info["width"], width)
+
+
 class SpriteSheetTests(unittest.TestCase):
     """Sprite sheets and atlas coordinates sampled from a short clip."""
 

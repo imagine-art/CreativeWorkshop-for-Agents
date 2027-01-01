@@ -199,7 +199,8 @@ def _probe(path, *, exclude_cover_art=False, select_audio=False):
     if vm:
         info["has_video"] = True
         info["width"], info["height"] = int(vm.group(1)), int(vm.group(2))
-        line = text[vm.start():].split("\n", 1)[0]
+        stream_info = re.split(r"\n\s*Stream #\d+:\d+", text[vm.start():], maxsplit=1)[0]
+        line = stream_info.split("\n", 1)[0]
         info["video_codec"] = re.search(r"Video:\s*(\w+)", line).group(1)
         pixels = re.search(r",\s*((?:yuv|nv|p0|gbr|rgb|bgr|gray|pal)\w*)", line)
         fps = re.search(r"([\d.]+)(k?) fps", line) or re.search(r"([\d.]+)(k?) tbr", line)
@@ -212,11 +213,11 @@ def _probe(path, *, exclude_cover_art=False, select_audio=False):
         colours = re.search(r"([\w-]+)/([\w-]+)/(?:arib-std-b67|smpte2084)", line)
         info["hdr_missing"] = [name for name, value in zip(("colorspace=bt2020nc", "color_primaries=bt2020"),
                                                           colours.groups() if colours else ()) if value in ("unknown", "bt2020c")]       # zscale lacks bt2020c
-        info["alpha"] = bool(re.search(r"alpha_mode\s*:\s*1", text[vm.start():]))
+        info["alpha"] = bool(re.search(r"alpha_mode\s*:\s*1", stream_info))
         shape = re.search(r"\bSAR (\d+):(\d+)", line)
         if shape and int(shape[1]) and int(shape[2]):
             info["pixel_aspect"] = int(shape[1]) / int(shape[2])
-        turned = re.search(r"rotation of (-?[\d.]+)", text[vm.start():])
+        turned = re.search(r"rotation of (-?[\d.]+)", stream_info)
         if turned and round(abs(float(turned.group(1)))) % 180 == 90:     # a phone held upright
             info["width"], info["height"] = info["height"], info["width"]
             info["pixel_aspect"] = 1 / info["pixel_aspect"]
