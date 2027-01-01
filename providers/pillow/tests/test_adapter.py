@@ -1447,15 +1447,22 @@ class Adapter(unittest.TestCase):
             sheet = self.from_frames("animation.sprite.pack", frames)["sprite_sheet"]
             self.assertEqual([entry["name"] for entry in sheet["props"]["atlas"]], expected)
 
-    def unpack_sprites(self, atlas, path=None):
+    def unpack_sprites(self, atlas, path=None, encoding="utf-8"):
         atlas_path = os.path.join(self.dir, "atlas.json")
-        with open(atlas_path, "w", encoding="utf-8") as f:
+        with open(atlas_path, "w", encoding=encoding) as f:
             json.dump(atlas, f)
         return self.call({"method": "invoke", "params": {
             "capability": "animation.sprite.unpack@1",
             "inputs": {"image": {"path": path or self.rgba}, "atlas": {"path": atlas_path}},
             "output_dir": self.dir,
         }})[0]
+
+    def test_unpack_reads_an_atlas_saved_by_windows_programs(self):
+        atlas = [{"name": "caf\u00e9.png", "x": 0, "y": 0, "w": 2, "h": 2}]
+        for encoding in ("utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding):
+                reply = self.unpack_sprites(atlas, encoding=encoding)
+                self.assertEqual(reply["result"]["outputs"]["frames"]["props"]["frame_count"], 1)
 
     def test_unpack_recovers_packed_frames_without_padding_or_empty_cells(self):
         originals = {
@@ -2289,6 +2296,29 @@ class Adapter(unittest.TestCase):
         }})[0]["result"]["outputs"]["image"]
         with Image.open(raw_res["path"]) as im:
             self.assertEqual(im.size, (1200, 630))
+
+    def test_brand_brief_saved_by_windows_programs(self):
+        kit = self.invoke("design.brand.extract-kit@1", {}, self._make_brand_logo())["result"]["outputs"]["kit"]["path"]
+        for name, words in (("brief.json", '{"headline": "Ship it", "subhead": "Today"}'), ("brief.txt", "Ship it\nToday\n")):
+            path, pictures = os.path.join(self.dir, name), []
+            for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+                with self.subTest(name=name, encoding=encoding):
+                    with open(path, "w", encoding=encoding) as f:
+                        f.write(words)
+                    reply = self.call({"method": "invoke", "params": {
+                        "capability": "design.brand.apply-kit@1", "settings": {}, "output_dir": self.dir,
+                        "inputs": {"source": {"path": path}, "kit": {"path": kit}}}})[0]
+                    self.assertIn("result", reply, reply)
+                    pictures.append(_open_copy(reply["result"]["outputs"]["image"]["path"]).tobytes())
+                    self.assertEqual(pictures[-1], pictures[0])
+
+    def test_brand_brief_that_is_not_text_is_refused(self):
+        path, kit = os.path.join(self.dir, "brief.pdf"), self._make_brand_logo()
+        Image.new("RGB", (20, 20), "red").save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "design.brand.apply-kit@1", "settings": {}, "output_dir": self.dir,
+            "inputs": {"source": {"path": path}, "kit": {"path": kit}}}})[0]
+        self.assertIn("error", reply)
 
     def test_brand_kit_capabilities_are_byte_for_byte_deterministic(self):
         import hashlib

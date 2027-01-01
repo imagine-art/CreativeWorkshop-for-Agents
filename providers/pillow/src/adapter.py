@@ -1955,7 +1955,7 @@ def _sprite_filename(name):
 
 
 def _sprite_frames(atlas_path, size):
-    with open(atlas_path, encoding="utf-8-sig") as source:
+    with open(atlas_path, "rb") as source:      # json finds out by itself whether it is UTF-8 or UTF-16
         atlas = json.load(source)
     if isinstance(atlas, dict):
         atlas = atlas.get("atlas")

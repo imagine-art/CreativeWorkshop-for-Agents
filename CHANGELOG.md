@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Checking Content Credentials says when they are no longer valid, for example because the file was changed after it was signed. Before, such a file got the same status as an untouched one. The report also names the signer.
+- The name you give in `claim_by` is now saved in the Content Credentials. It used to be left out.
+
 ## 0.3.0 (2027-01-01)
 
 This release adds 79 tools and four workflows. CreativeWorkshop now includes 413 tools and 72 ready-made workflows.
