@@ -105,6 +105,15 @@ class SubtitleReadableTests(unittest.TestCase):
             self.assertTrue(cue.text.startswith("<v Ann>"))
         self.assertIn("Bread &amp; butter", made)
 
+    def test_style_and_region_prefixes_can_name_cues(self):
+        for name in ("STYLE guide", "REGION 2"):
+            with self.subTest(name=name):
+                text = f"WEBVTT\n\n{name}\n00:01.000 --> 00:01.100\nHello there\n"
+                made, cues, _ = improve(text, vtt=True)
+                self.assertEqual([(cue.head, cue.text) for cue in cues], [(name, "Hello there")])
+                self.assertGreaterEqual(cues[0].end - cues[0].start, 1)
+                self.assertIn(name + "\n", made)
+
     def test_word_times_are_never_divided_over_captions(self):
         text = "WEBVTT\n\n00:00.000 --> 00:09.000\n" + " ".join(f"<00:00:0{n}.000>singing along" for n in range(9)) + "\n"
         _, cues, report = improve(text, vtt=True)

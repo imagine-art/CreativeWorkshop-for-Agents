@@ -1557,6 +1557,12 @@ def video_effects_camera_move(inp, s, out_dir, *, image_input=False):
             raise Stop("video.missing-picture", "No picture could be read from the input", "Choose another picture")
         still = frames == 1
     if still:
+        # FFmpeg applies a phone photo's EXIF orientation while decoding, not probing.
+        with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+            picture = os.path.join(stage, "upright.png")
+            _run([*source, "-map", "0:V:0", "-frames:v", "1", "-update", "1", picture])
+            size = _png_props(picture)
+            info["width"], info["height"] = size["width"], size["height"]
         length = s.get("duration", 3)
     else:
         length = info["duration"]
@@ -1990,14 +1996,26 @@ def video_format_to_animation(inp, s, out_dir):
     width = int(s.get("width", 320))
     out = os.path.join(out_dir, f"animation.{fmt}")
     info = _probe(inp)
-    source, look = _picture(inp, info), f"fps={fps},{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
+    look = f"{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
     if fmt == "gif":
-        vf = f"{look},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
-        _run(source + ["-vf", vf, "-loop", "0", out])
+        look += ",split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
+        options = ["-loop", "0"]
     elif fmt == "webp":
-        _run(source + ["-vf", look, "-c:v", "libwebp", "-loop", "0", "-quality", "75", "-an", out])
+        options = ["-c:v", "libwebp", "-loop", "0", "-quality", "75", "-an"]
     else:
-        _run(source + ["-vf", look, "-plays", "0", "-f", "apng", "-an", out])
+        options = ["-plays", "0", "-f", "apng", "-an"]
+
+    def encode(rate):
+        _run(["-abort_on", "empty_output", *_picture(inp, info), "-vf", f"fps={rate},{look}", *options, out])
+
+    try:
+        encode(str(fps))
+    except RuntimeError as exc:
+        # The picture may last less than half a frame even when the sound is long.
+        # Round up only when normal rounding produced no frames at all.
+        if "empty" not in str(exc).lower() and not re.search(r"frame=\s*0\b", str(exc)):
+            raise
+        encode(f"{fps}:eof_action=pass")
     return {"image": {"path": out, "format": fmt, "props": {"format": fmt, "fps": fps, "width": width}}}
 
 
@@ -2761,6 +2779,35 @@ def _picture_in_play(source=0):
     return ["-map", f"{source}:V:0?", "-frames:v", "1", "-f", "null", "-"]
 
 
+def _retime_chapters(inp, out, out_dir, moved):
+    """Give `out` the chapters of `inp`, with every time passed through `moved` (seconds to seconds).
+
+    FFmpeg copies chapter times unchanged, which is wrong as soon as the picture moves in time.
+    """
+    with tempfile.TemporaryDirectory(dir=out_dir) as folder:
+        notes = os.path.join(folder, "chapters.ffmeta")
+        _run(["-i", inp, "-f", "ffmetadata", notes])
+        with open(notes, encoding="utf-8", errors="surrogateescape") as f:
+            head, *blocks = f.read().split("\n[CHAPTER]\n")
+        if not blocks:
+            return
+        length = _probe(out)["duration"]
+        kept = []
+        for block in blocks:
+            times = re.match(r"TIMEBASE=(\d+)/(\d+)\nSTART=(-?\d+)\nEND=(-?\d+)\n?", block)
+            unit = int(times[1]) / int(times[2])
+            start, end = (min(length, max(0.0, moved(int(times[n]) * unit))) for n in (3, 4))
+            if end - start >= 0.001:          # a chapter that was cut away entirely is gone
+                kept.append(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(start * 1000)}\nEND={round(end * 1000)}\n"
+                            + block[times.end():].rstrip("\n"))
+        with open(notes, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+            f.write("\n".join([";FFMETADATA1", *kept]) + "\n")
+        timed = os.path.join(folder, os.path.basename(out))
+        _run(["-i", out, "-f", "ffmetadata", "-i", notes, "-map", "0:v", "-map", "0:a?", "-map", "0:s?",
+              "-map_metadata", "0", "-map_chapters", "1", "-c", "copy", "-movflags", "+faststart", timed])
+        os.replace(timed, out)
+
+
 def video_timeline_change_speed(inp, s, out_dir):
     factor = float(s.get("factor", 1.5))
     info = _probe(inp)
@@ -2775,6 +2822,7 @@ def video_timeline_change_speed(inp, s, out_dir):
         args += ["-af", f"{SOUND_FROM_START},{_atempo_chain(factor)}"]
     args += _video_encode_args() + [out]
     _run(args)
+    _retime_chapters(inp, out, out_dir, lambda t: t / factor)
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2807,6 +2855,7 @@ def video_timeline_slow_motion(inp, s, out_dir):
     else:
         args += ["-an"]
     _run([*args, "-r", f"{fps:g}", *_video_encode_args("mp4", crf=20), out])
+    _retime_chapters(inp, out, out_dir, lambda t: t / speed)
     made = _video_out(out, "mp4")
     made["props"].update(fps=round(fps, 3), new_pictures=method in ("smooth", "blend"))
     return {"video": made}
@@ -2887,6 +2936,8 @@ def video_timeline_cut_out(inp, s, out_dir):
               f"[0:v]trim={end},setpts=PTS-STARTPTS[v1];"
               f"[v0][v1]concat=n=2:v=1:a=0[v]")
         _run(["-i", inp, "-filter_complex", fc, "-map", "[v]"] + _video_encode_args() + [out])
+    # A time inside the removed part lands on the join.
+    _retime_chapters(inp, out, out_dir, lambda t: t if t <= start else max(start, t - (end - start)))
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2943,6 +2994,8 @@ def video_timeline_freeze_frame(inp, s, out_dir):
     out = os.path.join(out_dir, "video.mp4")
     _run(["-i", inp, "-filter_complex", ";".join(graph), "-map", "[p]", *(["-map", "[q]"] if sound else ["-an"]),
           "-r", f"{fps:g}", *_video_encode_args("mp4"), out], even_frame=False)
+    # A chapter that starts on the held picture starts with the pause; later ones move by its length.
+    _retime_chapters(inp, out, out_dir, lambda t: t if t <= still / fps + 0.001 else t + (held - 1) / fps)
     made = _video_out(out, "mp4")
     made["props"]["held_at"] = round(still / fps, 3)
     return {"video": made}
@@ -3946,13 +3999,19 @@ def video_timeline_reverse(inp, s, out_dir):
                           "[s][u]concat=n=2:v=0:a=1[q]"]
             else:
                 graph.append("[2:a]asetpts=PTS-STARTPTS[q]")
+        # The pictures and the sound come from working files, so the title and other tags are taken from the original.
+        # Its chapters are not: they would no longer be in the right places.
+        args += ["-i", inp]
+        tags = ["-map_metadata", str(args.count("-i") - 1), "-map_chapters", "-1"]
         turn = out if times == 1 else os.path.join(folder, "turn.mkv")
         encode = _video_encode_args("mp4") if times == 1 else ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
                                                                 "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le"]
         _run([*args, "-filter_complex", ";".join(graph), "-map", "[p]", *(["-map", "[q]"] if sound else ["-an"]),
-              "-r", f"{fps:g}", *encode, turn, *(_picture_in_play(2) if sound and boomerang else [])], even_frame=False)
+              "-r", f"{fps:g}", *tags, *encode, turn, *(_picture_in_play(2) if sound and boomerang else [])], even_frame=False)
         if times > 1:
-            _run(["-stream_loop", str(times - 1), "-i", turn, *_video_encode_args("mp4"), out], even_frame=False)
+            # The intermediate Matroska file does not carry every MP4 tag through a loop.
+            _run(["-stream_loop", str(times - 1), "-i", turn, "-i", inp, "-map", "0:v:0", "-map", "0:a?",
+                  "-map_metadata", "1", "-map_chapters", "-1", *_video_encode_args("mp4"), out], even_frame=False)
     return {"video": _video_out(out, "mp4")}
 
 
@@ -4615,12 +4674,21 @@ def video_color_apply_lut(inp, s, out_dir):
     # Escape once for the option value, then again for the filtergraph; quotes can't hold an apostrophe.
     ff_lut = re.sub(r"([\\':])", r"\\\1", lut_path.replace("\\", "/"))
     ff_lut = re.sub(r"([\\'\[\],;])", r"\\\1", ff_lut)
+    # A .cube file holds either a 3D table or a curve for each channel, and FFmpeg reads each with its own filter.
+    grade = "lut3d"
+    if lut_path.lower().endswith(".cube"):
+        with open(lut_path, encoding="utf-8-sig", errors="replace") as f:
+            tables = {match[1] for line in f if (match := re.match(r"\s*LUT_([13]D)_SIZE\s+", line))}
+        if len(tables) > 1:
+            raise ValueError("This .cube contains both 1D and 3D tables. Export a single table for each pass.")
+        if "1D" in tables:
+            grade = "lut1d"
     out = os.path.join(out_dir, "graded.mp4")
     if intensity >= 0.999:
-        vf = f"lut3d=file={ff_lut}"
+        vf = f"{grade}=file={ff_lut}"
         _run(["-i", inp, "-vf", vf] + _video_encode_args("mp4") + _keep_tracks(inp) + [out])
     else:
-        fc = f"[0:v]split[orig][grade];[grade]lut3d=file={ff_lut}[graded];[graded][orig]blend=all_expr='A*{intensity:.3f}+B*{1.0 - intensity:.3f}'[v]"
+        fc = f"[0:v]split[orig][grade];[grade]{grade}=file={ff_lut}[graded];[graded][orig]blend=all_expr='A*{intensity:.3f}+B*{1.0 - intensity:.3f}'[v]"
         args = ["-i", inp, "-filter_complex", fc, "-map", "[v]"]
         args += _video_encode_args("mp4") + _keep_tracks(inp, picture=False) + [out]
         _run(args)
@@ -5454,6 +5522,8 @@ def video_timeline_speed_ramp(inp, s, out_dir):
     if keep_audio and info["sample_rate"] and info["sample_rate"] < 32000:
         args = [a if a != "128k" else "48k" for a in args]
     _run(args)
+    _retime_chapters(inp, out, out_dir, lambda t: next(
+        (start + (t - a) / speed for a, b, start, speed in mapped if t < b), out_len))
     return {"video": _video_out(out, "mp4")}
 
 

@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_animatic import AnimaticFilmTests, AnimaticPlanTests  # noqa: E402,F401
 from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
+from test_chapter_times import ChaptersFollowTheNewTiming  # noqa: E402,F401
 import areas  # noqa: E402
 import camera  # noqa: E402
 import adapter  # noqa: E402
@@ -5665,6 +5666,24 @@ class CameraMoveTests(unittest.TestCase):
         self.assertAlmostEqual(last["cy"], self.HEIGHT / 2, delta=4)
         self.assertEqual((video["props"]["width"], video["props"]["height"]), (self.WIDTH, self.HEIGHT))
 
+    def test_phone_photo_keeps_its_decoded_shape(self):
+        photo = os.path.join(self.tmp, "phone.jpg")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.still,
+                        "-frames:v", "1", photo], check=True, capture_output=True)
+        with open(photo, "rb") as stream:
+            original = stream.read()
+        for orientation in (1, 6, 8):
+            with self.subTest(orientation=orientation):
+                exif = b"Exif\0\0MM\0*" + struct.pack(">IHHHIHHI", 8, 1, 0x0112, 3, 1, orientation, 0, 0)
+                with open(photo, "wb") as stream:
+                    stream.write(original[:2] + b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + original[2:])
+                width, height = ((self.WIDTH, self.HEIGHT) if orientation == 1
+                                 else (self.HEIGHT, self.WIDTH))
+                video = self.render(photo, port="image", duration=0.2, strength=0, easing="linear")
+                self.assertEqual((video["props"]["width"], video["props"]["height"]), (width, height))
+                square = self.blob(self.frames(video["path"], width, height)[0], width, height)
+                self.assertAlmostEqual(square["w"], square["h"], delta=3)
+
     def test_crash_zoom_out_starts_close_and_ends_wide(self):
         frames = self.frames(self.render(preset="crash-zoom-out", strength=1)["path"])
         first, last = self.blob(frames[0]), self.blob(frames[-1])
@@ -6241,6 +6260,32 @@ class AutoClipTests(unittest.TestCase):
         self.assertFalse(self.probe(kept["path"])["has_audio"])
 
 
+class OneDimensionalLutTests(unittest.TestCase):
+    def test_a_1d_cube_file_grades_a_video(self):
+        # a curve for each channel, which the picture tool reads: this one halves every value
+        with tempfile.TemporaryDirectory() as folder:
+            clip, lut = os.path.join(folder, "flat.mp4"), os.path.join(folder, "half.cube")
+            subprocess.run([adapter.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=0xc86428:s=64x64:d=0.2",
+                            "-pix_fmt", "yuv420p", clip], check=True)
+            with open(lut, "w", encoding="utf-8") as f:
+                f.write("# curves\nTITLE \"Half\"\nLUT_1D_SIZE 2\n0 0 0\n0.5 0.5 0.5\n")
+            for intensity in (1.0, 0.5):
+                out = tempfile.mkdtemp(dir=folder)
+                made = adapter.video_color_apply_lut(clip, {"lut_path": lut, "intensity": intensity}, out)["video"]
+                pixel = subprocess.run([adapter.FFMPEG, "-v", "error", "-i", made["path"], "-frames:v", "1", "-f",
+                                        "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout[:3]
+                for measured, original in zip(pixel, (200, 100, 40)):
+                    self.assertAlmostEqual(measured, original * (1 - 0.5 * intensity), delta=10)
+
+    def test_mixed_cube_is_not_silently_applied_in_part(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lut = os.path.join(folder, "combined.cube")
+            with open(lut, "w", encoding="utf-8") as f:
+                f.write("LUT_1D_SIZE 2\nLUT_3D_SIZE 2\n0 0 0\n1 1 1\n" + "0 0 1\n" * 8)
+            with self.assertRaisesRegex(ValueError, "both 1D and 3D"):
+                adapter.video_color_apply_lut("unused.mp4", {"lut_path": lut}, folder)
+
+
 class VideoFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -6434,6 +6479,21 @@ class ReverseTests(VideoFixture):
         data = array.array("h", subprocess.run([FFMPEG, "-v", "error", "-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
                                                capture_output=True, check=True).stdout)
         return [n / 8000 for n in range(0, len(data) - 799, 800) if max(map(abs, data[n:n + 800])) > 3000]
+
+    def test_the_title_stays_and_old_chapters_do_not(self):
+        notes = os.path.join(self.dir, "notes.txt")
+        with open(notes, "w", encoding="utf-8") as f:
+            f.write(";FFMETADATA1\ntitle=My Film\nartist=Sara\ncreation_time=2021-03-04T01:01:01Z\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Intro\n")
+        plain = self.counting()
+        tagged = self.clip("tagged.mp4", "-i", plain, "-i", notes, "-map_metadata", "1", "-map_chapters", "1", "-c", "copy")
+        for settings in {}, {"mode": "boomerang"}, {"repeat": 2}, {"mode": "boomerang", "repeat": 2}, {"sound": "none"}:
+            made = self.play(tagged, **settings)["path"]
+            read = subprocess.run([FFMPEG, "-v", "error", "-i", made, "-map_metadata", "0", "-f", "ffmetadata", "-"],
+                                  capture_output=True, check=True, text=True).stdout
+            self.assertIn("title=My Film", read, settings)
+            self.assertIn("artist=Sara", read, settings)
+            self.assertIn("creation_time=2021-03-04T01:01:01", read, settings)
+            self.assertNotIn("[CHAPTER]", read, settings)
 
     def test_backwards_in_one_piece_and_in_many(self):
         path = self.counting()
@@ -6807,6 +6867,32 @@ class SlowMotionTests(VideoFixture):
         camera = self.slow(path, fps=1)["props"]
         self.assertAlmostEqual(camera["duration"], 140, delta=1)
         self.assertFalse(camera["new_pictures"])
+
+
+class ShortClipAnimationTests(VideoFixture):
+    def test_ordinary_clips_still_use_the_nearest_animation_frame(self):
+        clip = self.clip("normal.mp4", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25",
+                         "-frames:v", "26", "-pix_fmt", "yuv420p")
+        made = adapter.video_format_to_animation(clip, {"format": "gif", "width": 160, "fps": 12}, self.dir)["image"]
+        raw = subprocess.run([FFMPEG, "-v", "error", "-i", made["path"], "-fps_mode", "passthrough",
+                              "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+        self.assertEqual(len(raw), 12 * 160 * 90)  # 1.04 seconds at 12 fps rounds to 12
+
+
+    def test_one_frame_with_longer_audio_still_makes_a_picture(self):
+        clip = self.clip("short.mp4", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=0.04",
+                         "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libx264", "-c:a", "aac")
+        for fmt in ("gif", "webp", "apng"):
+            made = adapter.video_format_to_animation(clip, {"format": fmt}, tempfile.mkdtemp(dir=self.dir))["image"]
+            self.assertGreater(os.path.getsize(made["path"]), 32, fmt)
+
+    def test_a_clip_shorter_than_one_animation_frame_still_has_a_picture(self):
+        # at 12 frames a second, 0.04 s of video rounded to no frames at all: an empty WebP, or an FFmpeg error
+        clip = self.clip("one.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25", "-frames:v", "1",
+                         "-pix_fmt", "yuv420p")
+        for fmt in ("gif", "webp", "apng"):
+            made = adapter.video_format_to_animation(clip, {"format": fmt}, tempfile.mkdtemp(dir=self.dir))["image"]
+            self.assertGreater(os.path.getsize(made["path"]), 0, fmt)
 
 
 class GreenScreenTests(VideoFixture):
