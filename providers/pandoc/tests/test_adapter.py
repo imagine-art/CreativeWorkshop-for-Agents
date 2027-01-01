@@ -31,7 +31,24 @@ class PandocTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
-    def test_markdown_to_html_and_docx(self):
+    def test_right_to_left_word_text_becomes_clean_markdown(self):
+        source = os.path.join(self.tmp, "urdu.md")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write('# [عنوان]{dir="rtl"}\n\n[یہ **ایک** جملہ ہے۔]{dir="rtl"}\n')
+
+        def convert(path, fmt):
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "document.convert.markup@1", "settings": {"format": fmt},
+                "inputs": {"document": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            return reply["result"]["outputs"]["document"]["path"]
+
+        with open(convert(convert(source, "docx"), "md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("<span", text)
+        self.assertIn("# عنوان", text)
+        self.assertIn("**ایک**", text)
+
+
         html = self.call({"method": "invoke", "params": {
             "capability": "document.convert.markup@1", "settings": {"format": "html", "standalone": True},
             "inputs": {"document": {"path": SAMPLE_MD, "format": "md"}}, "output_dir": self.tmp,
