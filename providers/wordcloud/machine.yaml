@@ -1,0 +1,39 @@
+machine: wordcloud
+kind: provider
+implements: provider-protocol@1
+summary: Draws word clouds with word_cloud, as a picture and as outlines.
+
+upstream:
+  repo: https://github.com/amueller/word_cloud
+  package: pypi:wordcloud
+  version: "1.9.6"
+  license: MIT
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  files:       # SIL Open Font License 1.1 in each upstream font directory
+    - path: font/Poppins-SemiBold.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/poppins/Poppins-SemiBold.ttf
+      sha256: d3bf1bdaf0550e83da9ac0b1d1d9fe6db086835a83aa28578e609a394b9a0286
+    - path: font/Amiri-Bold.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/amiri/Amiri-Bold.ttf
+      sha256: cfccb794268e7d573d857e6d6a67f89cf8a053e8ffd85dfa0c8ec1bb36fc4827
+    # DejaVu, free license of Bitstream Vera and Arev: LICENSE_DEJAVU in the same directory
+    - path: font/DejaVuSans-Bold.ttf
+      url: https://raw.githubusercontent.com/matplotlib/matplotlib/v3.11.2/lib/matplotlib/mpl-data/fonts/ttf/DejaVuSans-Bold.ttf
+      sha256: b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.chart.word-cloud@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

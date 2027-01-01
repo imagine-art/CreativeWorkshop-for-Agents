@@ -85,6 +85,7 @@ CAPABILITY_FIXTURES = {
     "audio.restore.de-ess": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.restore.enhance-speech": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "document.convert.markup": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
+    "design.chart.word-cloud": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
     "document.convert.office-format": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.xlsx"),
     "document.generate.photo-calendar": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),
@@ -134,6 +135,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "audio.mix.match-room": {"reference": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.audio.sync": {"audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.timeline.multicam": {"audio": None, "edit": None},
+    "design.chart.word-cloud": {"font": None},      # the tiny sample font lacks most letters
     "video.timeline.export-edit": {
         "media_archive": os.path.join(ROOT, "conformance", "fixtures", "archive", "export-edit.zip"),
         "media_map": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit-media.json"),
