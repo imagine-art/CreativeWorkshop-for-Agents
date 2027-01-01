@@ -103,6 +103,15 @@ class OilPaintingTests(unittest.TestCase):
             self.assertIn(message, json.dumps(resp["error"]).lower())
         return resp
 
+    def test_grey_keeps_the_contrast_between_blue_and_white(self):
+        photo = np.ones((190, 320, 3), dtype=np.float32)
+        photo[:, :160, :2] = 0
+        image, _, _ = oil_painting.draw(photo, None, {"vibrance": 0, "canvas": "none"})
+        blue = image[56:136, 45:120, :3]
+        white = image[56:136, 200:275, :3]
+        self.assertGreater(white.mean() - blue.mean(), 100)
+        np.testing.assert_array_equal(blue[:, :, 0], blue[:, :, 2])
+
     def test_defaults_and_determinism(self):
         src = self.save(scene())
         with open(src, "rb") as f:
