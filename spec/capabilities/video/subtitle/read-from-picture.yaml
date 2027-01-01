@@ -1,0 +1,12 @@
+capability: video.subtitle.read-from-picture
+version: 1.0.0
+summary: Read hardcoded (burned-in) text out of the picture by OCR, and save it as an SRT or WebVTT file with the times each line comes and goes. Reads English and Chinese.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  subtitle: { type: Subtitle, primary: true }
+settings:
+  position:       { type: string, enum: [bottom, middle, top, anywhere], default: bottom, description: "part of the picture that has the captions; anywhere also picks up signs and titles" }
+  format:         { type: string, enum: [srt, vtt], default: srt, description: "file type of the result" }
+  min_confidence: { type: number, minimum: 0.0, maximum: 1.0, default: 0.6, description: "leave out lines that are read with less certainty than this" }
+deterministic: true

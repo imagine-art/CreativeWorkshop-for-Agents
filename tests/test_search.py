@@ -35,6 +35,9 @@ FIRST = {
     "remove paper background from signature": "image.background.signature",
     "caption my video": ("video.subtitle.burn-in", "video.subtitle.add-track", "video.social.post-kit"),
     "generate subtitles from a video": "video.subtitle.generate",
+    "ocr a video": "video.subtitle.read-from-picture",
+    "read burned in subtitles": "video.subtitle.read-from-picture",
+    "burn subtitles into a video": "video.subtitle.burn-in",
     "remove background": "image.background.remove",
     "remove the background from this photo": "image.background.remove",
     "photo to svg": ("image.vectorize.trace", "image.logo.from-photo"),
@@ -113,6 +116,7 @@ FIRST = {
     "photo to coloring book page": "image.convert.coloring-page",
 }
 NEAR_THE_TOP = {
+    "hardcoded subtitles to srt": "video.subtitle.read-from-picture",
     "turn a 3D model into a paper model": "3d.format.papercraft",
     "miniature effect": "image.filter.tilt-shift",
     "remove echo": "audio.restore.dereverb",
