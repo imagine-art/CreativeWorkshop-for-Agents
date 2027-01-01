@@ -44,6 +44,7 @@ bindings:
   - document.pdf.table-of-contents@1
   - document.scan.cleanup@1
   - document.extract.attachments@1
+  - document.generate.certificate@1
   - vector.convert.to-svg@1
 
 version: 0.15.5

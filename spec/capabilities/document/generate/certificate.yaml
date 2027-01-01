@@ -1,0 +1,18 @@
+capability: document.generate.certificate
+version: 1.0.0
+summary: Create a one-page PDF award for one recipient, with a title, date and signature lines.
+inputs:
+  spec: { type: Data, primary: true }
+  logo: { type: Image, optional: true, description: "optional mark placed above the title" }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  paper:       { type: string, enum: [a4, letter], default: a4, description: "page size" }
+  orientation: { type: string, enum: [landscape, portrait], default: landscape, description: "page direction" }
+  border:      { type: string, enum: [classic, double, ornate, plain], default: classic, description: "border style around the page" }
+  background:  { type: string, default: "#fffaf0", description: "page colour" }
+  ink:         { type: string, default: "#1f2933", description: "text colour" }
+  accent:      { type: string, default: "#8a5a2b", description: "border and title colour" }
+  sign_left:   { type: string, default: Instructor, description: "label under the left signature line" }
+  sign_right:  { type: string, default: Director, description: "label under the right signature line" }
+deterministic: true

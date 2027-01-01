@@ -20,6 +20,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 PDF = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf")
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_certificate import CertificateTests  # noqa: E402,F401
+
 
 class AdapterTestCase(unittest.TestCase):
     def setUp(self):

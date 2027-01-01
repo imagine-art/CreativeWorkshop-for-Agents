@@ -2387,6 +2387,11 @@ def pdf_preflight(inp, s, out_dir):
                        "props": {"pages": len(pages), "pages_with_issues": len(flagged)}}}
 
 
+def generate_certificate(inp, s, out_dir, logo=None):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import certificate
+    return certificate.certificate(inp, s, out_dir, logo=logo)
+
 
 def _mark_box(value, name, page_number):
     """Read the PDF's own unrotated bottom-left coordinates, without silent box defaults."""
@@ -2542,6 +2547,7 @@ HANDLERS = {
     "document.scan.cleanup": scan_cleanup,
     "vector.convert.to-svg": vector_to_svg,
     "document.extract.attachments": extract_attachments,
+    "document.generate.certificate": generate_certificate,
 }
 
 
@@ -2559,6 +2565,8 @@ def invoke(params):
         if not inputs.get(port, {}).get("path"):
             raise ValueError(f"supply a second PDF as {port}")
         args.append(inputs[port]["path"])
+    elif cap == "document.generate.certificate" and inputs.get("logo", {}).get("path"):
+        args.append(inputs["logo"]["path"])
     return {"outputs": HANDLERS[cap](*args)}
 
 
