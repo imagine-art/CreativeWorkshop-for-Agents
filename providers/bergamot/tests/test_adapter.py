@@ -172,10 +172,20 @@ class FileTests(Files):
     def test_a_style_that_ends_between_words(self):
         for given, wanted, lost in ((r"{\i1}Wait{\i0} here", "WAIT HERE", 1), (r"{\an8\i1\b1}Wait{\i0} here", r"{\an8\b1}WAIT HERE", 1), (r"{\an8}{\i1\c&H00FF00&}Wait{\r} here", r"{\an8}WAIT HERE", 1),
                                     (r"{\i1}Wait here", r"{\i1}WAIT HERE", None), (r"{\i1}Wait here{\i0}", r"{\i1}WAIT HERE", None), ("{\\i1}Wait\n{\\i1}here", r"{\i1}WAIT HERE", None),
-                                    (r"{\an8\pos(10,20)\fs20}Wait {\fs30}here", r"{\an8\pos(10,20)}WAIT HERE", 1)):
+                                    (r"{\an8\pos(10,20)\fs20}Wait {\fs30}here", r"{\an8\pos(10,20)}WAIT HERE", 1),
+                                    (r"{\r\i1}Wait{\r} here", "WAIT HERE", 1), (r"{\1a&HFF&}Wait{\alpha&H00&} here", "WAIT HERE", 1)):
             with self.subTest(given):
                 shown, props = self.captions(srt(given))
                 self.assertEqual((shown, props.get("styles_left_out")), ([wanted], lost))
+
+    def test_karaoke(self):
+        head = "[Events]\nFormat: Layer, Start, End, Style, Text\n"
+        for given, wanted, lost in ((r"{\k20}Wait{\k20} here.", "WAIT HERE.", 1), (r"{\k20}Wait{\k30} here.", "WAIT HERE.", 1), (r"{\kf35}Wait {\kf35}here.", "WAIT HERE.", 1),
+                                    (r"{\an8\k20}Wait{\k20} here{\k20}.", r"{\an8}WAIT HERE.", 1), (r"{\an8\K20\i1}Wait {\ko20}here.", r"{\an8\i1}WAIT HERE.", 1),
+                                    (r"{\k20}Wait here.", r"{\k20}WAIT HERE.", None)):
+            with self.subTest(given):
+                text, props = self.run_on(head + "Dialogue: 0,0:00:01.00,0:00:02.00,Main," + given + "\n", name="in.ass")
+                self.assertEqual((text.splitlines()[-1].split(",", 4)[4], props.get("styles_left_out")), (wanted, lost))
 
     def test_files_from_everywhere(self):
         for content in (srt("one", "two").replace("\n", "\r\n").encode("utf-8-sig"), srt("one", "two").encode("utf-16"), srt("one", "two").replace("one\n\n", "one\n").encode()):

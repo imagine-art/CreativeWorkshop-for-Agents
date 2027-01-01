@@ -16,9 +16,11 @@ WORD_TIME = re.compile(r"<\d[\d:.]*>")
 
 # One command of an override code, and its name without the value. Those that place the whole caption stay whatever follows.
 COMMAND = re.compile(r"\\(?:\w+\([^()]*(?:\([^()]*\)[^()]*)*\)|[^\\{}]*)")
-NAME = re.compile(r"\\(iclip|clip|alpha|xbord|ybord|xshad|yshad|move|fade|bord|shad|blur|fscx|fscy|pos|org|fad|fsp|fax|fay|frx|fry|frz|[1-4][ac]|an|be|fn|fs|fr|fe|kf|ko|pbo|[abcikKpqrstu])")
+NAME = re.compile(r"\\(iclip|clip|alpha|xbord|ybord|xshad|yshad|move|fade|bord|shad|blur|fscx|fscy|pos|org|fad|fsp|fax|fay|frx|fry|frz|[1-4][ac]|an|be|fn|fs|fr|fe|kf|ko|kt|pbo|[abcikKpqrstu])")
 PLACES = {"an", "a", "pos", "move", "org", "fad", "fade", "clip", "iclip", "q"}
 SAME = {"c": "1c", "fr": "frz"}
+KARAOKE = {"k", "K", "kf", "ko", "kt"}              # each one starts a new syllable, also with the same time as the one before
+PARTS = {"1a": "alpha", "2a": "alpha", "3a": "alpha", "4a": "alpha", "xbord": "bord", "ybord": "bord", "xshad": "shad", "yshad": "shad"}
 
 
 def _commands(codes):
@@ -62,7 +64,13 @@ def _codes(cue):
     lead = re.match(rf"(?:\s*{OVERRIDE.pattern})*", text)[0]
     words, opened = text[len(lead):], dict(_commands(lead))
     inner = re.sub(rf"(?:\s*{OVERRIDE.pattern})+\s*$", "", words)      # after the last word a code changes nothing
-    changed = {name for name, command in _commands("".join(OVERRIDE.findall(inner))) if opened.get(name) != command}
+    between = _commands("".join(OVERRIDE.findall(inner)))
+    changed = {name for name, command in between if name in KARAOKE or opened.get(name) != command}
+    if any(name == "r" for name, _ in between) and opened.keys() - PLACES - {"r"}:
+        changed.add("r")                                                # a reset ends the styles, also after another reset
+    if changed & KARAOKE:
+        changed |= KARAOKE
+    changed |= {part for part, whole in PARTS.items() if whole in changed} | {whole for part, whole in PARTS.items() if part in changed}
     if changed:
         def keep(code):
             kept = "".join(command for name, command in _commands(code[0]) if name in PLACES or name not in changed and "r" not in changed)
