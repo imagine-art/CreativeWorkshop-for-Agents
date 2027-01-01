@@ -5,6 +5,7 @@ import os
 import sys
 from importlib.metadata import version
 
+import numpy as np
 from PIL import Image, ImageCms, ImageOps
 from ssimulacra2 import compute_ssimulacra2
 
@@ -15,6 +16,23 @@ SMALLEST = 16       # the score shrinks a picture several times and needs a few 
 
 class Unsupported(Exception):
     """A healthy file of a kind this tool cannot use."""
+
+
+def _eight_bit(image):
+    """A gray picture of 16 or 32 bits with 8, as it looks. Pillow's own convert() clips the samples instead."""
+    levels = np.asarray(image)
+    if image.mode.startswith("I;16"):
+        gray = Image.fromarray((levels >> 8).astype(np.uint8))
+        # A PNG transparency key names an exact 16-bit sample. Nearby shades can share its high byte.
+        if "transparency" in image.info:
+            opaque = levels != image.info["transparency"]
+            gray.putalpha(Image.fromarray(opaque.astype(np.uint8) * 255))
+        return gray
+    # The same limits as the other picture tools: whole numbers are 16-bit grays, and decimals go a little past black and white.
+    low, high, white = (0, 65535, 65535) if image.mode == "I" else (-0.125, 2.0, 1)
+    if not (levels.min() >= low and levels.max() <= high):          # also when some are not numbers
+        raise Unsupported("the gray values of this picture do not say what is black and what is white. Save it as a 16-bit TIFF or PNG")
+    return Image.fromarray(np.rint(np.clip(levels / white, 0, 1) * 255).astype(np.uint8))
 
 
 def _load(path):
@@ -29,8 +47,8 @@ def _load(path):
             if icc:     # the profile describes ink, which screens and web formats do not have
                 im = ImageCms.profileToProfile(im, io.BytesIO(icc), ImageCms.createProfile("sRGB"), outputMode="RGB")
             return im.convert("RGB"), None
-        if im.mode.startswith("I;16") or im.mode == "I":
-            im = im.point(lambda v: v / 257).convert("L")
+        if im.mode.startswith(("I", "F")):
+            im = _eight_bit(im)
         gray = im.mode in ("1", "L", "LA")
         im = im.convert("RGBA" if alpha else "RGB")
         return im, None if gray else icc
