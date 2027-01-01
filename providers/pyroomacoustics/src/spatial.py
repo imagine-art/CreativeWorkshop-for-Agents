@@ -119,7 +119,11 @@ def make(sound_path, moves, settings, out_dir):
     out = np.zeros((2, count), np.float32)
     for channel, stand in zip(sound, stands):
         if stand is BASS:
-            out += channel / np.sqrt(2)                 # nobody can tell where deep bass comes from
+            # Bass reaches both ears equally, with the same distance loss as the other channels.
+            gains = 1 / (away * np.sqrt(2))
+            for start in range(0, count, 65536):
+                end = min(start + 65536, count)
+                out[:, start:end] += channel[start:end] * np.interp(np.arange(start, end) / rate, times, gains)
         elif channel.any():
             out += heard(ears, channel, rate, angle + stand, height, away)
     echoes = float(settings.get("room", 25)) / 100

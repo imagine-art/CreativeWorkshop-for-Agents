@@ -188,6 +188,22 @@ class Sounds(Files):
         (left, right), _ = self.make(noise(1), silence, spread=0, **STILL)
         np.testing.assert_allclose(left, right, atol=2e-3)
 
+    def test_surround_bass_follows_distance(self):
+        silence = np.zeros(2 * RATE)
+        channels = (silence, silence, tone(2, 440), tone(2, 60), silence, silence)
+
+        def balance(sound):
+            return decibels(band(sound, 50, 70)) - decibels(band(sound, 430, 450))
+
+        near, _ = self.make(*channels, distance=1, **STILL)
+        far, _ = self.make(*channels, distance=10, **STILL)
+        self.assertAlmostEqual(balance(near[0]), balance(far[0]), delta=0.2)
+        path = "0:00 front, 1 m\n0:00.75 front, 1 m\n0:01.25 front, 10 m\n0:02 front, 10 m"
+        moving, _ = self.make(*channels, moves=path, room=0)
+        start, end = RATE // 10, 14 * RATE // 10
+        self.assertAlmostEqual(balance(moving[0, start:start + RATE // 2]),
+                               balance(moving[0, end:end + RATE // 2]), delta=0.2)
+
     def test_surround_sound(self):
         silence, sides = np.zeros(RATE), []
         for channel in range(6):
