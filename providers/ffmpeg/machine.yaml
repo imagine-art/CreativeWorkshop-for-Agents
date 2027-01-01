@@ -69,6 +69,7 @@ bindings:
   - video.analyze.color-look-blueprint@1
   - video.analyze.compare-quality@1
   - video.analyze.color-scopes@1
+  - video.analyze.color-script@1
   - video.analyze.detect-scenes@1
   - video.analyze.edit-blueprint@1
   - video.analyze.find-clips@1
