@@ -287,6 +287,24 @@ def lift_signature(path, settings, out_dir):
         raise ProviderError("input.invalid", str(exc), "check the settings and the size of the photo") from exc
 
 
+def paper_layers(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import paper_layers as paper
+    import photos
+    import portrait
+    try:
+        picture, alpha, _ = portrait._read_photo(path)
+        return paper.make(portrait._to_uint8(picture), None if alpha is None else portrait._to_uint8(alpha), settings, out_dir)
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except (paper.Unsuitable, portrait.Unsuitable) as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "use a picture with clear light and dark areas, or fewer 'layers'") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "check 'width' and 'frame'") from exc
+
+
 def join_continuation(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -426,6 +444,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
+            "image.convert.paper-layers": ("image", paper_layers),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),

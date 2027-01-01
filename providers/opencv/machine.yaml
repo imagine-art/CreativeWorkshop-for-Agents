@@ -1,7 +1,7 @@
 machine: opencv
 kind: provider
 implements: provider-protocol@1
-summary: Track faces with YuNet, pin artwork to moving surfaces, remove passers-by, add motion blur, redraw bad frames, render 3D shot previews, make action sequence photos and join generated continuations with OpenCV on the CPU.
+summary: Track faces with YuNet, pin artwork to moving surfaces, remove passers-by, add motion blur, redraw bad frames, render 3D shot previews, make action sequence photos, cut pictures into paper layers and join generated continuations with OpenCV on the CPU.
 
 upstream:
   repo: https://github.com/opencv/opencv-python
@@ -37,6 +37,7 @@ bindings:
   - image.composite.merge-exposures@1
   - image.composite.panorama@1
   - image.composite.focus-stack@1
+  - image.convert.paper-layers@1
   - video.analyze.global-motion@1
   - video.analyze.track-faces@1
   - video.composite.replace-surface@1

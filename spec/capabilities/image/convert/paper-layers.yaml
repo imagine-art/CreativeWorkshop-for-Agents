@@ -1,0 +1,17 @@
+capability: image.convert.paper-layers
+version: 1.0.0
+title: Cut a picture as layers for a shadow box
+summary: Split a photo or drawing into cut-out layers to stack in a frame, shadow box or light box, for a picture with real depth.
+inputs:
+  image: { type: Image, primary: true, description: "clear shapes with light and dark areas work best" }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with one SVG cutting file for each sheet, in millimetres, and sheets.json with their order and colours" }
+  preview: { type: Image, description: "a PNG of the finished stack, with the shadows between the sheets" }
+settings:
+  layers: { type: integer, minimum: 3, maximum: 10, default: 6, description: "sheets of paper, with the plain one at the back" }
+  width: { type: number, minimum: 60, maximum: 1200, default: 200, description: "width of the finished picture with its frame, in millimetres" }
+  frame: { type: number, minimum: 3, maximum: 60, default: 10, description: "width of the border that holds every sheet together, in millimetres" }
+  front: { type: string, enum: [dark, light], default: dark, description: "which parts lie in front. With a lamp behind the stack, choose dark: more paper lets less light through" }
+  detail: { type: number, minimum: 0.5, maximum: 10, default: 1.5, description: "parts and gaps narrower than this are left out, in millimetres; raise it when you cut by hand" }
+  colors: { type: string, enum: [picture, white], default: picture, description: "of the preview and the list: from the picture, or all white paper" }
+deterministic: true
