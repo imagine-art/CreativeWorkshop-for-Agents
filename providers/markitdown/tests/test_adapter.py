@@ -72,6 +72,86 @@ class TestMarkitdownAdapter(unittest.TestCase):
         self.assertIn(r"`e\\|f`", text)
         self.assertIn(r"| g\|h |", text)
 
+    def read_word(self, body, notes=""):
+        """The Markdown of a Word file with this content, and with a footnote if one is given."""
+        path = os.path.join(self.tmp.name, "letter.docx")
+        office = "application/vnd.openxmlformats-officedocument.wordprocessingml."
+        links = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+        space = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        relations = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>'
+        with zipfile.ZipFile(path, "w") as package:
+            package.writestr("[Content_Types].xml", (
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                f'<Override PartName="/word/document.xml" ContentType="{office}document.main+xml"/>'
+                f'<Override PartName="/word/footnotes.xml" ContentType="{office}footnotes+xml"/></Types>'))
+            package.writestr("_rels/.rels", relations.format(
+                f'<Relationship Id="rId1" Type="{links}officeDocument" Target="word/document.xml"/>'))
+            package.writestr("word/_rels/document.xml.rels", relations.format(
+                f'<Relationship Id="rId1" Type="{links}footnotes" Target="footnotes.xml"/>'))
+            package.writestr("word/document.xml", f"<w:document {space}><w:body><w:p>{body}</w:p></w:body></w:document>")
+            package.writestr("word/footnotes.xml", (
+                f'<w:footnotes {space}><w:footnote w:id="2"><w:p>{notes}</w:p></w:footnote></w:footnotes>'))
+        return adapter._extract_markdown(path).strip()
+
+    @staticmethod
+    def words(text):
+        return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+    def field(self, code, text):
+        """A field as Word writes the simple ones: all in one element."""
+        return f'<w:fldSimple w:instr=" {code} ">{self.words(text)}</w:fldSimple>'
+
+    def long_field(self, code, result):
+        """A field as Word writes the others: as marks between which its code and its result stand."""
+        begin, separate, end = (f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>' for kind in ("begin", "separate", "end"))
+        return begin + code + separate + result + end
+
+    def test_word_fields_keep_their_text(self):
+        words, field = self.words, self.field
+        letter = (words("Dear ") + field("MERGEFIELD Name", "Sara Khan") + words(", you owe ")
+                  + field("MERGEFIELD Amount", "Rs 4,500") + words("."))
+        self.assertEqual(self.read_word(letter), "Dear Sara Khan, you owe Rs 4,500.")
+        self.assertEqual(self.read_word(words("Figure ") + field("SEQ Figure", "1") + words(": Sales")), "Figure 1: Sales")
+        nested = f'<w:fldSimple w:instr=" QUOTE ">{words("page ")}{field("PAGE", "7")}</w:fldSimple>'
+        self.assertEqual(self.read_word(nested), "page 7")
+        note = '<w:r><w:footnoteReference w:id="2"/></w:r>'
+        self.assertIn("Printed on 5 May", self.read_word(words("Text") + note, words("Printed on ") + field("DATE", "5 May")))
+
+    def test_word_fields_that_are_links_keep_their_address(self):
+        link = self.field("HYPERLINK &quot;https://example.com/a&quot;", "our site")
+        self.assertEqual(self.read_word(self.words("See ") + link + self.words(".")), "See [our site](https://example.com/a).")
+
+    def test_a_field_in_the_code_of_another_field_stays_hidden(self):
+        def code(text):
+            return f"<w:r><w:instrText>{text}</w:instrText></w:r>"
+
+        after = self.words(" on ") + self.field("DATE", "5 May")
+        for way, inner in (("simple", self.field("MERGEFIELD Paid", "secret")),
+                           ("long", self.long_field(code(" MERGEFIELD Paid "), self.words("secret"))),
+                           ("long in long", self.long_field(code(" QUOTE ") + self.long_field(code(" PAGE "), self.words("7")),
+                                                            self.words("secret")))):
+            with self.subTest(way):
+                condition = code(" IF ") + inner + code(' = "1" "paid" "due" ')
+                self.assertEqual(self.read_word(self.long_field(condition, self.words("due")) + after), "due on 5 May")
+        quoted = self.long_field(code(" QUOTE "), self.words("page ") + self.long_field(code(" PAGE "), self.words("7")))
+        self.assertEqual(self.read_word(quoted), "page 7")       # in the result of another field it shows
+
+    def test_a_field_that_never_ends_hides_nothing(self):
+        begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>'
+        whole = self.long_field("<w:r><w:instrText> PAGE </w:instrText></w:r>", self.words("7"))
+        text = self.words("Before ") + begin + self.words("after ") + whole + self.field("DATE", " May")
+        self.assertEqual(self.read_word(text), "Before after 7 May")
+
+    def test_word_text_with_a_direction_or_a_reading_is_kept(self):
+        for name in ("bdo", "dir"):
+            with self.subTest(name):
+                marked = f'<w:{name} w:val="rtl">{self.words("\u0633\u0644\u0627\u0645")}</w:{name}>'
+                self.assertEqual(self.read_word(self.words("Greeting: ") + marked), "Greeting: \u0633\u0644\u0627\u0645")
+        ruby = (f'<w:r><w:ruby><w:rt>{self.words("\u304b\u3093\u3058")}</w:rt>'
+                f'<w:rubyBase>{self.words("\u6f22\u5b57")}</w:rubyBase></w:ruby></w:r>')
+        self.assertEqual(self.read_word(ruby + self.words(" test")), "\u6f22\u5b57(\u304b\u3093\u3058) test")
+
     def test_exports_only_the_selected_sheet(self):
         for sheet, included, excluded in [("", "Banner", "Private"), ("Other", "Private", "Banner"),
                                           ("Other ", "Public", "Private")]:

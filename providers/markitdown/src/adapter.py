@@ -12,6 +12,8 @@ import zipfile
 from collections import Counter
 
 import openpyxl
+from mammoth.docx import office_xml
+from mammoth.docx.xmlparser import XmlElement, element, text as xml_text
 from markitdown import MarkItDown, StreamInfo
 from markitdown._exceptions import ResourceLimitExceeded
 from markitdown.converter_utils._pdf import open_pdf
@@ -56,6 +58,73 @@ def _escaping_pipes(cell):
 _CustomMarkdownify.escape = _escape_table_text
 _CustomMarkdownify.convert_td = _escaping_pipes(_CustomMarkdownify.convert_td)
 _CustomMarkdownify.convert_th = _escaping_pipes(_CustomMarkdownify.convert_th)
+
+
+def _whole_fields(node, opened, whole):
+    """The marks that begin the fields of a Word file, without those of a damaged file that never end."""
+    if isinstance(node, XmlElement):
+        kind = node.attributes.get("w:fldCharType") if node.name == "w:fldChar" else None
+        if kind == "begin":
+            opened.append(id(node))
+        elif kind == "end" and opened:
+            whole.add(opened.pop())
+        for child in node.children:
+            _whole_fields(child, opened, whole)
+    return whole
+
+
+SHOWN = ("w:t", "w:tab", "w:br", "w:sym", "w:noBreakHyphen", "w:softHyphen", "w:drawing", "w:pict", "w:object",
+         "w:footnoteReference", "w:endnoteReference")
+
+
+def _with_all_text(node, in_code, whole):
+    """The parts of a Word file that the library reads instead of this one. It skips some that hold text.
+
+    A field has a code, such as MERGEFIELD Name, and a result, which is what the reader sees. `in_code` tells for each
+    field that is open here whether its code is still going on. Fields in a code have results too, which Word hides.
+    """
+    if not isinstance(node, XmlElement):
+        return [node]
+    if node.name in SHOWN and any(in_code):
+        return []
+    if node.name == "w:fldChar":
+        kind = node.attributes.get("w:fldCharType")
+        if kind == "begin":
+            in_code.append(id(node) in whole)       # the code of one that never ends would hide the rest of the text
+        elif in_code and kind == "separate":
+            in_code[-1] = False
+        elif in_code and kind == "end":
+            in_code.pop()
+    node.children = [part for child in node.children for part in _with_all_text(child, in_code, whole)]
+    if node.name in ("w:bdo", "w:dir"):         # text with a direction of its own
+        return node.children
+    if node.name == "w:ruby":                   # text with its pronunciation in small letters above it
+        base, reading = (node.find_child_or_null(name).children for name in ("w:rubyBase", "w:rt"))
+        return [*base, *([_word_text("("), *reading, _word_text(")")] if reading else [])]
+    if node.name != "w:fldSimple" or any(in_code):
+        return [node]
+    code = node.attributes.get("w:instr", "")
+    if not code.strip().startswith("HYPERLINK"):
+        return node.children
+    # the library finds the address when the field is written in the long way
+    begin, separate, end = (element("w:r", children=[element("w:fldChar", {"w:fldCharType": kind})])
+                            for kind in ("begin", "separate", "end"))
+    return [begin, element("w:r", children=[element("w:instrText", children=[xml_text(code)])]), separate, *node.children, end]
+
+
+def _word_text(text):
+    return element("w:t", children=[xml_text(text)])
+
+
+_read_word_part = office_xml.read
+
+
+def _read_all_text(file):
+    part = _read_word_part(file)
+    return _with_all_text(part, [], _whole_fields(part, [], set()))[0]
+
+
+office_xml.read = _read_all_text
 
 
 def _converter():
