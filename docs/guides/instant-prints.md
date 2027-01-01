@@ -8,20 +8,13 @@ Letter, with bleed and cut marks, so you can print the sheet and cut the
 prints out.
 
 Put the photos in a ZIP file. They are printed in the order of their names,
-with numbers in counting order, so `2.jpg` comes before `10.jpg`.
-
-**The command line and recipes need a ZIP file, even for one photo.** The
-`photos` input is an Archive, so passing a single PNG or JPEG directly to
-`bin/cw run`, or to this step in a recipe, stops with `wire.type-mismatch`.
-Put that one photo in a ZIP:
+with numbers in counting order, so `2.jpg` comes before `10.jpg`. For one photo,
+put just that photo in the ZIP. The provider can read a single image directly,
+but the command and recipes expect a ZIP.
 
 ```sh
-python3 -m zipfile -c photos.zip photo.png
 bin/cw run document.generate.instant-prints photos.zip -o prints/
 ```
-
-Only the typst adapter, when it is called directly, also accepts a single
-picture without a ZIP.
 
 The folder gets two files: `photos.document.pdf`, the sheets to print, and
 `photos.preview.png`, a picture of every sheet, one under the other.
