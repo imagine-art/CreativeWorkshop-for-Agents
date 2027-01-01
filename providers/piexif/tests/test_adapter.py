@@ -13,6 +13,8 @@ from pathlib import Path
 import av
 import fitz
 import piexif
+import mutagen
+from mutagen.aiff import AIFFFile
 from mutagen.apev2 import APEv2
 from mutagen.flac import FLAC, Picture
 from mutagen.wave import RiffFile
@@ -373,11 +375,192 @@ class TestPiexifAdapter(unittest.TestCase):
             riff.insert_chunk("LIST", b"INFO").insert_chunk("IART", b"Alice\0")
             riff.insert_chunk("LIST", b"INFO").insert_chunk("INAM", b"Private\0")
         tagged, _, _ = adapter._write_metadata(src, self.tmp.name, {"title": "Music", "description": "Test"})
-        self.assertCountEqual(adapter._read_metadata(tagged)["tags"].values(), ["Music", "Test"])
+        self.assertCountEqual(adapter._read_metadata(tagged)["tags"].values(), ["Alice", "Music", "Test"])
         stripped, _, _ = adapter._strip_metadata(tagged, self.tmp.name, True, True)
         self.assertEqual(adapter._read_metadata(stripped)["tags"], {})
         with open(stripped, "rb") as f:
             self.assertEqual(f.read(), original)
+
+    def song(self, name, **tags):
+        """A tenth of a second of sound that FFmpeg wrote, so it has the tags most programs write."""
+        path = os.path.join(self.tmp.name, name)
+        codecs = {"wav": "pcm_s16le", "aiff": "pcm_s16be", "flac": "flac", "ogg": "libvorbis", "opus": "libopus", "m4a": "aac"}
+        with av.open(path, "w") as file:
+            sound = file.add_stream(codecs[name.rsplit(".")[-1]], rate=48000)
+            file.metadata.update(tags)
+            frame = av.AudioFrame(format="s16", layout="mono", samples=4800)
+            frame.planes[0].update(bytes(range(250)) * 38 + bytes(100))
+            frame.sample_rate = 48000
+            for part in (frame, None):
+                file.mux(sound.encode(part))
+        return path
+
+    def sound(self, path):
+        with av.open(path, metadata_errors="replace") as file:
+            return b"".join(bytes(frame.planes[0]) for frame in file.decode(audio=0))
+
+    def write(self, path, **settings):
+        tagged, _, _ = adapter._write_metadata(path, self.tmp.name, settings)
+        self.assertEqual(self.sound(tagged), self.sound(path))
+        return tagged
+
+    def test_a_new_author_of_a_wav_keeps_the_other_tags(self):
+        path = self.song("song.wav", title="Song", artist="Zoe", album="Best of", date="2020", genre="Jazz", track="3",
+                         comment="Live", copyright="Zoe Ltd")
+        with open(path, "r+b") as f:
+            info = next(chunk for chunk in RiffFile(f).root.subchunks() if chunk.id == "LIST")
+            info.insert_chunk("IENG", b"Sam\0")
+            info.insert_chunk("IXYZ", b"Else\0")
+        tagged = self.write(path, author="Zo\xeb B")
+        self.assertEqual({k: v for k, v in adapter._read_metadata(tagged)["tags"].items() if k != "TSSE"},
+                         {"TIT2": "Song", "TPE1": "Zo\xeb B", "TALB": "Best of", "TDRC": "2020", "TCON": "Jazz", "TRCK": "3",
+                          "COMM::XXX": "Live", "TCOP": "Zoe Ltd", "TXXX:engineer": "Sam", "TXXX:IXYZ": "Else"})
+        with open(tagged, "rb") as f:                # the tags of the WAV itself say the same
+            data = f.read()
+            info = {chunk.id: chunk.read() for part in RiffFile(f).root.subchunks() if part.id == "LIST"
+                    for chunk in part.subchunks()}
+        self.assertEqual(struct.unpack("<I", data[4:8])[0] + 8, len(data))
+        self.assertEqual((info["IART"], info["INAM"], info["IENG"]), ("Zo\xeb B\0".encode(), b"Song\0", b"Sam\0"))
+
+        again = os.path.join(self.tmp.name, "again.wav")
+        os.replace(tagged, again)                    # now there is an ID3 tag already
+        tagged = self.write(again, title="Other", description="Studio")
+        tags = adapter._read_metadata(tagged)["tags"]
+        self.assertEqual((tags["TIT2"], tags["TPE1"], tags["COMM::XXX"], tags["TALB"]), ("Other", "Zo\xeb B", "Studio", "Best of"))
+        with open(tagged, "rb") as f:
+            data = f.read()
+        self.assertIn(b"INAM\x06\0\0\0Other\0", data)
+        self.assertNotIn(b"Song", data)
+        self.assertNotIn(b"Live", data)
+
+    def id3(self, path):
+        return {key: str(value) for key, value in mutagen.File(path).tags.items()}
+
+    def test_old_and_damaged_tags_of_a_wav(self):
+        path = self.song("old.wav", title="Cafe 5", date="last May")
+        with open(path, "rb") as f:
+            data = f.read()
+        with open(path, "wb") as f:
+            f.write(data.replace(b"Cafe 5", b"Caf\xe9 5"))
+        tagged = self.write(path, author="Zoe")
+        tags = self.id3(tagged)
+        self.assertEqual((tags["TIT2"], tags["TPE1"], tags["TXXX:date"]), ("Caf\xe9 5", "Zoe", "last May"))
+        with open(tagged, "rb") as f:
+            self.assertIn(b"INAM\x07\0\0\0Caf\xe9 5\0", f.read())
+
+        for date, kept in (("05/01/2020", "TXXX:date"), ("99", "TXXX:date"), ("2020-05-01T10:00:00Z", "TXXX:date"),
+                           ("2020-05", "TDRC"), ("2020-05-01 10:30:00", "TDRC")):
+            tags = self.id3(self.write(self.song("dated.wav", date=date), author="Zoe"))
+            self.assertEqual(tags[kept].replace("T", " "), date.replace("T", " "))
+
+        path = self.song("twice.wav", comment="Live")
+        with open(path, "r+b") as f:
+            RiffFile(f).insert_chunk("LIST", b"INFO").insert_chunk("ICMT", b"Live\0")
+        self.assertEqual(self.id3(self.write(path, author="Zoe"))["COMM::XXX"], "Live")
+
+        path = self.song("long.wav", title="Cafe 5")        # the last chunk says it is longer than the file
+        with open(path, "r+b") as f:
+            RiffFile(f).insert_chunk("LIST", b"INFO").insert_chunk("IART", b"Zoe\0")
+            f.seek(0)
+            data = f.read()
+            f.seek(data.rindex(b"LIST") + 4)
+            f.write(struct.pack("<I", 200))
+        tagged = self.write(path, author="New")
+        with open(tagged, "rb") as f:
+            self.assertTrue(f.read()[8:].startswith(data[8:data.rindex(b"LIST")]))
+
+        path = self.song("damaged.wav", title="Cafe 5")
+        with open(path, "rb") as f:
+            data = f.read()
+        damaged = data.replace(b"INAM\x07\0", b"INAM\xff\x7f")
+        self.assertNotEqual(damaged, data)
+        with open(path, "wb") as f:
+            f.write(damaged)
+        tagged = self.write(path, title="New")
+        self.assertEqual(self.id3(tagged), {"TIT2": "New"})
+
+    def test_a_new_title_of_an_aiff_keeps_the_other_tags(self):
+        path = self.song("song.aiff", title="Song", copyright="Zoe Ltd", comment="Live")
+        with open(path, "r+b") as f:
+            form = AIFFFile(f).root
+            form.insert_chunk("AUTH", b"Zo\x91")         # the alphabet of old Macs
+            form.insert_chunk("ANNO", b"Second note")
+        tagged = self.write(path, title="Other one")
+        self.assertEqual(self.id3(tagged),
+                         {"TIT2": "Other one", "TPE1": "Zo\xeb", "TCOP": "Zoe Ltd", "COMM::XXX": "Live\nSecond note"})
+        with open(tagged, "rb") as f:
+            chunks = [(chunk.id, chunk.read()) for chunk in AIFFFile(f).root.subchunks() if chunk.id in ("NAME", "AUTH", "ANNO")]
+        self.assertEqual(chunks, [("NAME", b"Other one"), ("ANNO", b"Live"), ("AUTH", b"Zo\x91"), ("ANNO", b"Second note")])
+        tags = self.id3(self.write(path, description="Studio"))
+        self.assertEqual((tags["TIT2"], tags["COMM::XXX"]), ("Song", "Studio\nSecond note"))
+
+    def test_existing_id3_tags_keep_their_values_and_gain_missing_native_tags(self):
+        for ext in ("wav", "aiff"):
+            with self.subTest(ext=ext):
+                path = self.song("partial." + ext, title="Native title", comment="A note")
+                audio = mutagen.File(path)
+                audio.add_tags()
+                audio.tags.add(adapter.TIT2(encoding=3, text="ID3 title"))
+                audio.save()
+                tags = self.id3(self.write(path, author="New author"))
+                self.assertEqual(tags["TIT2"], "ID3 title")
+                self.assertEqual(tags["TPE1"], "New author")
+                self.assertEqual(tags.get("COMM::XXX"), "A note")
+
+    def test_changing_the_title_leaves_an_existing_id3_comment_alone(self):
+        for ext in ("wav", "aiff"):
+            with self.subTest(ext=ext):
+                path = self.song("dual." + ext, comment="Old")
+                audio = mutagen.File(path)
+                audio.add_tags()
+                audio.tags.add(adapter.COMM(encoding=3, text="Current"))
+                audio.save()
+                tags = self.id3(self.write(path, title="New"))
+                self.assertEqual(tags["COMM::XXX"], "Current")
+
+    def test_a_multiline_aiff_note_is_copied_only_once(self):
+        path = self.song("recording.aiff", comment="First")
+        with open(path, "r+b") as f:
+            AIFFFile(f).root.insert_chunk("ANNO", b"Line 1\nLine 2")
+        tagged = self.write(path, author="Alex")
+        self.assertEqual(self.id3(tagged)["COMM::XXX"], "First\nLine 1\nLine 2")
+        with tempfile.TemporaryDirectory() as dest:
+            again, _, _ = adapter._write_metadata(tagged, dest, {"title": "New"})
+            self.assertEqual(self.sound(again), self.sound(path))
+            self.assertEqual(self.id3(again)["COMM::XXX"], "First\nLine 1\nLine 2")
+
+    def test_a_sound_file_with_another_ending(self):
+        for kind, ending in (("m4a", "ogg"), ("m4a", "opus"), ("wav", "aiff"), ("aiff", "wav"), ("flac", "ogg")):
+            with self.subTest(kind, ending=ending):
+                path = os.path.join(self.tmp.name, "renamed." + ending)
+                os.replace(self.song("song." + kind, title="Song", artist="Zoe"), path)
+                audio = mutagen.File(self.write(path, author="New"), easy=True)
+                named = {"title": "TIT2", "artist": "TPE1"} if "TIT2" in audio.tags else {"title": "title", "artist": "artist"}
+                self.assertEqual({key: str(audio[name] if named[key] != key else audio[name][0]) for key, name in named.items()},
+                                 {"title": "Song", "artist": "New"})
+
+    def test_a_new_author_keeps_titles_from_before_utf8(self):
+        class Old(str):
+            def encode(self, *_):
+                return self.replace("Cafe", "Caf\xe9").encode("latin-1")
+
+        for kind in ("flac", "ogg", "opus"):
+            for cover in ("", "A" * 200_000):           # the tags of an Ogg are cut into pages of 64 KB
+                with self.subTest(kind, cover=len(cover)):
+                    path = self.song("old." + kind, artist="Zoe")
+                    audio = mutagen.File(path)
+                    audio["title"] = [Old("Cafe 5"), "Caf\xe9 6", Old("Cafe 7")]
+                    audio["album"] = [Old("Cafe 5")]
+                    audio["metadata_block_picture"] = [cover]
+                    audio.save()
+                    tagged = self.write(path, author="New")
+                    with open(tagged, "rb") as f:
+                        data = f.read()
+                    for value in (b"title=Caf\xe9 5", "title=Caf\xe9 6".encode(), b"title=Caf\xe9 7", b"album=Caf\xe9 5"):
+                        self.assertEqual(data.lower().count(value.lower()), 1)
+                    self.assertEqual(mutagen.File(tagged)["artist"], ["New"])
+                    self.assertEqual(mutagen.File(tagged)["metadata_block_picture"], [cover])
+                    self.assertEqual(mutagen.File(self.write(path, title="New"))["title"], ["New"])
 
     def test_strip_keeps_the_print_size_and_tiff_compression(self):
         for ext, options in (("jpg", {}), ("png", {}), ("bmp", {}), ("tif", {"compression": "tiff_lzw"})):
@@ -462,6 +645,25 @@ class TestPiexifAdapter(unittest.TestCase):
         for src in (broken, self.video("live.mp4", struct.pack(">I4s", 8, b"moof"))):
             with self.subTest(src=src), self.assertRaises(ValueError):
                 adapter._strip_metadata(src, self.tmp.name, True, True)
+
+    def test_a_copyright_keeps_the_keywords_of_a_pdf(self):
+        def tagged(keywords, notice):
+            src = os.path.join(self.tmp.name, "report.pdf")
+            with fitz.open() as doc:
+                doc.new_page()
+                doc.set_metadata({"title": "Report", "keywords": keywords})
+                doc.save(src)
+            out, _, _ = adapter._write_metadata(src, self.tmp.name, {"copyright": notice})
+            with fitz.open(out) as doc:
+                self.assertEqual(doc.metadata["title"], "Report")
+                return doc.metadata["keywords"]
+
+        self.assertEqual(tagged("finance, audit", "\u00a9 2026, Dana"), "finance, audit, \u00a9 2026, Dana")
+        self.assertEqual(tagged("finance, audit, \u00a9 2026, Dana", "\u00a9 2026, Dana"), "finance, audit, \u00a9 2026, Dana")
+        known = "finance, \u00a9 2026, Dana, \u00a9 2026, Alex"
+        self.assertEqual(tagged(known, "\u00a9 2026, Dana"), known)
+        self.assertEqual(tagged("CC0-1.0", "CC0"), "CC0-1.0, CC0")
+        self.assertEqual(tagged("", "CC0"), "CC0")
 
     def test_strip_cleans_pictures_and_comments_inside_a_pdf(self):
         photo, src = (os.path.join(self.tmp.name, name) for name in ("gps.jpg", "report.pdf"))

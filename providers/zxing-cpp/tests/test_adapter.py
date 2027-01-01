@@ -110,6 +110,32 @@ class ReadCodes(unittest.TestCase):
         self.assertEqual((report["width"], report["height"]), (600, 400))
         self.assertTrue(all(400 <= x <= 550 and 30 <= y <= 180 for x, y in report["codes"][0]["corners"]))
 
+    def test_32_bit_grays_in_any_range(self):
+        soft = self.qr.point(lambda value: 60 if value < 128 else 220)
+        for mode, scale in (("I", 1), ("I", 257), ("F", 1 / 255), ("F", 1)):
+            with self.subTest(mode=mode, scale=scale):
+                report, = self.read(soft.convert(mode).point(lambda value: value * scale), suffix="tif")
+                self.assertEqual([code["text"] for code in report["codes"]], [TEXT])
+
+    def test_adjacent_integer_grays_stay_distinct(self):
+        for low, high in ((20_000_000, 20_000_001), (-1_000_000_000, -999_999_999),
+                          (-2_147_483_648, 2_147_483_647)):
+            with self.subTest(low=low, high=high):
+                picture = Image.new("I", self.qr.size)
+                picture.putdata([low if value < 128 else high for value in self.qr.tobytes()])
+                report, = self.read(picture, suffix="tif")
+                self.assertEqual([code["text"] for code in report["codes"]], [TEXT])
+
+    def test_32_bit_grays_without_a_code(self):
+        for mode, value in (("I", 40000), ("F", 0.5)):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.read(Image.new(mode, (60, 40), value), suffix="tif")[0]["count"], 0)
+        path = os.path.join(self.dir, "nan.tif")
+        picture = self.qr.convert("F")
+        picture.putpixel((0, 0), float("nan"))
+        picture.save(path)
+        self.assertIn("not a number", self.ask(path)[0].get("error", {}).get("message", ""))
+
     def test_nothing_to_read(self):
         self.assertEqual(self.read(Image.effect_noise((600, 400), 60))[0], {"width": 600, "height": 400, "count": 0, "codes": []})
         path = os.path.join(self.dir, "broken.png")

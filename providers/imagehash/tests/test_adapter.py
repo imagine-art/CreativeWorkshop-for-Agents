@@ -615,6 +615,57 @@ class PhotoMosaic(unittest.TestCase):
         self.assertEqual((props["photos"], props["photos_skipped"]), (1, 3))
         self.assertIn("no photos", self.build(Image.new("RGB", (50, 50)), {"notes.txt": b"hello"})[1]["message"])
 
+    def test_an_animated_picture_is_refused_and_not_reduced_to_its_first_frame(self):
+        first, second = Image.new("RGB", (20, 20), "red"), Image.new("RGB", (20, 20), "blue")
+        mosaic, told = self.build(first, self.plain("red", "blue"),
+                                  save={"format": "GIF", "save_all": True, "append_images": [second]})
+        self.assertIsNone(mosaic, "a mosaic was made from the first frame only")
+        self.assertEqual(told["code"], "provider.failed")
+        self.assertIn("2 frames", told["message"])
+        self.assertIn("single frame", told["message"])
+        self.assertNotIn("hash", told["message"])
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["album.zip", "picture.png"])
+
+    def assert_refused(self, fmt, kind):
+        """A picture with a second one of the same size is refused, and nothing is written."""
+        first, second = Image.new("RGB", (20, 20), "red"), Image.new("RGB", (20, 20), "blue")
+        mosaic, told = self.build(first, self.plain("red", "blue"),
+                                  save={"format": fmt, "save_all": True, "append_images": [second]})
+        with Image.open(os.path.join(self.tmp, "picture.png")) as image:
+            self.assertEqual((image.format, image.n_frames), (fmt, 2))
+        self.assertIsNone(mosaic, "a mosaic was made from the first picture only")
+        self.assertEqual(told["code"], "provider.failed")
+        self.assertIn(f"2 {kind}", told["message"])
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["album.zip", "picture.png"])
+
+    def test_an_animated_png_is_refused(self):
+        self.assert_refused("PNG", "frames")
+
+    def test_an_animated_webp_is_refused(self):
+        self.assert_refused("WEBP", "frames")
+
+    def test_a_tiff_with_several_pages_is_refused(self):
+        self.assert_refused("TIFF", "pages")
+
+    def test_the_two_views_of_a_stereo_photo_are_refused(self):
+        self.assert_refused("MPO", "pictures")
+
+    def assert_accepted(self, fmt, frames, **save):
+        """The mosaic is made from the red main picture."""
+        mosaic, props = self.build(Image.new("RGB", (64, 64), "red"), self.plain("red", "blue"),
+                                   save={"format": fmt, **save}, apart=0)
+        with Image.open(os.path.join(self.tmp, "picture.png")) as image:
+            self.assertEqual((image.format, image.n_frames), (fmt, frames))
+        self.assertIsNotNone(mosaic, props)
+        self.assertEqual({colour for row in self.grid(mosaic) for colour in row}, {(255, 0, 0)})
+        self.assertEqual((props["places"], props["photos_used"]), (100, 1))
+
+    def test_a_gif_with_one_frame_is_accepted(self):
+        self.assert_accepted("GIF", 1)
+
+    def test_a_phone_photo_with_a_small_preview_is_accepted(self):
+        self.assert_accepted("MPO", 2, save_all=True, append_images=[Image.new("RGB", (20, 20), "blue")])
+
     def test_a_damaged_file_does_not_stop_the_rest(self):
         """Each way to compress fails in its own way."""
         for method in (zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):

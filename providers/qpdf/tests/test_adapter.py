@@ -129,6 +129,29 @@ class QpdfTests(unittest.TestCase):
             }})[0]
             self.assertIn(expected, response["error"]["message"])
 
+    def test_page_selections_as_the_other_pdf_tools_read_them(self):
+        source = os.path.join(self.tmp, "five.pdf")
+        with pikepdf.new() as pdf:
+            for _ in range(5):
+                pdf.add_blank_page(page_size=(600, 800))
+            pdf.save(source)
+
+        def crop(pages):
+            return self.call({"method": "invoke", "params": {
+                "capability": "document.pdf.crop@1", "settings": {"left": 10, "pages": pages},
+                "inputs": {"document": {"path": source, "format": "pdf"}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+
+        for pages, expected in (("4-", [4, 5]), ("-2", [1, 2]), ("l", [5]), ("3-L", [3, 4, 5]), ("1 - 3", [1, 2, 3]),
+                                ("1\u20133, 5", [1, 2, 3, 5]), ("2,even", [2, 4]), ("", [1, 2, 3, 4, 5])):
+            with self.subTest(pages=pages):
+                reply = crop(pages)
+                self.assertNotIn("error", reply)
+                with pikepdf.open(reply["result"]["outputs"]["document"]["path"]) as pdf:
+                    self.assertEqual([n for n, page in enumerate(pdf.pages, 1) if "/CropBox" in page.obj], expected)
+        for pages in ("-", "1,,2", "two", "0", "3-2", "4-9", "1-2-3"):
+            with self.subTest(pages=pages):
+                self.assertIn("invalid page selection", crop(pages)["error"]["message"])
+
     def test_extract_annotations_as_json_and_filter_pages(self):
         source = os.path.join(self.tmp, "annotated.pdf")
         with pikepdf.new() as pdf:
@@ -750,6 +773,30 @@ class PosterTests(unittest.TestCase):
         self.assertIn("200 is the most", self.poster(page, width=9000)[0])
         with open(self.poster(page)[0], "rb") as one, open(self.poster(page)[0], "rb") as two:
             self.assertEqual(one.read(), two.read())
+
+
+class PopupNoteTests(unittest.TestCase):
+    def test_a_comment_window_is_not_counted_as_an_annotation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "notes.pdf")
+            with pikepdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(200, 200))
+                note = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Text, Rect=[10, 10, 30, 30], Contents="check this"))
+                popup = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Popup, Rect=[40, 40, 140, 100], Parent=note))
+                note.Popup = popup
+                page.obj.Annots = pikepdf.Array([note, popup])
+                pdf.save(path)
+            request = {"jsonrpc": "2.0", "id": 0, "method": "invoke", "params": {
+                "capability": "document.extract.annotations@1", "settings": {},
+                "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": folder}}
+            reply = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                   capture_output=True, text=True, encoding="utf-8").stdout
+            with open(json.loads(reply)["result"]["outputs"]["annotations"]["path"], encoding="utf-8") as stream:
+                report = json.load(stream)
+        self.assertEqual(report["annotation_count"], 1)
+        self.assertEqual([item["type"] for item in report["annotations"]], ["Text"])
 
 
 if __name__ == "__main__":
