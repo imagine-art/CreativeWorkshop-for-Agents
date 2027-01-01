@@ -2195,7 +2195,7 @@ utilities:
   composed_of: null
   how: Image.merge('RGB', [ao, roughness, metallic]) on single-channel images
   confidence: high
-- id: material.texture.compress
+- id: material.convert.ktx2
   summary: Encode a texture to GPU-ready KTX2 (Basis Universal ETC1S/UASTC) with mipmaps.
   input: Image
   output: Image

@@ -64,7 +64,7 @@ This domain covers `3d.*`, `animation.*` and `material.*`. Blender (run headless
 | `material.pbr.from-image` | P1 | Marigold | diffusers MarigoldIntrinsicsPipeline (prs-eth/marigold-iid-appearance-v1-1), MarigoldNormalsPipeline (marigold-normals-v1-1), MarigoldDepthPipeline for height |
 | `material.texture.make-tileable` | P1 | img2texture | img2texture in.jpg out.jpg --overlap 0.25 |
 | `material.texture.channel-pack` | P2 | libvips | vips bandjoin "ao.png rough.png metal.png" orm.png |
-| `material.texture.compress` | P1 | KTX-Software | ktx create --format R8G8B8A8_SRGB --encode basis-lz --generate-mipmap in.png out.ktx2 |
+| `material.convert.ktx2` | P1 | KTX-Software | ktx create --format R8G8B8A8_SRGB --encode basis-lz --generate-mipmap in.png out.ktx2 |
 | `material.generate.procedural` | P2 | Blender | bpy: build procedural shader node graph from a preset, bake each channel to image (Cycles bake) |
 | `material.convert.shading-model` | P2 | MaterialX | MaterialX Python: mx.loadLibraries + translateShader / ShaderTranslator.translateAllMaterials(doc, target) |
 | `material.texture.bake` | P2 | MaterialX | MaterialX TextureBaker (MaterialXRenderGlsl, baker.bakeAllMaterials) / MaterialXView --bakeFilename |

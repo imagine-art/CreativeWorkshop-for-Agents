@@ -1,0 +1,14 @@
+capability: material.convert.ktx2
+version: 1.0.0
+title: Turn a texture into KTX2 for games and 3D
+summary: Save a texture as KTX2, which loads fast in game engines and stays compressed in graphics memory, with mipmaps for distant views.
+inputs:
+  image: { type: Image, primary: true, description: "PNG or JPEG texture; data maps with 8 bits per channel" }
+outputs:
+  image: { type: Image, primary: true, description: "KTX2 texture for a game engine or 3D viewer; ordinary picture tools cannot open it" }
+settings:
+  kind: { type: string, enum: [color, normal, data], default: color, description: "what the texture holds: color for what people see, normal for a normal map, data for roughness, metallic, height or occlusion" }
+  detailed: { type: boolean, default: false, description: "keep fine detail in a file that is often several times larger; good for normal maps" }
+  quality: { type: integer, minimum: 1, maximum: 100, default: 80, description: "picture quality in steps of ten (1 smallest, 100 best)" }
+  max_size: { type: integer, minimum: 0, maximum: 16384, default: 0, description: "longest side in pixels, at least 4; a larger texture is scaled down to a multiple of 4 within it (0 keeps its size)" }
+deterministic: true

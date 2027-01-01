@@ -1,0 +1,13 @@
+capability: 3d.texture.compress
+version: 1.0.0
+title: Shrink the textures in a 3D model
+summary: Make a 3D model smaller by compressing and resizing the pictures inside it to WebP or KTX2, without simplifying its shape.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "self-contained GLB or glTF with PNG or JPEG textures" }
+outputs:
+  mesh: { type: Mesh, primary: true }
+settings:
+  format: { type: string, enum: [webp, ktx2, ktx2-detailed], default: webp, description: "webp for the smallest download, ktx2 to also use less graphics memory, ktx2-detailed for cleaner normal maps in a much larger file" }
+  quality: { type: integer, minimum: 1, maximum: 100, default: 80, description: "texture quality in steps of ten (1 smallest, 100 best)" }
+  max_size: { type: integer, minimum: 0, maximum: 16384, default: 0, description: "longest side of a texture in pixels, at least 4; larger ones are scaled down to a multiple of 4 within it (0 keeps their size)" }
+deterministic: true

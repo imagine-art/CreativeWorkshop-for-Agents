@@ -17,7 +17,7 @@ activity:
   archived: false
 status: triaged
 selected_for:
-- material.texture.compress
+- material.convert.ktx2
 notes: '3d-animation: Khronos reference KTX2/Basis Universal encoder; also required by glTF-Transform
   for KTX2'
 risks: some bundled third-party code under other permissive licenses
