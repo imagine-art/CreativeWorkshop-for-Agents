@@ -50,6 +50,26 @@ class ManifestTests(unittest.TestCase):
         with open(output["path"], encoding="utf-8") as stream:
             return json.load(stream), output["path"]
 
+    def test_names_in_csv_respect_spaces_and_column_padding(self):
+        digest = hashlib.sha256(b"image").hexdigest()
+        for member, header, row in [
+            ("title.png", "sha256, path", f"{digest}, title.png"),
+            (" title.png", "path,sha256", f" title.png,{digest}"),
+            ("end ", "path,sha256", f"end ,{digest}"),
+            (" title.png", "sha256, path", f'{digest}, " title.png"'),
+        ]:
+            with self.subTest(member=member, header=header):
+                archive = self.zip([(member, b"image")])
+                listed = self.text(f"{header}\n{row}\n", "manifest.csv")
+                self.assertTrue(self.report(archive, listed)[0]["ok"])
+
+    def test_a_report_round_trips_spaces_in_file_names(self):
+        archive = self.zip([(" title.png", b"left"), ("title.png", b"right"), ("end ", b"tail")])
+        _, listed = self.report(archive)
+        result, _ = self.report(archive, listed)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["unchanged"], 3)
+
     def test_every_file_with_its_checksum_and_duplicates(self):
         found, _ = self.report(self.zip([("b/two.txt", b"same"), ("one.txt", b"same"), ("three.bin", b"\0\1")]))
         self.assertEqual([entry["path"] for entry in found["files"]], ["b/two.txt", "one.txt", "three.bin"])

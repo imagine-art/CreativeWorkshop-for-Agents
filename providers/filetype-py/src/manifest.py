@@ -73,6 +73,9 @@ def read_manifest(path):
         if "path" not in heading or not algorithm:
             raise ValueError(f"a CSV manifest needs the columns path and one of {', '.join(ALGORITHMS)}")
         where, which = heading.index("path"), heading.index(algorithm)
+        # A space after the delimiter in the path heading signals a padded CSV column.
+        if table[0][where].startswith(" ") and where:
+            table = list(csv.reader(io.StringIO(text), skipinitialspace=True))
         try:
             rows = [(row[where], row[which]) for row in table[1:] if any(cell.strip() for cell in row)]
         except IndexError as exc:
@@ -81,7 +84,7 @@ def read_manifest(path):
         raise ValueError(f"the manifest uses {algorithm!r}; known are {', '.join(ALGORITHMS)}")
     listed = {}
     for name, digest in rows:
-        name, digest = _path(str(name).strip()), str(digest).strip().lower()
+        name, digest = _path(str(name)), str(digest).strip().lower()
         if listed.setdefault(name, digest) != digest:
             raise ValueError(f"the manifest lists {name!r} twice with different checksums")
     return algorithm, listed
