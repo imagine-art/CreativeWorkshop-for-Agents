@@ -95,6 +95,7 @@ bindings:
   - video.effects.fade@1
   - video.effects.frame-screen@1
   - video.effects.hide-areas@1
+  - video.effects.light-leak@1
   - video.encode.change-frame-rate@1
   - video.encode.compress@1
   - video.encode.fit-size@1
