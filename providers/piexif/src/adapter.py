@@ -27,6 +27,8 @@ from PIL import ExifTags, Image, ImageOps, JpegImagePlugin, PngImagePlugin
 EasyID3.RegisterTXXXKey("description", "Description")
 
 _IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"}
+_PNG_PICTURE = {b"IHDR", b"PLTE", b"tRNS", b"pHYs", b"IDAT", b"IEND"}      # pHYs is the print size
+_PNG_COLOUR = {b"cHRM", b"cICP", b"gAMA", b"iCCP", b"sRGB"}
 _AUDIO_EXTS = {"mp3", "flac", "ogg", "m4a", "mp4", "opus", "wav", "aiff"}
 _VIDEO_EXTS = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "ts"}
 
@@ -410,6 +412,25 @@ def _strip_pdf(src, out):
         return len(doc.pages)
 
 
+def _png_chunks(path):
+    """The parts of a PNG as (name, data). Pillow opens 16-bit colours as 8-bit, so edits copy these instead of the pixels."""
+    with open(path, "rb") as f:
+        f.seek(8)
+        while len(head := f.read(8)) == 8:
+            size, name = struct.unpack(">I4s", head)
+            yield name, f.read(size)
+            f.seek(4, os.SEEK_CUR)              # the checksum
+            if name == b"IEND":
+                return
+
+
+def _write_png(path, chunks):
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        for name, data in chunks:
+            PngImagePlugin.putchunk(f, name, data)
+
+
 def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     ext = os.path.splitext(src)[1].lower().lstrip(".") or "bin"
     out = os.path.join(out_dir, f"stripped.{ext}")
@@ -417,6 +438,18 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     if ext in _IMAGE_EXTS:
         with Image.open(src) as im:
             _require_single_frame(im)
+            if ext == "png" and im.format == "PNG":
+                if not (keep_orientation and im.getexif().get(ExifTags.Base.Orientation, 1) in range(2, 9)):
+                    im.load()                   # finds a damaged file
+                    kept = _PNG_PICTURE | (_PNG_COLOUR if keep_icc else set())
+                    _write_png(out, ((name, data) for name, data in _png_chunks(src) if name in kept))
+                    return out, ext, {"width": im.width, "height": im.height, "mode": im.mode}
+                # The turn below would save 16-bit colour and alpha channels at 8 bits.
+                _, header = next(_png_chunks(src))
+                depth, colour = header[8:10]
+                if depth == 16 and colour in (2, 4, 6):
+                    raise ValueError("Turning this 16-bit PNG would lose precision. Turn it in a 16-bit editor first, "
+                                     "or switch keep_orientation off to keep the stored pixels without the orientation tag.")
             icc = im.info.get("icc_profile") if keep_icc else None
             # Read this first: Pillow turns a TIFF, and drops its tag, as soon as the pixels load.
             turned = im.getexif().get(ExifTags.Base.Orientation, 1) >= 5 and (keep_orientation or im.format == "TIFF")
@@ -817,13 +850,18 @@ def _write_metadata(src, out_dir, s):
     if ext == "png":
         with Image.open(src) as im:
             _require_single_frame(im)
+            if im.format != "PNG":
+                raise ValueError(f"this is a {im.format} picture with the name of a PNG. Give it the right extension first")
             im.load()
             pnginfo = PngImagePlugin.PngInfo()
             tags = {"Title": title, "Author": author, "Copyright": copyright_str, "Description": description}
-            for key, value in (im.text | {k: v for k, v in tags.items() if v}).items():
-                pnginfo.add_text(key, value)
-            kept = {k: im.info[k] for k in ("exif", "dpi") if k in im.info}  # Pillow does not carry these over
-            im.save(out, format="PNG", pnginfo=pnginfo, **kept)
+            for key, value in tags.items():
+                if value:
+                    pnginfo.add_text(key, value)
+            replaced = tuple(key.encode() + b"\0" for key, value in tags.items() if value)
+            chunks = [(name, data) for name, data in _png_chunks(src)
+                      if not (name in (b"tEXt", b"zTXt", b"iTXt") and data.startswith(replaced))]
+            _write_png(out, chunks[:1] + [chunk[:2] for chunk in pnginfo.chunks] + chunks[1:])
             return out, "png", {"width": im.width, "height": im.height, "mode": im.mode}
 
     if ext in _AUDIO_EXTS:

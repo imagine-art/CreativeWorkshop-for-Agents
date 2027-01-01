@@ -350,6 +350,42 @@ class TestPiexifAdapter(unittest.TestCase):
             self.assertEqual(after.info["dpi"], before.info["dpi"])
             self.assertEqual(after.text["Author"], "Dana")
 
+    def test_png_edits_keep_16_bit_colours(self):
+        def png(*extra):
+            rows = b"".join(b"\0" + struct.pack(">12H", *range(row * 5000 + 1, row * 5000 + 13)) for row in range(3))
+            data = b"\x89PNG\r\n\x1a\n"
+            for name, body in ((b"IHDR", struct.pack(">2I5B", 4, 3, 16, 2, 0, 0, 0)), (b"gAMA", struct.pack(">I", 45455)),
+                               (b"pHYs", struct.pack(">2IB", 11811, 11811, 1)), *extra, (b"IDAT", zlib.compress(rows)), (b"IEND", b"")):
+                data += struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+            return data
+
+        orientation = Image.Exif()
+        orientation[274] = 6
+        turned = os.path.join(self.tmp.name, "sideways.png")
+        with open(turned, "wb") as f:
+            f.write(png((b"eXIf", orientation.tobytes()[6:])))
+        with self.assertRaisesRegex(ValueError, "16-bit PNG.*keep_orientation"):
+            adapter._strip_metadata(turned, self.tmp.name, True, True)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "stripped.png")))
+        unchanged, _, _ = adapter._strip_metadata(turned, self.tmp.name, True, False)
+        with open(unchanged, "rb") as f:
+            self.assertEqual(f.read(), png())
+
+        private = ((b"tEXt", b"Title\0Old"), (b"tEXt", b"Comment\0Kept"), (b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0<x/>"),
+                   (b"tIME", b"\7\xe8\1\2\3\4\5"))
+        src = os.path.join(self.tmp.name, "deep.png")
+        with open(src, "wb") as f:
+            f.write(png(*private))
+        tagged, _, _ = adapter._write_metadata(src, self.tmp.name, {"title": "Caf\u00e9 \u2713", "author": "Dana"})
+        with Image.open(tagged) as im:
+            self.assertEqual({key: str(value) for key, value in im.text.items()},
+                             {"Title": "Caf\u00e9 \u2713", "Author": "Dana", "Comment": "Kept", "XML:com.adobe.xmp": "<x/>"})
+        with open(tagged, "rb") as f:
+            self.assertIn(png()[8:-12][-60:], f.read())             # the stored pixels
+        stripped, _, _ = adapter._strip_metadata(tagged, self.tmp.name, True, True)
+        with open(stripped, "rb") as f:
+            self.assertEqual(f.read(), png())
+
     def test_metadata_edits_cannot_silently_drop_frames_or_pass_through(self):
         path = os.path.join(self.tmp.name, "animated.png")
         Image.new("RGB", (2, 2)).save(path, save_all=True, append_images=[Image.new("RGB", (2, 2), "red")])
