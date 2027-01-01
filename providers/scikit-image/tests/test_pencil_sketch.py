@@ -303,5 +303,66 @@ class PencilSketchTests(unittest.TestCase):
             self.assertIn("error", resp, f"expected error for {bad}")
 
 
+    def test_colored_light_hues_are_softer_and_ignore_hidden_transparency(self):
+        example = os.path.join(ROOT, "docs", "guides", "pencil-sketch")
+        with Image.open(os.path.join(example, "light-colours-input.png")) as source:
+            black = np.asarray(source.convert("RGBA")).copy()
+        hidden = black[..., 3] == 0
+        self.assertTrue(hidden.any())
+        self.assertTrue((black[hidden][:, :3] == 0).all())
+        white = black.copy()
+        white[hidden, :3] = 255
+
+        settings = {"style": "colored", "color_strength": 0.65, "paper": "none"}
+        im_black, props_black, _ = self._run_ok(self._save(black, "black.png"), settings)
+        im_white, props_white, _ = self._run_ok(self._save(white, "white.png"), settings)
+        self.assertEqual(im_black.mode, "RGB")
+        self.assertEqual(im_white.mode, "RGB")
+        a = np.asarray(im_black).astype(int)
+        b = np.asarray(im_white).astype(int)
+        np.testing.assert_array_equal(a, b)
+        self.assertEqual(props_black, props_white)
+        for y, x in ((0, 0), (0, -1), (-1, 0), (-1, -1)):
+            self.assertEqual(tuple(a[y, x]), (255, 255, 255))
+        self.assertTrue((a[0] == 255).all())
+        self.assertTrue((a[-1] == 255).all())
+        self.assertTrue((a[:, 0] == 255).all())
+        self.assertTrue((a[:, -1] == 255).all())
+
+        def stats(index):
+            x = index * 160
+            patch = a[40:200, x + 30:x + 130]
+            luma = patch @ np.array([0.2126, 0.7152, 0.0722])
+            chroma = patch.max(axis=2) - patch.min(axis=2)
+            return float(luma.mean()), float(chroma.mean())
+
+        # Yellow, pale pink and pale green come first; red, blue and dark blue follow.
+        for light in range(3):
+            light_luma, light_chroma = stats(light)
+            self.assertGreater(light_luma, 225.0)
+            for strong in range(3, 6):
+                strong_luma, strong_chroma = stats(strong)
+                self.assertGreater(light_luma, strong_luma + 50.0)
+                self.assertGreater(strong_chroma, light_chroma)
+
+        with Image.open(os.path.join(example, "light-colours-output.png")) as documented:
+            d = np.asarray(documented.convert("RGB")).astype(int)
+        self.assertEqual(d.shape, a.shape)
+        # Allow small differences between library versions for the committed illustration.
+        self.assertLessEqual(float(np.abs(d - a).mean()), 3.0)
+
+    def test_colored_translucent_content_remains_visible(self):
+        arr = np.empty((180, 240, 4), dtype=np.uint8)
+        arr[:, :120] = (0, 0, 255, round(255 * 0.4))
+        arr[:, 120:] = (255, 255, 255, round(255 * 0.4))
+        im, _, _ = self._run_ok(self._save(arr, "translucent.png"), {"style": "colored", "paper": "none"})
+        self.assertEqual(im.mode, "RGB")
+        a = np.asarray(im).astype(int)
+        blue = a[40:140, 30:90].mean(axis=(0, 1))
+        white = a[40:140, 150:210].mean(axis=(0, 1))
+        self.assertGreater(blue[2], blue[0] + 5)
+        self.assertGreater(float(white.mean()), float(blue.mean()) + 20.0)
+        self.assertGreater(float(a.min()), 0.0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,35 @@ cw run image.convert.pencil-sketch flowers.jpg --style colored --color_strength 
 
 A fully transparent image stops with an error. A flat single-colour image or a tiny photo (under 128 pixels) still renders cleanly and records a warning in `props.warnings`.
 
+## Light and pale colours with coloured pencil
+
+Coloured pencil uses muted pigment. Light hues, even a fully saturated one such as yellow, and pale hues such as light pink and light green come out very soft, close to the colour of the paper. Dark hues, and saturated hues with a darker tone such as red and blue, keep stronger colour and more visible hatching.
+
+This example uses a transparent background and no paper texture. The centre values in the table are RGB values.
+
+```sh
+bin/cw run image.convert.pencil-sketch docs/guides/pencil-sketch/light-colours-input.png --style colored --color_strength 0.65 --paper none -o light-colours-output.png
+```
+
+**Input**
+
+![Input swatches: yellow, pale pink, pale green, red, blue and dark blue](pencil-sketch/light-colours-input.png)
+
+**Coloured-pencil output**
+
+![Coloured-pencil result: very soft yellow and pale colours, with stronger red and blue](pencil-sketch/light-colours-output.png)
+
+| Swatch, left to right | Input RGB | Output centre RGB |
+| --- | --- | --- |
+| Yellow | 255, 255, 0 | 254, 254, 223 |
+| Pale pink | 255, 190, 210 | 245, 235, 238 |
+| Pale green | 190, 240, 190 | 245, 252, 245 |
+| Red | 220, 30, 30 | 190, 141, 141 |
+| Blue | 0, 0, 255 | 105, 105, 163 |
+| Dark blue | 20, 35, 120 | 138, 146, 191 |
+
+The transparent background becomes white paper regardless of the hidden colour stored in fully transparent pixels. Shaded areas vary across each swatch, so the table lists only the centre of each one.
+
 ## How it differs from nearby tools
 
 - `image.convert.coloring-page` produces clean, even-width pure black outlines on white paper with zero shading, designed to be printed and coloured in. `image.convert.pencil-sketch` preserves continuous tonal shading, directional pencil hatching, paper grain and optional coloured-pencil pigment.
