@@ -72,11 +72,46 @@ def _load(inp, out_dir):
     return _listen(_read(inp, out_dir))
 
 
+HOP = 512           # samples between two measurements of how much the sound changes
+
+
+def _for_rhythm(y, sr):
+    """Above 48 kHz the measurements lie so close together that beat tracking finds only every second beat."""
+    return (librosa.resample(y, orig_sr=sr, target_sr=48000), 48000) if sr > 48000 else (y, sr)
+
+
+def _exact_tempo(onset_envelope, sr, bpm):
+    """The tempo without the steps of a whole number of measurements between two beats, which lie 3 BPM apart at 128.
+
+    Over many beats such a step hardly matters, so the envelope is compared with itself ever more beats later, for as
+    long as it still matches. Music that changes its tempo stops matching early and keeps the estimate it has by then.
+    """
+    if not bpm > 0:
+        return 0.0
+    sound = onset_envelope - onset_envelope.mean()
+    count = len(sound)
+    alike = librosa.autocorrelate(sound) / np.arange(count, 0, -1)      # later comparisons have fewer pairs
+    beat, beats, best = 60 * sr / HOP / bpm, 1, None
+    while (beats + 1) * beat < count / 2:
+        middle = round(beats * beat)
+        low = max(1, middle - 1)
+        near = alike[low:middle + 2]
+        at = low + int(near.argmax())
+        left, top, right = alike[at - 1:at + 2]
+        if not (top > left and top >= right) or top < 0.5 * (best or 0) or top <= 0:
+            break
+        best = max(best or top, top)
+        beat = (at + (left - right) / (2 * (left - 2 * top + right))) / beats
+        beats *= 2
+    return 60 * sr / HOP / beat
+
+
 def analyze_beats(inp, s, out_dir):
-    y, sr = _load(inp, out_dir)
+    y, sr = _for_rhythm(*_load(inp, out_dir))
     tempo, beats = librosa.beat.beat_track(y=y, sr=sr, units="time")
     onsets = librosa.onset.onset_detect(y=y, sr=sr, units="time")
     bpm = float(np.asarray(tempo).reshape(-1)[0]) if np.asarray(tempo).size else 0.0
+    bpm = _exact_tempo(librosa.onset.onset_strength(y=y, sr=sr), sr, bpm)
     report = {
         "tempo_bpm": round(bpm, 2),
         "beats_sec": [round(float(t), 4) for t in beats],
@@ -92,13 +127,14 @@ def analyze_beats(inp, s, out_dir):
 
 
 def analyze_tempo(inp, s, out_dir):
-    y, sr = _load(inp, out_dir)
+    sound, rate = _load(inp, out_dir)
+    y, sr = _for_rhythm(sound, rate)
     onset_envelope = librosa.onset.onset_strength(y=y, sr=sr)
     # With no onsets librosa still returns its prior (about 120 BPM), so report 0 like beat tracking does.
     bpm = 0.0
     if onset_envelope.any():
-        bpm = float(librosa.feature.tempo(onset_envelope=onset_envelope, sr=sr)[0])
-    report = {"bpm": round(bpm, 2), "duration_sec": round(float(len(y) / sr), 3), "sample_rate": int(sr)}
+        bpm = _exact_tempo(onset_envelope, sr, float(librosa.feature.tempo(onset_envelope=onset_envelope, sr=sr)[0]))
+    report = {"bpm": round(bpm, 2), "duration_sec": round(float(len(sound) / rate), 3), "sample_rate": int(rate)}
     out = os.path.join(out_dir, "tempo.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)

@@ -129,6 +129,35 @@ class LibrosaTests(unittest.TestCase):
         tempo = self.invoke("audio.analyze.tempo@1", path=path)["result"]["outputs"]["tempo"]
         self.assertAlmostEqual(tempo["props"]["bpm"], 90, delta=3)
 
+    def drums(self, bpm, rate, seconds=20):
+        """A bass drum on every beat and a softer hi-hat halfway between two."""
+        sound, noise = np.zeros(rate * seconds), np.random.default_rng(1)
+        at = np.arange(rate // 10) / rate
+        bass = 0.7 * np.sin(2 * np.pi * 90 * at) * np.exp(-at * 40)
+        hat = 0.15 * noise.normal(size=len(at)) * np.exp(-at * 90)
+        for n in range(int(seconds * bpm / 30)):
+            start = round(n * 30 / bpm * rate)
+            hit = (hat if n % 2 else bass)[:len(sound) - start]
+            sound[start:start + len(hit)] += hit
+        path = os.path.join(self.tmp, f"drums-{bpm}-{rate}.wav")
+        soundfile.write(path, sound, rate)
+        return path
+
+    def test_tempo_is_exact_between_the_steps_of_the_analysis(self):
+        for bpm, rate in ((100, 44100), (128, 44100), (120, 16000)):
+            with self.subTest(bpm=bpm, rate=rate):
+                path = self.drums(bpm, rate)
+                self.assertAlmostEqual(self.report("audio.analyze.tempo@1", path)["bpm"], bpm, delta=0.1)
+                self.assertAlmostEqual(self.report("audio.analyze.beats@1", path)["tempo_bpm"], bpm, delta=0.1)
+
+    def test_recordings_at_192_khz_keep_every_beat(self):
+        path = self.drums(120, 192000)
+        beats = self.report("audio.analyze.beats@1", path)
+        self.assertAlmostEqual(beats["tempo_bpm"], 120, delta=0.1)
+        self.assertGreaterEqual(beats["beat_count"], 37)
+        tempo = self.report("audio.analyze.tempo@1", path)
+        self.assertEqual((tempo["sample_rate"], tempo["duration_sec"]), (192000, 20.0))
+
     def test_pitch_includes_all_frames(self):
         path = os.path.join(self.tmp, "long.wav")
         with wave.open(WAV) as src, wave.open(path, "wb") as dst:
