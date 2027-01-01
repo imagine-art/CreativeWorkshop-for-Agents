@@ -699,6 +699,17 @@ class Faces(unittest.TestCase):
     def test_no_faces_is_an_answer_not_an_error(self):
         self.assertEqual(ask(os.path.join(FIXTURES, "video", "clip.mp4"))["faces"], [])
 
+    def test_nobody_in_a_crowd_is_left_out(self):
+        face = cv2.imread(os.path.join(FIXTURES, "image", "face.png"))[50:140, 45:135]
+        crowd = np.tile(cv2.resize(face, (120, 120), interpolation=cv2.INTER_CUBIC), (12, 16, 1))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "crowd.avi")
+            video = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 8, crowd.shape[1::-1])
+            for _ in range(4):
+                video.write(crowd)
+            video.release()
+            self.assertEqual(ask(path)["count"], 192)
+
     def test_a_file_that_is_not_a_video_says_so(self):
         self.assertEqual(ask(os.path.join(FIXTURES, "text", "sample.txt"))["code"], "input.unreadable")
 
@@ -1066,6 +1077,120 @@ class MergeExposures(unittest.TestCase):
         self.assertIn("same colour profile", self.merge(tagged[0], self.bright)["message"])
         with open(self.merge(*tagged)["image"]["path"], "rb") as f:
             self.assertEqual(photos.profile(f.read()), icc)
+
+
+class DetectFaces(unittest.TestCase):
+    """Photos built from the public-domain face fixture: one face, a crowd, a close-up, a turned photo, a cutout and no face."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir = tmp.name
+        cls.photo = os.path.join(FIXTURES, "image", "face.png")
+        cls.face = cv2.imread(cls.photo)[50:140, 45:135]
+
+    def save(self, name, picture):
+        path = os.path.join(self.dir, name)
+        self.assertTrue(cv2.imwrite(path, picture))
+        return path
+
+    def run_detect(self, path, **settings):
+        out = tempfile.mkdtemp(dir=self.dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "image.analyze.detect-faces@1", "inputs": {"image": {"path": path}},
+            "settings": settings, "output_dir": out}}
+        reply = json.loads(subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER],
+                                          input=json.dumps(request) + "\n",
+                                          capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        if "error" in reply:
+            return reply["error"]["data"]
+        result = reply["result"]["outputs"]["faces"]
+        with open(result["path"], encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual(result["props"]["count"], report["count"])
+        self.assertEqual(len(report["faces"]), report["count"])
+        return report
+
+    def test_one_face_with_its_points_in_place(self):
+        report = self.run_detect(self.photo)
+        self.assertEqual((report["height"], report["width"]), cv2.imread(self.photo).shape[:2])
+        self.assertEqual(report["count"], 1)
+        face = report["faces"][0]
+        x, y, width, height = face["box"]
+        points = face["points"]
+        for px, py in points.values():
+            self.assertTrue(x <= px <= x + width and y <= py <= y + height)
+        self.assertLess(points["right_eye"][0], points["left_eye"][0])      # the person's own right is on our left
+        self.assertLess(points["right_mouth"][0], points["left_mouth"][0])
+        self.assertLess(points["right_eye"][1], points["nose"][1])
+        self.assertLess(points["nose"][1], points["right_mouth"][1])
+
+    def test_every_face_in_a_crowd_is_found_once_from_left_to_right(self):
+        rows, columns, step = 12, 16, 120
+        crowd = np.tile(cv2.resize(self.face, (step, step), interpolation=cv2.INTER_CUBIC), (rows, columns, 1))
+        faces = self.run_detect(self.save("crowd.png", crowd))["faces"]
+        middles = [(f["box"][0] + f["box"][2] / 2, f["box"][1] + f["box"][3] / 2) for f in faces]
+        cells = sorted((int(y // step), int(x // step)) for x, y in middles)
+        self.assertEqual(cells, [(row, column) for row in range(rows) for column in range(columns)])
+        self.assertEqual([f["id"] for f in faces], list(range(1, len(faces) + 1)))
+        for (before, _), (after, _) in zip(middles, middles[1:]):
+            self.assertGreaterEqual(after, before - 1)      # boxes are rounded to whole pixels
+
+    def test_a_face_that_fills_a_large_photo_is_found(self):
+        close = cv2.resize(self.face[25:63, 24:57], (1650, 1900), interpolation=cv2.INTER_CUBIC)
+        report = self.run_detect(self.save("close.png", close))
+        self.assertEqual(report["count"], 1)
+        x, y, width, height = report["faces"][0]["box"]
+        self.assertGreater(width, 1000)
+        self.assertGreater(height, 1200)
+        self.assertTrue(x >= 0 and y >= 0 and x + width <= 1650 and y + height <= 1900)
+
+    def test_a_face_cut_off_by_the_edge_stays_inside_the_picture(self):
+        picture = cv2.imread(self.photo)
+        whole = self.run_detect(self.photo)["faces"][0]
+        for cut in (60, 80):            # the face starts near 72, so the first cut leaves it whole
+            with self.subTest(cut=cut):
+                report = self.run_detect(self.save("edge.png", picture[:, cut:]))
+                self.assertEqual(report["count"], 1)
+                face = report["faces"][0]
+                x, y, width, height = face["box"]
+                self.assertAlmostEqual(x, max(0, whole["box"][0] - cut), delta=3)
+                self.assertTrue(y >= 0 and x + width <= report["width"] and y + height <= report["height"])
+                self.assertAlmostEqual(face["points"]["right_eye"][0], whole["points"]["right_eye"][0] - cut, delta=4)
+
+    def test_a_phone_photo_is_measured_the_way_it_is_seen(self):
+        upright = self.run_detect(self.photo)
+        turned = cv2.rotate(cv2.imread(self.photo), cv2.ROTATE_90_COUNTERCLOCKWISE)
+        data = cv2.imencode(".jpg", turned, [cv2.IMWRITE_JPEG_QUALITY, 98])[1].tobytes()
+        exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"
+        path = os.path.join(self.dir, "phone.jpg")
+        with open(path, "wb") as f:
+            f.write(data[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + data[2:])
+        report = self.run_detect(path)
+        self.assertEqual((report["width"], report["height"]), (upright["width"], upright["height"]))
+        self.assertEqual(report["count"], 1)
+        np.testing.assert_allclose(report["faces"][0]["box"], upright["faces"][0]["box"], atol=6)
+
+    def test_people_cut_out_of_a_picture_are_not_reported(self):
+        picture = cv2.imread(self.photo)
+        for alpha, count in ((0, 0), (255, 1)):
+            with self.subTest(alpha=alpha):
+                cutout = np.dstack([picture, np.full(picture.shape[:2], alpha, np.uint8)])
+                self.assertEqual(self.run_detect(self.save("cutout.png", cutout))["count"], count)
+
+    def test_confidence_decides_what_counts_as_a_face(self):
+        score = self.run_detect(self.photo)["faces"][0]["confidence"]
+        self.assertEqual(self.run_detect(self.photo, confidence=round(score - 0.02, 3))["count"], 1)
+        self.assertEqual(self.run_detect(self.photo, confidence=min(0.99, round(score + 0.02, 3)))["count"], 0)
+
+    def test_no_faces_is_an_answer_and_a_damaged_file_is_not(self):
+        report = self.run_detect(os.path.join(FIXTURES, "image", "landscape.png"))
+        self.assertEqual((report["count"], report["faces"]), (0, []))
+        broken = os.path.join(self.dir, "broken.png")
+        with open(broken, "wb") as f:
+            f.write(b"not a picture")
+        self.assertEqual(self.run_detect(broken)["code"], "input.unreadable")
 
 
 class ColorDrift(unittest.TestCase):

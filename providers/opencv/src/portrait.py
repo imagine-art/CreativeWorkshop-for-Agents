@@ -66,11 +66,11 @@ def _read_photo(path):
     return bgr, alpha, photos.profile(data)
 
 
-def _detect_faces(bgr, confidence, detector_factory):
+def _detect_faces(bgr, confidence, detector_factory, look=LOOK):
     """Detect faces and 5 facial landmarks (eyes, nose, mouth corners) in full-resolution pixel coordinates."""
     bgr_8 = _to_uint8(bgr)
     height, width = bgr_8.shape[:2]
-    scale = min(1.0, LOOK / max(width, height))
+    scale = min(1.0, look / max(width, height))
     small = (max(1, round(width * scale)), max(1, round(height * scale)))
     resized = bgr_8 if scale == 1.0 else cv2.resize(bgr_8, small, interpolation=cv2.INTER_AREA)
     detector = detector_factory(small, confidence)

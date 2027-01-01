@@ -11,6 +11,7 @@ PROVIDER, VERSION = "opencv", "4.11.0.86"
 LONG_SIDE = 960        # pictures are looked at this size: small enough to be quick, big enough for far faces
 GAP = 1.0              # seconds a face may vanish (a turned head, a hand) and still be the same face
 REACH = 2.5            # face widths a face may move between two looks
+CANDIDATES = 5000      # possible faces to weigh up before overlaps are removed: each face gives several, a crowd hundreds
 SHORTEST = 3           # sightings; anything seen less often is a mistake or a blink
 
 
@@ -28,7 +29,7 @@ def _detector(size, confidence):
         raise ProviderError("provider.missing-model", "the face model is not downloaded yet", "run: bin/cw add opencv")
     # OpenCV cannot open a Windows path with letters outside English, so give it the model instead of its path.
     return cv2.FaceDetectorYN.create("onnx", np.fromfile(model, np.uint8), np.empty(0, np.uint8),
-                                     size, confidence, 0.3, 200)
+                                     size, confidence, 0.3, CANDIDATES)
 
 
 def look(path, rate, confidence):
@@ -392,6 +393,21 @@ def brighten_faces(path, settings, out_dir):
                             "check the settings with: bin/cw describe image.adjust.brighten-faces") from exc
 
 
+def detect_faces(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import faces
+    import photos
+    import portrait
+    try:
+        return {"faces": faces.report(path, settings, out_dir, _detector)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "save the photo as an 8-bit or 16-bit PNG, JPEG or TIFF first") from exc
+
+
 def action_photo(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -422,6 +438,7 @@ def stack_focus(path, settings, out_dir, following):
 
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
+            "image.analyze.detect-faces": ("image", detect_faces),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
