@@ -44,6 +44,34 @@ class TestMarkitdownAdapter(unittest.TestCase):
             "output_dir": self.tmp.name,
         })["outputs"]["document"]["path"]
 
+    def test_a_pipe_inside_a_table_cell_does_not_start_a_new_column(self):
+        path = os.path.join(self.tmp.name, "pipes.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("<table><tr><th>a|b</th><th>c</th></tr><tr><td>1 | 2</td><td>3</td></tr></table>")
+        text = adapter._extract_markdown(path)
+        self.assertIn("| a\\|b | c |", text)
+        self.assertIn("| 1 \\| 2 | 3 |", text)
+
+    def test_a_pipe_in_a_nested_table_is_escaped_only_once(self):
+        path = os.path.join(self.tmp.name, "nested.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(r"<table><tr><th>A</th><th>B</th></tr><tr><td><table><tr><td>a|b</td></tr></table>"
+                    r"</td><td>c\|d</td></tr></table>")
+        text = adapter._extract_markdown(path)
+        self.assertIn(r"a\|b", text)
+        self.assertIn(r"c\\\|d", text)
+
+    def test_a_backslash_before_a_pipe_in_code_is_literal(self):
+        path = os.path.join(self.tmp.name, "code.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(r"<table><tr><th>Command</th><th>Text</th></tr>"
+                    r"<tr><td><code>a\|b</code></td><td>c\|d</td></tr>"
+                    r"<tr><td><table><tr><td><code>e\|f</code></td></tr></table></td><td>g|h</td></tr></table>")
+        text = adapter._extract_markdown(path)
+        self.assertIn(r"| `a\\|b` | c\\\|d |", text)
+        self.assertIn(r"`e\\|f`", text)
+        self.assertIn(r"| g\|h |", text)
+
     def test_exports_only_the_selected_sheet(self):
         for sheet, included, excluded in [("", "Banner", "Private"), ("Other", "Private", "Banner"),
                                           ("Other ", "Public", "Private")]:

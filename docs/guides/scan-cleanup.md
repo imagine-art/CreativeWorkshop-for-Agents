@@ -23,6 +23,14 @@ To make the result searchable, run OCR separately.
 bin/cw run document.ocr.searchable-pdf clean.pdf -o searchable.pdf
 ```
 
+To do it all in one step, use `document.scan.searchable-copy`. It cleans the scan, adds
+the searchable text and shrinks the file. The folder also gets the recognized text and a
+picture of the first page, so you can check both against the original.
+
+```sh
+bin/cw run document.scan.searchable-copy scan.pdf -o out/
+```
+
 ## Choosing the input
 
 - Start with the original image-only scan. Pages with text, vector drawings,
