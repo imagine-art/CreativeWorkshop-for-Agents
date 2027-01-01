@@ -57,6 +57,7 @@ image.composite.panorama: Stitch photos into a panorama
 image.composite.photo-mosaic: Make a photo mosaic from many small photos
 image.composite.text: Add text to an image
 image.convert.coloring-page: Turn a photo into a coloring page
+image.convert.maze: Turn a picture into a maze
 image.convert.paint-by-numbers: Turn a photo into a paint-by-numbers page
 image.convert.relief: Turn a photo into a 3D relief or lithophane
 image.enhance.low-light: Brighten a low-light photo

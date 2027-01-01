@@ -1,0 +1,19 @@
+capability: image.convert.maze
+version: 1.0.0
+summary: Turn a picture, logo or silhouette into a maze in its shape, with one way through and the solution, ready to print.
+inputs:
+  image: { type: Image, primary: true, description: "a clear shape on a see-through or plain background; a photo without one becomes a maze that fills the whole picture" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with the maze, then the maze with its solution" }
+  drawing: { type: Vector, description: "the maze as an SVG, for a poster or a worksheet of your own" }
+  solution: { type: Vector, description: "the same drawing with the way through in red" }
+settings:
+  squares: { type: integer, minimum: 8, maximum: 90, default: 30, description: "squares along the longer side; more squares show finer shapes and take longer to solve" }
+  difficulty: { type: string, enum: [easy, medium, hard], default: medium, description: "easy has a short way through and many small dead ends, hard has a long and winding way" }
+  seed: { type: integer, minimum: 1, maximum: 9999, default: 1, description: "another number gives another maze in the same shape" }
+  shape: { type: string, enum: [auto, whole], default: auto, description: "auto leaves out a see-through or plain background, whole fills the picture to its edges, see-through places too" }
+  holes: { type: boolean, default: false, description: "leave out places inside the shape that have the colour of the background, such as the middle of a ring; see-through places are left out anyway" }
+  tint: { type: boolean, default: false, description: "show the colours of the picture palely behind the maze" }
+  answer: { type: boolean, default: true, description: "add the page with the solution to the PDF" }
+  paper: { type: string, enum: [a4, a5, letter], default: a4, description: "the page is turned the way that gives the larger maze" }
+deterministic: true
