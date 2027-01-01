@@ -52,6 +52,21 @@ class PdfLinksTests(unittest.TestCase):
         )
         return json.loads(proc.stdout.splitlines()[0])
 
+    def test_unparseable_uri_does_not_hide_other_links(self):
+        urls = ["https://one.example/path", "https://[company/", "https://[::1]/docs"]
+        with fitz.open() as doc:
+            page = doc.new_page()
+            for i, uri in enumerate(urls):
+                page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(10, 20 + i * 40, 120, 40 + i * 40),
+                                  "uri": uri})
+            doc.save(self.pdf_path)
+        out = self._invoke({"kind": "all"})["result"]["outputs"]["links"]
+        with open(out["path"], encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual([item["uri"] for item in report["links"]], urls)
+        self.assertEqual(report["external_count"], 3)
+        self.assertEqual(report["unique_domains"], ["one.example", "[::1]"])
+
     def test_extracts_all_links_and_anchor_text(self):
         resp = self._invoke({"kind": "all", "include_anchor_text": True})
         out = resp["result"]["outputs"]["links"]

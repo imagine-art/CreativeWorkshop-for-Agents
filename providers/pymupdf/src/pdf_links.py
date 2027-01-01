@@ -99,7 +99,11 @@ def extract_links(inp_path, settings, out_dir):
                 if is_external:
                     external_count += 1
                     if uri:
-                        parsed = urlparse(uri)
+                        try:
+                            parsed = urlparse(uri)
+                        except ValueError:
+                            # Keep the original link in the report even when it has no usable host.
+                            continue
                         host = (parsed.netloc or "").lower()
                         if host and host not in seen_domains:
                             seen_domains.add(host)
