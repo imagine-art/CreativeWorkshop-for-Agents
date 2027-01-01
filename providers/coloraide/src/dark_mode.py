@@ -15,6 +15,12 @@ def _fit_srgb(oklch_color):
     return Color(fitted.to_string(hex=True))
 
 
+def _contrast(color, surface):
+    """The contrast people see: a see-through colour is blended with the surface behind it first."""
+    shown = Color(Color.layer([color, surface]).to_string(hex=True)) if color.alpha() < 1 else color
+    return shown.contrast(surface, method="wcag21")
+
+
 def _surface_reference(direction, surface_lightness):
     if direction == "to-dark":
         l_surf = _clamp(surface_lightness, 0.08, 0.30)
@@ -25,27 +31,27 @@ def _surface_reference(direction, surface_lightness):
 
 
 def _tune_contrast(l_init, c_val, h_val, alpha, surface, min_contrast, direction):
-    """Adjust OKLCH lightness so the sRGB-fitted colour reaches min_contrast against surface."""
+    """Adjust OKLCH lightness so the displayed colour reaches min_contrast against surface, or comes as near as it can."""
     def make(lightness):
         cand = Color("oklch", [_clamp(lightness, 0.0, 1.0), c_val, h_val], alpha)
         return _fit_srgb(cand)
 
     current = make(l_init)
-    if current.contrast(surface, method="wcag21") >= min_contrast:
+    if _contrast(current, surface) >= min_contrast:
         return current
 
     # Search toward lighter (in dark mode) or darker (in light mode)
     go_lighter = direction == "to-dark"
-    lo = l_init if go_lighter else 0.02
-    hi = 0.98 if go_lighter else l_init
+    lo = l_init if go_lighter else 0.0
+    hi = 1.0 if go_lighter else l_init
     best = make(hi if go_lighter else lo)
-    if best.contrast(surface, method="wcag21") < min_contrast:
+    if _contrast(best, surface) < min_contrast:
         return best
 
     for _ in range(18):
         mid = (lo + hi) / 2.0
         cand = make(mid)
-        ratio = cand.contrast(surface, method="wcag21")
+        ratio = _contrast(cand, surface)
         if ratio >= min_contrast:
             best = cand
             if go_lighter:
@@ -81,7 +87,7 @@ def convert_palette(
 
     surface = _surface_reference(direction, surface_lightness)
     l_surf = surface.convert("oklch")["lightness"]
-    swatches = []
+    swatches, missed = [], []
 
     for color, meta in entries:
         ok = color.convert("oklch")
@@ -127,7 +133,10 @@ def convert_palette(
 
         rgb = [int(round(_clamp(ch, 0.0, 1.0) * 255)) for ch in out_color.coords()]
         hex_code = out_color.to_string(hex=True)
-        ratio = round(float(out_color.contrast(surface, method="wcag21")), 2)
+        seen = _contrast(out_color, surface)
+        ratio = math.floor(seen * 100 + 1e-9) / 100      # 4.499 must not read as 4.5
+        if role != "surface" and seen < min_contrast:
+            missed.append(f"{hex_code} ({ratio:g}:1)")
         swatch = {
             "hex": hex_code,
             "rgb": rgb,
@@ -135,8 +144,8 @@ def convert_palette(
             "source_hex": src_hex,
             "contrast": ratio,
         }
-        if alpha < 0.999:
-            swatch["alpha"] = round(alpha, 4)
+        if out_color.alpha() < 1:       # as the hex code has it, so both show the same colour
+            swatch["alpha"] = round(out_color.alpha(), 4)
         if preserve_names and isinstance(meta, dict):
             if "name" in meta:
                 swatch["name"] = meta["name"]
@@ -144,4 +153,9 @@ def convert_palette(
                 swatch["share"] = meta["share"]
         swatches.append(swatch)
 
-    return swatches, surface.to_string(hex=True)
+    warnings = []
+    if missed:
+        more = f" and {len(missed) - 5} more" if len(missed) > 5 else ""
+        warnings.append(f"no lightness gives these colours a contrast of {min_contrast:g}:1 at their opacity, so they are as near "
+                        f"as they can be: {', '.join(missed[:5])}{more}. Make see-through colours more solid, or lower min_contrast")
+    return swatches, surface.to_string(hex=True), warnings

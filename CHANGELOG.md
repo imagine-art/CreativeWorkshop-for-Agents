@@ -19,7 +19,7 @@
 - Compressing, converting, trimming, resizing and other changes to the picture of a video keep all its sound tracks and subtitles. Tools that leave one out now say so.
 - `document.convert.markup` keeps every column of CSV files that use semicolons or tabs, as Excel saves them in many countries. It used to drop part of the table.
 - Mixing loud tracks no longer cuts their peaks off flat, which crackles. Mixes that fit are the same as before.
-- `color.palette.dark-mode` saves colours that really reach `min_contrast`. Rounding to a hex code left some just below it, while the file said they passed.
+- `color.palette.dark-mode` saves colours that really reach `min_contrast`. Rounding to a hex code left some just below it, and see-through colours were measured as if they were solid, while the file said they passed.
 - Setup works from PowerShell 7 on Windows.
 - Reverb, echo and chorus no longer cut the peaks of loud music off flat, which crackles.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
