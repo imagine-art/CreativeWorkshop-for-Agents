@@ -281,6 +281,41 @@ class LinocutTests(unittest.TestCase):
         self.assertGreater(luma(a["image"])[:, :30].mean(), 170, "transparent parts are bare paper")
         self.fails(self.save(np.zeros((20, 20, 4), np.uint8), "empty.png"), message="fully transparent")
 
+    def test_black_ink_keeps_blue_and_white_contrast(self):
+        arr = np.full((160, 240, 3), 255, np.uint8)
+        arr[:, :120] = (0, 0, 255)
+        r = self.ok(self.save(arr), {"inks": "#000000", "paper": "#ffffff", "texture": 0})
+        a = r["image"]
+        self.assertGreater(float(a[20:140, 140:220].mean() - a[20:140, 20:100].mean()), 100)
+        np.testing.assert_array_equal(a[..., 0], a[..., 1])
+        np.testing.assert_array_equal(a[..., 0], a[..., 2])
+
+    def test_uniform_translucent_picture_keeps_print_and_template(self):
+        arr = np.full((160, 240, 3), 255, np.uint8)
+        arr[:, :120] = (0, 0, 255)
+        cut = np.dstack([arr, np.full((160, 240), 102, np.uint8)])
+        src = self.save(cut, "translucent.png")
+        opaque = self.save(arr, "opaque.png")
+        for settings in ({}, {"style": "woodcut"}, {"colors": 3}):
+            with self.subTest(settings=settings):
+                r = self.ok(src, settings)
+                ref = self.ok(opaque, settings)
+                np.testing.assert_array_equal(r["template"], ref["template"])
+                self.assertGreater(r["props"]["ink"], 0.3)
+                self.assertGreater(float((r["template"][20:140, 140:220] == 25).all(axis=-1).mean()), 0.8)
+                self.assertTrue((r["template"][20:140, 20:100] == 255).all())
+                a = r["image"].astype(float)
+                left = a[20:140, 20:100].mean(axis=(0, 1))
+                right = a[20:140, 140:220].mean(axis=(0, 1))
+                self.assertGreater(float(np.abs(left - right).max()), 10)
+
+        cut[:20] = 0
+        r = self.ok(self.save(cut, "cut.png"))
+        self.assertTrue((r["template"][:20] == 255).all())
+        for layer in r["layers"]:
+            self.assertTrue((layer[:20] == 255).all())
+        self.assertTrue((r["template"][20:, 140:220] == 25).all())
+
     def test_16_bit_cmyk_grayscale_palette_and_profiles(self):
         rgb = scene(180, 140)
         deep = os.path.join(self.tmp, "deep.tiff")

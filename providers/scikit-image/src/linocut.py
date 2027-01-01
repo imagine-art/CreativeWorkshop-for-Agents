@@ -111,10 +111,7 @@ def _prepare(rgb, alpha, detail):
     if hi - lo > 0.05:
         L = np.clip((L - lo) / (hi - lo), 0, 1)
     L = np.clip((L - 0.5) * 1.12 + 0.5, 0, 1)
-    a = None
-    if alpha is not None:
-        a = transform.resize(np.asarray(alpha, float), (h, w), anti_aliasing=True) if scale < 1 else np.asarray(alpha, float)
-    return small, L, a
+    return small, L
 
 
 def _orientation(L):
@@ -227,7 +224,7 @@ def _up(a, size):
     return np.asarray(Image.fromarray(np.asarray(a, np.float32), mode="F").resize((W, H), Image.BICUBIC))
 
 
-def _carve(L, alpha_small, s, rng):
+def _carve(L, s, rng):
     """Where the block keeps its ink, at working size times SS: solid darks, mid tones cut by gouge strokes."""
     h, w = L.shape
     unit = max(h, w) / 1000
@@ -249,8 +246,7 @@ def _carve(L, alpha_small, s, rng):
     ink = np.clip(_up((~paper_area).astype(float), size), 0, 1)
     ink = ink * (1 - _paint(gouges, (h, w), 1, 1))
     ink = np.maximum(ink, _paint(chisel, (h, w), 1, 1) * 0.9)
-    if alpha_small is not None:
-        ink = ink * np.clip(_up(alpha_small, size), 0, 1)      # transparent parts are cut away
+    # Transparency is applied at full size after carving and texturing, so translucent artwork stays visible.
     return ink, len(gouges), len(chisel), (dark_t, light_t)
 
 
@@ -344,19 +340,19 @@ def draw(rgb, alpha, settings, icc=None, dpi=None):
     notes = []
     visible = np.clip(rgb, 0, 1) if alpha is None else np.clip(rgb, 0, 1)[np.asarray(alpha) > 0]
     flat = bool(np.ptp(visible.reshape(-1, 3), axis=0).max() < 0.02)      # checked before smoothing, which bends borders
-    small, L, a_small = _prepare(rgb, alpha, s["detail"])
+    small, L = _prepare(rgb, alpha, s["detail"])
     if flat:
         level = float(color.rgb2lab(np.asarray(visible, float).reshape(1, -1, 3))[..., 0].mean() / 100)
         L = np.full_like(L, 0.1 if level < 0.55 else 0.95)
     rng = np.random.default_rng(7)
-    ink_small, gouges, chisels, (dark_t, light_t) = _carve(L, a_small, s, rng)
+    ink_small, gouges, chisels, (dark_t, light_t) = _carve(L, s, rng)
     ink = np.clip(_up(ink_small, (W, H)), 0, 1)
     unit = max(H, W) / 1000
     if s["style"] == "woodcut":
         grain = _wood_grain((H, W), unit, np.random.default_rng(5))
         ink = ink * (1 - 0.9 * grain * (ink > 0.3))
-        if alpha is not None:
-            ink = ink * np.clip(alpha, 0, 1)
+    if alpha is not None:
+        ink = np.where(alpha > 0, ink, 0.0)                # fully transparent parts are cut away
     block = ink.copy()                                  # what the block prints, before the ink texture
     ink_t = _ink_texture(ink, unit, np.random.default_rng(11), s["texture"])
     if alpha is not None:

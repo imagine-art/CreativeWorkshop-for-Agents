@@ -49,6 +49,7 @@ strokes and the cut-away areas show the paper through every layer.
 ## Limits
 
 Pictures longer than 1300 pixels are analysed on a reduced copy, and the strokes are then drawn at the
-original size. Transparent parts of a cut-out are treated as carved away and show the paper. A picture of one
+original size. Fully transparent parts of a cut-out are treated as carved away and show the paper. Translucent parts remain
+in the print as lighter ink, and the carving template keeps their shapes. A picture of one
 flat tone becomes solid ink or bare paper, depending on its lightness, and returns a warning. The result is an
 8-bit PNG. Colour profiles and print resolution are kept.
