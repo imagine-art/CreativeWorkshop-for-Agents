@@ -45,8 +45,9 @@ fusable: false
 
 bindings:
   - document.convert.markup@1
+  - document.extract.tracked-changes@1
 
-version: 0.1.6
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []
