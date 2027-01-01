@@ -25,6 +25,9 @@ import table_of_contents  # noqa: E402
 from fitz import mupdf
 from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pdf_links  # noqa: E402
+
 PROVIDER = "pymupdf"
 fitz.set_messages(stream=sys.stderr)    # MuPDF prints warnings about damaged files, which must not mix with the replies
 
@@ -2531,6 +2534,7 @@ HANDLERS = {
     "document.pdf.table-of-contents": table_of_contents.build,
     "document.scan.cleanup": scan_cleanup,
     "vector.convert.to-svg": vector_to_svg,
+    "document.extract.links": pdf_links.extract_links,
     "document.extract.attachments": extract_attachments,
 }
 

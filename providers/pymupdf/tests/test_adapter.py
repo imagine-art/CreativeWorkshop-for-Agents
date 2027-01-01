@@ -4126,6 +4126,8 @@ class MiniZineTests(AdapterTestCase):
         Image.new("RGB", (20, 20), "white").save(picture)
         self.assertIn("error", self.zine(picture))
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_pdf_links import PdfLinksTests  # noqa: E402,F401
 
 if __name__ == "__main__":
     unittest.main()
