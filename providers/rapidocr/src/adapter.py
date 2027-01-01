@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 import fitz
 import numpy as np
-from PIL import ExifTags, Image, ImageDraw, ImageOps
+from PIL import ExifTags, Image, ImageDraw, ImageOps, ImageStat
 from rapidocr_onnxruntime import RapidOCR
 
 _OCR = None
@@ -87,8 +87,38 @@ def _contrast(image, box):
     return round(float((light + 0.05) / (dark + 0.05)), 2)
 
 
+# The engine scales the short side of a picture up to 736 pixels before it looks for text, so a picture 1 pixel
+# wide would become 736 by 736,000 and need gigabytes. Past this much longer than wide (or wide than long), the
+# picture gets a margin of its own colour on the right or at the bottom: the boxes keep their place.
+MOST_STRETCH = 16
+
+
+def _not_too_thin(image_input):
+    if isinstance(image_input, np.ndarray):
+        picture = Image.fromarray(image_input)
+    elif isinstance(image_input, Image.Image):
+        picture = image_input
+    else:
+        with Image.open(image_input) as im:
+            if max(im.size) <= MOST_STRETCH * min(im.size):
+                return image_input
+            picture = im.convert("RGBA")
+    width, height = picture.size
+    if max(width, height) <= MOST_STRETCH * min(width, height):
+        return image_input
+    # Let the recognizer handle transparency as it does for ordinary pictures.
+    if "transparency" in picture.info or "A" in picture.getbands() and picture.getchannel("A").getextrema()[0] < 255:
+        picture = picture.convert("RGBA")
+    else:
+        picture = picture.convert("RGB")
+    side = -(-max(width, height) // MOST_STRETCH)
+    canvas = Image.new(picture.mode, (max(width, side), max(height, side)), tuple(ImageStat.Stat(picture).median))
+    canvas.paste(picture, (0, 0))
+    return np.asarray(canvas) if isinstance(image_input, np.ndarray) else canvas
+
+
 def _run_ocr(image_input, min_confidence):
-    result, _ = _engine()(image_input)
+    result, _ = _engine()(_not_too_thin(image_input))
     items = []
     if not result:
         return items
