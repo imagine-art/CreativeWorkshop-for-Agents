@@ -132,6 +132,58 @@ class PaletteTests(unittest.TestCase):
                                                                  "deep": "#ff0000", "Émeraude": "#2e8b57"})
         self.assertEqual((colors[1]["alpha"], report["not_read"]), (0.5, ["another value of --red"]))
 
+    def test_css_themes_that_keep_only_the_numbers_of_a_colour(self):
+        # shadcn/ui and Tailwind write a colour without its function, so that the page can add an opacity
+        colors, report = self.convert("""
+            :root { --background: 0 0% 100%; --primary: 222.2 47.4% 11.2%; --ring: 215 20.2% 65.1% / 0.5; --radius: 0.5rem;
+                    --brand: 37 99 235; --fill: 0.7 0.1 200; --color-link: 255 115 179; --link: var(--primary); --tint: var(--brand);
+                    --grid: 1 2 3; --shadow: 0 1px 3px; --color-steps: 100 400 900; --turn: 50% 50% 0 }
+            .dark { --background: 222 84% 4.9%; }
+            a { color: rgb(var(--brand) / 0.5); fill: oklch( var(--fill) ); }""", "css")
+        self.assertEqual({c["name"]: c["hex"] for c in colors}, {
+            "background": "#ffffff", "primary": "#0f172a", "ring": "#94a3b8", "brand": "#2563eb", "fill": "#40b1b7",
+            "color-link": "#ff73b3", "link": "#0f172a", "tint": "#2563eb"})
+        self.assertEqual(colors[2]["alpha"], 0.5)
+        self.assertEqual(report["not_read"], ["another value of --background"])
+
+    def test_css_distances_are_no_colours(self):
+        def read(css):
+            colors, report = self.convert(css, "css")
+            return {c["name"]: c["hex"] for c in colors}, report["not_read"]
+
+        self.assertEqual(read(":root { --card-padding: 0 5% 10%; --brand: #abc }"), ({"brand": "#aabbcc"}, []))
+        # the same numbers, and only the name or the use tells what they are
+        self.assertEqual(read(":root { --card-padding: 0 5% 10%; --card: 0 5% 10%; --inner: 0 5% 10%; --ring: 215 20% 65% } p { padding: var(--inner) }")[0],
+                         {"card": "#1b1818", "ring": "#94a3b8"})
+        self.assertEqual(read(":root { --card: 0 5% 10%; } p { color: hsl(var(--card)) }")[0], {"card": "#1b1818"})
+        self.assertEqual(read(":root { --gap-color: 0 0% 100% }")[0], {"gap-color": "#ffffff"})
+        # a first number that is not 0 can only be a hue, whatever the name says
+        self.assertEqual(read(":root { --space-blue: 222.2 47.4% 11.2%; --brand: #abc }"), ({"space-blue": "#0f172a", "brand": "#aabbcc"}, []))
+        self.assertEqual(read(":root { --background: 0 0% 100%; --ring-offset-color: var(--background); --brand: #abc }"),
+                         ({"background": "#ffffff", "ring-offset-color": "#ffffff", "brand": "#aabbcc"}, []))
+        self.assertEqual(read(":root { --inner: 0 5% 10%; --pad: var(--inner); --ring: 215 20% 65% } p { padding-left: var(--pad) }")[0], {"ring": "#94a3b8"})
+        # nothing in the file tells, so the report does
+        self.assertEqual(read(":root { --card: 0 5% 10%; --brand: #abc }"), ({"brand": "#aabbcc"}, ["--card: 0 5% 10%"]))
+
+    def test_css_mixes_with_a_colour_without_a_hue(self):
+        colors, _ = self.convert(""":root { --a: color-mix(in oklch, oklch(0.6 0.2 260), white); --b: color-mix(in oklch, oklch(0.6 0.2 260), oklch(1 0 0));
+            --c: color-mix(in hsl, black, hsl(200 80% 50%)); --d: color-mix(in hsl, hsl(0 0% 0%), hsl(200 80% 50%)) }""", "css")
+        self.assertEqual(colors[0]["hex"], "#98bffe")
+        self.assertEqual(colors[0]["hex"], colors[1]["hex"])
+        self.assertEqual(colors[2]["hex"], colors[3]["hex"])
+
+    def test_css_colours_made_from_others(self):
+        colors, report = self.convert("""
+            :root { --primary: 222.2 47.4% 11.2%; --solid: hsl(var(--primary)); --soft: hsl(var(--primary) / 0.25);
+                    --spare: rgb(var(--none, 0 128 0)); --mix: color-mix(in srgb, red, blue); --thin: color-mix(in srgb, red 30%, blue 20%);
+                    --fade: color-mix(in oklab, var(--solid) 40%, transparent); --both: light-dark(#fff, rgb(0 0 0)); --gap: calc(var(--x) * 2);
+                    --from: oklch(from var(--solid) l c h); --loop: hsl(var(--loop)); --odd: color-mix(red, blue) }""", "css")
+        found = {c["name"]: (c["hex"], c.get("alpha", 1)) for c in colors}
+        self.assertEqual(found, {"primary": ("#0f172a", 1), "solid": ("#0f172a", 1), "soft": ("#0f172a", 0.25), "spare": ("#008000", 1),
+                                 "mix": ("#800080", 1), "thin": ("#990066", 0.5), "fade": ("#0f172a", 0.4), "both": ("#ffffff", 1)})
+        self.assertEqual(report["not_read"], ["--from: oklch(from var(--solid) l c h)", "--loop: hsl(var(--loop))",
+                                              "--odd: color-mix(red, blue)"])
+
     def test_the_content_counts_and_not_the_ending(self):
         self.assertEqual(self.convert("GIMP Palette\n255 0 0\n", "ase")[1]["from"], "gpl")
         self.assertEqual(self.convert(ase(ILLUSTRATOR), "aco")[1]["from"], "ase")

@@ -190,6 +190,15 @@ def read_gpl(text):
              **({"alpha": round(int(row[4]) / 255, 4)} if row[4] and int(row[4]) < 255 else {})} for row in rows if row]
 
 
+COLOR_FUNCTIONS = r"(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)"
+NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?"
+BARE_HSL = re.compile(rf"({NUMBER})(?:deg)?[\s,]+({NUMBER})%[\s,]+{NUMBER}%\s*(?:/\s*{NUMBER}%?)?")
+LAYOUT = {"basis", "columns", "gap", "gutter", "height", "indent", "inset", "margin", "offset", "origin", "padding", "position", "radius",
+          "rows", "size", "space", "spacing", "translate", "width"}
+SPACES = {"lab": "lab", "oklab": "oklab", "lch": "lch", "oklch": "oklch", "hsl": "hsl", "hwb": "hwb", "srgb": "srgb",
+          "srgb-linear": "srgb-linear", "display-p3": "display-p3", "xyz": "xyz-d65", "xyz-d65": "xyz-d65", "xyz-d50": "xyz-d50"}
+
+
 def _read_css(text):
     """Every variable that holds a colour. When a dark theme sets one again, the first value counts."""
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
@@ -200,24 +209,140 @@ def _read_css(text):
             values[name] = value
         elif values[name] != value:
             again.append(name)
-    entries = []
+    # What a theme wraps around a variable that holds bare numbers, as in hsl(var(--primary))
+    wraps = {}
+    for function, name in re.findall(rf"(?<![\w-])({COLOR_FUNCTIONS})\(\s*var\(\s*--([\w-]+)\s*\)", text):
+        wraps.setdefault(name, function)
+    # Distances look the same: padding can also be 0 5% 10%. So see where a variable is used, and if the file keeps other colours like this.
+    lengths = {name for found in re.finditer(rf"(?<![\w-])(?:[a-z][a-z-]*)?(?:{'|'.join(sorted(LAYOUT))})[a-z-]*\s*:([^;{{}}]*)", text)
+               for name in re.findall(r"var\(\s*--([\w-]+)", found[1])}
+    for _ in range(20):                 # and the variables that those take their value from
+        lengths |= {link for name in lengths for link in re.findall(r"var\(\s*--([\w-]+)", values.get(name, ""))}
+    numbers = [(name, BARE_HSL.fullmatch(value)) for name, value in values.items()]
+    sure = any(found and (float(found[1]) or not float(found[2]) and not _is_length(name, lengths)) for name, found in numbers) or any(wraps.get(name) in ("hsl", "hsla") for name in values)
+    entries, unread = [], []
     for name in values:
-        color = _css_color(name, values, ())
+        color = _css_color(name, values, wraps, lengths, sure)
         if color:
             entries.append(entry_of(color, name=name))
+        elif re.match(COLOR_FUNCTIONS + r"\(", values[name]) or BARE_HSL.fullmatch(values[name]) and not _is_length(name, lengths):
+            unread.append(f"--{name}: {' '.join(values[name].split())[:60]}")
     found = {entry["name"] for entry in entries}
-    return entries, [f"another value of --{name}" for name in again if name in found]
+    return entries, [f"another value of --{name}" for name in again if name in found] + unread
 
 
-def _css_color(name, values, behind):
-    value = values[name]
-    link = re.fullmatch(r"var\(\s*--([\w-]+)\s*(?:,\s*(.+))?\)", value, re.DOTALL)
-    if link:
-        if link[1] in values and link[1] not in (*behind, name):
-            return _css_color(link[1], values, (*behind, name))
-        value = (link[2] or "").strip()
-    match = Color.match(value, fullmatch=True) if value else None
-    return Color(value) if match else None
+def _is_length(name, lengths):
+    """Whether a variable is for distances and not for a colour, by where it is used and by its name."""
+    words = set(re.split(r"[-_]", name.lower()))
+    return name in lengths or bool(words & LAYOUT) and not words & {"color", "colour"}
+
+
+def _css_color(name, values, wraps, lengths, sure):
+    value = _filled_in(f"var(--{name})", values)
+    if value is None:
+        return None
+    color = _css_value(value)
+    if color:
+        return color
+    # Themes for Tailwind keep only the numbers of a colour, such as 222.2 47.4% 11.2%, to add an opacity later.
+    length = _is_length(name, lengths)
+    while name not in wraps and (link := re.fullmatch(r"var\(\s*--([\w-]+)\s*\)", values.get(name, ""))):
+        name = link[1]          # named after another variable, whose use tells what its numbers mean
+    function = wraps.get(name)
+    parts = re.split(r"[\s,]+", value.partition("/")[0].strip())
+    if not function:
+        bare = BARE_HSL.fullmatch(value)
+        if bare and float(bare[1]):             # 0 is the only distance without a unit, so any other first number is a hue
+            function = "hsl"
+        elif length or _is_length(name, lengths):
+            return None
+        elif bare:
+            function = "hsl" if sure or not float(bare[2]) else None
+        elif "color" in re.split(r"[-_]", name) and re.fullmatch(r"\d{1,3}(?:(?:\s+|\s*,\s*)\d{1,3}){2}", value) \
+                and all(int(part) <= 255 for part in parts):
+            function = "rgb"
+    return _css_value(f"{function}({value})") if function and len(parts) == 3 else None
+
+
+def _filled_in(value, values, behind=()):
+    """The value with every var(--name, fallback) replaced, or None where one has no value or leads back to itself."""
+    while found := re.search(r"(?<![\w-])var\(", value):
+        end = _closing(value, found.end())
+        if end is None:
+            return None
+        name, comma, fallback = value[found.end():end].partition(",")
+        name = name.strip().removeprefix("--")
+        known = name in values and name not in behind
+        inner = _filled_in(values[name], values, (*behind, name)) if known else None
+        if inner is None and comma:
+            inner = _filled_in(fallback.strip(), values, behind)
+        if inner is None or len(value) > 5000:
+            return None
+        value = value[:found.start()] + inner + value[end + 1:]
+    return value
+
+
+def _closing(text, at):
+    """Where the bracket closes that opened just before this place."""
+    depth = 1
+    for index in range(at, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[index], 0)
+        if not depth:
+            return index
+    return None
+
+
+def _parts(text):
+    """The text between the commas that are not inside brackets."""
+    parts, depth = [""], 0
+    for letter in text:
+        depth += {"(": 1, ")": -1}.get(letter, 0)
+        if letter == "," and not depth:
+            parts.append("")
+        else:
+            parts[-1] += letter
+    return [part.strip() for part in parts]
+
+
+def _css_value(value):
+    """The colour a value means by itself, or None."""
+    value = value.strip()
+    call = re.match(r"(color-mix|light-dark)\(", value)
+    if call:
+        if _closing(value, call.end()) != len(value) - 1:
+            return None
+        parts = _parts(value[call.end():-1])
+        if call[1] == "light-dark":             # the light theme, as with a variable that is set twice
+            return _css_value(parts[0]) if len(parts) == 2 else None
+        return _css_mix(parts)
+    try:
+        return Color(value) if value and Color.match(value, fullmatch=True) else None
+    except ValueError:
+        return None
+
+
+def _css_mix(parts):
+    """color-mix(in oklab, red 30%, blue): what the two colours leave out of 100% is see-through."""
+    way = re.fullmatch(r"in\s+([\w-]+)(?:\s+(shorter|longer|increasing|decreasing)\s+hue)?", parts[0])
+    if len(parts) != 3 or not way or way[1] not in SPACES:
+        return None
+    colors, shares = [], []
+    for part in parts[1:]:
+        share = re.match(rf"({NUMBER})%\s+", part) or re.search(rf"\s+({NUMBER})%$", part)      # before or after the colour
+        colors.append(_css_value(part[:share.start()] + part[share.end():] if share else part))
+        shares.append(float(share[1]) if share else None)
+    if None in colors or any(share is not None and not 0 <= share <= 100 for share in shares):
+        return None
+    if shares[0] is None:
+        shares[0] = 50 if shares[1] is None else 100 - shares[1]
+    if shares[1] is None:
+        shares[1] = 100 - shares[0]
+    whole = sum(shares)
+    if not whole:
+        return None
+    mixed = colors[0].mix(colors[1], shares[1] / whole, space=SPACES[way[1]], hue=way[2] or "shorter", premultiplied=True,
+                          powerless=True)           # white, gray and black have no hue, also when they are written with one
+    return mixed.set("alpha", mixed.alpha(nans=False) * min(1, whole / 100))
 
 
 # ---------------------------------------------------------------- writing
