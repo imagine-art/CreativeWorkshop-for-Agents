@@ -1,4 +1,5 @@
 """Provider tests for qpdf adapter."""
+import hashlib
 import json
 import os
 import re
@@ -308,6 +309,207 @@ class QpdfTests(unittest.TestCase):
                     with open(reply["result"]["outputs"]["document"]["path"], "rb") as f:
                         files.append(f.read())
                 self.assertEqual(files[0], files[1])
+
+
+    def audit(self, path):
+        response = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.accessibility-audit@1", "settings": {},
+            "inputs": {"document": {"path": path, "format": "pdf"}},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }})[0]
+        if "error" in response:
+            return response["error"]["message"]
+        output = response["result"]["outputs"]["report"]
+        with open(output["path"], encoding="utf-8") as report:
+            data = json.load(report)
+        self.assertEqual(output["props"]["findings_count"], len(data["findings"]))
+        self.assertEqual(output["props"]["pages"], data["pages"])
+        return data
+
+    def audit_fixture(self):
+        return os.path.join(os.path.dirname(__file__), "fixtures", "accessibility-audit.pdf")
+
+    def audit_variant(self, change, name="variant.pdf"):
+        path = os.path.join(self.tmp, name)
+        with pikepdf.open(self.audit_fixture()) as pdf:
+            change(pdf)
+            pdf.save(path, fix_metadata_version=False)
+        return path
+
+    def test_accessibility_report_finds_exact_fields_and_is_read_only(self):
+        path = self.audit_fixture()
+        with open(path, "rb") as original:
+            before = hashlib.sha256(original.read()).digest()
+        data = self.audit(path)
+        self.assertEqual(data["pages"], 2)
+        self.assertEqual(data["document"], {"title_present": False, "title_source": None,
+                                            "language_present": False})
+        self.assertEqual(data["structure"]["figures_checked"], 2)
+        self.assertEqual(data["structure"]["missing_alternate_text"], 1)
+        self.assertTrue(data["structure"]["complete"])
+        self.assertEqual(data["forms"]["widgets_checked"], 1)
+        self.assertEqual(data["findings"], [
+            {"code": "missing_document_title"}, {"code": "missing_document_language"},
+            {"code": "missing_alternate_text", "page": 1, "role": "Figure", "element": 4},
+            {"code": "missing_form_label", "page": 1, "annotation": 1},
+        ])
+        self.assertEqual(data, self.audit(path))
+        with open(path, "rb") as original:
+            self.assertEqual(hashlib.sha256(original.read()).digest(), before)
+
+    def test_accessibility_report_accepts_xmp_title_alternate_text_and_terminal_field_label(self):
+        def fixed(pdf):
+            pdf.Root.Lang = pikepdf.String("en-US")
+            with pdf.open_metadata(set_pikepdf_as_editor=False, update_docinfo=False) as meta:
+                meta["dc:title"] = "Sample report"
+            pdf.Root.StructTreeRoot.K.K[0].K[1].Alt = pikepdf.String("Blue chart")
+            pdf.Root.AcroForm.Fields[0].TU = pikepdf.String("Contact name")
+        data = self.audit(self.audit_variant(fixed))
+        self.assertEqual(data["document"]["title_source"], "xmp")
+        self.assertEqual(data["findings"], [])
+        self.assertEqual(data["structure"]["figures_checked"], 2)
+        self.assertEqual(data["forms"]["widgets_checked"], 1)
+
+    def test_accessibility_report_does_not_treat_marked_flag_as_a_structure_tree(self):
+        for marked in (False, True):
+            path = os.path.join(self.tmp, f"marked-{marked}.pdf")
+            with pikepdf.new() as pdf:
+                pdf.add_blank_page()
+                pdf.Root.MarkInfo = pikepdf.Dictionary(Marked=marked)
+                pdf.Root.Lang = pikepdf.String("en")
+                pdf.docinfo["/Title"] = "Example"
+                pdf.save(path)
+            result = self.audit(path)
+            self.assertEqual(result["document"]["title_source"], "document_info")
+            self.assertFalse(result["structure"]["tree_present"])
+            self.assertFalse(result["structure"]["complete"])
+            self.assertEqual(result["structure"]["figures_checked"], 0)
+            codes = [f["code"] for f in result["findings"]]
+            self.assertIn("missing_structure_tree", codes)
+            self.assertEqual("not_marked_as_tagged" in codes, not marked)
+            self.assertNotIn("missing_alternate_text", codes)
+
+    def test_accessibility_report_resolves_role_chains_and_formula_replacement_text(self):
+        def change(pdf):
+            tree = pdf.Root.StructTreeRoot
+            tree.RoleMap.Chart = pikepdf.Name.CustomChart
+            tree.RoleMap.CustomChart = pikepdf.Name.Figure
+            first, second = tree.K.K[0].K[1], tree.K.K[1].K[1]
+            first.ActualText = pikepdf.String("Quarterly sales rose")
+            second.S = pikepdf.Name.Formula
+            second.Alt = pikepdf.String("  ")
+        result = self.audit(self.audit_variant(change))
+        self.assertTrue(result["structure"]["complete"])
+        self.assertEqual((result["structure"]["figures_checked"], result["structure"]["formulas_checked"]), (1, 1))
+        self.assertEqual([f for f in result["findings"] if f["code"] == "missing_alternate_text"],
+                         [{"code": "missing_alternate_text", "page": 2, "role": "Formula", "element": 8}])
+
+    def test_accessibility_report_marks_cyclic_tree_and_role_map_incomplete(self):
+        def change(pdf):
+            tree = pdf.Root.StructTreeRoot
+            tree.RoleMap.Chart = pikepdf.Name.Loop
+            tree.RoleMap.Loop = pikepdf.Name.Chart
+            tree.K.K[0].K.append(tree.K.K[0])
+        result = self.audit(self.audit_variant(change))
+        self.assertFalse(result["structure"]["complete"])
+        codes = [f["code"] for f in result["findings"]]
+        self.assertIn("repeated_structure_reference", codes)
+        self.assertIn("unresolved_structure_role", codes)
+
+    def test_accessibility_report_distinguishes_hidden_and_merged_widgets(self):
+        def change(pdf):
+            field = pdf.Root.AcroForm.Fields[0]
+            field.TU = pikepdf.String("Contact name")
+            group = pdf.make_indirect(pikepdf.Dictionary(T=pikepdf.String("Group"), TU=pikepdf.String("Group title")))
+            common = dict(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Widget,
+                          Rect=pikepdf.Array([20, 30, 70, 50]), FT=pikepdf.Name.Tx)
+            for label, flags, parent in ((None, 2, None), ("Your email", 4, None),
+                                          (None, 4, group), (None, pikepdf.String("bad"), None)):
+                widget = pdf.make_indirect(pikepdf.Dictionary(**common, T=pikepdf.String("field"), F=flags))
+                if label:
+                    widget.TU = pikepdf.String(label)
+                if parent is not None:
+                    widget.Parent = parent
+                    parent.Kids = pikepdf.Array([widget])
+                    pdf.Root.AcroForm.Fields.append(parent)
+                else:
+                    pdf.Root.AcroForm.Fields.append(widget)
+                pdf.pages[0].obj.Annots.append(widget)
+        result = self.audit(self.audit_variant(change))
+        self.assertEqual(result["forms"], {"widgets_checked": 3, "hidden_widgets_skipped": 1,
+                                          "missing_labels": 1, "complete": False})
+        self.assertIn({"code": "missing_form_label", "page": 1, "annotation": 4}, result["findings"])
+        self.assertIn({"code": "invalid_widget_flags", "page": 1, "annotation": 5}, result["findings"])
+
+    def test_accessibility_report_skips_zero_area_widgets(self):
+        def change(pdf):
+            field = pdf.Root.AcroForm.Fields[0]
+            field.TU = pikepdf.String("Contact name")
+            for name, kind, rect in (
+                ("point", pikepdf.Name.Sig, [0, 0, 0, 0]),
+                ("zero-width", pikepdf.Name.Tx, [10.5, 20, 10.5, 52]),
+                ("zero-height", pikepdf.Name.Tx, [10, 20.25, 25, 20.25]),
+                ("reversed", pikepdf.Name.Tx, [25, 52, 15, 20]),
+                ("blank-visible", pikepdf.Name.Tx, [15, 20, 25, 52]),
+                ("missing-rect", pikepdf.Name.Tx, None),
+                ("malformed-rect", pikepdf.Name.Tx, [0, 0, pikepdf.String("0"), 0]),
+                ("short-rect", pikepdf.Name.Tx, [0, 0, 0]),
+                ("boolean-rect", pikepdf.Name.Tx, [False, 0, 0, 0]),
+            ):
+                widget = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Widget,
+                    FT=kind, T=pikepdf.String(name), F=4))
+                if rect is not None:
+                    widget.Rect = pikepdf.Array(rect)
+                pdf.Root.AcroForm.Fields.append(widget)
+                pdf.pages[0].obj.Annots.append(widget)
+
+        path = self.audit_variant(change)
+        with open(path, "rb") as original:
+            before = hashlib.sha256(original.read()).digest()
+        result = self.audit(path)
+        self.assertEqual(result["forms"], {"widgets_checked": 7, "hidden_widgets_skipped": 0,
+                                           "missing_labels": 6, "complete": True})
+        self.assertEqual([f for f in result["findings"] if f["code"] == "missing_form_label"],
+                         [{"code": "missing_form_label", "page": 1, "annotation": n}
+                          for n in (5, 6, 7, 8, 9, 10)])
+        self.assertEqual(result, self.audit(path))
+        with open(path, "rb") as original:
+            self.assertEqual(hashlib.sha256(original.read()).digest(), before)
+
+    def test_accessibility_report_handles_malformed_metadata_and_unchecked_namespaces(self):
+        def change(pdf):
+            pdf.Root.Metadata = pdf.make_stream(b"not XML", Type=pikepdf.Name.Metadata, Subtype=pikepdf.Name.XML)
+            pdf.Root.StructTreeRoot.Namespaces = pikepdf.Array([])
+            pdf.Root.StructTreeRoot.K.K[0].K[1].NS = pikepdf.Dictionary()
+        result = self.audit(self.audit_variant(change))
+        self.assertFalse(result["document"]["title_present"])
+        self.assertFalse(result["structure"]["complete"])
+        codes = [f["code"] for f in result["findings"]]
+        self.assertIn("metadata_unreadable", codes)
+        self.assertIn("structure_namespaces_not_checked", codes)
+        self.assertIn("namespace_role_not_checked", codes)
+
+    def test_accessibility_report_marks_unmapped_roles_and_empty_trees_incomplete(self):
+        def unmapped(pdf):
+            del pdf.Root.StructTreeRoot.RoleMap["/Chart"]
+        result = self.audit(self.audit_variant(unmapped))
+        self.assertFalse(result["structure"]["complete"])
+        self.assertIn("unmapped_structure_role", [finding["code"] for finding in result["findings"]])
+
+        def empty(pdf):
+            pdf.Root.StructTreeRoot.K = pikepdf.Array([])
+        result = self.audit(self.audit_variant(empty, "empty.pdf"))
+        self.assertTrue(result["structure"]["tree_present"])
+        self.assertFalse(result["structure"]["complete"])
+        self.assertIn("empty_structure_tree", [finding["code"] for finding in result["findings"]])
+
+    def test_accessibility_audit_rejects_password_protected_pdf(self):
+        path = os.path.join(self.tmp, "locked.pdf")
+        with pikepdf.new() as pdf:
+            pdf.add_blank_page()
+            pdf.save(path, encryption=pikepdf.Encryption(owner="owner", user="reader", R=6))
+        self.assertIn("password-protected", self.audit(path))
 
 
 class LetterheadTests(unittest.TestCase):

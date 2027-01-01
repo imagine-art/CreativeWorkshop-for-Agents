@@ -542,6 +542,19 @@ def poster(inp, s, out_dir):
     return {"document": {"path": out, "format": "pdf", "props": {**props, "bytes": os.path.getsize(out)}}}
 
 
+def accessibility_audit(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import accessibility
+    out = os.path.join(out_dir, "accessibility-report.json")
+    with _open(inp) as pdf:
+        report = accessibility.audit(pdf)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    return {"report": {"path": out, "format": "json",
+                       "props": {"pages": report["pages"], "findings_count": report["findings_count"],
+                                 "bytes": os.path.getsize(out)}}}
+
+
 HANDLERS = {
     "document.pdf.attach": attach,
     "document.pdf.detach-attachments": remove_attachments,
@@ -552,6 +565,7 @@ HANDLERS = {
     "document.pdf.poster": poster,
     "document.pdf.letterhead": letterhead,
     "document.extract.annotations": extract_annotations,
+    "document.pdf.accessibility-audit": accessibility_audit,
 }
 
 

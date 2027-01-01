@@ -1,0 +1,9 @@
+capability: document.pdf.accessibility-audit
+version: 1.0.0
+summary: Check a PDF for missing document language and title, structural tags, alternate text on tagged figures and formulas, and accessible form labels before publishing.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  report: { type: Data, primary: true }
+settings: {}
+deterministic: true
