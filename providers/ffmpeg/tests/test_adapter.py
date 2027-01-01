@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_animatic import AnimaticFilmTests, AnimaticPlanTests  # noqa: E402,F401
 from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
 import areas  # noqa: E402
+import audiobook  # noqa: E402
 import camera  # noqa: E402
 import adapter  # noqa: E402
 import animatic  # noqa: E402
@@ -7069,6 +7070,149 @@ class BeforeAfterTests(VideoFixture):
             self.compare(red, moving)
         with self.assertRaisesRegex(adapter.Stop, "second file has no picture"):
             self.compare(self.film("a.mp4", "red"), self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=1"), True)
+
+
+class AudiobookTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def sound(self, name, hz, seconds, volume=0.1, rate=44100, channels=1):
+        path = os.path.join(self.dir, name)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=f={hz}:r={rate}:d={seconds}",
+                        "-af", f"volume={volume * 8}", "-ac", str(channels), path], check=True)
+        return path
+
+    def make(self, recordings, titles=None, cover=None, **settings):
+        if titles is not None:
+            path = os.path.join(self.dir, "titles.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(titles)
+            titles = path
+        settings["extra_audio"] = ",".join(recordings[1:])
+        return adapter.audio_generate_audiobook(recordings[0], settings, tempfile.mkdtemp(dir=self.dir), titles, cover)["audiobook"]
+
+    def samples(self, path, start, seconds, rate=8000):
+        raw = subprocess.run([FFMPEG, "-v", "error", "-i", path, "-map", "0:a", "-af", f"atrim=start={start}:duration={seconds}",
+                              "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+        return array.array("f", raw)
+
+    def pitch(self, path, start, seconds=0.5):
+        heard = self.samples(path, start, seconds)
+        return sum(a < 0 <= b for a, b in zip(heard, heard[1:])) / seconds
+
+    def test_different_recordings_become_one_book(self):
+        """Every kind of file, rate and channel count: a reader must hear each chapter at its own time."""
+        book = self.make([self.sound("a.mp3", 300, 2, rate=22050), self.sound("b.wav", 500, 3, rate=48000, channels=2),
+                          self.sound("c.flac", 700, 1.5), self.sound("d.ogg", 900, 2)], titles="One\nTwo = 2; #\n\nدریا\nFour\n", pause=1)
+        chapters = book["props"]["chapters"]
+        self.assertEqual([chapter["title"] for chapter in chapters], ["One", "Two = 2; #", "دریا", "Four"])
+        for chapter, hz in zip(chapters, (300, 500, 700, 900)):
+            self.assertAlmostEqual(self.pitch(book["path"], chapter["start"] + 0.4), hz, delta=6)
+        for chapter in chapters[1:]:
+            silence = self.samples(book["path"], chapter["start"] - 0.7, 0.5)
+            self.assertLess(max(map(abs, silence)), 0.001)
+        self.assertAlmostEqual(book["props"]["duration"], 11.5, delta=0.15)
+        stored = ChapterTests.read(self, book["path"])
+        self.assertEqual([title for *_, title in stored], ["One", "Two = 2; #", "دریا", "Four"])
+        for (start, _, _), chapter in zip(stored, chapters):
+            self.assertAlmostEqual(start, chapter["start"], delta=0.002)
+
+    def test_quiet_and_loud_chapters_are_brought_together(self):
+        recordings = [self.sound("quiet.wav", 400, 3, volume=0.01), self.sound("loud.wav", 400, 3, volume=0.5)]
+
+        def level(book, chapter):
+            heard = self.samples(book["path"], book["props"]["chapters"][chapter]["start"] + 1, 1)
+            return 20 * math.log10(math.sqrt(sum(x * x for x in heard) / len(heard)))
+
+        even, kept = self.make(recordings), self.make(recordings, even_out=False)
+        self.assertAlmostEqual(level(even, 0), level(even, 1), delta=0.5)
+        self.assertGreater(level(kept, 1) - level(kept, 0), 30)
+        louder = self.make(recordings, loudness=-14)
+        self.assertAlmostEqual(level(louder, 0) - level(even, 0), 5, delta=0.5)
+
+    def test_peaks_do_not_clip_and_silence_is_not_raised(self):
+        clap = os.path.join(self.dir, "clap.wav")       # quiet speech with one loud clap
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.04*sin(2*PI*400*t)+0.8*sin(2*PI*900*t)*between(t,2,2.002)':d=6",
+                        clap], check=True)
+        silent = os.path.join(self.dir, "silent.wav")
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "1", silent], check=True)
+        book = self.make([clap, silent])
+        self.assertGreater(book["props"]["chapters"][0]["gain_db"], 3)
+        self.assertLess(max(map(abs, self.samples(book["path"], 0, 6, 44100))), 1)
+        self.assertEqual(book["props"]["chapters"][1]["gain_db"], 0)
+
+    def test_the_cover_does_not_shorten_the_book(self):
+        cover = os.path.join(self.dir, "cover.png")
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=red@0:s=900x2000,format=rgba", "-frames:v", "1", cover], check=True)
+        book = self.make([self.sound("a.wav", 300, 2), self.sound("b.wav", 500, 2)], cover=cover, title="Tide", author="A. Writer", narrator="N. Reader")
+        self.assertAlmostEqual(book["props"]["duration"], 5.5, delta=0.1)
+        text = subprocess.run([FFMPEG, "-hide_banner", "-i", book["path"]], capture_output=True, text=True, encoding="utf-8").stderr
+        for part in (r"720x1600.*attached pic", r"title\s+: Tide", r"artist\s+: A\. Writer", r"composer\s+: N\. Reader", r"media_type\s+: 2"):
+            self.assertRegex(text, part)
+        pixel = subprocess.run([FFMPEG, "-v", "error", "-i", book["path"], "-map", "0:v", "-vf", "format=rgb24,crop=1:1:9:9", "-frames:v", "1",
+                                "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+        self.assertTrue(all(value > 250 for value in pixel[:3]), pixel[:3])       # white, where the picture was see-through
+
+    def test_what_does_not_fit_is_explained(self):
+        one, two = self.sound("a.wav", 300, 1), self.sound("b.wav", 500, 1)
+        notes = os.path.join(self.dir, "notes.txt")
+        with open(notes, "w", encoding="utf-8") as f:
+            f.write("no sound here")
+        for recordings, more, why in (([one, two], {"titles": "Only one\n"}, "1 chapter names, but there are 2"),
+                                      ([one, os.path.join(self.dir, "gone.wav")], {}, "recording 2 was not found"),
+                                      ([one, notes], {}, "recording 2 holds no sound"), ([one], {"cover": notes}, "cover cannot be read"),
+                                      ([one] * 201, {}, "up to 200 chapters")):
+            with self.subTest(why=why), self.assertRaisesRegex(adapter.Stop, why):
+                self.make(recordings, **more)
+
+    def test_a_damaged_chapter_is_not_cut_short_in_silence(self):
+        one, damaged = self.sound("a.wav", 300, 1), self.sound("b.flac", 500, 5)
+        with open(damaged, "r+b") as f:
+            f.truncate(os.path.getsize(damaged) * 6 // 10)
+        with self.assertRaisesRegex(adapter.Stop, r"recording 2 is damaged: only 2\.\d of its 5\.0 seconds"):
+            self.make([one, damaged])
+        for name in ("c.mp3", "c.m4a", "c.ogg", "c.opus", "c.aac", "c.aiff", "c.wma"):       # whole files of every kind pass
+            with self.subTest(name=name):
+                self.assertAlmostEqual(self.make([self.sound(name, 500, 5, rate=48000)])["props"]["duration"], 5, delta=0.12)
+        guess = "Duration: 00:01:40.00, start\n[mp3] Estimating duration from bitrate, this may be inaccurate"
+        self.assertIsNone(audiobook.missing(guess, 44100, 44100))
+
+    def film(self, name, *before_sound, sound=2, picture=4, more=()):
+        path = os.path.join(self.dir, name)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=s=160x120:r=25:d={picture}", *before_sound,
+                        "-f", "lavfi", "-i", f"sine=f=500:r=48000:d={sound}", "-map", "0", "-map", "1", *more, path], check=True)
+        return path
+
+    def test_the_picture_of_a_video_may_be_longer_than_its_sound(self):
+        for name in ("a.mp4", "a.mov", "a.mkv", "a.webm", "a.avi", "a.flv", "a.wmv", "a.ts"):
+            with self.subTest(name=name):
+                self.assertAlmostEqual(self.make([self.film(name)])["props"]["duration"], 2, delta=0.12)
+        for name in ("late.mp4", "late.mkv"):       # the sound begins after the picture
+            with self.subTest(name=name):
+                self.assertAlmostEqual(self.make([self.film(name, "-itsoffset", "1.5", picture=5)])["props"]["duration"], 2, delta=0.12)
+        slides = os.path.join(self.dir, "slides.flv")       # one picture a second
+        subprocess.run([FFMPEG, "-v", "error", "-i", self.film("slides.avi", picture=20), "-r", "1", slides], check=True)
+        self.assertAlmostEqual(self.make([slides])["props"]["duration"], 2, delta=0.15)
+        live = self.film("live.mp4", more=("-movflags", "frag_keyframe+empty_moov"))       # states no length for its tracks
+        self.assertAlmostEqual(self.make([live])["props"]["duration"], 2, delta=0.12)
+        cut = os.path.join(self.dir, "cut.mp4")     # shortened without a new export, so the old sound is still inside
+        subprocess.run([FFMPEG, "-v", "error", "-ss", "1", "-i", self.film("whole.mp4", sound=5, picture=8, more=("-g", "25")),
+                        "-c", "copy", cut], check=True)
+        self.assertAlmostEqual(self.make([cut])["props"]["duration"], 4, delta=0.15)
+
+    def test_a_damaged_video_is_still_refused(self):
+        for name, more in (("a.mp4", ("-movflags", "+faststart")), ("a.mkv", ()), ("a.flv", ())):
+            damaged = self.film(name, sound=4, picture=6, more=more)
+            with open(damaged, "r+b") as f:
+                f.truncate(os.path.getsize(damaged) * 4 // 10)
+            with self.subTest(name=name), self.assertRaisesRegex(adapter.Stop, "recording 1 is damaged"):
+                self.make([damaged])
+
+    def test_numbers_of_the_plan(self):
+        self.assertEqual(audiobook.spans([100, 50, 70], 10), [(0, 110), (110, 170), (170, 240)])
+        self.assertEqual([audiobook.common_rate(rates) for rates in ([8000], [22050, 44100], [44100, 96000], [37000])], [8000, 44100, 48000, 44100])
+        self.assertEqual([audiobook.gain(level, -19.0) for level in (-30.0, -10.0, -65.0, None)], [11.0, -9.0, 30.0, 0.0])
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

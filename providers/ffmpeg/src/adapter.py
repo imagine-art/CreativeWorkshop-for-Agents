@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unicodedata
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 import zlib
 from fractions import Fraction
 
@@ -26,6 +27,7 @@ from fontTools.ttLib import TTFont
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import animatic  # noqa: E402
 import areas as hiding  # noqa: E402
+import audiobook as books  # noqa: E402
 import bleep as bleeps  # noqa: E402
 import camera  # noqa: E402
 import color_look  # noqa: E402
@@ -4910,6 +4912,110 @@ def audio_edit_concat(inp, s, out_dir):
     return {"audio": _audio_out(out, "wav")}
 
 
+def audio_generate_audiobook(inp, s, out_dir, titles=None, cover=None):
+    recordings = [inp] + _split_paths(str(s.get("extra_audio") or ""))
+    if len(recordings) > books.MOST_CHAPTERS:
+        raise Stop("audio.too-many-chapters", f"an audiobook takes up to {books.MOST_CHAPTERS} chapters", "make it in two parts")
+    for number, recording in enumerate(recordings, 1):
+        if not os.path.isfile(recording):
+            raise Stop("audio.no-chapter", f"recording {number} was not found: {recording}", "check the paths in extra_audio")
+    with ThreadPoolExecutor(4) as pool:
+        infos = list(pool.map(_probe, recordings))
+    for number, info in enumerate(infos, 1):
+        if not info["has_audio"]:
+            raise Stop("audio.no-sound", f"recording {number} holds no sound: {os.path.basename(recordings[number - 1])}",
+                       "give a recording for every chapter")
+    if cover and not _probe(cover)["has_video"]:
+        raise Stop("audio.no-cover", "the cover cannot be read as a picture", "use a JPEG or PNG file")
+    names = [f"Chapter {number}" for number in range(1, len(recordings) + 1)]
+    if titles:
+        with open(titles, "rb") as f:
+            try:
+                names = books.read_titles(f.read(), len(recordings))
+            except ValueError as exc:
+                raise Stop("audio.chapter-names", str(exc), "write one name on each line, in the order of the recordings")
+    rate = books.common_rate([info["sample_rate"] for info in infos])
+    channels = 1 if all(info["channels"] == 1 for info in infos) else 2
+    sound = f"aresample={rate},aformat=sample_fmts=fltp:channel_layouts={'mono' if channels == 1 else 'stereo'}"
+
+    def measure(recording, info):
+        # Players jump to the chapter times, so count the samples: the length in an MP3 header can be a guess.
+        log = _run(["-i", recording, "-map", "0:a:0", "-af", f"{sound},ebur128=peak=true:framelog=quiet,"
+                    "astats=measure_perchannel=none:measure_overall=Number_of_samples", "-f", "null", "-"])
+        found = books.read_measurement(log)
+        lost = books.missing(log, found[0], rate)
+        if lost and books.several_tracks(log):      # a video may go on after its sound
+            own = books.sound_seconds(recording, log)
+            if own is not None:
+                lost = books.missing(log, found[0], rate, own)
+            # AVI and the like: nothing is cut off when the end is there. The last pictures may not count in it.
+            elif _measure(recording) > lost[1] - max(0.5, 3 / (info["fps"] or 25)):
+                lost = None
+        return found, lost
+
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        read = list(pool.map(measure, recordings, infos))
+    measured = [found for found, _ in read]
+    for number, ((samples, _, _), lost) in enumerate(read, 1):
+        if not samples:
+            raise Stop("audio.no-sound", f"recording {number} is empty: {os.path.basename(recordings[number - 1])}",
+                       "record this chapter again or leave it out")
+        if lost:
+            raise Stop("audio.damaged", f"recording {number} is damaged: only {lost[0]:.1f} of its {lost[1]:.1f} seconds can be read",
+                       "export or copy it again; to use the part that is left, convert it with audio.format.convert first")
+    target, even = float(s.get("loudness", -19.0)), bool(s.get("even_out", True))
+    gains = [books.gain(loudness, target) if even else 0.0 for _, loudness, _ in measured]
+    chapters = books.spans([samples for samples, _, _ in measured], round(float(s.get("pause", 1.5)) * rate))
+    out = os.path.join(out_dir, "audiobook.m4a")
+    with tempfile.TemporaryDirectory(dir=out_dir) as folder:
+        notes = os.path.join(folder, "tags.txt")
+        with open(notes, "w", encoding="utf-8", newline="\n") as f:
+            f.write(books.tags(str(s.get("title") or "Audiobook"), str(s.get("author") or ""), str(s.get("narrator") or ""),
+                               list(zip(names, chapters)), rate))
+        args = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "f32le", "-ar", str(rate), "-ac", str(channels), "-i", "-", "-f", "ffmetadata", "-i", notes]
+        if cover:
+            picture = os.path.join(folder, "cover.jpg")
+            # A see-through picture gets white behind it, because the cover is stored as a JPEG.
+            _run(["-i", cover, "-filter_complex",
+                  "[0:v:0]scale=w='min(1600,iw)':h='min(1600,ih)':force_original_aspect_ratio=decrease,setsar=1,format=rgba,"
+                  "split[a][b];[a]drawbox=c=white:t=fill:replace=1[white];[white][b]overlay=format=auto,format=yuvj420p",
+                  "-frames:v", "1", "-q:v", "3", picture])
+            args += ["-i", picture, "-map", "0:a", "-map", "2:v", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+        else:
+            args += ["-map", "0:a"]
+        kilobits = books.KILOBITS[str(s.get("quality", "normal"))] * channels
+        args += ["-map_metadata", "1", "-map_chapters", "1", "-c:a", "aac", "-b:a", f"{kilobits}k", "-movflags", "+faststart", out]
+        # One chapter after the other goes straight to the encoder, so a long book needs no room for copies.
+        with open(os.path.join(folder, "ffmpeg.log"), "w+b") as log:
+            encoder = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+            try:
+                for recording, (samples, _, peak), change, (start, end) in zip(recordings, measured, gains, chapters):
+                    steps = [sound, f"volume={change}dB"] if change else [sound]
+                    if change and peak is not None and peak + change > books.CEILING_DB:
+                        steps.append(f"alimiter=limit={10 ** (books.CEILING_DB / 20):.5f}:level=disabled:latency=1")
+                    # Exactly the counted samples and then the pause, so that no chapter drifts.
+                    steps += [f"atrim=end_sample={samples}", f"apad=whole_len={end - start}"]
+                    subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", recording, "-map", "0:a:0",
+                                    "-af", ",".join(steps), "-f", "f32le", "-"], stdout=encoder.stdin, stderr=log, check=True)
+                encoder.stdin.close()
+                encoder.wait()
+            finally:
+                if encoder.poll() is None:
+                    encoder.kill()
+                    encoder.wait()
+            if encoder.returncode:
+                log.seek(0)
+                raise RuntimeError("ffmpeg failed: " + log.read()[-800:].decode("utf-8", "replace"))
+    if abs(_probe(out)["duration"] - chapters[-1][1] / rate) > 0.1:
+        raise RuntimeError("the audiobook does not have the length of its chapters")
+    made = _audio_out(out, "m4a")
+    made["props"].update(chapters=[{"title": name, "start": round(start / rate, 3), "gain_db": change}
+                                   for name, (start, _), change in zip(names, chapters, gains)],
+                         has_cover=bool(cover), bytes=os.path.getsize(out))
+    return {"audiobook": made}
+
+
 def audio_mix_tracks(inp, s, out_dir):
     extras = _split_paths(str(s.get("extra_audio") or ""))
     tracks = [inp] + (extras if extras else [inp])
@@ -5704,6 +5810,7 @@ HANDLERS = {
     "audio.format.channels": ("audio", audio_format_channels),
     "audio.format.convert": ("audio", audio_format_convert),
     "audio.format.resample": ("audio", audio_format_resample),
+    "audio.generate.audiobook": ("audio", audio_generate_audiobook),
     "audio.master.compress": ("audio", audio_master_compress),
     "audio.master.eq": ("audio", audio_master_eq),
     "audio.master.limit": ("audio", audio_master_limit),

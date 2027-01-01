@@ -1,0 +1,19 @@
+capability: audio.generate.audiobook
+version: 1.0.0
+summary: Make one audiobook file from recorded chapters, with chapter names, a cover and an even loudness.
+inputs:
+  audio: { type: Audio, primary: true, description: "the recording of the first chapter" }
+  titles: { type: Text, optional: true, description: "one chapter name on each line, in order; without it, they are Chapter 1, Chapter 2 and so on" }
+  cover: { type: Image, optional: true, description: "the picture that players show" }
+outputs:
+  audiobook: { type: Audio, primary: true, description: "an M4A file with chapters" }
+settings:
+  extra_audio: { type: string, default: "", description: "comma-separated paths to the recordings of the chapters that follow, in order" }
+  title:       { type: string, default: "Audiobook" }
+  author:      { type: string, default: "" }
+  narrator:    { type: string, default: "" }
+  pause:       { type: number, minimum: 0.0, maximum: 10.0, default: 1.5, description: "seconds of silence between chapters" }
+  even_out:    { type: boolean, default: true, description: "bring every chapter to the same loudness" }
+  loudness:    { type: number, minimum: -30.0, maximum: -12.0, default: -19.0, description: "the loudness for even_out, in LUFS; a higher number is louder" }
+  quality:     { type: string, enum: [small, normal, high], default: normal, description: "small is enough for speech, high suits music" }
+deterministic: true
