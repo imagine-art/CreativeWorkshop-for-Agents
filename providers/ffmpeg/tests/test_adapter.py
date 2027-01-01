@@ -4260,6 +4260,23 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertGreater(sum(frame) / len(frame), 60)
         self.assertIn("result", self.invoke("video.generate.audiogram@1", "audio", voice))
 
+    def test_subtitle_conversion_keeps_the_reading_apart_from_its_word(self):
+        def converted(text, ext, fmt):
+            path = os.path.join(self.tmp, f"ruby.{ext}")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            out = self.invoke("video.subtitle.convert@1", "subtitle", path, {"format": fmt})["result"]["outputs"]["subtitle"]["path"]
+            with open(out, encoding="utf-8") as f:
+                return f.read()
+
+        vtt = "WEBVTT\n\n00:01.000 --> 00:02.000\n<ruby>kanji<rt>kana</rt></ruby> and <ruby>a<rt>ei</ruby>\n"
+        srt = "1\n00:00:01,000 --> 00:00:02,000\n<ruby>kanji<rt>kana</rt></ruby> and <ruby>a<rt></rt></ruby>\n"
+        for fmt in ("srt", "vtt", "ass"):
+            with self.subTest(fmt=fmt):
+                self.assertIn("kanji(kana) and a(ei)", converted(vtt, "vtt", fmt))
+                self.assertIn("kanji(kana) and a", converted(srt, "srt", fmt))
+                self.assertNotIn("()", converted(srt, "srt", fmt))
+
     def test_subtitle_convert_and_unsupported_error(self):
         vtt = self.invoke("video.subtitle.convert@1", "subtitle", self.srt, {"format": "vtt"})
         with open(vtt["result"]["outputs"]["subtitle"]["path"], encoding="utf-8") as f:

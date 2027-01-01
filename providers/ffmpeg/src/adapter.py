@@ -2176,6 +2176,10 @@ _CAPTION_COMMANDS = {
     ".vtt": r"</?[a-z][^<>]*>|<[\d:.]+>", ".ass": _ASS_COMMANDS, ".ssa": _ASS_COMMANDS}
 
 
+# The reading written above a word. Without its tags it would run into the word, so it goes in brackets.
+_RUBY_READING = re.compile(r"<rt(?:[.\s][^<>\n]*)?>([^<\n]*[^<\s][^<\n]*)(?:</rt>|(?=</ruby>))", re.IGNORECASE)
+
+
 def _without_drawings(text):
     """ASS text without its vector drawings, which other subtitle formats would show as letters and numbers."""
     def line(found):
@@ -2204,6 +2208,8 @@ def _free_characters(text):
 def _shield_captions(text, ext, shields):
     """Hide the characters that a caption shows but FFmpeg would take for commands."""
     commands, hidden = re.compile(f"({_CAPTION_COMMANDS[ext]})", re.IGNORECASE), str.maketrans(shields)
+    if ext in (".srt", ".vtt"):
+        text = _RUBY_READING.sub(r"(\1)", text)
 
     def character(entity):
         # html.unescape also accepts prefixes of unknown names and malformed numbers.
