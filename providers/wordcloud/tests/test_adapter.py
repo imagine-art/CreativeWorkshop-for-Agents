@@ -82,12 +82,21 @@ class Counting(Files):
         self.assertEqual(self.read("answer\nGood bread\nGood tea", "in.csv")[1]["from"], "text")
         self.assertEqual(self.read("We met at 10: 30 people came.\nIt was fine.\nAll left.")[1]["from"], "text")
 
+    def test_decimal_commas(self):
+        for text, name in (("bread: 12,5\ntea: 3,5", "in.txt"), ("bread;12,5\ntea;3,5", "in.csv"), ("Brot;Menge\nbread;12,5\ntea;3,5", "in.csv"), ('bread,"12,5"\ntea,"3,5"', "in.csv"), ("bread\t12,5\ntea\t3,5", "in.csv"),
+                           ("bread: 12.5\ntea: 3.5", "in.txt"), ("bread,12.5\ntea,3.5", "in.csv")):
+            self.assertEqual(self.read(text, name)[0], {"bread": 12.5, "tea": 3.5}, text)
+        self.assertEqual(self.read("a: 1.200\nb: 1,250\nc: 0,5")[0], {"a": 1200, "b": 1.25, "c": 0.5})     # c decides
+        self.assertEqual(self.read("a: 1,200\nb: 2,250.5\nc: 3")[0], {"a": 1200, "b": 2250.5, "c": 3})
+
     def test_mistakes(self):
         self.assertIn("rye: many", self.stops("list.unclear", self.read, "bread: 1\nrye: many\ntea: 3"))
         self.stops("list.unclear", self.read, "bread: 1\nrye: -2\ntea: 3")
         self.stops("list.unclear", self.read, "bread, 1,200\nrye, 3\ntea, 2")
         self.stops("table.unclear", self.read, "a,b\nbread,1\nrye,1.2.3", "in.csv")
-        self.stops("table.unclear", self.read, "a;b\nbread;1\nrye;1,5", "in.csv")
+        self.stops("table.unclear", self.read, "a;b\nbread;1\nrye;1,5,5", "in.csv")
+        for text, name in (("bread: 12,5\ntea: 3.5", "in.txt"), ("bread;12,5\ntea;1,200.5", "in.csv")):
+            self.assertIn("12,5", self.stops("amounts.mixed", self.read, text, name))
         self.stops("table.columns", self.read, "a,b\nbread,1,200", "in.csv")
         self.stops("words.none", self.read, "")
         self.stops("words.none", self.read, "the and of the")
