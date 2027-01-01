@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `3d.print.mold` makes a two-part mould of a 3D model to print, for casting it in silicone, wax, soap, plaster or chocolate.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
 - Splitting a recording into MP3 parts gives parts without a gap at the start, and no broken last file. WAV, FLAC and MP3 parts are cut at the exact sample, where they could be up to a tenth of a second off.
