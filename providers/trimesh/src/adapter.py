@@ -2,12 +2,14 @@
 import json
 import math
 import os
+import re
 import sys
 
 import fast_simplification
 import manifold3d
 import numpy as np
 import trimesh
+from lxml import etree
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -66,8 +68,44 @@ def _paint_as_texture(mesh):
         baseColorTexture=skin.material.image, metallicFactor=0.0))
 
 
+# Turns a Collada model that stands on z or x so that it stands on y, like GLB and OBJ.
+TO_Y_UP = {b"Z": [[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]],
+           b"X": [[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]}
+
+
+def _load_scene(path):
+    scene = trimesh.load_scene(path)
+    if path.lower().endswith(".dae"):       # the reader does not look at the direction the file calls up
+        with open(path, "rb") as f:
+            up = re.search(rb"up_axis>\s*([XZ])_UP", f.read())
+        if up:
+            scene.apply_transform(TO_Y_UP[up[1]])
+    return scene
+
+
+def _missing_pictures(path):
+    """The pictures a Collada model names that are not there. The reader leaves them out without a word."""
+    if not path.lower().endswith(".dae"):
+        return []
+    # Match the Collada reader's support for large coordinate arrays.
+    with open(path, "rb") as stream:
+        root = etree.parse(stream, etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True))
+    images = []
+    for item in root.findall(".//{*}image/{*}init_from"):
+        name = item.findtext("{*}ref", item.text or "").strip()
+        if name:
+            images.append(name)
+    files, missing = trimesh.resolvers.FilePathResolver(path), []
+    for name in dict.fromkeys(images):
+        try:
+            files.get(name)
+        except Exception:
+            missing.append(name)
+    return missing
+
+
 def _load_mesh(path):
-    return _flatten_scene(trimesh.load_scene(path))
+    return _flatten_scene(_load_scene(path))
 
 
 def _flatten_scene(scene):
@@ -390,7 +428,7 @@ def mesh_decimate(inp, s, out_dir):
     if keep is not None and not (0 < float(keep) <= 1):
         raise ValueError("keep must be between 0 and 1")
 
-    scene = trimesh.load_scene(inp)
+    scene = _load_scene(inp)
     parts = _scene_parts(scene)
     if not parts:
         raise ValueError("3D scene contains no mesh geometry")
@@ -550,9 +588,9 @@ def _offset(value):
 def _solid(path, name, filename, scale=1.0, move=(0.0, 0.0, 0.0)):
     """The model as a closed solid whose corners carry their colour, so that cut edges are coloured too."""
     mesh = _load_mesh(path)
-    painted = mesh.visual.kind is not None
     if mesh.visual.kind == "texture":
-        mesh.visual = mesh.visual.to_color()
+        _color_corners_by_material(mesh)
+    painted = mesh.visual.kind is not None
     shape = _welded(mesh)
     if not (shape.is_watertight and shape.is_winding_consistent):
         raise ValueError(f"{filename}: the {name} model is not a closed solid, so it has no inside to join or cut. "
@@ -653,8 +691,14 @@ def invoke(params):
         raise LookupError(cap)
     primary = "image" if cap == "image.convert.relief" else "mesh"
     others = {name: item["path"] for name, item in params["inputs"].items() if name != primary}
-    return {"outputs": HANDLERS[cap](params["inputs"][primary]["path"],
-                                     params.get("settings") or {}, params["output_dir"], **others)}
+    outputs = HANDLERS[cap](params["inputs"][primary]["path"],
+                            params.get("settings") or {}, params["output_dir"], **others)
+    missing = [name for item in params["inputs"].values() for name in _missing_pictures(item["path"])]
+    if missing:
+        next(iter(outputs.values()))["props"].setdefault("warnings", []).append(
+            f"The model was read without {len(missing)} of its pictures, such as {missing[0][:100]!r}. "
+            "Export it as GLB, which holds its pictures, to keep them.")
+    return {"outputs": outputs}
 
 
 def describe(_params):
