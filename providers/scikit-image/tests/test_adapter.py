@@ -1364,6 +1364,33 @@ class SurfaceMapTests(AdapterTestCase):
         deep = self.maps(self.dome(), strength=10)["normal"].astype(int)
         self.assertGreater(deep[128, 170, 0], plain[128, 170, 0] + 15)
 
+    def test_the_colour_under_clear_pixels_makes_no_relief(self):
+        import numpy as np
+        y, x = np.mgrid[:128, :128] / 127 * 2 - 1
+        leaf = (x * x + y * y) < 0.6                                       # a shape on a clear background
+        shade = (np.clip(self.dome(128), 0, 1) * 255).astype(np.uint8)
+        made = {}
+        for name, hidden in (("black", 0), ("white", 255), ("magenta", (255, 0, 255))):
+            rgba = np.zeros((128, 128, 4), np.uint8)
+            rgba[..., :3] = hidden
+            rgba[leaf, :3] = shade[leaf, None]
+            rgba[..., 3] = leaf * 255
+            path = os.path.join(self.tmp, f"leaf-{name}.png")
+            Image.fromarray(rgba, "RGBA").save(path)
+            reply = self.invoke("material.texture.maps@1", {"strength": 4}, path)
+            made[name] = {k: np.asarray(Image.open(v["path"])).astype(int) for k, v in reply["result"]["outputs"].items()}
+        for name in ("white", "magenta"):
+            for kind in ("normal", "height"):
+                tolerance = 2 if kind == "normal" else 2 * 257
+                self.assertLessEqual(abs(made[name][kind] - made["black"][kind]).max(), tolerance, (name, kind))
+        corner = made["black"]["normal"][:12, :12]                        # clear and far from the shape: flat
+        self.assertLessEqual(abs(corner - (128, 128, 255)).max(), 3)
+
+    def test_a_fully_clear_picture_is_refused(self):
+        path = os.path.join(self.tmp, "clear.png")
+        Image.new("RGBA", (64, 64), (200, 40, 40, 0)).save(path)
+        self.assertIn("fully transparent", self.invoke("material.texture.maps@1", {}, path)["error"]["message"])
+
     def test_a_larger_photo_of_the_same_texture_looks_the_same(self):
         small, large = self.maps(self.dome(128), smooth=0)["normal"], self.maps(self.dome(512), smooth=0)["normal"]
         for at in ((32, 64), (64, 90), (80, 50)):

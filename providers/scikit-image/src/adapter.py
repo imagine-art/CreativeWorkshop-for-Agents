@@ -513,7 +513,15 @@ def analyze_compare(inp, s, out_dir):
 def texture_maps(inp, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
     import surface_maps
-    rgb, _ = _load_rgb(inp)
+    rgb, alpha = _load_rgb(inp)
+    if alpha is not None:
+        # What is under a fully transparent pixel cannot be seen, and files keep anything there. Lay the texture on
+        # the average colour it shows, so that no hidden colour makes relief and the clear parts come out flat.
+        alpha = np.asarray(alpha, dtype=float)[..., None]
+        if not alpha.any():
+            raise ValueError("the picture is fully transparent, so there is no relief to find in it")
+        shown = (rgb * alpha).sum(axis=(0, 1)) / alpha.sum()
+        rgb = rgb * alpha + shown * (1 - alpha)
     return surface_maps.write(rgb, s, out_dir)
 
 
