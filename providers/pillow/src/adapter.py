@@ -1232,6 +1232,8 @@ def _plain_text(text):
             char = " "
         elif char in "\r\v\f\x85" or kind in ("Zl", "Zp"):
             char = "\n"
+        elif char in "\u200c\u200d" and kept and "\u0900" <= kept[-1] <= "\u097f":
+            pass  # says how two Hindi letters join
         elif kind == "Cf" or "\ufe00" <= char <= "\ufe0f":  # the last ones only pick a style, as after an emoji
             char = ""
         kept.append(char)

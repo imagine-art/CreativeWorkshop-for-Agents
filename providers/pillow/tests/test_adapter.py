@@ -15,8 +15,9 @@ import tempfile
 import unittest
 import zipfile
 import zlib
+from unittest import mock
 
-from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageStat, features
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_sheet_panels import SheetPanelsTest  # noqa: E402,F401
@@ -1740,7 +1741,7 @@ class Adapter(unittest.TestCase):
         path = os.path.join(self.dir, "words.txt")
         photo = self.png("photo.png", Image.new("RGB", (300, 200)))
         for text, missing in (("Hello, it\u2019s 50% off!\nBye", None), ("Hi \u062e\u0648\u0634", "\u062e\u0648\u0634"),
-                              ("Caf\u00e9 \u6b22\u8fce", "'\u6b22\u8fce'"), ("\u0928\u092e\u0938\u094d\u0924\u0947", "\u0928\u092e")):
+                              ("Caf\u00e9 \u6b22\u8fce", "'\u6b22\u8fce'"), ("\u0928\u092e\u0938\u094d\u0924\u0947 \u6b22\u8fce", "'\u6b22\u8fce'")):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             typeset = self.call({"method": "invoke", "params": {
@@ -1784,6 +1785,44 @@ class Adapter(unittest.TestCase):
         font = ImageFont.load_default(size=40)
         box = ImageDraw.Draw(Image.new("L", (1, 1))).multiline_textbbox((0, 0), "Cafe", font=font)
         self.assertEqual(plain[0][0], (round(box[2]) - round(box[0]), round(box[3]) - round(box[1])))
+
+    def drawn(self, text, size=80):
+        """Only the words, black on white."""
+        path = os.path.join(self.dir, "words.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "design.typeset.text-image", "settings": {"size": size, "padding": 0, "color": "#000000"},
+            "inputs": {"text": {"path": path}}, "output_dir": self.dir}})[0]
+        self.assertIn("result", reply, reply)
+        return _open_copy(reply["result"]["outputs"]["image"]["path"]).convert("L")
+
+    @unittest.skipUnless(features.check("raqm"), "this computer has no FriBidi library")
+    def test_hindi_letters_join_and_stand_in_their_places(self):
+        ka, ki = self.drawn("\u0915"), self.drawn("\u0915\u093f")
+        # The short i is typed after its letter and stands on the left of it, with a hook above.
+        self.assertGreater(ki.width, ka.width + 10)
+        low = ka.height // 2
+        for side, same in ((ki.width - ka.width, True), (0, False)):
+            letter = ki.crop((side, ki.height - low, side + ka.width, ki.height))
+            apart = ImageStat.Stat(ImageChops.difference(letter, ka.crop((0, ka.height - low, ka.width, ka.height)))).mean[0]
+            self.assertEqual(apart < 12, same, f"{apart} at {side}")
+        # Two letters become one sign, and a joiner that asks for another sign is kept.
+        self.assertLess(self.drawn("\u0915\u094d\u0937").width, self.drawn("\u0915\u0937").width * 0.7)
+        self.assertNotEqual(self.drawn("\u0930\u094d\u200d\u092f").tobytes(), self.drawn("\u0930\u094d\u092f").tobytes())
+        for text in ("\u0939\u093f\u0928\u094d\u0926\u0940", "\u092c\u0921\u093c\u0940 \u091b\u0942\u091f \u20b9499, Caf\u00e9"):
+            for capability in ("image.composite.text", "image.composite.watermark"):
+                box, count = self.ink(capability, {"text": text, "color": "#000000", "stroke_width": 0, "opacity": 1})
+                self.assertGreater(count, 100, f"{capability}: {text}")
+
+    def test_hindi_is_refused_where_its_letters_cannot_be_joined(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        import image_inputs
+        with mock.patch.object(image_inputs.features, "check", lambda name: name != "raqm"):
+            with self.assertRaisesRegex(ValueError, "cannot be joined on this computer.*Install the FriBidi library"):
+                image_inputs._text_font(20, "Sale \u0915\u093f")
+            self.assertEqual(image_inputs._text_font(20, "Caf\u00e9").getname()[0], "Noto Sans")
+            self.assertEqual(image_inputs._text_font(20, "Cafe").getname(), ImageFont.load_default(20).getname())
 
     def ink(self, capability, settings, size=(200, 100)):
         """The box that holds every dark pixel drawn on a white picture, and how many there are."""

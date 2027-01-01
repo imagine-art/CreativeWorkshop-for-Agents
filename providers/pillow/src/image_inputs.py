@@ -6,7 +6,7 @@ import unicodedata
 from array import array
 from contextlib import contextmanager
 
-from PIL import ExifTags, Image, ImageFont
+from PIL import ExifTags, Image, ImageFont, features
 
 NOTO_SANS = os.path.join(os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files"), "NotoSans.ttf")
 
@@ -147,13 +147,16 @@ def _missing(font, text):
 
 
 def _text_font(size, text):
-    """Pillow's own font, or Noto Sans for text with a letter that it lacks, such as an accent."""
+    """Pillow's own font, or Noto Sans for text with a letter that it lacks, such as an accent or Hindi."""
     font = ImageFont.load_default(size=size)
     if _missing(font, text):
         font = ImageFont.truetype(NOTO_SANS, size)
-        # It has Hindi letters too, but Pillow cannot join them here.
-        missing = _missing(font, text) + [c for c in dict.fromkeys(text) if "DEVANAGARI" in unicodedata.name(c, "")]
+        missing = _missing(font, text)
         if missing:
             raise ValueError(f"the built-in fonts cannot draw these characters: {''.join(missing)[:20]!r}. "
-                             "Use Latin, Greek or Cyrillic letters, digits and basic punctuation")
+                             "Use Latin, Greek, Cyrillic or Hindi letters, digits and basic punctuation")
+        # Hindi letters join, and some change places. Pillow does this only with FriBidi, a library of the computer.
+        if not features.check("raqm") and any("DEVANAGARI" in unicodedata.name(c, "") for c in text):
+            raise ValueError("Hindi letters cannot be joined on this computer, so the words would be wrong. "
+                             "Install the FriBidi library, or use Latin, Greek or Cyrillic letters")
     return font
