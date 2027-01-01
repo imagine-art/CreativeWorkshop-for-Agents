@@ -36,6 +36,7 @@ bindings:
   - image.animated.extract-frames@1
   - image.animated.assemble@1
   - image.animated.color-adjust@1
+  - image.animated.retime@1
   - animation.sprite.pack@1
   - animation.sprite.unpack@1
   - color.profile.inspect@1
@@ -78,7 +79,7 @@ bindings:
   - design.brand.apply-kit@1
   - material.texture.channel-pack@1
 
-version: 0.5.1
+version: 0.5.2
 status: experimental
 license: Apache-2.0           # this adapter; Pillow itself is MIT-CMU
 maintainers: []

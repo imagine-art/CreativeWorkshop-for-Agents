@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `image.animated.retime` makes an animated GIF, WebP or PNG faster or slower, plays it backwards, cuts out a part or changes how often it repeats.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
 - Fading and trimming MP3 and AAC recordings that do not store their length work. Before, a fade-out could silence the last seconds or do nothing, and a trim near the end could be refused.
