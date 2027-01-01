@@ -12,6 +12,7 @@ current folder) and never outside it.
 import contextlib
 import difflib
 import json
+import math
 import os
 import shutil
 import sys
@@ -111,8 +112,8 @@ class MCP:
     def handle_line(self, line):
         try:
             message = json.loads(line)
-        except ValueError:
-            return _rpc_error(None, -32700, "Parse error: the message is not valid JSON")
+        except (ValueError, RecursionError):       # RecursionError: nested too deeply to read
+            return _rpc_error(None, -32700, "Parse error: the message is not valid JSON or is nested too deeply")
         return self.handle(message)
 
     def handle(self, message):
@@ -382,7 +383,20 @@ def _primary(ports):
     return next(iter(ports.values()))["type"]
 
 
+def _finite(value):
+    """A tool's report as JSON can hold it: NaN and Infinity become null. Python writes them as bare words,
+    and a client that reads strict JSON then loses the whole reply."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
+
+
 def _tool_result(data, is_error=False):
+    data = _finite(data)
     if is_error:
         text = f"{data['code']}: {data['message']}" + (f"\nwhere: {data['where']}" if data.get("where") else "") \
             + (f"\nfix: {data['fix']}" if data.get("fix") else "")
