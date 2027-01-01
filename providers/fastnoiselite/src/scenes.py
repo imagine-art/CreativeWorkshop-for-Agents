@@ -23,9 +23,14 @@ def _over(ground, colour, cover):
 
 
 class Scene:
+    blends = False                  # whether it consists of nothing but the colours of the palette
+
     def __init__(self, colours, size, settings):
         self.colours, self.size = colours, size
         self.labs = paint.to_lab(colours)
+        if self.blends and len(self.labs) == 1:             # one colour alone would be a still picture
+            light = self.labs[0, 0]
+            self.labs = np.stack([self.labs[0], self.labs[0] + (0.16 if light < 0.6 else -0.16, 0, 0)])
         self.wide, self.high = size
         self.unit = min(size)
         self.seed = int(settings.get("seed", 1))
@@ -60,6 +65,7 @@ class Scene:
 
 class Flow(Scene):
     """Large soft clouds of all colours that flow into each other."""
+    blends = True
 
     def picture(self, time):
         x, y = self.places(40)
@@ -76,6 +82,7 @@ class Flow(Scene):
 
 class Waves(Scene):
     """Hills of water, one behind the other."""
+    blends = True
 
     def prepare(self):
         last = len(self.labs) - 1

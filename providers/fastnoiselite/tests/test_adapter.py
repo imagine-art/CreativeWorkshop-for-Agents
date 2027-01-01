@@ -88,9 +88,11 @@ class Pictures(Files):
 
     def test_one_colour_and_many(self):
         for style in SCENES:
-            for colours in (["#ffffff"], ["#000000"], COLOURS * 3):
-                image = self.film(colours, style=style).scene.picture(0.3)
+            for colours in (["#ffffff"], ["#000000"], ["#204060"], COLOURS * 3):
+                scene = self.film(colours, style=style).scene
+                image = scene.picture(0.3)
                 self.assertTrue(np.isfinite(image).all(), style)
+                self.assertGreater(change(scene.picture(0.0) * 255, scene.picture(0.45) * 255), 0.5, (style, colours))
                 if style in ("lights", "network", "contours") and colours == ["#000000"]:
                     self.assertGreater(image.max(), 0.1, style)
 
@@ -114,7 +116,7 @@ class Pictures(Files):
     def test_dim_and_grain(self):
         bright, dark = (self.film(style="waves", dim=dim, grain=0).frame(0).astype(float).mean() for dim in (0, 0.5))
         self.assertAlmostEqual(dark, bright / 2, delta=1)
-        fine, rough = (self.film(["#808080"], style="flow", grain=grain).frame(0).astype(float).std() for grain in (0, 1))
+        fine, rough = (self.film(["#808080"] * 2, style="flow", grain=grain).frame(0).astype(float).std() for grain in (0, 1))
         self.assertLess(fine, 0.6)
         self.assertGreater(rough, 2)
 

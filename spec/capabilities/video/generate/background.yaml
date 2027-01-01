@@ -2,7 +2,7 @@ capability: video.generate.background
 version: 1.0.0
 summary: Make a moving background that repeats without a visible seam, in your colours. Flowing colours, waves, soft lights, a network of points or map lines, to put behind words, quotes, podcasts, streams and slides.
 inputs:
-  palette: { type: Palette, primary: true, description: "1 to 12 colours. The first one is the ground, except for flow, which mixes all of them" }
+  palette: { type: Palette, primary: true, description: "1 to 12 colours. The first one is the ground, except for flow, which mixes all of them. With one colour the style adds a lighter or darker tone of it" }
 outputs:
   video: { type: Video, primary: true, description: "MP4 without sound; the last picture leads into the first one" }
 settings:

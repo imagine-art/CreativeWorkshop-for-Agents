@@ -25,6 +25,7 @@ bin/cw run video.generate.background brand.palette --style waves --width 1080 --
 | `network` | points that wander, with lines between close ones | ground, lines, points; more colours are not used |
 | `contours` | the lines of a map of hills that slowly change | the first is the ground, the others go from low to high |
 
+- **One colour** is enough: `flow` and `waves` mix it with a lighter or darker tone of itself, and the others draw on it in a lighter tone, black or white.
 - **Another picture:** change `seed`. The same number always gives the same video.
 - **Calmer:** lower `movement`, or make the loop longer with `seconds`.
 - **Words in front:** `dim` makes everything darker, and `amount` 0.2 leaves more empty space.
