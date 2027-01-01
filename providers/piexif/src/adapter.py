@@ -30,6 +30,25 @@ _IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"}
 _AUDIO_EXTS = {"mp3", "flac", "ogg", "m4a", "mp4", "opus", "wav", "aiff"}
 _VIDEO_EXTS = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "ts"}
 
+# The ways drones and dashcams write their position into captions. Dialogue has numbers too, such as "home: 12.50, 14.75"
+# or "how long: 12.50", so a word that is also ordinary English needs the shape of a record around it.
+_POSITION = re.compile(rb"""(?isx)
+    \b (latitude | longt?itude) ["']? \s* [:=] \s* ["']? [NSEW]? \s* [-+]? \d{1,3}\.\d{2,}    # DJI [latitude: 1.23]
+    | (\b|(?<=\x00.)) (lat|lon|lng) ["']? \s* [:=] \s* ["']? [NSEW]? \s* [-+]? \d{1,3}\.\d{4,}    # Yuneec Lat:1.2345
+    | (\b|(?<=\x00.)) long ["']? \s* [:=] \s* ["']? ((?-i:[EW]) \s* \d{1,3}\.\d{3,} | \d{1,3}\.\d{3,} \s*(\xc2?\xb0)?\s* (?-i:[EW]) \b)    # "long" needs a direction
+    | (\b|(?<=\x00.)) lat ["']? \s* [:=] \s* ["']? [NSEW]? \s* [-+]? \d{1,2}\.\d{2,} [^\x00]{0,40}? \b (lon|lng|long) ["']? \s* [:=] \s* ["']? [NSEW]? \s* [-+]? \d{1,3}\.\d{2,}    # both names, less precise
+    | (\b|(?<=\x00.)) (lon|lng|long) ["']? \s* [:=] \s* ["']? [NSEW]? \s* [-+]? \d{1,3}\.\d{2,} [^\x00]{0,40}? \b lat ["']? \s* [:=] \s* ["']? [NSEW]? \s* [-+]? \d{1,2}\.\d{2,}
+    | GPS \s* [(:] \s* ([NSEW]\s*:?\s*)? [-+]?\d{1,3}\.\d{2,} \s*(\xc2?\xb0)?\s* [NSEW]? \s*,\s* ([NSEW]\s*:?\s*)? [-+]?\d{1,3}\.\d{2,}    # older DJI, Autel
+    | (?<![a-z]\s) (?-i:HOME) \( \s* ([NSEW]\s*:?\s*\d{1,3}\.\d{2,} | \d{1,3}\.\d{2,}\s*(\xc2?\xb0)?\s*[NSEW] | [-+]?\d{1,3}\.\d{3,}) \s*,\s* ([NSEW]\s*:?\s*)? [-+]?\d{1,3}\.\d{2,}    # where it took off
+    | \d{3,4}\.\d+ , [NS] , \d{3,5}\.\d+ , [EW]    # NMEA, as in $GPRMC
+    | (\b|(?<=\x00.)) (?-i:[NS]) :?\s* \d{1,2}\.\d{3,} \s*(\xc2?\xb0)? [-,;\s]+ (?-i:[EW]) :?\s* \d{1,3}\.\d{3,}    # dashcams, N1.234-W1.234
+    | (\b|(?<=\x00.)) (?-i:[EW]) :?\s* \d{1,3}\.\d{3,} \s*(\xc2?\xb0)? [-,;\s]+ (?-i:[NS]) :?\s* \d{1,2}\.\d{3,}
+    | \d{1,2}\.\d{3,} \s*(\xc2?\xb0)?\s* (?-i:[NS]) [-,;\s]+ \d{1,3}\.\d{3,} \s*(\xc2?\xb0)?\s* (?-i:[EW]) \b    # 1.234 N, 1.234 W
+    | \d{1,3}\.\d{3,} \s*(\xc2?\xb0)?\s* (?-i:[EW]) [-,;\s]+ \d{1,2}\.\d{3,} \s*(\xc2?\xb0)?\s* (?-i:[NS]) \b
+    | [-+]\d\d\.\d{3,} [-+]\d{3}\.\d{3,}    # ISO 6709
+    | \x00.(?-i:PNDM)    # Garmin, in binary after the length of the record
+""")
+
 
 def _json_safe(val):
     if isinstance(val, bytes):
@@ -267,8 +286,25 @@ def _check_tracks(f, tracks, media):
         previous = end
 
 
+def _has_position(f, ranges):
+    """Whether these bytes hold coordinates as text, in UTF-8 or UTF-16."""
+    for start, end in ranges:
+        f.seek(start)
+        tail = b""
+        while start < end and (data := f.read(min(1 << 20, end - start))):
+            start += len(data)
+            data = tail + data
+            for text in (data, data.replace(b"\0", b"")):
+                # A whole video can be read here, so look closely only around numbers.
+                for hint in re.finditer(rb"\d\.\d|PNDM", text):
+                    if _POSITION.search(text[max(0, hint.start() - 128):hint.end() + 128]):
+                        return True
+            tail = data[-256:]  # coordinates can cross two reads
+    return False
+
+
 def _strip_mp4(path):
-    """Blank metadata in place. Offsets to the picture and sound stay valid."""
+    """Blank metadata in place. Offsets to the picture and sound stay valid. Return what the user should know."""
     with open(path, "r+b") as f:
         found, tracks, media = set(), [], []
         containers = {b"moov": b"", b"trak": b"moov", b"mdia": b"trak", b"minf": b"mdia", b"stbl": b"minf"}
@@ -286,7 +322,7 @@ def _strip_mp4(path):
                     if parent != containers[kind]:
                         raise ValueError("invalid video container structure")
                     if kind == b"trak":
-                        tracks.append({})
+                        tracks.append({"box": (at, body, stop)})
                         visit(body, stop, kind, tracks[-1])
                     else:
                         visit(body, stop, kind, track)
@@ -311,14 +347,32 @@ def _strip_mp4(path):
         visit(0, f.seek(0, os.SEEK_END), b"", {})
         if b"mvhd" not in found or not tracks or any("handler" not in t for t in tracks):
             raise ValueError("this is not a readable video or audio file")
+        fragmented = b"moof" in found or b"mvex" in found
+
+        def records_position(track):
+            if not fragmented:
+                try:
+                    return _has_position(f, _chunks(f, track))
+                except ValueError:  # an empty or unusual caption track
+                    pass
+            return _has_position(f, media)
+
         data_tracks = [t for t in tracks if t["handler"] in (b"meta", b"mdta")]
+        captions = [t for t in tracks if t["handler"] in (b"sbtl", b"text", b"subt") and records_position(t)]
+        data_tracks += captions
         if data_tracks:
-            if b"moof" in found or b"mvex" in found:
+            if fragmented:
                 raise ValueError("this video records data such as its location in fragments, which cannot be removed; convert it first")
             _check_tracks(f, tracks, media)
             for track in data_tracks:
                 for start, end in _chunks(f, track):
                     _blank(f, start, end)
+            for track in captions:  # players and converters refuse captions that are all zeros
+                at, body, stop = track["box"]
+                f.seek(at + 4)
+                f.write(b"free")
+                _blank(f, body, stop)
+    return ["The captions recorded where the video was filmed, so they were removed."] if captions else []
 
 
 def _bare_jpeg(data):
@@ -450,9 +504,9 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     if ext in ("mp4", "m4a", "m4v", "mov"):
         with tempfile.TemporaryDirectory(dir=out_dir) as work:
             copy = shutil.copyfile(src, os.path.join(work, "video"))
-            _strip_mp4(copy)
+            notes = _strip_mp4(copy)
             os.replace(copy, out)
-        return out, ext, {"bytes": os.path.getsize(out)}
+        return out, ext, {"bytes": os.path.getsize(out), **({"warnings": notes} if notes else {})}
 
     if ext in _AUDIO_EXTS:
         shutil.copyfile(src, out)
