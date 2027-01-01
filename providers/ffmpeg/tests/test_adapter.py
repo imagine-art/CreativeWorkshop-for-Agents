@@ -6913,6 +6913,15 @@ class SubtitleExtractTests(VideoFixture):
         self.assertIn('4 (urd). Choose one with track', self.refused(path, language="fra").fix)
         self.assertIn("no subtitle track 5", str(self.refused(path, track=5)))
 
+    def test_malayalam_and_kannada_tracks_match_both_language_codes(self):
+        for short, stored in (("ml", "mal"), ("kn", "kan")):
+            with self.subTest(language=stored):
+                path = self.video(stored + ".mkv", ("srt", self.WORDS, {"language": "eng"}),
+                                  ("srt", self.WORDS, {"language": stored}))
+                for code in (short, stored):
+                    _, props = self.take(path, language=code)
+                    self.assertEqual((props["track"], props["language"], props["captions"]), (2, stored, 2))
+
     def test_a_language_with_two_codes_is_found_by_each(self):
         path = self.video("a.mkv", ("srt", self.WORDS, {"language": "ger"}))
         for code in ("ger", "deu", "de"):

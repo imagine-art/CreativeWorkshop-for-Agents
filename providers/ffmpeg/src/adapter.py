@@ -4166,7 +4166,7 @@ LANGUAGES = {
     "mr": "mar", "ms": "msa", "may": "msa", "nb": "nob", "nl": "nld", "dut": "nld", "no": "nor", "pa": "pan", "pl": "pol", "ps": "pus",
     "pt": "por", "ro": "ron", "rum": "ron", "ru": "rus", "sk": "slk", "slo": "slk", "sl": "slv", "sq": "sqi", "alb": "sqi", "sr": "srp",
     "sv": "swe", "sw": "swa", "ta": "tam", "te": "tel", "th": "tha", "tl": "tgl", "tr": "tur", "uk": "ukr", "ur": "urd", "vi": "vie",
-    "zh": "zho", "chi": "zho",
+    "kn": "kan", "ml": "mal", "zh": "zho", "chi": "zho",
 }
 
 

@@ -11,15 +11,19 @@ On Windows, use `bin\cw.cmd` instead of `bin/cw`.
 
 ## Choose the subtitles
 
-A video can hold several. Without a choice you get the main ones, not a track that
-only translates signs, and the result lists the others with their numbers.
+A video can hold several tracks. The default choice favours text tracks with
+full dialogue. If the full subtitles are pictures and the only text track
+translates signs, you get the signs alone. The result lists the other tracks
+with their numbers.
 
 ```sh
 bin/cw run video.subtitle.extract film.mkv --language urd -o film.srt
 bin/cw run video.subtitle.extract film.mkv --track 3 -o film.srt
 ```
 
-A language can have two letters or three, such as `en` or `eng`.
+Use the language code stored in the video. Common codes such as `en` and
+`eng` work interchangeably. If a short code finds no match, try the exact
+code in the track list or choose the track by number.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
