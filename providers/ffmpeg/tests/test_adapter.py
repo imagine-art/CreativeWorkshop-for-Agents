@@ -100,6 +100,13 @@ class SlideshowPlanTests(unittest.TestCase):
 
 
 class ChartRaceTests(unittest.TestCase):
+    def test_zero_has_a_label_but_no_coloured_bar(self):
+        drawing, count = chart_race.script(["Empty", "Full"], ["A", "B"], [[0, 3], [0, 3]],
+                                           width=640, height=360, fps=10, hold=0)
+        self.assertEqual(drawing.count("Dialogue: 1,"), count)
+        self.assertEqual(drawing.count("}Empty\n"), count)
+        self.assertEqual(drawing.count("}0\n"), count)
+
     def table(self, text, encoding="utf-8"):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)

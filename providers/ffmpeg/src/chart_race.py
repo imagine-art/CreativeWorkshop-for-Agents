@@ -194,7 +194,8 @@ def script(names, moments, rows, *, width, height, fps=30, bars=10, seconds_per_
                 continue
             y = top + place * row + (row - thick) / 2
             length = span * value / leader
-            add(1, _box(left, y, length, thick, palette[column % len(palette)]))
+            if value > 0:
+                add(1, _box(left, y, length, thick, palette[column % len(palette)]))
             add(2, _text(left - size * 0.4, y + thick / 2, 6, size, ink, name))
             add(2, _text(left + length + size * 0.4, y + thick / 2, 4, size, ink,
                          f"{prefix}{value:,.{decimals}f}{suffix}"))
