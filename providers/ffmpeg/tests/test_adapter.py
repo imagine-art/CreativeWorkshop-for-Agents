@@ -5667,6 +5667,104 @@ class CameraMoveTests(unittest.TestCase):
                 self.assertIn(setting + ":", text)
 
 
+class TwoLanguagesTests(unittest.TestCase):
+    ENGLISH = [(1, 3, "Good morning."), (3.2, 5, "Did you sleep well,"), (5.1, 7, "or was it the rain again?"), (10, 12, "Tea?")]
+    SPANISH = [(1.2, 3.1, "Buenos d\u00edas."), (3.3, 7.1, "\u00bfDormiste bien o fue otra vez la lluvia?"), (8, 9, "(Un trueno)"),
+               (10.1, 10.9, "\u00bfT\u00e9?"), (11, 11.9, "\u00bfCon leche?")]
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def srt(self, name, cues):
+        return self.write(name, "".join(f"{n}\n{adapter._srt_time(a)} --> {adapter._srt_time(b)}\n{words}\n\n"
+                                        for n, (a, b, words) in enumerate(cues, 1)))
+
+    def write(self, name, text):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        return path
+
+    def combine(self, first, second, **settings):
+        made = adapter.video_subtitle_combine_languages(first, settings, self.tmp, second)["subtitle"]
+        with open(made["path"], encoding="utf-8") as f:
+            return f.read(), made["props"]
+
+    def test_a_free_700_ms_caption_stands_alone(self):
+        for start in (0, 7):
+            first = self.srt("a.srt", [(start, start + 1, "A")])
+            second = self.srt("b.srt", [(start, start + 0.9, "B"), (start + 0.9, start + 1.7, "C")])
+            text, props = self.combine(first, second)
+            self.assertEqual(props["second_alone"], 1)
+            self.assertIn("\nC\n", text)
+
+    def test_exactly_half_the_cue_counts_at_any_offset(self):
+        for start in (0, 0.4, 3.3):
+            first = self.srt("a.srt", [(start, start + 0.8, "A")])
+            second = self.srt("b.srt", [(start + 0.4, start + 1.2, "B")])
+            text, props = self.combine(first, second)
+            self.assertEqual(props["matched"], 1)
+            self.assertIn("\nA\nB\n", text)
+            with self.assertRaisesRegex(adapter.Stop, "only 0 of 1"):
+                self.combine(first, self.srt("b.srt", [(start + 0.401, start + 1.201, "B")]))
+
+    def test_long_and_short_sentences_find_each_other(self):
+        text, props = self.combine(self.srt("en.srt", self.ENGLISH), self.srt("es.srt", self.SPANISH))
+        rain = "\u00bfDormiste bien o fue otra vez la lluvia?"
+        self.assertEqual(text, "1\n00:00:01,000 --> 00:00:03,000\nGood morning.\nBuenos d\u00edas.\n\n"
+                               f"2\n00:00:03,200 --> 00:00:05,000\nDid you sleep well,\n{rain}\n\n"
+                               f"3\n00:00:05,100 --> 00:00:07,000\nor was it the rain again?\n{rain}\n\n"
+                               "4\n00:00:08,000 --> 00:00:09,000\n(Un trueno)\n\n"
+                               "5\n00:00:10,000 --> 00:00:12,000\nTea?\n\u00bfT\u00e9? \u00bfCon leche?\n\n")
+        self.assertEqual((props["captions"], props["matched"], props["second_alone"]), (5, 4, 1))
+
+    def test_place_and_italics(self):
+        text, _ = self.combine(self.srt("en.srt", self.ENGLISH[:1]), self.srt("es.srt", [(1, 3, "<i>Buenos</i>\nd\u00edas.")]),
+                               second_place="above", second_italic=True)
+        self.assertIn("\n<i>Buenos d\u00edas.</i>\nGood morning.\n", text)
+
+    def test_every_format_goes_in_and_out(self):
+        web = self.write("es.vtt", "WEBVTT\n\nNOTE nobody sees this\n\n00:01.000 --> 00:03.000 line:0\n<v Ana>Sal &amp; pan <i>ya</i>\n")
+        styled = self.write("en.ass", "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, "
+                            "MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an8\\fs30}Salt and\\Nbread\n"
+                            "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\p1}m 0 0 l 9 9{\\p0}\n")
+        self.assertIn("00:00:01,000 --> 00:00:03,000\nSalt and bread\nSal & pan <i>ya</i>\n", self.combine(styled, web)[0])
+        text = self.combine(styled, web, format="vtt")[0]
+        self.assertTrue(text.startswith("WEBVTT"))
+        self.assertIn("Salt and bread\nSal &amp; pan <i>ya</i>", text)
+        self.assertIn("Salt and bread\\NSal & pan {\\i1}ya{\\i0}", self.combine(styled, web, format="ass")[0])
+
+    def test_no_words_are_lost_whatever_the_times(self):
+        import random
+        chance = random.Random(6)
+
+        def talk(name):
+            at, cues = 0, []
+            for n in range(150):
+                at += chance.choice([0, 0.05, 0.4, 3]) + chance.uniform(-0.3, 0.3)
+                at, long = max(at, 0), chance.uniform(0.3, 6)
+                cues.append((at, at + long, f"{name}{n}"))
+                at += long
+            return cues
+        for _ in range(60):
+            one, two = talk("a"), talk("b")
+            with patch.object(adapter.two_languages, "LEAST_MATCHED", 0):
+                cues, matched = adapter.two_languages.pair(one, two)
+            self.assertEqual(sorted(cue[:3] for cue in cues if cue[2]), sorted(one))
+            self.assertEqual({word for cue in cues for word in cue[3].split()}, {cue[2] for cue in two})
+            self.assertTrue(all(end - start >= 0.3 for start, end, _, _ in cues))
+            self.assertLessEqual(matched, len(two))
+
+    def test_files_that_do_not_belong_together_are_refused(self):
+        far = self.srt("far.srt", [(a + 600, b + 600, words) for a, b, words in self.SPANISH])
+        with self.assertRaisesRegex(adapter.Stop, "only 0 of 5") as caught:
+            self.combine(self.srt("en.srt", self.ENGLISH), far)
+        self.assertIn("video.subtitle.sync", caught.exception.fix)
+        with self.assertRaisesRegex(ValueError, "empty.srt contains no captions"):
+            self.combine(far, self.write("empty.srt", ""))
+
+
 class AssDrawingTests(unittest.TestCase):
     def test_the_shapes_drawn_in_an_ass_file_are_not_shown_as_words(self):
         line = "Dialogue: 0,0:00:0{0}.00,0:00:0{0}.90,Default,,0,0,0,,{1}\n"

@@ -1,0 +1,13 @@
+capability: video.subtitle.combine-languages
+version: 1.0.0
+summary: Combine subtitles in two languages into one bilingual file that shows both at the same time, one under the other.
+inputs:
+  subtitle: { type: Subtitle, primary: true, description: "the language that decides the timing" }
+  second: { type: Subtitle, description: "the same film or talk in another language" }
+outputs:
+  subtitle: { type: Subtitle, primary: true }
+settings:
+  format: { type: string, enum: [srt, vtt, ass], default: srt, description: "target subtitle format" }
+  second_place: { type: string, enum: [below, above], default: below, description: "where the second language stands" }
+  second_italic: { type: boolean, default: false, description: "set the second language in italics, to tell the two apart" }
+deterministic: true

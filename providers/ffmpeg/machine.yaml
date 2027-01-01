@@ -114,6 +114,7 @@ bindings:
   - video.stabilize.deshake@1
   - video.subtitle.add-track@1
   - video.subtitle.burn-in@1
+  - video.subtitle.combine-languages@1
   - video.subtitle.convert@1
   - video.subtitle.make-readable@1
   - video.subtitle.sync@1
