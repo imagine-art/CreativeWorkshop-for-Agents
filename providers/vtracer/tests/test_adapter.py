@@ -306,6 +306,25 @@ class Handwriting(unittest.TestCase):
             self.assertGreater(np.median(likeness), 0.85)
             self.assertGreater(min(likeness), 0.7)
 
+    def test_transparent_ink_is_compared_before_rounding_a_gray_scan(self):
+        import handwriting
+        values = np.array([[0, 1, 257, 32896, 33025, 65535]], dtype=np.uint16)
+        path = os.path.join(self.dir, "paper.png")
+        for key in (0, 257):
+            with self.subTest(key=key):
+                Image.fromarray(values).save(path, transparency=key)
+                row = handwriting._read(path, "paper")[0, :, 0]
+                self.assertEqual(row.tolist(), [255 if key == 0 else 0, 0, 255 if key == 257 else 1, 128, 129, 255])
+
+    def test_a_16_bit_scan_gives_the_same_letters(self):
+        gray = cv2.cvtColor(cv2.imread(self.SHEET), cv2.COLOR_BGR2GRAY)
+        flat, _ = self.font(gray)
+        made = self.font(gray.astype(np.uint16) * 257)
+        self.assertNotIsInstance(made, dict, made)
+        self.assertEqual(made[1]["name"], "Sample Hand")
+        for char in "aeghkSR28":
+            self.assertEqual(self.alike(flat, made[0], char), 1)
+
     def test_the_printed_lines_and_labels_never_become_letters(self):
         import handwriting
         import handwriting_sheet as sheet
