@@ -13,6 +13,7 @@ import unicodedata
 import zipfile
 from collections import Counter
 
+import docx
 import fitz
 from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml import OxmlElement
@@ -916,6 +917,7 @@ def convert_pdf_to_docx(inp, s, out_dir):
                 cv.convert(out, start=start_page, end=end, ignore_page_error=False)
             finally:
                 library_docx.add_hyperlink = original
+            _describe(out, cv.fitz_doc.metadata or {})
             _undate_parts(out)
         except (ConversionException, MakedocxException) as exc:
             raise ValueError(f"{exc}. Use start_page and end_page to convert the other pages") from exc
@@ -923,6 +925,20 @@ def convert_pdf_to_docx(inp, s, out_dir):
             cv.close()
     return {"document": {"path": out, "format": "docx",
                          "props": {"format": "docx", "bytes": os.path.getsize(out)}}}
+
+
+def _describe(path, metadata):
+    """Carry the title and author of the PDF over. The Word library else names itself as the author, in 2013."""
+    document = docx.Document(path)
+    about = document.core_properties
+    for name, key in (("title", "title"), ("author", "author"), ("subject", "subject"), ("keywords", "keywords")):
+        text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", metadata.get(key) or "")
+        setattr(about, name, text[:255])             # Word allows no more
+    about.comments = about.last_modified_by = ""
+    for tag in ("dcterms:created", "dcterms:modified"):
+        for stamp in about._element.findall(qn(tag)):
+            about._element.remove(stamp)
+    document.save(path)
 
 
 def _undate_parts(path):

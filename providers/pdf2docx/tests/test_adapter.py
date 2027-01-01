@@ -48,6 +48,20 @@ class Pdf2DocxTests(unittest.TestCase):
         with zipfile.ZipFile(doc["path"]) as zf:
             self.assertIn("word/document.xml", zf.namelist())
 
+    def test_the_word_file_says_who_wrote_the_pdf(self):
+        source = os.path.join(self.tmp, "titled.pdf")
+        with fitz.open() as pdf:
+            pdf.new_page().insert_text((72, 72), "Hello")
+            pdf.set_metadata({"title": "Annual report", "author": "Sara", "subject": "x" * 300})
+            pdf.save(source)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.convert.pdf-to-docx@1", "settings": {},
+            "inputs": {"document": {"path": source}}, "output_dir": self.tmp}})[0]
+        about = docx.Document(reply["result"]["outputs"]["document"]["path"]).core_properties
+        self.assertEqual((about.title, about.author, about.comments), ("Annual report", "Sara", ""))
+        self.assertEqual(len(about.subject), 255)
+        self.assertIsNone(about.created)
+
     def test_names_the_settings_when_no_page_is_selected(self):
         response = self.call({"method": "invoke", "params": {
             "capability": "document.convert.pdf-to-docx@1", "settings": {"start_page": 99},
