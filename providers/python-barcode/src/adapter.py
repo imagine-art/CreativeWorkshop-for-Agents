@@ -51,7 +51,10 @@ def _read_text(path):
 
 
 def generate_barcode(inp, s, out_dir):
-    lines = [line.strip() for line in _read_text(inp).splitlines() if line.strip()]
+    # Not with splitlines(): it also breaks a code at the separators that GS1 puts between its fields.
+    # Plain strip() treats the group separator itself as whitespace.
+    rows = re.split(r"[\n\r\v\f\x85\u2028\u2029]", _read_text(inp))
+    lines = [line.strip(" \t") for line in rows if line.strip(" \t")]
     if not lines:
         raise ValueError("barcode text input is empty")
     if len(lines) > 1:
@@ -80,7 +83,8 @@ def generate_barcode(inp, s, out_dir):
             raise ValueError(f"{code_text!r} is not a valid {symbology} code: expected {expected!r}. "
                              f"Pass {instance.digits} digits, or {instance.digits + 1} with the right check digit")
     base = os.path.join(out_dir, "barcode")
-    out = instance.save(base, options=opts)
+    words = re.sub(r"[\0-\x08\x0b\x0c\x0e-\x1f]", " ", code_text)        # these are not allowed in an SVG
+    out = instance.save(base, options=opts, text=words if opts["write_text"] and words != code_text else None)
     return {"vector": {"path": out, "format": "svg",
                        "props": {"format": "svg", "symbology": symbology,
                                  "code": instance.get_fullcode(), "bytes": os.path.getsize(out)}}}

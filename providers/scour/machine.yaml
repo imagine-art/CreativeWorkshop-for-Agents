@@ -26,7 +26,7 @@ bindings:
   - vector.analyze.properties@1
   - vector.svg.validate@1
 
-version: 0.2.7
+version: 0.2.8
 status: experimental
 license: Apache-2.0
 maintainers: []
