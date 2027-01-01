@@ -60,6 +60,19 @@ class PaletteGradientTests(unittest.TestCase):
                 with open(result["result"]["outputs"]["palette"]["path"], encoding="utf-8") as f:
                     self.assertEqual(json.load(f)["colors"][-1]["hex"], "#0000ff")
 
+    def test_unreadable_ink_in_a_swatch_file_cannot_disappear(self):
+        import struct
+
+        path = os.path.join(self.tmp.name, "inks.aco")
+        with open(path, "wb") as f:
+            f.write(struct.pack(">HH", 1, 3))
+            f.write(struct.pack(">5H", 0, 65535, 0, 0, 0))
+            f.write(struct.pack(">5H", 4, 0, 0, 0, 0))  # Focoltone ink
+            f.write(struct.pack(">5H", 0, 0, 0, 65535, 0))
+        reply = self._invoke(path)
+        self.assertIn("error", reply)
+        self.assertIn("Focoltone", reply["error"]["message"])
+
     def test_invalid_middle_stop_is_not_silently_skipped(self):
         with open(self.pal_path, "w", encoding="utf-8") as f:
             json.dump(["#ff0000", {}, "#0000ff"], f)

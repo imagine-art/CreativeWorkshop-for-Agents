@@ -774,7 +774,9 @@ def palette_dark_mode(params):
 
 
 def palette_gradient(params):
-    entries = _load_palette(params["inputs"]["palette"]["path"], allow_list=True)
+    _, entries, skipped = _palette_with_notes(params["inputs"]["palette"]["path"], allow_list=True)
+    if skipped:
+        raise ValueError(f"cannot read every gradient stop: {', '.join(skipped[:5])}")
     stops = [color for color, _ in entries]
     return {"outputs": gradient_mod.build_gradient(stops, params.get("settings") or {}, params["output_dir"])}
 
