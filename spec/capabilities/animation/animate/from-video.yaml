@@ -1,0 +1,20 @@
+capability: animation.animate.from-video
+version: 1.0.0
+summary: Make a drawn character copy how a person moves. Film yourself dancing with a phone, and a drawing on paper does the same dance.
+inputs:
+  image:  { type: Image, primary: true, description: "one whole character seen from the front, with its arms and legs away from its body, on plain or lined paper or on a transparent background" }
+  dance:  { type: Video, description: "one person who faces the camera and can be seen from head to toe; up to one minute is used" }
+  joints: { type: Data, optional: true, description: "the joints of the character from an earlier run with the wrong ones corrected; leave out the ones that are right" }
+outputs:
+  video:  { type: Video, primary: true, description: "with the sound of the person's video" }
+  joints: { type: Data, description: "where the head, shoulders, elbows, hands, hips, knees and feet of the character were found, from 0 to 1 across and down the picture" }
+settings:
+  start:       { type: number, minimum: 0, default: 0, description: "second of the video at which the dance begins" }
+  end:         { type: number, minimum: 0, default: 0, description: "second at which it ends (0 goes on to the end)" }
+  mirror:      { type: boolean, default: false, description: "swap left and right, as if the character looked into a mirror" }
+  beside:      { type: boolean, default: false, description: "show the person beside the character" }
+  shape:       { type: string, enum: [video, square, portrait, landscape, drawing], default: video, description: "video is the shape of the person's video, drawing keeps the whole picture" }
+  size:        { type: integer, minimum: 128, maximum: 2160, default: 1080, description: "longest side in pixels of the part with the character" }
+  background:  { type: string, default: paper, description: "paper (its own, with the other things that are drawn there, or white for a picture without paper), transparent, or a hex colour" }
+  transparent: { type: string, enum: [webm, mov], default: webm, description: "file for a transparent background: webm for websites, mov (large) for video editors" }
+deterministic: true

@@ -1,0 +1,20 @@
+capability: animation.rig-2d.from-image
+version: 1.0.0
+summary: Animate a drawing so that its character dances. One picture, even a phone photo of a child's drawing, becomes a video in which the character moves on its own paper.
+inputs:
+  image:  { type: Image, primary: true, description: "one whole character seen from the front, with its arms and legs away from its body, on plain or lined paper or on a transparent background" }
+  joints: { type: Data, optional: true, description: "the joints from an earlier run with the wrong ones corrected; leave out the ones that are right" }
+outputs:
+  video:  { type: Video, primary: true, description: "without sound; with 'still' at 0 its end leads back to its start" }
+  joints: { type: Data, description: "where the head, shoulders, elbows, hands, hips, knees and feet were found, from 0 to 1 across and down the picture" }
+settings:
+  move:        { type: string, enum: [medley, groove, disco, floss, robot, wave, cheer, jump, jacks, march, flap, idle], default: medley, description: "the dance; medley goes from one to the next every four beats, and idle only sways and breathes" }
+  tempo:       { type: number, minimum: 40, maximum: 240, default: 120, description: "beats a minute; give it the tempo of your song and the moves land on the beat" }
+  duration:    { type: number, minimum: 0.5, maximum: 60, default: 8, description: "seconds of dancing, rounded to whole moves" }
+  still:       { type: number, minimum: 0, maximum: 10, default: 0.5, description: "seconds that show the untouched drawing before it comes to life (0 makes a video that loops)" }
+  shape:       { type: string, enum: [square, portrait, landscape, drawing], default: square, description: "the first three frame the character; drawing keeps the whole picture" }
+  size:        { type: integer, minimum: 128, maximum: 2160, default: 1080, description: "longest side in pixels" }
+  fps:         { type: number, minimum: 8, maximum: 60, default: 30, description: "frames a second; 12 looks like a hand-drawn cartoon" }
+  background:  { type: string, default: paper, description: "paper (its own, with the other things that are drawn there, or white for a picture without paper), transparent, or a hex colour" }
+  transparent: { type: string, enum: [webm, mov], default: webm, description: "file for a transparent background: webm for websites, mov (large) for video editors" }
+deterministic: true
