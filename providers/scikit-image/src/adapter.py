@@ -19,6 +19,7 @@ import coloring_page  # noqa: E402
 import depth  # noqa: E402
 import connect_dots  # noqa: E402
 import low_light  # noqa: E402
+import matte  # noqa: E402
 import screen_print  # noqa: E402
 import string_art  # noqa: E402
 import surface_maker  # noqa: E402
@@ -662,6 +663,39 @@ def convert_coloring_page(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": props}}
 
 
+def segment_matte(inp, s, out_dir, mask=None):
+    rgb, alpha = _load_rgb(inp)
+    if mask is not None:
+        m_rgb, m_alpha = _load_rgb(mask)
+        # Distinguish alpha masks from brightness masks strictly by channel presence.
+        rough = m_alpha if m_alpha is not None else color.rgb2gray(m_rgb)
+        if rough.shape != rgb.shape[:2]:
+            rough = transform.resize(rough, rgb.shape[:2], order=1, mode="edge",
+                                     anti_aliasing=True, preserve_range=True)
+    else:
+        if alpha is None:
+            raise ValueError("Give a transparent cutout (RGBA image), or pass --mask with a rough subject mask.")
+        rough = alpha
+
+    # Hidden RGB values stored under fully transparent input pixels must never affect the matte.
+    visible_rgb = _spread(rgb, alpha) if alpha is not None else rgb
+    fixed_empty = (alpha <= 0.0) if alpha is not None else None
+
+    out_rgb, out_alpha, info = matte.refine(
+        visible_rgb,
+        rough,
+        edge_width=int(s.get("edge_width", 10)),
+        method=str(s.get("method", "balanced")),
+        defringe=float(s.get("defringe", 0.85)),
+        tightness=float(s.get("tightness", 0.0)),
+        feather=float(s.get("feather", 0.0)),
+        fixed_empty=fixed_empty,
+    )
+    result = _save_png(out_rgb, out_alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
+    result["image"]["props"].update(info)
+    return result
+
+
 HANDLERS = {
     "image.composite.clean-plate": composite_clean_plate,
     "image.convert.connect-the-dots": connect_dots.make,
@@ -678,6 +712,7 @@ HANDLERS = {
     "image.filter.edge-detect": filter_edge_detect,
     "image.geometry.perspective": geometry_perspective,
     "image.geometry.straighten": geometry_straighten,
+    "image.segment.matte": segment_matte,
     "material.texture.maps": texture_maps,
     "material.generate.procedural": surface_maker.make,
     "image.enhance.low-light": enhance_low_light,

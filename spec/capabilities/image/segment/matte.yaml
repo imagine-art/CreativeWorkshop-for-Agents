@@ -1,0 +1,48 @@
+capability: image.segment.matte
+version: 1.0.0
+summary: Refine a cutout's alpha matte so hair, fur and soft edges stay detailed without colour fringes.
+inputs:
+  image:
+    type: Image
+    primary: true
+    description: "photo or transparent cutout whose edges should be refined"
+  mask:
+    type: Image
+    optional: true
+    description: "optional rough subject mask or trimap (white for subject, black for background, grey for uncertain edge); when omitted, the image's own transparency is refined"
+outputs:
+  image:
+    type: Image
+    primary: true
+    description: "transparent PNG cutout with refined alpha edges and cleaned edge colours"
+settings:
+  edge_width:
+    type: integer
+    minimum: 1
+    maximum: 60
+    default: 10
+    description: "width in pixels around the rough cutout boundary to refine for hair and fine detail"
+  method:
+    type: string
+    enum: [balanced, detailed, fast]
+    default: balanced
+    description: "balanced solves the edge matte from colour lines; detailed uses a tighter colour-line solve for intricate strands; fast smooths edges along image colours"
+  defringe:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.85
+    description: "how strongly to remove background colour spill from semi-transparent edge pixels; 0 keeps original pixel colours"
+  tightness:
+    type: number
+    minimum: -1.0
+    maximum: 1.0
+    default: 0.0
+    description: "shift the refined edge inward (negative) to trim halos or outward (positive) to keep faint wisps"
+  feather:
+    type: number
+    minimum: 0.0
+    maximum: 10.0
+    default: 0.0
+    description: "optional soft blur applied to the final alpha edge, in pixels"
+deterministic: true
