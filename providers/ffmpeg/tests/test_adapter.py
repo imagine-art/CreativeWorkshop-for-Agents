@@ -1427,6 +1427,27 @@ class FFmpegAdapterTests(unittest.TestCase):
                                                     "-af", f"pan=mono|c0=c{count-1}", "-f", "u8", "-"])
                     self.assertGreater(max(rear) - min(rear), 30)
 
+    def test_split_keeps_the_recording_title_and_artist(self):
+        for extension in ("mp3", "ogg", "opus"):
+            with self.subTest(source=extension):
+                self._check_split_tags(extension)
+
+    def _check_split_tags(self, extension):
+        song = os.path.join(self.tmp, "tagged." + extension)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=1",
+                        "-metadata", "title=Afternoon", "-metadata", "artist=River", song], check=True)
+        for fmt in ("mp3", "flac", "wav"):
+            result = self.invoke("audio.edit.split@1", "audio", song, {"format": fmt, "segment_seconds": 0.5})
+            with zipfile.ZipFile(result["result"]["outputs"]["archive"]["path"]) as zf:
+                parts = [name for name in zf.namelist() if name.endswith("." + fmt)]
+                self.assertEqual(len(parts), 2)
+                for name in parts:
+                    with self.subTest(part=name):
+                        path = zf.extract(name, path=self.tmp)
+                        tags = subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-f", "ffmetadata", "-"])
+                        self.assertIn(b"title=afternoon", tags.lower())
+                        self.assertIn(b"artist=river", tags.lower())
+
     def test_split_flac_parts_start_at_zero_and_know_their_length(self):
         tone = os.path.join(self.tmp, "to-split.wav")
         subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=r=44100:d=14", "-c:a", "pcm_s24le", tone], check=True)
@@ -1447,6 +1468,48 @@ class FFmpegAdapterTests(unittest.TestCase):
                     total += len(subprocess.check_output([FFMPEG, "-v", "error", "-i", os.path.join(parts, name),
                                                           "-f", "s16le", "-"])) // 2
                 self.assertEqual(total, 14 * 44100)
+
+    def test_split_parts_have_the_asked_length_and_no_gaps(self):
+        for rate, seconds, count in ((44100, 1, 3), (8000, 0.25, 8), (44100, 0.7, 4), (96000, 1, 2)):
+            tone = os.path.join(self.tmp, "steady.wav")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                            f"aevalsrc=0.5*sin(2*PI*440*t):s={rate}:d={seconds * count}", tone], check=True)
+            for fmt in ("wav", "flac", "mp3"):
+                with self.subTest(rate=rate, seconds=seconds, fmt=fmt):
+                    res = self.invoke("audio.edit.split@1", "audio", tone, {"format": fmt, "segment_seconds": seconds})
+                    parts = tempfile.mkdtemp(dir=self.tmp)
+                    with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as zf:
+                        zf.extractall(parts)
+                    names = sorted(name for name in os.listdir(parts) if name.endswith(fmt))
+                    self.assertEqual(len(names), count)         # an MP3 had one more, without any sound in it
+                    for name in names:
+                        sound = array.array("f", subprocess.check_output(
+                            [FFMPEG, "-v", "error", "-i", os.path.join(parts, name), "-ar", str(rate), "-f", "f32le", "-"]))
+                        self.assertAlmostEqual(len(sound) / rate, seconds, delta=0.001)
+                        self.assertGreater(max(sound[:rate // 200]), 0.3)       # the tone plays from the first 5 ms on
+
+    def test_split_cuts_at_the_asked_times_also_between_samples(self):
+        # 0.333 s is 14685.3 samples at 44.1 kHz: no cut may miss its time by more than half a sample, and nothing may add up.
+        for rate, seconds, count in ((44100, 0.333, 4), (44100, 1.005, 4), (22050, 0.25, 60), (44100, 0.333, 2.4)):
+            tone, total = os.path.join(self.tmp, "steady.wav"), round(rate * seconds * count)
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc=0.5*sin(2*PI*440*t):s={rate}:d=60,"
+                            f"atrim=end_sample={total}", tone], check=True)
+            samples = lambda path: array.array("h", subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-f", "s16le", "-"]))
+            for fmt in ("wav", "flac", "mp3"):
+                with self.subTest(rate=rate, seconds=seconds, count=count, fmt=fmt):
+                    res = self.invoke("audio.edit.split@1", "audio", tone, {"format": fmt, "segment_seconds": seconds})
+                    parts = tempfile.mkdtemp(dir=self.tmp)
+                    with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as zf:
+                        zf.extractall(parts)
+                    made = [samples(os.path.join(parts, name)) for name in sorted(os.listdir(parts)) if name.endswith(fmt)]
+                    self.assertEqual(len(made), math.ceil(count))
+                    at = 0
+                    for number, part in enumerate(made[:-1], 1):
+                        at += len(part)
+                        self.assertLessEqual(abs(at - number * seconds * rate), 0.5 + 1e-6)
+                    self.assertEqual(at + len(made[-1]), total)
+                    if fmt != "mp3":
+                        self.assertEqual(sum(made, array.array("h")), samples(tone))
 
     def test_split_low_rate_audio_to_ogg(self):
         speech = os.path.join(self.tmp, "speech.wav")
@@ -3471,9 +3534,124 @@ class FFmpegAdapterTests(unittest.TestCase):
                     [FFMPEG, "-v", "error", "-i", back["result"]["outputs"]["audio"]["path"], "-f", "f32le", "-"]))
                 self.assertAlmostEqual(max(again), max(before), delta=max(before) * 0.01)
 
+    def test_tempo_and_pitch_keep_very_short_sounds(self):
+        for samples in (44, 441, 882, 2205, 4400):
+            path = os.path.join(self.tmp, "click.wav")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                            f"aevalsrc=0.5*cos(2*PI*1000*t):s=44100:d=1,atrim=end_sample={samples}", path], check=True)
+            for cap, settings, length in (("audio.edit.tempo@1", {"factor": 0.25}, samples * 4),
+                                          ("audio.edit.tempo@1", {"factor": 4}, samples / 4),
+                                          ("audio.edit.pitch-shift@1", {"semitones": 12}, samples),
+                                          ("audio.edit.pitch-shift@1", {"semitones": -5}, samples)):
+                with self.subTest(samples=samples, cap=cap, **settings):
+                    out = self.invoke(cap, "audio", path, settings)["result"]["outputs"]["audio"]["path"]
+                    sound = array.array("f", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "f32le", "-"]))
+                    self.assertAlmostEqual(len(sound), length, delta=1)
+                    self.assertGreater(max(sound), 0.3)
+
+    def test_tempo_and_pitch_keep_a_late_attack_in_short_sounds(self):
+        for rate, samples, late in ((44100, 882, 441), (44100, 882, 0), (44100, 4400, 3000), (16000, 1760, 1200), (48000, 24000, 16000)):
+            path = os.path.join(self.tmp, "late.wav")
+            with wave.open(path, "wb") as f:
+                f.setparams((1, 2, rate, 0, "NONE", ""))
+                f.writeframes(array.array("h", [0] * late + [round(16000 * math.cos(2 * math.pi * 1000 * i / rate))
+                                                             for i in range(samples - late)]).tobytes())
+            for cap, settings, factor in (("audio.edit.tempo@1", {"factor": 4}, 4), ("audio.edit.tempo@1", {"factor": 0.25}, 0.25),
+                                          ("audio.edit.pitch-shift@1", {"semitones": 12}, 1), ("audio.edit.pitch-shift@1", {"semitones": -5}, 1)):
+                with self.subTest(rate=rate, samples=samples, late=late, **settings):
+                    out = self.invoke(cap, "audio", path, settings)["result"]["outputs"]["audio"]["path"]
+                    sound = array.array("f", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "f32le", "-"]))
+                    self.assertAlmostEqual(len(sound), samples / factor, delta=1)
+                    self.assertGreater(max(sound), 0.3)
+                    start = next(i for i, value in enumerate(sound) if abs(value) > 0.1)
+                    self.assertAlmostEqual(start / len(sound), late / samples, delta=0.12)
+
+    def test_tempo_and_pitch_give_the_right_length_up_to_ten_seconds(self):
+        for rate, samples in ((16000, 1760), (44100, 9000), (96000, 50000), (8000, 79000)):
+            path = os.path.join(self.tmp, "steady-tone.wav")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                            f"aevalsrc=0.5*cos(2*PI*1000*t):s={rate}:d=10,atrim=end_sample={samples}", path], check=True)
+            for cap, settings, factor in (("audio.edit.tempo@1", {"factor": 0.25}, 0.25), ("audio.edit.tempo@1", {"factor": 1.5}, 1.5),
+                                          ("audio.edit.pitch-shift@1", {"semitones": 12}, 1)):
+                with self.subTest(rate=rate, samples=samples, **settings):
+                    out = self.invoke(cap, "audio", path, settings)["result"]["outputs"]["audio"]["path"]
+                    sound = array.array("f", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "f32le", "-"]))
+                    self.assertAlmostEqual(len(sound), samples / factor, delta=1)
+                    self.assertGreater(max(sound[-len(sound) // 20:]), 0.3)         # the tone plays to the end
+                    turns = sum(a < 0 <= b for a, b in zip(sound, sound[1:])) * rate / len(sound)
+                    asked = 2000 if "semitones" in settings else 1000
+                    self.assertAlmostEqual(turns, asked, delta=0.05 * asked)
+
+    def test_normalize_does_not_amplify_unmeasurably_quiet_noise(self):
+        noise = os.path.join(self.tmp, "quiet.wav")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "aevalsrc=sin(2*PI*1000*t)/32768:s=44100:d=0.2", noise], check=True)
+        result = self.invoke("audio.master.normalize@1", "audio", noise)
+        path = result["result"]["outputs"]["audio"]["path"]
+        made = subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-f", "s16le", "-"])
+        original = subprocess.check_output([FFMPEG, "-v", "error", "-i", noise, "-f", "s16le", "-"])
+        self.assertEqual(len(made), 8820 * 2)
+        self.assertTrue(any(original))
+        self.assertTrue(made == original, "a signal below the loudness gate must not be raised to peak level")
+
+    def test_short_edits_follow_the_selected_track(self):
+        source = os.path.join(self.tmp, "two.mka")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=r=16000:d=0.1",
+                        "-f", "lavfi", "-i", "sine=r=48000:d=0.2", "-map", "0:a", "-map", "1:a",
+                        "-disposition:a:0", "0", "-disposition:a:1", "default",
+                        "-c:a:0", "pcm_s16le", "-c:a:1", "pcm_s24le", source], check=True)
+        for cap, params, count in (("audio.edit.tempo", {"factor": 2}, 4800),
+                                   ("audio.edit.pitch-shift", {"semitones": 3}, 9600),
+                                   ("audio.master.normalize", {}, 9600),
+                                   ("audio.restore.declick", {}, 9600),
+                                   ("audio.effects.distort", {}, 9600)):
+            with self.subTest(capability=cap):
+                result = self.invoke(cap + "@1", "audio", source, params)
+                output = result["result"]["outputs"]["audio"]["path"]
+                self.assertIn(b"pcm_s24le", subprocess.run([FFMPEG, "-i", output], capture_output=True).stderr)
+                samples = subprocess.check_output([FFMPEG, "-v", "error", "-i", output, "-ar", "48000", "-f", "s16le", "-"])
+                self.assertEqual(len(samples), count * 2)
+
     def test_normalize_keeps_the_input_sample_rate(self):
         res = self.invoke("audio.master.normalize@1", "audio", self.audio)
         self.assertEqual(res["result"]["outputs"]["audio"]["props"]["sample_rate"], 16000)
+
+    def test_normalize_makes_short_sounds_as_loud_as_long_ones(self):
+        for channels in (1, 2):
+            for length in (0.01, 0.1, 0.3, 0.39, 0.41, 1):
+                with self.subTest(channels=channels, length=length):
+                    path = os.path.join(self.tmp, "ding.wav")
+                    tone = "|".join(["0.05*sin(2*PI*1000*t)"] * channels)
+                    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc={tone}:s=44100:d={length}", path],
+                                   check=True)
+                    out = self.invoke("audio.master.normalize@1", "audio", path)["result"]["outputs"]["audio"]["path"]
+                    sound = array.array("f", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "f32le", "-"]))
+                    self.assertEqual(len(sound), round(length * 44100) * channels)
+                    # A 1 kHz tone in one channel is as many LUFS as its level in dB, and 3 more in two.
+                    level = 10 * math.log10(sum(value * value for value in sound) / len(sound))
+                    self.assertAlmostEqual(level, -16 if channels == 1 else -19, delta=0.5)
+
+    def test_normalize_does_not_bring_the_start_of_a_short_sound_to_its_end(self):
+        for length in (441, 4410, 17639, 17640):
+            with self.subTest(length=length):
+                path = os.path.join(self.tmp, "click.wav")
+                with wave.open(path, "wb") as f:
+                    f.setparams((1, 2, 44100, 0, "NONE", ""))
+                    f.writeframes(array.array("h", [29000] + [0] * (length - 1)).tobytes())
+                out = self.invoke("audio.master.normalize@1", "audio", path)["result"]["outputs"]["audio"]["path"]
+                sound = array.array("f", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "f32le", "-"]))
+                self.assertEqual(len(sound), length)
+                self.assertGreater(sound[0], 0.5)
+                self.assertEqual(max(map(abs, sound[-32:])), 0)
+
+    def test_normalize_of_a_short_sound_keeps_to_the_peak_limit_and_leaves_silence_alone(self):
+        for source, peak in (("0.9*sin(2*PI*1000*t)*exp(-200*t)", 10 ** (-1.5 / 20)), ("0", 0)):
+            path = os.path.join(self.tmp, "short.wav")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc={source}:s=44100:d=0.2", path], check=True)
+            out = self.invoke("audio.master.normalize@1", "audio", path, {"target_lufs": -5})["result"]["outputs"]["audio"]["path"]
+            sound = array.array("f", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "f32le", "-"]))
+            self.assertEqual(len(sound), 8820)
+            self.assertAlmostEqual(max(map(abs, sound)), peak, delta=0.03)
 
     def test_extra_clips_may_have_commas_in_their_names(self):
         folder = os.path.join(self.tmp, "Rome, Italy")
