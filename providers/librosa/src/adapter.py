@@ -274,15 +274,22 @@ def _keep_tags(source, outputs):
     # Ogg files have their tags in the stream and not in the file.
     stream = re.search(r"^Input #0, ogg,.*?Stream #0:(\d+)[^\n]*Audio:", about, re.DOTALL | re.MULTILINE)
     tags = f"1:s:{stream[1]}" if stream else "1"
+    # Loudness measured on the source does not describe a new mix or an isolated stem.
+    clear = [arg for key in ("replaygain_track_gain", "replaygain_album_gain", "replaygain_track_peak",
+                             "replaygain_album_peak", "r128_track_gain", "r128_album_gain")
+             for arg in ("-metadata", key + "=")]
     for path in made:
-        name, ext = os.path.splitext(path)
-        copy = f"{name}-tagged{ext}"
-        done = subprocess.run([*ffmpeg, "-v", "error", "-i", path, "-i", source, "-map", "0:a", "-c", "copy", "-map_metadata", tags,
-                               "-map_chapters", "-1", *(["-rf64", "auto"] if ext == ".wav" else []), copy], capture_output=True)
-        if done.returncode == 0:
-            os.replace(copy, path)
-        elif os.path.exists(copy):      # the sound is right without its tags
-            os.remove(copy)
+        ext = os.path.splitext(path)[1]
+        try:
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as folder:
+                copy = os.path.join(folder, "tagged" + ext)
+                done = subprocess.run([*ffmpeg, "-v", "error", "-i", path, "-i", source, "-map", "0:a", "-c", "copy",
+                                       "-map_metadata", tags, "-map_chapters", "-1", *clear,
+                                       *(["-rf64", "auto"] if ext == ".wav" else []), copy], capture_output=True)
+                if done.returncode == 0:
+                    os.replace(copy, path)
+        except OSError:      # leave the finished sound in place if the tags cannot be written
+            continue
     return outputs
 
 

@@ -497,6 +497,27 @@ class TagTests(unittest.TestCase):
         found = {key.lower(): value for key, _, value in (line.partition("=") for line in text.splitlines())}
         return {key: found.get(key) for key in self.TAGS}
 
+    def test_stems_keep_the_title_without_the_original_loudness(self):
+        import adapter
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, "song.flac")
+            subprocess.run([FFMPEG, "-v", "error", "-i", self.short, "-metadata", "title=Song",
+                            "-metadata", "REPLAYGAIN_TRACK_GAIN=-9.00 dB", "-metadata", "R128_TRACK_GAIN=800",
+                            source], check=True)
+            stem = os.path.join(folder, "drums.flac")
+            soundfile.write(stem, np.zeros(RATE), RATE)
+            other = os.path.join(folder, "drums-tagged.flac")
+            shutil.copyfile(source, other)
+            adapter._keep_tags(source, {"drums": {"path": stem, "format": "flac"}})
+            self.assertEqual(self.read_tags(stem)["title"], "Song")
+            with open(other, "rb") as saved, open(source, "rb") as original:
+                self.assertEqual(saved.read(), original.read())
+            text = subprocess.run([FFMPEG, "-v", "error", "-i", stem, "-f", "ffmetadata", "-"],
+                                  capture_output=True, check=True).stdout.lower()
+            self.assertNotIn(b"replaygain_track_gain=", text)
+            self.assertNotIn(b"r128_track_gain=", text)
+
     def test_what_is_made_from_a_recording_keeps_its_tags(self):
         jobs = []
         for cap in self.MADE:
