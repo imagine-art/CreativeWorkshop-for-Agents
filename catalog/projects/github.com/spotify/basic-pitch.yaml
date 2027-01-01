@@ -9,15 +9,16 @@ weights_license: Apache-2.0 (model bundled in package)
 forms:
 - cli
 - library
-integration: cli
+integration: library
 install: pip install basic-pitch
 activity:
   stars: 6251
   last_push: '2025-11-13'
   latest_release: v0.4.0 (2024-08-16)
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - audio.transcribe.notes
 notes: 'audio: Lightweight, instrument-agnostic audio-to-MIDI with permissive bundled model; runs on CPU.'
-risks: Last release 2024; push activity in late 2025 only.
+risks: "Last release 2024; push activity in late 2025 only. The published package requires TensorFlow, so we fetch its ONNX model and
+  the files that run it instead."

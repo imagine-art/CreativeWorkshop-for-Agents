@@ -14,7 +14,7 @@ audio.podcast.clean-and-loud: Clean up podcast audio
 audio.production.edit-handoff-kit: Prepare audio for editing and transcription
 audio.separate.stems: Separate a song into stems
 audio.separate.vocals: Separate vocals from music
-audio.transcribe.notes: Transcribe music to MIDI
+audio.transcribe.notes: Write down the notes in a recording
 color.accessibility.contrast: Check colour contrast
 color.accessibility.fix-contrast: Adjust a palette for readable contrast
 color.convert.name: Find the nearest colour name

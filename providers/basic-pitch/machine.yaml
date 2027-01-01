@@ -1,0 +1,39 @@
+machine: basic-pitch
+kind: provider
+implements: provider-protocol@1
+summary: Basic Pitch by Spotify, a small network that hears which notes are played in a recording, one at a time or in chords, on the CPU. The model is 230 KB.
+
+upstream:
+  repo: https://github.com/spotify/basic-pitch
+  version: "0.4.0"
+  license: Apache-2.0
+  forms: [cli, library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  source:      # the published package asks for TensorFlow, about 500 MB. These files run the same model without it.
+    repo: https://github.com/spotify/basic-pitch
+    ref: 9991303bba609a3b93089d13ec80d1d495083596      # v0.4.0
+    paths:
+      - LICENSE
+      - NOTICE
+      - basic_pitch/__init__.py
+      - basic_pitch/constants.py
+      - basic_pitch/commandline_printing.py
+      - basic_pitch/inference.py
+      - basic_pitch/note_creation.py
+      - basic_pitch/saved_models/icassp_2022/nmp.onnx
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.transcribe.notes@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

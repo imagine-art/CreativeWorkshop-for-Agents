@@ -56,6 +56,8 @@ FIRST = {
     "separate drums and bass": "audio.separate.stems",
     "stem separation": "audio.separate.stems",
     "transcribe audio": ("audio.transcribe.speech", "audio.transcribe.subtitles"),
+    "transcribe music": "audio.transcribe.notes",
+    "audio to midi": "audio.transcribe.notes",
     "speech to text": "audio.transcribe.speech",
     "convert speech to text": "audio.transcribe.speech",
     "turn speech into text": "audio.transcribe.speech",

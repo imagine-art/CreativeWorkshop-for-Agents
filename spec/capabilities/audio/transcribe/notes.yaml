@@ -1,0 +1,13 @@
+capability: audio.transcribe.notes
+version: 1.0.0
+summary: Write down the music in a recording. Lists the notes played or sung, melody or chords, with the pitch, start and length of each (JSON with MIDI note numbers).
+inputs:
+  audio: { type: Audio, primary: true, description: "one instrument or voice works best; separate a full song into stems first" }
+outputs:
+  notes: { type: Data, primary: true, description: "start and duration are in seconds; velocity says how clearly a note was heard, not how loud it was played" }
+settings:
+  sensitivity: { type: number, minimum: 0.1, maximum: 0.9, default: 0.5, description: "higher finds more soft or unclear notes, lower keeps only the clear ones" }
+  shortest_note: { type: number, minimum: 0.03, maximum: 2, default: 0.13, description: "leave out notes shorter than this, in seconds; lower it for fast playing" }
+  min_hz: { type: number, minimum: 27.5, maximum: 4187, default: 27.5, description: "lowest note to write down, by its pitch in Hz (27.5 is the lowest piano key)" }
+  max_hz: { type: number, minimum: 27.5, maximum: 4187, default: 4187, description: "highest note to write down, by its pitch in Hz (4187 is above the highest piano key)" }
+deterministic: true
