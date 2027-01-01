@@ -152,6 +152,135 @@ class QpdfTests(unittest.TestCase):
             with self.subTest(pages=pages):
                 self.assertIn("invalid page selection", crop(pages)["error"]["message"])
 
+    def spot_report(self, source, pages=""):
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.extract.spot-inks@1", "settings": {"pages": pages},
+            "inputs": {"document": {"path": source, "format": "pdf"}}, "output_dir": self.tmp,
+        }})[0]
+        if "error" in reply:
+            raise ValueError(reply["error"]["message"])
+        out = reply["result"]["outputs"]["report"]
+        with open(out["path"], "rb") as f:
+            raw = f.read()
+        report = json.loads(raw)
+        self.assertEqual(out["props"]["spot_ink_count"], len(report["spot_inks"]))
+        return report, raw
+
+    @staticmethod
+    def separation(name):
+        tint = pikepdf.Dictionary(FunctionType=2, Domain=[0, 1], C0=[1], C1=[0], N=1)
+        return pikepdf.Array([pikepdf.Name.Separation, name, pikepdf.Name.DeviceGray, tint])
+
+    def test_spot_inks_keep_case_and_page_numbers_across_shared_resources(self):
+        source = os.path.join(self.tmp, "labels.pdf")
+        with pikepdf.new() as pdf:
+            shared = pdf.make_indirect(self.separation(pikepdf.Name("/Varnish")))
+            first = pdf.add_blank_page()
+            first.Resources.ColorSpace = pikepdf.Dictionary(A=shared, Duplicate=shared)
+            second = pdf.add_blank_page()
+            second.Resources.ColorSpace = pikepdf.Dictionary(A=shared, B=self.separation(pikepdf.Name("/VARNISH")))
+            pdf.add_blank_page()
+            pdf.save(source)
+        with open(source, "rb") as f:
+            original = f.read()
+        report, raw = self.spot_report(source)
+        self.assertEqual(report["pages_checked"], [1, 2, 3])
+        self.assertEqual(report["spot_inks"], [
+            {"name": "VARNISH", "pdf_name": "/VARNISH", "pages": [2]},
+            {"name": "Varnish", "pdf_name": "/Varnish", "pages": [1, 2]},
+        ])
+        self.assertEqual(raw, self.spot_report(source)[1])
+        only, _ = self.spot_report(source, "2,even")
+        self.assertEqual(only["pages_checked"], [2])
+        self.assertEqual([ink["pages"] for ink in only["spot_inks"]], [[2], [2]])
+        with open(source, "rb") as f:
+            self.assertEqual(f.read(), original)
+
+    def test_spot_inks_separate_process_and_special_names_in_devicen(self):
+        source = os.path.join(self.tmp, "channels.pdf")
+        with pikepdf.new() as pdf:
+            names = [pikepdf.Name("/" + n) for n in ("Black", "Cyan", "Magenta", "Yellow", "Foil", "None")]
+            tint = pdf.make_stream(b"{ pop pop pop pop pop }", FunctionType=4, Domain=[0, 1] * 6, Range=[0, 1])
+            colors = pikepdf.Array([pikepdf.Name.DeviceN, names, pikepdf.Name.DeviceGray, tint])
+            page = pdf.add_blank_page()
+            page.Resources.ColorSpace = pikepdf.Dictionary(
+                Channels=colors, Registration=self.separation(pikepdf.Name.All),
+                NoInk=self.separation(pikepdf.Name("/None")), Other=self.separation(pikepdf.Name("/black")))
+            pdf.save(source)
+        report, _ = self.spot_report(source)
+        self.assertEqual([i["name"] for i in report["spot_inks"]], ["Foil", "black"])
+        self.assertEqual([i["name"] for i in report["special_names"]], ["All", "None"])
+        self.assertEqual([i["name"] for i in report["process_channels"]], ["Black", "Cyan", "Magenta", "Yellow"])
+
+    def test_spot_inks_follow_inherited_forms_and_indexed_images_even_with_a_cycle(self):
+        source = os.path.join(self.tmp, "nested.pdf")
+        with pikepdf.new() as pdf:
+            base = self.separation(pikepdf.Name("/Cut Line"))
+            image = pdf.make_stream(b"\x00", Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                    Width=1, Height=1, BitsPerComponent=8,
+                                    ColorSpace=[pikepdf.Name.Indexed, base, 1, pikepdf.String(b"\x00\xff")])
+            form = pdf.make_stream(b"/Pic Do", Subtype=pikepdf.Name.Form, BBox=[0, 0, 1, 1])
+            form.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Pic=image, Loop=form))
+            for _ in range(2):
+                page = pdf.add_blank_page()
+                del page.Resources
+            pdf.Root.Pages.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Art=form))
+            pdf.save(source)
+        report, _ = self.spot_report(source)
+        self.assertEqual(report["spot_inks"], [{"name": "Cut Line", "pdf_name": "/Cut#20Line", "pages": [1, 2]}])
+
+    def test_spot_inks_find_pattern_shading_and_soft_mask_resources(self):
+        source = os.path.join(self.tmp, "effects.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            shading = pikepdf.Dictionary(ShadingType=2, ColorSpace=self.separation(pikepdf.Name("/Metallic")),
+                                         Coords=[0, 0, 1, 0], Function=pikepdf.Dictionary(
+                                             FunctionType=2, Domain=[0, 1], C0=[0], C1=[1], N=1))
+            page.Resources.Pattern = pikepdf.Dictionary(P=pikepdf.Dictionary(PatternType=2, Shading=shading))
+            mask = pdf.make_stream(b"", Subtype=pikepdf.Name.Form, BBox=[0, 0, 1, 1])
+            mask.Resources = pikepdf.Dictionary(ColorSpace=pikepdf.Dictionary(
+                Base=[pikepdf.Name.Pattern, self.separation(pikepdf.Name("/Tint"))]))
+            page.Resources.ExtGState = pikepdf.Dictionary(GS=pikepdf.Dictionary(
+                SMask=pikepdf.Dictionary(S=pikepdf.Name.Alpha, G=mask)))
+            pdf.save(source)
+        report, _ = self.spot_report(source)
+        self.assertEqual([i["name"] for i in report["spot_inks"]], ["Metallic", "Tint"])
+
+    def test_spot_inks_retain_ambiguous_name_bytes_and_unicode(self):
+        source = os.path.join(self.tmp, "names.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.Resources.ColorSpace = pikepdf.Dictionary(
+                A=self.separation(pikepdf.Object.parse(b"/Gr#fcn")),
+                B=self.separation(pikepdf.Name("/Gr#fcn")),
+                C=self.separation(pikepdf.Name("/Grün")))
+            pdf.save(source)
+        report, _ = self.spot_report(source)
+        self.assertEqual([i["name"] for i in report["spot_inks"]], ["Gr#fcn", "Grün", "Gr#fcn"])
+        self.assertEqual(len({i["pdf_name"] for i in report["spot_inks"]}), 3)
+
+    def test_spot_inks_ignore_unrelated_arrays_and_accept_plain_pages(self):
+        source = os.path.join(self.tmp, "plain.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.Resources.Other = self.separation(pikepdf.Name("/Unrelated"))
+            page.Resources.ColorSpace = pikepdf.Dictionary(Process=pikepdf.Name.DeviceCMYK)
+            pdf.save(source)
+        report, _ = self.spot_report(source)
+        for key in ("spot_inks", "process_channels", "special_names"):
+            self.assertEqual(report[key], [])
+
+    def test_spot_inks_refuse_bad_pages_and_incomplete_declarations(self):
+        source = os.path.join(self.tmp, "invalid.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.Resources.ColorSpace = pikepdf.Dictionary(Bad=[pikepdf.Name.Separation])
+            pdf.save(source)
+        for pages, error in [("2", "invalid page"), ("even", "does not match"), ("1", "page 1: incomplete")]:
+            with self.subTest(pages=pages), self.assertRaisesRegex(ValueError, error):
+                self.spot_report(source, pages)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "spot-inks.json")))
+
     def test_extract_annotations_as_json_and_filter_pages(self):
         source = os.path.join(self.tmp, "annotated.pdf")
         with pikepdf.new() as pdf:

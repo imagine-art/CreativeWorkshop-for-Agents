@@ -491,6 +491,119 @@ def letterhead(inp, s, out_dir, letterhead):
         "pages": count, "pages_with_letterhead": stamped, "bytes": os.path.getsize(out)}}}
 
 
+def _resource_color_spaces(resources):
+    """Follow resource edges only. A form can be shared or refer back to itself."""
+    pending = [resources]
+    seen = set()
+
+    def visited(obj):
+        if not isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)) or not obj.is_indirect:
+            return False
+        if obj.objgen in seen:
+            return True
+        seen.add(obj.objgen)
+        return False
+
+    while pending:
+        group = pending.pop()
+        if group is None or visited(group):
+            continue
+        if not isinstance(group, pikepdf.Dictionary):
+            raise ValueError("invalid PDF resource dictionary")
+        yield from group.get("/ColorSpace", {}).values()
+        for key in ("/XObject", "/Pattern", "/Shading", "/Font", "/ExtGState"):
+            entries = group.get(key)
+            if entries is None or visited(entries):
+                continue
+            for obj in entries.values():
+                if not isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
+                    continue
+                if key == "/ExtGState":
+                    mask = obj.get("/SMask")
+                    obj = mask.get("/G") if isinstance(mask, pikepdf.Dictionary) else None
+                elif key == "/Pattern" and "/Shading" in obj:
+                    obj = obj.Shading
+                if obj is not None and not visited(obj):
+                    pending.append(obj.get("/Resources"))
+                    if "/ColorSpace" in obj:
+                        yield obj.ColorSpace
+
+
+def _ink_names(resources):
+    spaces = list(_resource_color_spaces(resources))
+    seen = set()
+    while spaces:
+        space = spaces.pop()
+        if not isinstance(space, pikepdf.Array) or not len(space):
+            continue
+        if space.is_indirect:
+            if space.objgen in seen:
+                continue
+            seen.add(space.objgen)
+        kind = space[0]
+        if kind in (pikepdf.Name.Indexed, pikepdf.Name.Pattern) and len(space) > 1:
+            spaces.append(space[1])
+        elif kind in (pikepdf.Name.Separation, pikepdf.Name.DeviceN):
+            if len(space) < 4:
+                raise ValueError("incomplete named color space")
+            if kind == pikepdf.Name.Separation:
+                names = [space[1]]
+            elif isinstance(space[1], pikepdf.Array) and len(space[1]):
+                names = space[1]
+            else:
+                raise ValueError("expected an array of ink names")
+            for name in names:
+                if not isinstance(name, pikepdf.Name):
+                    raise ValueError("invalid ink name")
+                yield name
+
+
+def _ink_entry(ink):
+    """Keep an unambiguous PDF spelling even when the original bytes aren't UTF-8."""
+    escaped = ink.unparse(resolved=True).decode("ascii")
+    try:
+        name = bytes(ink)[1:].decode("utf-8")
+    except UnicodeDecodeError:
+        name = escaped[1:]
+    return {"name": name, "pdf_name": escaped, "pages": []}
+
+
+def extract_spot_inks(inp, s, out_dir):
+    out = os.path.join(out_dir, "spot-inks.json")
+    inks = {}
+    with _open(inp) as pdf:
+        pages = _selected_pages(s.get("pages", ""), len(pdf.pages))
+        if not pages:
+            raise ValueError("page selection does not match any pages")
+        for index in pages:
+            try:
+                for ink in _ink_names(pdf.pages[index].obj.get("/Resources")):
+                    # PDF names are byte strings. Two different names can look alike when displayed.
+                    raw = bytes(ink)[1:]
+                    if raw not in inks:
+                        inks[raw] = _ink_entry(ink)
+                    hits = inks[raw]["pages"]
+                    if not hits or hits[-1] != index + 1:
+                        hits.append(index + 1)
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise ValueError(f"cannot read ink declarations on page {index + 1}: {exc}") from exc
+
+    report = {"scope": "Page resource declarations may include inks that never print.",
+              "pages_checked": [index + 1 for index in pages],
+              "spot_inks": [], "process_channels": [], "special_names": []}
+    for raw, entry in sorted(inks.items()):
+        if raw in (b"Cyan", b"Magenta", b"Yellow", b"Black"):
+            report["process_channels"].append(entry)
+        elif raw in (b"All", b"None"):
+            report["special_names"].append(entry)
+        else:
+            report["spot_inks"].append(entry)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    return {"report": {"path": out, "format": "json",
+                       "props": {"spot_ink_count": len(report["spot_inks"]), "bytes": os.path.getsize(out)}}}
+
+
 def extract_annotations(inp, s, out_dir):
     out = os.path.join(out_dir, "annotations.json")
     annotations = []
@@ -550,6 +663,7 @@ HANDLERS = {
     "document.pdf.decrypt": decrypt,
     "document.pdf.crop": crop,
     "document.pdf.poster": poster,
+    "document.extract.spot-inks": extract_spot_inks,
     "document.pdf.letterhead": letterhead,
     "document.extract.annotations": extract_annotations,
 }

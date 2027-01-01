@@ -1,0 +1,16 @@
+capability: document.extract.spot-inks
+version: 1.0.0
+summary: List spot ink names declared in PDF page resources and the pages that declare each one. Unused inks can appear.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: JSON listing spot inks, standard process channels and special names separately, with page numbers.
+settings:
+  pages:
+    type: string
+    default: ''
+    description: Pages to check, such as 1,3-5 or odd. Leave blank for all pages.
+deterministic: true
