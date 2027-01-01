@@ -17,6 +17,9 @@ TRACK_SIDE = 1280      # frames are followed at this size
 FLAT_SIDE = 480        # the surface is compared with itself at this size, seen straight on
 FEWEST = 12            # points that must agree on the movement
 LUMA = np.float32([0.114, 0.587, 0.299])
+MATRICES = {1: "bt709", 4: "fcc", 5: "bt470bg", 6: "smpte170m", 7: "smpte240m", 9: "bt2020", 10: "bt2020"}
+# The numbers an H.264 file can hold for how to show its colours. Any other counts as not known, which is 2.
+COLOURS = {"colorspace": {1, *range(4, 15)}, "color_primaries": {1, *range(4, 13)}, "color_trc": {1, *range(4, 19)}}
 EXACT = ["-sws_flags", "bicubic+accurate_rnd+full_chroma_int+full_chroma_inp"]     # the default darkens every pixel a little
 
 
@@ -67,6 +70,21 @@ def _check_mp4_length(path):
                 raise DecodeError("the video ends before all its media data is present")
 
 
+def _colours(path):
+    """What the file says about how to show its colours, by the names FFmpeg's setparams has for it."""
+    import av
+    try:
+        # A title written by an old camera or program may not be UTF-8, and says nothing about the colours.
+        with av.open(path, metadata_errors="replace") as file:
+            context = file.streams.video[0].codec_context
+            found = {name: int(getattr(context, name)) for name in COLOURS}
+            if context.format is not None and context.format.is_rgb:
+                found["colorspace"] = 1         # these pictures become YUV here, in the usual way
+    except (av.FFmpegError, IndexError, ValueError):
+        found = {}
+    return {name: found[name] if found.get(name) in known else 2 for name, known in COLOURS.items()}
+
+
 class Clip:
     """Upright frames at a steady rate, read as often as needed."""
 
@@ -95,7 +113,7 @@ class Clip:
                                encoding="utf-8", errors="replace").stderr
         if "Input #0, mov," in about:
             _check_mp4_length(path)
-        self.bt709 = "bt709" in next((line for line in about.splitlines() if "Video:" in line), "")
+        self.colours = _colours(path)
 
     def __iter__(self):
         width, height = self.size
@@ -348,13 +366,15 @@ def replace(path, art_path, settings, out_dir):
 def encode(clip, path, pictures, count, tmp, out_dir):
     """Write the finished pictures with the colours, pixel shape and sound of the original."""
     out, finished = os.path.join(out_dir, "video.mp4"), os.path.join(tmp, "video.mp4")
-    filters, colour = [], []
-    if clip.bt709:
-        filters.append("scale=out_color_matrix=bt709:out_range=tv")
-        colour = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+    # Without a matrix in the file, FFmpeg read the pictures with its default, and writes them back with the same.
+    matrix = MATRICES.get(clip.colours["colorspace"])
+    filters = ["scale=out_range=tv" + (f":out_color_matrix={matrix}" if matrix else "")]
     if any(side % 2 for side in clip.size):
         filters.append("pad=ceil(iw/2)*2:ceil(ih/2)*2")
     filters.append(f"setsar={clip.sar}:max=65535")
+    # Written on the pictures themselves: FFmpeg ignores the options for the encoder once a filter has run.
+    notes = ":".join(f"{name}={value}" for name, value in clip.colours.items())
+    filters += ["format=yuv420p", f"setparams=range=tv:{notes}"]
     about = subprocess.run([ffmpeg(), "-hide_banner", "-i", path], capture_output=True, text=True,
                            encoding="utf-8", errors="replace").stderr
     words = []          # text subtitles can go into an MP4; picture subtitles cannot
@@ -364,7 +384,7 @@ def encode(clip, path, pictures, count, tmp, out_dir):
     with open(os.path.join(tmp, "log"), "w+b") as log:
         args = [ffmpeg(), "-y", "-v", "error", "-xerror", "-f", "rawvideo", "-pix_fmt", "bgr24",
                 "-s", "%dx%d" % clip.size, "-r", f"{clip.fps:.6f}", "-i", "-", "-i", path,
-                "-map", "0:v:0", "-map", "1:a?", *words, "-c:s", "mov_text", "-vf", ",".join(filters), *colour, *EXACT,
+                "-map", "0:v:0", "-map", "1:a?", *words, "-c:s", "mov_text", "-vf", ",".join(filters), *EXACT,
                 "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", finished]
         try:
