@@ -1,5 +1,6 @@
 """How large a picture can be printed before it looks soft."""
 import json
+import math
 import os
 
 MM_PER_INCH = 25.4
@@ -45,7 +46,7 @@ def report(width, height, settings):
         entry = {"paper": name, "width_mm": turned[0], "height_mm": turned[1], "dpi": round(dpi),
                  "quality": word_for(dpi), "cut_off_percent": round(cut * 100, 1), "ok": dpi >= wanted - 0.5}
         if not entry["ok"]:
-            times = wanted / dpi
+            times = math.ceil(10 * wanted / dpi) / 10
             entry["fix"] = (f"image.enhance.upscale by {times:.1f} times or more, or print smaller" if times <= 4
                             else "print smaller, or take the photo again with more pixels")
         prints.append(entry)

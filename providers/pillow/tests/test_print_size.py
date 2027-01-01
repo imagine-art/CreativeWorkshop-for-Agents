@@ -51,6 +51,15 @@ class PrintSizeTests(unittest.TestCase):
         whole, = self.report(path, paper="4x6in", fit="whole")["prints"]
         self.assertEqual((whole["dpi"], whole["cut_off_percent"]), (500, 0.0))
 
+    def test_suggested_scale_reaches_the_target(self):
+        for width, height, factor in ((1170, 780, 1.1), (900, 600, 1.4), (600, 400, 2.0)):
+            with self.subTest(width=width):
+                settings = {"paper": "4x6in", "quality": "good"}
+                entry, = self.report(self.picture(width, height), **settings)["prints"]
+                self.assertIn(f"by {factor:.1f} times", entry["fix"])
+                larger = self.picture(round(width * factor), round(height * factor))
+                self.assertTrue(self.report(larger, **settings)["prints"][0]["ok"])
+
     def test_the_paper_turns_with_the_picture(self):
         wide, = self.report(self.picture(3508, 2480), paper="a4")["prints"]
         tall, = self.report(self.picture(2480, 3508, "tall.png"), paper="a4")["prints"]
