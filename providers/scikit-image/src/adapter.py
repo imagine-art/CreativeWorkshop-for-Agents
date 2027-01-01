@@ -627,6 +627,36 @@ def geometry_straighten(inp, s, out_dir):
     return result
 
 
+def convert_oil_painting(inp, s, out_dir):
+    import oil_painting
+    oil_painting.settings_of(s)
+    try:
+        deep = oil_painting.read_png16(inp)
+        if deep is not None:
+            rgb, alpha = deep
+            sixteen = True
+            with Image.open(inp) as source:
+                turn = UPRIGHT.get(source.getexif().get(ExifTags.Base.Orientation))
+            if turn:
+                rgb = turn(rgb)
+                alpha = None if alpha is None else turn(alpha)
+        else:
+            arr, _ = _read(inp)
+            sixteen = (arr.dtype.kind in "iu" and arr.dtype.itemsize >= 2) or arr.dtype.kind == "f"
+            del arr
+            rgb, alpha = _load_rgb(inp)
+    except (OSError, SyntaxError) as exc:
+        raise ValueError(f"cannot read the picture: {exc}") from exc
+    painting, notes, details = oil_painting.draw(rgb, alpha, s, sixteen=sixteen)
+    out = os.path.join(out_dir, "oil-painting.png")
+    oil_painting.save(out, painting, icc=_profile(inp), dpi=_resolution(inp))
+    h, w = painting.shape[:2]
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 def convert_paint_by_numbers(inp, s, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
@@ -674,6 +704,7 @@ HANDLERS = {
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
+    "image.convert.oil-painting": convert_oil_painting,
     "image.convert.string-art": string_art.make,
     "image.filter.edge-detect": filter_edge_detect,
     "image.geometry.perspective": geometry_perspective,
