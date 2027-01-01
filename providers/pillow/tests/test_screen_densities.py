@@ -45,6 +45,13 @@ class DensityTests(unittest.TestCase):
         with Image.open(io.BytesIO(data)) as image:
             return image.size
 
+    def test_auto_width_leaves_room_for_the_largest_density(self):
+        for width in (400, 401, 402, 403, 404):
+            with self.subTest(width=width):
+                files, data = self.export(self.picture(Image.new("RGB", (width, 160))))
+                self.assertEqual(data["width_1x"], width // 4)
+                self.assertEqual(self.size(files["android/drawable-xxxhdpi/picture.png"])[0], width // 4 * 4)
+
     def test_every_density_from_the_4x_picture(self):
         files, _ = self.export(self.picture(Image.new("RGB", (400, 200), "red")), name="Hero")
         sizes = {name: self.size(data) for name, data in files.items() if name.endswith(".png")}

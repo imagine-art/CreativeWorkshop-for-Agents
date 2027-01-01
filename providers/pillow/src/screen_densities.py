@@ -38,7 +38,7 @@ def screen_densities(path, settings, out_dir):
         profile = None                  # a print profile does not describe the RGB picture made from it
     picture = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
     width, height = picture.size
-    points = int(settings.get("width", 0)) or max(1, _half_up(width / 4))
+    points = int(settings.get("width", 0)) or max(1, width // 4)
     if points > width:
         raise ValueError(f"the picture is {width} pixels wide, too small for {points} points even at 1x. "
                          "Use a larger picture or a smaller width")
