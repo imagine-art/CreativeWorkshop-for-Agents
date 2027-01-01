@@ -1,0 +1,52 @@
+machine: chromaprint
+kind: provider
+implements: provider-protocol@1
+summary: The acoustic fingerprints behind AcoustID and MusicBrainz, which recognise a recording by its sound.
+
+upstream:
+  repo: https://github.com/acoustid/chromaprint
+  version: "1.6.2"
+  license: LGPL-2.1           # its own code is MIT, but the binaries include parts of FFmpeg
+  forms: [cli, library]
+integration: cli
+
+runtime:
+  type: venv
+  python: "3.12"
+  network: none
+  binary:
+    darwin-arm64:
+      url: https://github.com/acoustid/chromaprint/releases/download/v1.6.2/chromaprint-fpcalc-1.6.2-macos-arm64.tar.gz
+      sha256: f3bc56cb42d89a01237bb3f3629329e4ec75f7c1b0217acf6e9bf952ac47979b
+      extract: fpcalc
+      executable: fpcalc
+    darwin-x86_64:
+      url: https://github.com/acoustid/chromaprint/releases/download/v1.6.2/chromaprint-fpcalc-1.6.2-macos-x86_64.tar.gz
+      sha256: 5f7b21964163e9e1719ca76d89e71873e2bdba87e9c01d1bcb06da67132da2bb
+      extract: fpcalc
+      executable: fpcalc
+    linux-x86_64:
+      url: https://github.com/acoustid/chromaprint/releases/download/v1.6.2/chromaprint-fpcalc-1.6.2-linux-x86_64.tar.gz
+      sha256: c968ad4a0821592a79b158fb2e1f46cbe0a22a0a1dbc0743c67d68e75d15d2bb
+      extract: fpcalc
+      executable: fpcalc
+    linux-arm64:
+      url: https://github.com/acoustid/chromaprint/releases/download/v1.6.2/chromaprint-fpcalc-1.6.2-linux-arm64.tar.gz
+      sha256: 3aa1498126ed272d805bc9d081c77965c9e1e1a0891bb112c13b56ef2ad47bad
+      extract: fpcalc
+      executable: fpcalc
+    windows-x86_64:
+      url: https://github.com/acoustid/chromaprint/releases/download/v1.6.2/chromaprint-fpcalc-1.6.2-windows-x86_64.zip
+      sha256: b74369726676670af3ab0eadff45f960cf969fdf4a87a971ba37eaf8d530e874
+      extract: fpcalc.exe
+      executable: fpcalc.exe
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.analyze.fingerprint@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0           # this adapter; the binaries are LGPL-2.1
+maintainers: []

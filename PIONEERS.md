@@ -6,6 +6,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 | | Pioneer | Project | License | Powers |
 |---|---|---|---|---|
 | <img src="https://github.com/AcademySoftwareFoundation.png?size=80" width="40" height="40" alt=""> | [AcademySoftwareFoundation](https://github.com/AcademySoftwareFoundation) | [OpenTimelineIO](https://github.com/AcademySoftwareFoundation/OpenTimelineIO) 0.18.1 | Apache-2.0 | `video.timeline.export-edit` |
+| <img src="https://github.com/acoustid.png?size=80" width="40" height="40" alt=""> | [acoustid](https://github.com/acoustid) | [chromaprint](https://github.com/acoustid/chromaprint) 1.6.2 | LGPL-2.1 | `audio.analyze.fingerprint` |
 | <img src="https://github.com/adefossez.png?size=80" width="40" height="40" alt=""> | [adefossez](https://github.com/adefossez) | [demucs](https://github.com/adefossez/demucs) 4.1.0 | MIT | `audio.separate.stems`<br>`audio.separate.vocals` |
 | <img src="https://github.com/ArtifexSoftware.png?size=80" width="40" height="40" alt=""> | [ArtifexSoftware](https://github.com/ArtifexSoftware) | [pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) 0.5.13 | MIT | `document.convert.pdf-to-docx` |
 | <img src="https://github.com/blender.png?size=80" width="40" height="40" alt=""> | [blender](https://github.com/blender) | [blender](https://github.com/blender/blender) 5.3.1 | GPL-3.0-or-later | `3d.mesh.remesh`<br>`3d.render.frames`<br>`3d.render.still`<br>`3d.uv.unwrap` |

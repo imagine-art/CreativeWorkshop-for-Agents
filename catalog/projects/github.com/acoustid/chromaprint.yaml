@@ -15,7 +15,7 @@ activity:
   last_push: '2026-12-16'
   latest_release: v1.6.2
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - audio.analyze.fingerprint
 notes: 'audio: De-facto acoustic fingerprint (AcoustID/MusicBrainz); fpcalc CLI.'

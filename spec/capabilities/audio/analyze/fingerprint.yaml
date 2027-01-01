@@ -1,0 +1,11 @@
+capability: audio.analyze.fingerprint
+version: 1.0.0
+summary: Fingerprint a recording by its sound, and tell whether a second file holds the same recording.
+inputs:
+  audio: { type: Audio, primary: true, description: "the recording to fingerprint, at least 3 seconds long" }
+  other: { type: Audio, optional: true, description: "a second recording to compare with the first" }
+outputs:
+  fingerprint: { type: Data, primary: true, description: "the fingerprint and duration; with a second recording also its similarity from 0 to 1, where unrelated sound scores about 0.5 to 0.7, not 0 (up to 0.8 for clips under 6 seconds), and the same recording usually scores above 0.9. At least half of the shorter part analysed must overlap, or the same recording can be missed and score like unrelated sound" }
+settings:
+  seconds: { type: integer, minimum: 10, maximum: 600, default: 120, description: "how many seconds to analyse, from the start of each recording. If the start of one copy may be cut off, choose more than twice the missing time, or the full length of the longer recording" }
+deterministic: true
