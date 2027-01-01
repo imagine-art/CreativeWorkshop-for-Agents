@@ -1,6 +1,6 @@
 capability: design.template.render
 version: 1.0.0
-summary: Fill a design with the rows of a list to make a name badge, certificate, place card or social post for each, with photos.
+summary: Fill photo badges, certificates, place cards or social posts for each CSV list row.
 inputs:
   template: { type: Vector, primary: true, description: "an SVG design with the headings of the list in braces, such as {name}" }
   list: { type: Document, description: "a CSV with headings; one row for each finished design" }

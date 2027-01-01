@@ -1,6 +1,6 @@
 capability: document.generate.certificate
 version: 1.0.0
-summary: Lay out a one-page certificate PDF from a name, title, date, and signature lines.
+summary: Create a one-page PDF award for one recipient, with a title, date and signature lines.
 inputs:
   spec: { type: Data, primary: true }
   logo: { type: Image, optional: true, description: "optional mark placed above the title" }
