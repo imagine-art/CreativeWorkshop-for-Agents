@@ -5,6 +5,7 @@ via:
 - research:image-ai
 language: C++
 license: MIT
+weights_license: Apache-2.0 (FLUX.2-klein-4B, Qwen3-4B, FLUX.2-small-decoder)
 forms:
 - cli
 - library
@@ -12,12 +13,11 @@ integration: cli
 install: prebuilt binaries / build with CMake
 activity:
   stars: 8370
-  last_push: '2026-12-17'
-  latest_release: master-1257-9496c7b
+  last_push: '2026-12-27'
+  latest_release: master-1352-400a530
   archived: false
-status: triaged
-could_add:
+status: integrated
+selected_for:
 - image.generate.edit
 - image.generate.from-text
-notes: 'image-ai: Lightweight GGUF generation on CPU/Metal/Vulkan without Python; candidate for a low-resource
-  generation binding later.'
+notes: 'image-ai: Runs FLUX.2 klein 4B in 4 bits without PyTorch, on the graphics chip through Vulkan or Metal, or on the CPU.'
