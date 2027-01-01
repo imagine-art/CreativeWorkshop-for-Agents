@@ -42,6 +42,17 @@ class AnimaticPlanTests(unittest.TestCase):
         planned = self.plan({"frames": 1}, {"frames": 17}, {"frames": 100}, fps="29.97")
         self.assertEqual([(shot["start"], shot["end"]) for shot in planned], [(0, 1), (1, 18), (18, 118)])
 
+    def test_exact_frames_after_half_frame_boundaries(self):
+        for fps, rate in animatic.RATES.items():
+            for seconds in (.0625, .1875):
+                with self.subTest(fps=fps, seconds=seconds):
+                    planned = self.plan({"seconds": seconds}, {"frames": 1}, {"frames": 3},
+                                        {"seconds": seconds}, fps=fps)
+                    first = round(Fraction(str(seconds)) * rate)
+                    total = round(2 * Fraction(str(seconds)) * rate) + 4
+                    self.assertEqual([(shot["start"], shot["end"]) for shot in planned],
+                                     [(0, first), (first, first + 1), (first + 1, first + 4), (first + 4, total)])
+
     def test_a_wrong_shot_is_refused_by_its_name(self):
         for words, shot in (
                 ("shot 7B: seconds", {"id": "7B", "seconds": -2}), ("shot 7B: seconds", {"id": "7B", "seconds": True}),

@@ -128,6 +128,7 @@ def plan(shots, rate, *, words_per_minute=160):
     so a long list never drifts.
     """
     planned, names, clock = [], set(), Fraction(0)
+    fixed_frames = 0
     for number, shot in enumerate(shots, start=1):
         if not isinstance(shot, dict):
             raise _bad(number, "it is not an object", 'write {"seconds": 3, "picture": "1.png"}')
@@ -154,8 +155,13 @@ def plan(shots, rate, *, words_per_minute=160):
         if length > LONGEST or clock + length > LONGEST:
             raise Stop("shots.too_long", f"shot {name}: the film passes {LONGEST // 60} minutes here",
                        "make one animatic per scene")
-        start, clock = round(clock * rate), clock + length
-        end = round(clock * rate)
+        # Round only the accumulated timed shots. At half frames, rounding
+        # to even can otherwise turn a one-frame shot into zero or two.
+        start = planned[-1]["end"] if planned else 0
+        clock += length
+        if frames is not None:
+            fixed_frames += frames
+        end = fixed_frames + round(clock * rate - fixed_frames)
         if end <= start:
             raise _bad(name, "it is shorter than one frame", f"give it at least {float(1 / rate):.3f} seconds")
 
