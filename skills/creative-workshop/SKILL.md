@@ -104,6 +104,7 @@ for Windows and other clients.
 | Vertical 9:16 crop that follows people's faces | `video.transform.reframe-smart` |
 | 9:16 vertical Reel / TikTok / Shorts, whole picture over blur | `video.social.vertical-reel` |
 | Video compression with web fast-start | `video.encode.compress` |
+| Give me the text of these subtitles as something to read | `video.subtitle.to-transcript` |
 | Broadcast podcast cleanup & LUFS loudness | `audio.podcast.clean-and-loud` |
 | Scanned PDF OCR to Markdown | `document.scan.to-markdown` |
 | PDF digital signing & verification | `document.sign.apply` / `document.sign.verify` |

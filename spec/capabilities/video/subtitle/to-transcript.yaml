@@ -1,0 +1,13 @@
+capability: video.subtitle.to-transcript
+version: 1.0.0
+summary: Turn subtitles into a text to read, in paragraphs, without timing lines, styling or the repeated lines of rolling captions.
+inputs:
+  subtitle: { type: Subtitle, primary: true, description: "an SRT, WebVTT or ASS file" }
+outputs:
+  transcript: { type: Text, primary: true }
+settings:
+  paragraph_pause: { type: number, minimum: 0, maximum: 60, default: 2.0, description: "a silence of this many seconds starts a new paragraph; 0 keeps everything in one, apart from changes of speaker" }
+  timestamps: { type: boolean, default: false, description: "start each paragraph with the time it is said, such as [02:15]" }
+  speakers: { type: boolean, default: true, description: "name who speaks when the file says so" }
+  sound_notes: { type: string, enum: [keep, remove], default: keep, description: "remove leaves out notes in square brackets such as [music] and lines of song marked with ♪" }
+deterministic: true
