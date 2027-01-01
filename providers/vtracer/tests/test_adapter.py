@@ -177,6 +177,37 @@ class Adapter(unittest.TestCase):
                 with open(out["path"], encoding="utf-8") as f:
                     self.assertIn('fill="#C80000"', f.read())
 
+    def trace_file(self, picture, name, **options):
+        path = os.path.join(self.tmp, name)
+        picture.save(path, **options)
+        settings = {"palette": "color", "curves": "polygon", "ignore_specks": 4, "color_detail": 6}
+        return self.invoke("image.vectorize.trace@1", settings, tempfile.mkdtemp(dir=self.tmp), path)
+
+    def test_32_bit_grays_are_traced_like_their_8_bit_copy(self):
+        gray = Image.new("L", (60, 40), 230)
+        gray.paste(40, (5, 10, 25, 30))
+        gray.paste(128, (35, 5, 50, 20))
+        whole = gray.convert("I").point(lambda value: value * 257)
+        decimal = gray.convert("F").point(lambda value: value * (1 / 255))
+        for orientation in (1, 6):
+            exif = Image.Exif()
+            exif[ExifTags.Base.Orientation] = orientation
+            drawings = []
+            for picture, name in ((gray, "gray8.png"), (whole, "whole.tif"), (decimal, "decimal.tif")):
+                with self.subTest(name, orientation=orientation):
+                    reply = self.trace_file(picture, name, exif=exif)
+                    self.assertNotIn("error", reply)
+                    with open(reply["result"]["outputs"]["vector"]["path"], encoding="utf-8") as f:
+                        drawings.append(f.read())
+                    self.assertEqual(drawings[-1], drawings[0])
+
+    def test_32_bit_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            with self.subTest(mode=mode, value=value):
+                reply = self.trace_file(Image.new(mode, (40, 30), value), "odd.tif")
+                self.assertIn(note, reply.get("error", {}).get("message", ""))
+
     def test_unsupported_capability_is_an_error_not_a_crash(self):
         self.assertEqual(self.invoke("image.adjust.invert@1", {}, self.tmp)["error"]["data"]["code"], "provider.unsupported")
 
@@ -305,6 +336,25 @@ class Handwriting(unittest.TestCase):
             likeness = [self.alike(flat, font, c) for c in "abdeghknoqsABDGMRS0238"]
             self.assertGreater(np.median(likeness), 0.85)
             self.assertGreater(min(likeness), 0.7)
+
+    def test_transparent_ink_is_compared_before_rounding_a_gray_scan(self):
+        import handwriting
+        values = np.array([[0, 1, 257, 32896, 33025, 65535]], dtype=np.uint16)
+        path = os.path.join(self.dir, "paper.png")
+        for key in (0, 257):
+            with self.subTest(key=key):
+                Image.fromarray(values).save(path, transparency=key)
+                row = handwriting._read(path, "paper")[0, :, 0]
+                self.assertEqual(row.tolist(), [255 if key == 0 else 0, 0, 255 if key == 257 else 1, 128, 129, 255])
+
+    def test_a_16_bit_scan_gives_the_same_letters(self):
+        gray = cv2.cvtColor(cv2.imread(self.SHEET), cv2.COLOR_BGR2GRAY)
+        flat, _ = self.font(gray)
+        made = self.font(gray.astype(np.uint16) * 257)
+        self.assertNotIsInstance(made, dict, made)
+        self.assertEqual(made[1]["name"], "Sample Hand")
+        for char in "aeghkSR28":
+            self.assertEqual(self.alike(flat, made[0], char), 1)
 
     def test_the_printed_lines_and_labels_never_become_letters(self):
         import handwriting

@@ -244,6 +244,103 @@ class TextBehind(unittest.TestCase):
                                  ("NotoSans.ttf", [58, 82, 85, 79, 71]),
                                  ("Vazirmatn.ttf", [538, 592, 718, 1302, 1218])])
 
+    def test_zero_width_after_a_bracket_stays_with_its_resolved_direction(self):
+        for mark in ("\u200b", "\u200d", "\ufeff"):
+            line = f"\u05d0a(2){mark}\u0661"
+            with self.subTest(mark=ascii(mark)):
+                self.assertEqual(list(title.directions(line)), [(0, f"a(2){mark}\u0661"), (1, "\u05d0")])
+
+    def test_a_zero_width_character_does_not_split_a_number(self):
+        # A zero-width character after a separator used to count as a second separator, so the number fell into parts
+        # that ran from right to left. Runs as in the bracket tests, each in the order python-bidi's Rust engine gives.
+        tarikh, qeemat, waqt = "\u062a\u0627\u0631\u06cc\u062e", "\u0642\u06cc\u0645\u062a", "\u0648\u0642\u062a"
+        version = "\u0648\u0631\u0698\u0646"
+        lines = [
+            (f"{tarikh} 12/\u200b05/2026", [(0, "12/\u200b05/2026"), (1, f"{tarikh} ")]),
+            (f"{qeemat} 2,\u200c000", [(0, "2,\u200c000"), (1, f"{qeemat} ")]),
+            (f"{waqt} 3:\u200b45", [(0, "3:\u200b45"), (1, f"{waqt} ")]),
+            (f"{version} 1.\u200c2.3", [(0, "1.\u200c2.3"), (1, f"{version} ")]),
+            (f"{qeemat} 2\u202f\u200b000", [(0, "2\u202f\u200b000"), (1, f"{qeemat} ")]),      # a narrow space
+            # the line reads from the left, the number still follows right-to-left text
+            (f"LIVE {tarikh} 12/\u200b05", [(0, "LIVE "), (0, "12/\u200b05"), (1, f"{tarikh} ")]),
+            (f"12-\u200b05 {tarikh}", [(1, f" {tarikh}"), (0, "12-\u200b05")]),
+            (f"{tarikh} 12/\u200b\u200c05", [(0, "12/\u200b\u200c05"), (1, f"{tarikh} ")]),      # two in a row
+            (f"{tarikh} \u0661\u0662/\u200b\u0660\u0665", [(0, "\u0661\u0662/\u200b\u0660\u0665"), (1, f"{tarikh} ")]),
+            # another one at the very start of the line, as a byte order mark comes with pasted text
+            (f"\ufeff{tarikh} 12/\u200b05", [(0, "12/\u200b05"), (1, f"\ufeff{tarikh} ")]),
+            # every character of Unicode's class BN counts, such as the invisible separator and a control character
+            ("\u06281/\u20632", [(0, "1/\u20632"), (1, "\u0628")]),
+            ("\u06281/\x7f2", [(0, "1/\x7f2"), (1, "\u0628")]),
+            # after a Hebrew letter, with no letter at all, and inside brackets
+            ("\u05d0 1/\u200b2", [(0, "1/\u200b2"), (1, "\u05d0 ")]),
+            ("\u0661/\u200b\u0662", [(0, "\u0661/\u200b\u0662")]),
+            (f"{tarikh} (12/\u200b05)", [(1, ")"), (0, "12/\u200b05"), (1, f"{tarikh} (")]),
+            # a direction mark is not one of the controls that keep the old step
+            (f"{tarikh}\u200f 12/\u200b05", [(0, "12/\u200b05"), (1, f"{tarikh}\u200f ")]),
+        ]
+        # the soft hyphen, the word joiner, the byte order mark and the zero-width joiner are the same to the ordering
+        lines += [(f"{qeemat} 2,{mark}000", [(0, f"2,{mark}000"), (1, f"{qeemat} ")])
+                  for mark in "\u00ad\u2060\ufeff\u200d"]
+        for line, runs in lines:
+            with self.subTest(line=ascii(line)):
+                self.assertEqual(list(title.directions(line)), runs)
+
+    def test_titles_a_zero_width_character_already_left_in_order(self):
+        tarikh, wish = "\u062a\u0627\u0631\u06cc\u062e", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+        for line, runs in [
+            # a separator with no number after it stays apart from the number before it
+            (f"1,\u200b {tarikh}", [(1, f",\u200b {tarikh}"), (0, "1")]),
+            (f"{tarikh} a,\u200bb", [(0, "a,\u200bb"), (1, f"{tarikh} ")]),
+            # before a separator, inside a word, at the start and at the end of the line
+            (f"{tarikh} 12\u200b/05", [(0, "12\u200b/05"), (1, f"{tarikh} ")]),
+            (f"{wish} 2026", [(0, "2026"), (1, f"{wish} ")]),
+            (f"\u200b12/05 {tarikh}", [(1, f" {tarikh}"), (0, "12/05"), (1, "\u200b")]),
+            (f"{tarikh} 12/05\u200b", [(1, "\u200b"), (0, "12/05"), (1, f"{tarikh} ")]),
+            # after a currency or percent sign, which Unicode does not join to a number that follows Arabic letters
+            (f"{tarikh} $\u200b5", [(0, "5"), (1, f"{tarikh} $\u200b")]),
+            (f"{tarikh} 5\u200b%", [(1, "%"), (0, "5\u200b"), (1, f"{tarikh} ")]),
+            ("\u200bLIVE 12/05", [(0, "\u200bLIVE 12/05")]),
+            ("\u0628a\u200bb", [(0, "a\u200bb"), (1, "\u0628")]),         # between Latin letters after an Arabic one
+            ("\u200b", [(0, "\u200b")]),
+            # A line with embedding or override controls is left exactly as it was. With them the module's runs are
+            # not always Unicode's: a zero-width character alone or first in an embedding counts as a letter of the
+            # embedding's direction, so does one under an override, and past level 60 the levels differ. The first
+            # three are in Unicode's order only as long as the number stays in parts.
+            ("\u0628\u202b\u200b\u202c1-\u200b2",
+             [(0, "2"), (1, "-\u200b"), (1, "\u200b"), (0, "1"), (1, "\u0628")]),
+            ("\u202b\u0628\u202c\u202e\u200b\u202c\u202b1-\u200b2\u202c",
+             [(0, "2"), (1, "-\u200b"), (0, "1"), (1, "\u0628\u200b")]),
+            ("\u202b" * 31 + "1/\u200b\u202b2" + "\u202c" * 32, [(0, "2"), (1, "/\u200b"), (0, "1")]),
+            (f"\u202b{tarikh} 12/\u200b05\u202c", [(0, "05"), (1, "/\u200b"), (0, "12"), (1, f"{tarikh} ")]),
+            *[(f"{tarikh} 12/\u200b05{control}", [(0, "05"), (1, "/\u200b"), (0, "12"), (1, f"{tarikh} ")])
+              for control in "\u202a\u202b\u202c\u202d\u202e"],       # each of the five, also with nothing after it
+            (f"a\u200b\u202b{tarikh} 12/\u200b05\u202c",
+             [(0, "a\u200b"), (0, "05"), (1, "/\u200b"), (0, "12"), (1, f"{tarikh} ")]),
+            (f"\u202e1/\u200b2\u202c {tarikh}", [(1, f" {tarikh}"), (1, "1/\u200b2")]),
+            ("\u202b1/\u200b2", [(0, "2"), (1, "/\u200b"), (0, "1")]),        # the control is the very first character
+            # a mark that can be seen does count as a second separator, in Unicode's rules too
+            (f"{tarikh} 12/\u030105", [(0, "05"), (1, "/\u0301"), (0, "12"), (1, f"{tarikh} ")]),
+            ("\u0301\u0628", [(1, "\u0301\u0628")]),                     # a mark that starts the line
+        ]:
+            with self.subTest(line=ascii(line)):
+                self.assertEqual(list(title.directions(line)), runs)
+
+    def test_a_number_with_a_zero_width_character_is_drawn_like_the_number(self):
+        faces = title.fonts()
+        qeemat = "\u0642\u06cc\u0645\u062a"
+
+        def drawn(text):        # run by run: the font, and the glyphs that take room with the room they take
+            return [(name, [(info.codepoint, place.x_advance)
+                            for info, place in zip(buf.glyph_infos, buf.glyph_positions) if place.x_advance])
+                    for name, buf in title.runs(text, faces)]
+        plain = drawn(f"{qeemat} 2,000")
+        self.assertEqual([(name, len(glyphs)) for name, glyphs in plain], [("NotoSans.ttf", 5), ("Vazirmatn.ttf", 5)])
+        self.assertEqual(drawn(f"{qeemat} 2,\u200c000"), plain)
+        # with Persian digits the separator comes from their font, with or without the zero-width character
+        persian = drawn(f"{qeemat} \u06f1\u06f2:\u06f3\u06f4")
+        self.assertEqual([name for name, _ in persian], ["Vazirmatn.ttf", "Vazirmatn.ttf"])
+        self.assertEqual(drawn(f"{qeemat} \u06f1\u06f2:\u200c\u06f3\u06f4"), persian)
+
     def test_isolates_are_refused_by_name(self):
         naya = "\u0646\u06cc\u0627"
         lines = [f"\u0645\u06cc\u0631\u0627 {mark}iPhone {naya}" for mark in "\u2066\u2067\u2068\u2069"]
