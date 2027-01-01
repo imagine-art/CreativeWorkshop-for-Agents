@@ -1,0 +1,15 @@
+capability: 3d.analyze.printability
+version: 1.0.0
+summary: Check a 3D model before printing it for gaps, thin walls, overhangs that need supports, a weak base and a size that does not fit the printer.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "the model as it should stand on the plate, in millimetres unless you give its height" }
+outputs:
+  report: { type: Data, primary: true, description: "whether it is ready, each problem in plain words with a way to solve it, and the measurements" }
+settings:
+  height: { type: number, minimum: 0, maximum: 5000, default: 0, description: "height of the finished print in millimetres; 0 keeps the size of the model" }
+  bed: { type: string, default: "220x220x250", description: "the space of your printer in millimetres: width x depth x height" }
+  thinnest_wall: { type: number, minimum: 0.05, maximum: 20, default: 0.8, description: "the thinnest wall your printer makes well, in millimetres: 0.8 for a 0.4 mm nozzle, about 0.5 for resin" }
+  overhang: { type: number, minimum: 0, maximum: 89, default: 45, description: "the steepest lean in degrees that prints without supports; 0 is an upright wall and 90 a ceiling" }
+  material: { type: string, enum: [pla, petg, abs, resin, nylon], default: pla, description: "for the weight of a solid print" }
+  up: { type: string, enum: [auto, x, y, z], default: auto, description: "the direction that stands up; auto takes z for STL, 3MF and PLY, and y for GLB and OBJ" }
+deterministic: true

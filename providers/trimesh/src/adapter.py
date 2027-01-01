@@ -12,6 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loose_parts  # noqa: E402
+import printability  # noqa: E402
 import papercraft  # noqa: E402
 import papersheets  # noqa: E402
 import hollow  # noqa: E402
@@ -607,6 +608,18 @@ def image_convert_relief(inp, s, out_dir):
     return made
 
 
+def analyze_printability(inp, s, out_dir):
+    up = str(s.get("up", "auto"))
+    if up == "auto":        # printing formats stand on z, animation formats on y
+        up = "z" if os.path.splitext(inp)[1].lower() in (".stl", ".3mf", ".ply") else "y"
+    report = printability.check(_welded(_load_mesh(inp)), "xyz".index(up), s)
+    out = os.path.join(out_dir, "printability.json")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    return {"report": {"path": out, "format": "json", "props": {
+        "ready": report["ready"], "problems": len(report["problems"]), "size_mm": report["size_mm"]}}}
+
+
 def mesh_voxelize(inp, s, out_dir):
     mesh = _load_mesh(inp)
     result, props = voxelize.voxelize_mesh(mesh, s)
@@ -633,6 +646,7 @@ def mesh_hollow(inp, s, out_dir):
 HANDLERS = {
     "3d.analyze.inspect": analyze_inspect,
     "3d.analyze.measure": analyze_measure,
+    "3d.analyze.printability": analyze_printability,
     "3d.format.convert": format_convert,
     "3d.format.papercraft": format_papercraft,
     "3d.format.slices": format_slices,

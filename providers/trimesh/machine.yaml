@@ -29,6 +29,7 @@ fusable: false
 bindings:
   - 3d.analyze.inspect@1
   - 3d.analyze.measure@1
+  - 3d.analyze.printability@1
   - 3d.format.convert@1
   - 3d.format.papercraft@1
   - 3d.format.slices@1
