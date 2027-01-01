@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(ROOT, "assembly"))
 from compose import compose  # noqa: E402
 
 FIRST = {
+    "split a picture into all its objects": "image.segment.everything",
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
     "brighten a dark photo": "image.enhance.low-light",

@@ -1,7 +1,7 @@
 machine: transformers
 kind: provider
 implements: provider-protocol@1
-summary: Image understanding and relative depth estimation using pinned Transformers models.
+summary: Relative depth, and splitting pictures into objects, using pinned Transformers models. A download of about 280 MB.
 
 upstream:
   repo: https://github.com/huggingface/transformers
@@ -9,6 +9,10 @@ upstream:
   version: "5.27.1"
   license: Apache-2.0
   forms: [library]
+  also:
+    - repo: https://github.com/facebookresearch/sam2
+      version: "2.1"
+      license: Apache-2.0
 integration: library
 
 runtime:
@@ -26,13 +30,26 @@ runtime:
     - path: depth-anything-v2-small/preprocessor_config.json
       url: https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf/resolve/32d03942121d29edb49de4e2cc15831558af3f36/preprocessor_config.json
       sha256: d41175c0d889477ca8fc67191e540faef14baf6275157b3fdecf78469e6bbf84
+    - path: sam2.1-small/config.json
+      url: https://huggingface.co/facebook/sam2.1-hiera-small/resolve/ee5bba1d82bb8749febdf90f45e84b687142ba03/config.json
+      sha256: 97ff9f65b76d107acda4247885f0a5555d0048850ae3c5f97183df289aaecde9
+    - path: sam2.1-small/model.safetensors
+      url: https://huggingface.co/facebook/sam2.1-hiera-small/resolve/ee5bba1d82bb8749febdf90f45e84b687142ba03/model.safetensors
+      sha256: 0a4067b11ce1e23d5229203f11c718a823060d15a4b23fa2372a7d4b77cbbc60
+    - path: sam2.1-small/preprocessor_config.json
+      url: https://huggingface.co/facebook/sam2.1-hiera-small/resolve/ee5bba1d82bb8749febdf90f45e84b687142ba03/preprocessor_config.json
+      sha256: 6ebf229ee259368ce4a8d4f2fe893a72b053023710853e257253939e601f583d
+    - path: sam2.1-small/processor_config.json
+      url: https://huggingface.co/facebook/sam2.1-hiera-small/resolve/ee5bba1d82bb8749febdf90f45e84b687142ba03/processor_config.json
+      sha256: f8a68e865cfad115c1c2763f3d93eca7b1c622da06da2a9273eb437fb2389b6d
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - image.analyze.depth@1
+  - image.segment.everything@1
 
-version: 0.1.1
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -1,0 +1,14 @@
+capability: image.segment.everything
+version: 1.0.0
+title: Split a picture into all its objects
+summary: Split a picture into every separate object and area in it, each as its own transparent PNG, without naming or clicking anything.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with objects/001.png and so on, the largest first, rest.png with what no object covers, map.png where each pixel holds the number of its object and 0 is the rest, overview.png with every object tinted, and objects.json with the place and size of each" }
+settings:
+  detail:       { type: string, enum: [few, normal, many], default: normal, description: "few finds the main areas and leaves out their parts; normal also separates parts that lie on them, such as a badge on a jacket; many looks closer for small things and takes several times longer" }
+  minimum_size: { type: number, minimum: 0, maximum: 50, default: 0.1, description: "leave out anything smaller, in percent of the picture; a part that is left out stays with the smallest object around it" }
+  most:         { type: integer, minimum: 1, maximum: 255, default: 100, description: "the most objects to return, the largest ones; parts that are left out stay with the smallest object around them, so 1 gives one whole object" }
+  size:         { type: string, enum: [object, canvas], default: object, description: "object trims each PNG to what is on it; canvas keeps the size of the picture, so that the PNGs stack in place" }
+deterministic: true
