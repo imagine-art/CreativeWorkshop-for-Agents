@@ -26,6 +26,7 @@
 - Reverb, echo and chorus no longer cut the peaks of loud music off flat, which crackles.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
 - Converting older web pages keeps their text when they name an encoding such as `windows-1251` or `Shift_JIS`. Russian, Japanese, Arabic and other text became unreadable before, without a warning.
+- Burning captions into a video keeps their line breaks, so two people who speak in one caption stand on two lines. All lines were joined into one before. Lines too wide for the picture are still shared out again.
 
 ## 0.2.0 (2026-12-29)
 

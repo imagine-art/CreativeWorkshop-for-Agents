@@ -2263,6 +2263,46 @@ class FFmpegAdapterTests(unittest.TestCase):
             with self.subTest(written):
                 self.assertEqual(self.captions(f"1\n00:00:01,000 --> 00:00:02,000\n{written}\n"), [[1.0, 2.0, shown]])
 
+    def caption_rows(self, text, ext="srt", size="640x360", settings=None):
+        """How many rows of letters are burnt into a black video for this caption."""
+        video, path = os.path.join(self.tmp, f"black-{size}.mp4"), os.path.join(self.tmp, f"rows.{ext}")
+        if not os.path.exists(video):
+            subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", f"color=black:s={size}:d=1", video], check=True, capture_output=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        res = self.run_with("video.subtitle.burn-in@1", {"video": video, "subtitle": path}, settings or {})
+        raw = subprocess.check_output([FFMPEG, "-v", "error", "-ss", "0.5", "-i", res["result"]["outputs"]["video"]["path"],
+                                       "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        width = int(size.split("x")[0])
+        lit = [max(raw[at:at + width]) > 128 for at in range(0, len(raw), width)]
+        return sum(now and not before for before, now in zip([False] + lit, lit))
+
+    def test_burnt_in_captions_keep_their_lines(self):
+        times = "00:00:00,000 --> 00:00:01,000"
+        talk = "- WHERE IS IT?\n- OVER THERE."
+        self.assertEqual(self.caption_rows(f"1\n{times}\n{talk}\n"), 2)
+        self.assertEqual(self.caption_rows(f"1\n{times}\nONE LINE\n"), 1)
+        self.assertEqual(self.caption_rows(f"1\n{times}\n<i>- WHERE IS IT?</i>\n{{\\an8}}\n- OVER THERE.\n"), 2)   # no empty row
+        self.assertEqual(self.caption_rows(f"1\n{times}\n{talk}\n", settings={"style": "highlight"}), 2)
+        self.assertEqual(self.caption_rows(f"1\n{times}\n{talk}\n", settings={"words": 12}), 1)    # so many words at once
+        stamped = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nWHERE <00:00:00.300>IS IT?\nOVER <00:00:00.700>THERE.\n"
+        self.assertEqual(self.caption_rows(stamped, "vtt", settings={"style": "highlight"}), 2)
+        styled = ("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n"
+                  "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                  "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,WHERE IS IT?\\NOVER THERE.\n")
+        self.assertEqual(self.caption_rows(styled, "ass"), 2)
+
+    def test_lines_too_wide_for_the_picture_are_shared_out_again(self):
+        """Keeping both breaks would leave single words on rows of their own."""
+        times, tall = "00:00:00,000 --> 00:00:01,000", "360x640"
+        first, second = "THIS LINE WAS WRITTEN FOR A WIDE", "SCREEN AND NOT A PHONE"
+        size = {"font_size": 32}
+        joined = self.caption_rows(f"1\n{times}\n{first} {second}\n", size=tall, settings=size)
+        self.assertEqual(self.caption_rows(f"1\n{times}\n{first}\n{second}\n", size=tall, settings=size), joined)
+        talk = self.caption_rows(f"1\n{times}\n- {first}\n- NO\n", size=tall, settings=size)
+        alone = self.caption_rows(f"1\n{times}\n- {first}\n", size=tall, settings=size)
+        self.assertEqual(talk, alone + 1)       # another speaker still starts on a new row
+
     def test_a_broken_caption_time_is_named(self):
         path = os.path.join(self.tmp, "broken.srt")
         for timing in ("00:00:01,000 -->", "00:00:01,000 --> 00:broken"):
