@@ -1,13 +1,15 @@
 """rapidocr provider: offline image OCR and searchable PDF generation using PP-OCRv4 ONNX."""
 import json
+import math
 import os
 import sys
+from array import array
 from collections import Counter
 from difflib import SequenceMatcher
 
 import fitz
 import numpy as np
-from PIL import ExifTags, Image, ImageOps
+from PIL import ExifTags, Image, ImageDraw, ImageOps
 from rapidocr_onnxruntime import RapidOCR
 
 _OCR = None
@@ -20,11 +22,26 @@ def _engine():
     return _OCR
 
 
+def _from_32bit(image):
+    """32-bit grays as 16-bit ones: whole numbers 0 to 65535, or decimals from 0 (black) to 1 (white)."""
+    low, high = image.getextrema()
+    if image.mode == "I":
+        if low < 0 or high > 65535:
+            raise ValueError("this picture has whole-number values outside 0 to 65535, so it cannot be read as a "
+                             "16-bit gray. Save it as an unsigned 16-bit TIFF")
+        return image.convert("I;16")
+    # The extrema skip values that are not a number; one of those spoils the sum.
+    if not (math.isfinite(sum(array("f", image.tobytes()))) and low >= -0.125 and high <= 2.0):
+        raise ValueError("this picture's float values are not all between -0.125 and 2: 0 is black and 1 is white. "
+                         "Save it with values from 0 to 1, or as a 16-bit TIFF")
+    return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")     # both conversions clip
+
+
 def _load(path):
     """Hand the engine what it misreads as an upright 8-bit image.
 
     It ignores the EXIF orientation tag, so boxes would not fit what viewers show, reads CMYK as RGBA,
-    and clips 16-bit grey to white.
+    clips 16-bit grey to white, and cannot read 32-bit grey at all.
     """
     with Image.open(path) as im:
         tagged = im.getexif().get(ExifTags.Base.Orientation, 1) != 1
@@ -32,9 +49,42 @@ def _load(path):
             im = ImageOps.exif_transpose(im)
         if im.mode == "CMYK":
             return im.convert("RGB")
+        if im.mode in ("I", "F"):
+            im = _from_32bit(im)
         if im.mode.startswith("I;16"):
             return Image.fromarray((np.asarray(im) >> 8).astype(np.uint8))
         return im if tagged else path
+
+
+def _contrast(image, box):
+    """Estimate the visible luminance range inside one upright OCR polygon."""
+    xs, ys = zip(*box)
+    left, top = max(0, math.floor(min(xs))), max(0, math.floor(min(ys)))
+    right = min(image.width, math.ceil(max(xs)))
+    bottom = min(image.height, math.ceil(max(ys)))
+    if right <= left or bottom <= top:
+        return None
+
+    # Sample at most 512 pixels per axis, even for a long or tilted line.
+    size = min(512, right - left), min(512, bottom - top)
+    patch = image.resize(size, Image.Resampling.NEAREST, box=(left, top, right, bottom)).convert("RGBA")
+    paper = Image.new("RGB", size, "white")
+    paper.paste(patch, mask=patch.getchannel("A"))
+    mask = Image.new("L", size)
+    points = [((x - left) * size[0] / (right - left), (y - top) * size[1] / (bottom - top))
+              for x, y in box]
+    ImageDraw.Draw(mask).polygon(points, fill=1)
+    pixels = np.asarray(paper)[np.asarray(mask, dtype=bool)]
+    if not len(pixels):
+        return None
+
+    # Linearize sRGB before measuring relative luminance. Exclude isolated
+    # bright or dark pixels that would make faint lettering look distinct.
+    rgb = pixels.astype(np.float32) / 255
+    linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    luminance = linear[:, 0] * 0.2126 + linear[:, 1] * 0.7152 + linear[:, 2] * 0.0722
+    dark, light = np.percentile(luminance, [2, 98])
+    return round(float((light + 0.05) / (dark + 0.05)), 2)
 
 
 def _run_ocr(image_input, min_confidence):
@@ -109,7 +159,8 @@ def invoke(params):
         src = params["inputs"]["image"]["path"]
         fmt = str(s.get("format", "json")).lower()
         min_conf = float(s.get("min_confidence", 0.2))
-        items = _run_ocr(_load(src), min_conf)
+        image_input = _load(src)
+        items = _run_ocr(image_input, min_conf)
         full_text = "\n".join(item["text"] for item in items)
         if fmt == "txt":
             out = os.path.join(out_dir, "ocr.txt")
@@ -117,6 +168,11 @@ def invoke(params):
                 f.write(full_text + ("\n" if full_text else ""))
             return {"outputs": {"result": {"path": out, "format": "txt",
                                            "props": {"lines": len(items), "characters": len(full_text)}}}}
+        if items:
+            # Use the same orientation and bit depth as the recognition pass.
+            with (image_input if isinstance(image_input, Image.Image) else Image.open(src)) as image:
+                for item in items:
+                    item["contrast"] = _contrast(image, item["box"])
         out = os.path.join(out_dir, "ocr.json")
         payload = {"text": full_text, "lines": items, "line_count": len(items)}
         with open(out, "w", encoding="utf-8", newline="\n") as f:

@@ -24,6 +24,8 @@ claims:
 - color.palette.scale
 - color.palette.swatches
 - color.palette.export-tokens
+- color.palette.dark-mode
+- color.palette.convert-format
 adds:
 - color.accessibility.contrast
 - color.accessibility.simulate-cvd
@@ -33,6 +35,7 @@ adds:
 - color.palette.scale
 - color.palette.swatches
 - color.palette.export-tokens
+- color.palette.convert-format
 could_add:
 - color.convert.name
 notes: 'document-media-color: Covers colour maths in one pure-Python library: many spaces incl. OKLCH,

@@ -30,3 +30,27 @@ outside the media sheet and trim extending beyond the bleed.
 These checks cover page geometry, font resources and image placement.
 Inspect the artwork at the trim edges separately. A bleed box alone cannot
 show whether the ink reaches it. The report does not certify PDF/X compliance.
+
+# Add cut marks for printing
+
+```sh
+bin/cw run document.pdf.print-marks providers/pymupdf/tests/fixtures/print-marks.pdf --length_mm 6.35 --gap_mm 5.85 -o marked.pdf
+```
+
+This adds eight fine, solid black vector cutting marks to each page, aligned
+with the corners of its existing TrimBox. Each mark defaults to 5 mm long;
+the default clear gap is 2 mm from the original visible page (CropBox).
+An additional 0.5 mm of paper beyond the marks prevents clipping. The example
+adds 12.7 mm of paper on each side, including on the rotated second page.
+
+The artwork stays at its original scale and position relative to its trim.
+The original effective trim and bleed boxes stay the same, including when
+they originally defaulted to the CropBox. The output's MediaBox and CropBox
+are enlarged; previously clipped artwork remains clipped. Text, links and
+bookmarks are retained. The marks do not create bleed: check that the original
+artwork actually reaches the required bleed edges before printing.
+
+The input is not modified. Export an unlocked, unsigned PDF with the complete
+bleed visible before running this operation. Invalid page boxes or annotations
+outside the original visible page are rejected instead of silently moving
+content. This is not a PDF/X certification tool.

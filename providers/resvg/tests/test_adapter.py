@@ -1,4 +1,7 @@
 """Provider tests for resvg adapter."""
+import base64
+import gzip
+import io
 import json
 import os
 import shutil
@@ -7,6 +10,8 @@ import sys
 import tempfile
 import time
 import unittest
+
+from PIL import Image, ImageColor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -209,6 +214,126 @@ class ResvgTests(unittest.TestCase):
             with open(image["path"], "rb") as f:
                 pictures.append(f.read())
         self.assertEqual(pictures[0], pictures[1])
+
+    def test_an_svg_cannot_pull_in_pictures_from_outside_its_folder(self):
+        secret = os.path.join(self.tmp, "private", "photo.png")
+        folder = os.path.join(self.tmp, "work")
+        os.makedirs(os.path.dirname(secret))
+        os.makedirs(folder)
+        shutil.copyfile(os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"), secret)
+        path = secret.replace("\\", "/")
+        xlink = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
+
+        def svg(content, doctype=""):
+            return (f'{doctype}<svg xmlns="http://www.w3.org/2000/svg" {xlink} width="40" height="40">'
+                    f'{content}</svg>').encode("utf-8")
+
+        plain = svg('<rect width="40" height="40" fill="#00aa00"/>')
+        image = '<rect width="40" height="40" fill="#00aa00"/><image {}="{}" width="40" height="40"/>'
+        absolute = svg(image.format("href", path))
+        nested = "data:image/svg+xml;base64," + base64.b64encode(absolute).decode()
+        cases = {
+            "absolute": absolute,
+            "xlink": svg(image.format("xlink:href", path)),
+            "parent folder": svg(image.format("href", "../private/photo.png")),
+            "inner parent folder": svg(image.format("href", "a/../../private/photo.png")),
+            "escaped letters": svg(image.format("href", path.replace("p", "&#112;"))),
+            "entity": svg(image.format("href", "&where;"), f'<!DOCTYPE svg [<!ENTITY where "{path}">]>'),
+            "compressed": gzip.compress(absolute),
+            "filter": svg('<rect width="40" height="40" fill="#00aa00"/><filter id="f"><feImage '
+                          f'href="{path}"/></filter><rect width="40" height="40" filter="url(#f)"/>'),
+            "network share": svg(image.format("href", "\\\\server\\share\\photo.png")),
+        }
+        names = list(cases)
+
+        def requests(files, tag):
+            for number, data in enumerate(files):
+                source, out = os.path.join(folder, f"{tag}{number}.svg"), os.path.join(self.tmp, f"{tag}{number}")
+                os.makedirs(out)
+                with open(source, "wb") as f:
+                    f.write(data)
+                for capability in ("vector.render.raster@1", "vector.svg.normalize@1", "vector.text.to-path@1"):
+                    yield {"method": "invoke", "params": {"capability": capability, "settings": {},
+                                                          "inputs": {"vector": {"path": source}}, "output_dir": out}}
+
+        def content(reply):
+            (output,) = reply["result"]["outputs"].values()
+            with open(output["path"], "rb") as f:
+                return output["props"].get("warnings", []), f.read()
+
+        (_, picture), (_, drawing), (_, outlined) = map(content, self.call(*requests([plain], "plain")))
+        replies = self.call(*requests(cases.values(), "case"))
+        for number, name in enumerate(names):
+            for reply, clean in zip(replies[number * 3:number * 3 + 3], (picture, drawing, outlined)):
+                with self.subTest(case=name):
+                    warnings, data = content(reply)
+                    self.assertNotIn(b"data:image", data)
+                    if name != "filter":
+                        self.assertEqual(data, clean)
+                    self.assertTrue(any("outside" in warning for warning in warnings), warnings)
+
+        # A drawing inside the file is not a way around it either.
+        for reply in self.call(*requests([svg(image.format("href", nested))], "nested")):
+            data = content(reply)[1]
+            self.assertNotIn(b"image/png", data)
+            if data.startswith(b"\x89PNG"):
+                self.assertEqual(data, picture)
+
+    def test_pictures_in_the_svg_folder_or_file_are_kept(self):
+        fixture = os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png")
+        shutil.copyfile(fixture, os.path.join(self.tmp, "photo.png"))
+        with open(fixture, "rb") as f:
+            inline = "data:image/png;base64," + base64.b64encode(f.read()).decode()
+        for link in ("photo.png", "./photo.png", inline):
+            source = os.path.join(self.tmp, "kept.svg")
+            with open(source, "w", encoding="utf-8") as f:
+                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><image href="{link}" width="40" height="40"/></svg>')
+            with self.subTest(link=link[:20]):
+                output = self.call({"method": "invoke", "params": {
+                    "capability": "vector.svg.normalize@1", "settings": {},
+                    "inputs": {"vector": {"path": source}}, "output_dir": self.tmp}})[0]["result"]["outputs"]["vector"]
+                with open(output["path"], encoding="utf-8") as f:
+                    self.assertIn("data:image/png", f.read())
+                self.assertNotIn("warnings", output["props"])
+
+    def test_photos_look_as_in_a_browser(self):
+        def saved(image, kind, **options):
+            data = io.BytesIO()
+            image.save(data, kind, **options)
+            return data.getvalue()
+
+        halves = Image.new("RGB", (32, 16), "blue")
+        halves.paste("red", (0, 0, 16, 16))
+        turned = Image.Exif()
+        turned[0x0112] = 6                  # a phone photo: turn it to the right to look at it
+        source = os.path.join(self.tmp, "card.svg")
+        for name, data, size in (("print.jpg", saved(halves.convert("CMYK"), "JPEG", quality=95), (32, 16)),
+                                 ("phone.jpg", saved(halves, "JPEG", quality=95, exif=turned), (16, 32)),
+                                 ("both.jpg", saved(halves.convert("CMYK"), "JPEG", quality=95, exif=turned), (16, 32)),
+                                 ("phone.webp", saved(halves, "WEBP", lossless=True, exif=turned), (16, 32))):
+            with open(os.path.join(self.tmp, name), "wb") as f:
+                f.write(data)
+            embedded = f"data:image/{name[-4:].strip('.').replace('jpg', 'jpeg')};base64,{base64.b64encode(data).decode()}"
+            for link in (name, embedded):
+                with self.subTest(name=name, link=link[:20]):
+                    with open(source, "w", encoding="utf-8") as f:
+                        f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}"><image href="{link}"/></svg>')
+                    output = self.call({"method": "invoke", "params": {
+                        "capability": "vector.render.raster@1", "settings": {},
+                        "inputs": {"vector": {"path": source}}, "output_dir": self.tmp}})[0]["result"]["outputs"]["image"]
+                    with Image.open(output["path"]) as shown:
+                        for spot, colour in (((2, 2), "red"), ((size[0] - 3, size[1] - 3), "blue")):
+                            distance = max(abs(a - b) for a, b in zip(shown.getpixel(spot), ImageColor.getcolor(colour, "RGBA")))
+                            self.assertLess(distance, 6, colour)
+
+    def test_an_unreadable_svg_is_refused(self):
+        source = os.path.join(self.tmp, "broken.svg")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><image href="/a.png"></svg>')
+        for capability in ("vector.render.raster@1", "vector.svg.normalize@1", "vector.text.to-path@1"):
+            reply = self.call({"method": "invoke", "params": {
+                "capability": capability, "settings": {}, "inputs": {"vector": {"path": source}}, "output_dir": self.tmp}})[0]
+            self.assertIn("could not be read", reply["error"]["message"])
 
     def test_render_reports_unavailable_relative_images_in_the_reply(self):
         present = os.path.join(self.tmp, "ok image.png")
