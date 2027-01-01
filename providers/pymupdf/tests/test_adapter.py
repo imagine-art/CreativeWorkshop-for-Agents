@@ -3188,6 +3188,124 @@ class BlankPageTests(AdapterTestCase):
         self.assertEqual(self.cleaned(words, None, None, None, None, words, None, keep_pairs=True), [3, 4, 7])
         self.assertIn("every page is empty", self.cleaned(None, None))
 
+class SlidingAnimationTests(AdapterTestCase):
+    def weave(self, pictures, names=None, **settings):
+        path = os.path.join(self.tmp, "frames.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            for n, picture in enumerate(pictures):
+                data = io.BytesIO()
+                picture.save(data, "PNG")
+                archive.writestr(names[n] if names else f"frame{n + 1}.png", data.getvalue())
+        return self.run_it(path, settings)
+
+    def run_it(self, path, settings):
+        reply = self.call({"method": "invoke", "params": {"capability": "document.generate.sliding-animation@1", "settings": settings,
+                           "inputs": {"frames": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+        return reply["result"]["outputs"] if "result" in reply else reply["error"]["message"]
+
+    def seen(self, out, slid_mm):
+        """The colours in the gaps after both printed pages are laid on each other and the stripes are slid."""
+        dots = 20               # for each millimetre
+        with fitz.open(out["document"]["path"]) as doc:
+            paper, film = [Image.frombytes("RGB", (shot.width, shot.height), shot.samples)
+                           for shot in (page.get_pixmap(matrix=fitz.Matrix(dots * 25.4 / 72, dots * 25.4 / 72)) for page in doc)]
+            x0, y0, x1, y1 = [value * 25.4 / 72 * dots for value in doc[0].get_image_info()[0]["bbox"]]
+        row = round((y0 + y1) / 2)
+        found = set()
+        for x in range(round(x0) + 4, round(x1) - 4):
+            # Only the middle of a gap: its edges are blended with the stripe when a page is drawn.
+            if all(film.getpixel((x - round(slid_mm * dots) + near, row)) == (255, 255, 255) for near in (-3, 0, 3)):
+                found.add(paper.getpixel((x, row)))
+        return found
+
+    def test_last_bar_covers_the_right_edge_of_a_wide_picture(self):
+        pictures = [Image.new("RGB", (320, 180), (i * 20, 0, 0)) for i in range(12)]
+        for steps in (2, 4, 12):
+            out = self.weave(pictures, steps=steps, stripe=3, width=400)
+            with fitz.open(out["document"]["path"]) as doc:
+                mm = 72 / 25.4
+                right = doc[0].get_image_info()[0]["bbox"][2] / mm
+                bars = [item["rect"] for item in doc[1].get_drawings()]
+                end = max(bar.x1 for bar in bars) / mm
+                self.assertGreaterEqual(end, right - 3.01)
+                self.assertLessEqual(end, doc[1].rect.width / mm - 8 + 0.01)
+
+    def test_each_step_of_the_slide_shows_one_picture(self):
+        colors = [(250, 0, 0), (0, 250, 0), (0, 0, 250), (250, 250, 0)]
+        frames = [Image.new("RGB", (300, 200), color) for color in colors]
+        out = self.weave(frames, steps=4, stripe=1, width=120)
+        self.assertEqual({key: out["document"]["props"][key] for key in ("pages", "steps", "picture_mm", "slide_mm")},
+                         {"pages": 2, "steps": 4, "picture_mm": [120, 80], "slide_mm": 4})
+        for slid in (0, 1, 2, 3, 4, 9):
+            self.assertEqual(self.seen(out, slid), {colors[slid % 4]}, slid)
+        again = self.weave(frames, steps=4, stripe=1, width=120)
+        for port in ("document", "preview"):
+            with open(out[port]["path"], "rb") as one, open(again[port]["path"], "rb") as two:
+                self.assertEqual(one.read(), two.read())
+
+    def test_the_preview_shows_the_same_as_the_paper(self):
+        frames = [Image.new("RGB", (300, 200), color) for color in ("red", "lime", "blue")]
+        preview = self.weave(frames, steps=3, stripe=1, width=120)["preview"]
+        with Image.open(preview["path"]) as made:
+            self.assertEqual((made.size, made.n_frames), ((preview["props"]["width"], preview["props"]["height"]), 3))
+            self.assertAlmostEqual(made.width / made.height, 1.5, delta=0.02)
+            for n in range(3):
+                made.seek(n)
+                light = ImageStat.Stat(made.convert("RGB")).mean
+                self.assertEqual(light.index(max(light)), n)
+                self.assertAlmostEqual(max(light), 85, delta=3)         # a third of the picture is seen
+
+    def test_which_pictures_are_taken(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        from sliding_animation import chosen
+        self.assertEqual(chosen(12, 6, "loop"), [0, 2, 4, 6, 8, 10])
+        self.assertEqual(chosen(3, 6, "loop"), [0, 1, 2])
+        self.assertEqual(chosen(10, 6, "back-and-forth"), [0, 3, 6, 9, 6, 3])
+        self.assertEqual(chosen(3, 6, "back-and-forth"), [0, 1, 2, 1])
+        self.assertEqual(chosen(2, 6, "back-and-forth"), [0, 1])
+        for steps in range(2, 13):
+            for count in range(2, 30):
+                there = chosen(count, steps, "back-and-forth")
+                self.assertEqual((there[0], max(there)), (0, count - 1))
+
+    def test_pictures_follow_the_numbers_in_their_names(self):
+        colors = [(250, 0, 0), (0, 250, 0), (0, 0, 250)]
+        frames = [Image.new("RGB", (90, 90), color) for color in colors]
+        out = self.weave(frames, names=["f10.png", "f2.png", "f1.png"], steps=3, stripe=1, width=60)
+        self.assertEqual([self.seen(out, slid) for slid in range(3)], [{colors[2]}, {colors[1]}, {colors[0]}])
+
+    def test_tall_pictures_fit_and_see_through_ones_are_white(self):
+        for paper, size in (("a4", (842, 595)), ("letter", (792, 612)), ("a3", (1191, 842))):
+            out = self.weave([Image.new("RGBA", (100, 400), (0, 90, 0, 0))] * 2, paper=paper, stripe=0.5, steps=2, width=400)
+            with fitz.open(out["document"]["path"]) as doc:
+                for page in doc:
+                    self.assertEqual(sorted((round(page.rect.width), round(page.rect.height))), sorted(size))
+                area = doc[0].rect + (22, 22, -22, -22)
+                self.assertTrue(area.contains(fitz.Rect(doc[0].get_image_info()[0]["bbox"])))
+                self.assertTrue(all(area.contains(item["rect"]) for item in doc[1].get_drawings()))
+        self.assertEqual(self.seen(out, 0), {(255, 255, 255)})
+
+    def test_sixteen_bit_grays_keep_their_shade(self):
+        out = self.weave([Image.new("I;16", (90, 90), 100 * 257)] * 2, steps=2, stripe=1, width=60)
+        self.assertEqual(self.seen(out, 0), {(100, 100, 100)})
+
+    def test_pictures_of_other_shapes_are_cut_not_stretched(self):
+        wide = Image.new("RGB", (400, 100), "red")
+        wide.paste("blue", (150, 0, 250, 100))         # the middle square
+        out = self.weave([Image.new("RGB", (100, 100), "blue"), wide], steps=2, stripe=1, width=60)
+        self.assertEqual(self.seen(out, 1), {(0, 0, 255)})
+
+    def test_what_cannot_be_woven_is_explained(self):
+        plain = Image.new("RGB", (100, 100), "red")
+        self.assertIn("at least two", self.weave([plain]))
+        self.assertIn("finer stripe", self.weave([plain] * 12, steps=12, stripe=3, width=60))
+        path = os.path.join(self.tmp, "broken.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            for n in range(2):
+                archive.writestr(f"{n}.png", b"not a picture")
+        self.assertIn("0.png is damaged", self.run_it(path, {}))
+
+
 class CrossStitchTests(AdapterTestCase):
     def stitch(self, image, name="picture.png", **settings):
         path = os.path.join(self.tmp, name)

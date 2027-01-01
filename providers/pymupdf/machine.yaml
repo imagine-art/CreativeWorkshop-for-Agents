@@ -1,7 +1,7 @@
 machine: pymupdf
 kind: provider
 implements: provider-protocol@1
-summary: Photos to PDF, cross-stitch patterns, scan cleanup and interleaving, PDF comparison by sight and by wording, chapter splitting, print preflight, booklet and one-sheet mini-zine printing, spread splitting, margin trimming, permanent redaction, compression, grayscale conversion, attachment extraction, PDF-to-SVG export, and Illustrator layers to a layered PSD via PyMuPDF in an isolated process boundary.
+summary: Photos to PDF, cross-stitch patterns, sliding animations on paper, scan cleanup and interleaving, PDF comparison by sight and by wording, chapter splitting, print preflight, booklet and one-sheet mini-zine printing, spread splitting, margin trimming, permanent redaction, compression, grayscale conversion, attachment extraction, PDF-to-SVG export, and Illustrator layers to a layered PSD via PyMuPDF in an isolated process boundary.
 
 upstream:
   repo: https://github.com/pymupdf/PyMuPDF
@@ -23,6 +23,7 @@ bindings:
   - image.convert.cross-stitch@1
   - image.convert.pdf@1
   - image.layers.to-psd@1
+  - document.generate.sliding-animation@1
   - document.pdf.redact@1
   - document.pdf.fill-form@1
   - document.pdf.mail-merge@1

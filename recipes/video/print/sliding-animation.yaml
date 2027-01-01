@@ -1,0 +1,9 @@
+recipe: video.print.sliding-animation
+version: 1.0.0
+summary: Turn a short video into a paper picture that moves under a striped see-through sheet, a PDF to print.
+input: Video
+output: Document
+steps:
+  - video.transform.scale: { width: 1200 }
+  - video.frames.extract: { fps: 12, format: jpg, max_frames: 120 }
+  - document.generate.sliding-animation: { play: back-and-forth }

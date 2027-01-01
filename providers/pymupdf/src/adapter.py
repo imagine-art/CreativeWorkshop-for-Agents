@@ -2494,6 +2494,12 @@ def image_to_cross_stitch(inp, s, out_dir):
     return cross_stitch.write(inp, s, out_dir)
 
 
+def frames_to_sliding_animation(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import sliding_animation
+    return sliding_animation.write(inp, s, out_dir)
+
+
 def pdf_trim_margins(inp, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
     import margins
@@ -2510,6 +2516,7 @@ HANDLERS = {
     "image.convert.cross-stitch": image_to_cross_stitch,
     "image.convert.pdf": images_to_pdf,
     "image.layers.to-psd": layers_to_psd,
+    "document.generate.sliding-animation": frames_to_sliding_animation,
     "document.pdf.redact": pdf_redact,
     "document.pdf.fill-form": pdf_fill_form,
     "document.pdf.mail-merge": pdf_mail_merge,
@@ -2595,6 +2602,8 @@ def main():
                 fix = "use an unlocked PDF with 1 to 8 pages and no layers, and change the setting that the message names"
             elif capability == "image.convert.cross-stitch":
                 fix = "use an ordinary picture such as a PNG or JPEG, and change the setting that the message names"
+            elif capability == "document.generate.sliding-animation":
+                fix = "use a ZIP of PNG or JPEG frames, such as the result of video.frames.extract, and change the setting that the message names"
             elif isinstance(exc, PasswordProtected):
                 fix = "run document.pdf.decrypt with its password, then run this again on the unlocked copy"
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", fix)

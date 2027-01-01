@@ -1,0 +1,15 @@
+capability: document.generate.sliding-animation
+version: 1.0.0
+summary: Print a video or animation as a paper picture that moves when a striped see-through sheet slides over it (scanimation, barrier-grid animation).
+inputs:
+  frames: { type: Archive, primary: true, description: "ZIP of numbered JPEG or PNG pictures, such as the frames of a video" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with the picture on page 1, for paper, and the stripes on page 2, for transparent film" }
+  preview: { type: Image, description: "a GIF of what is seen while the stripes slide to the right" }
+settings:
+  steps: { type: integer, minimum: 2, maximum: 12, default: 6, description: "pictures in one round of the movement, taken at even distances; more is smoother but darker" }
+  play: { type: string, enum: [loop, back-and-forth], default: loop, description: "loop goes from the last picture to the first; back-and-forth returns the same way, for a movement that does not end where it began" }
+  stripe: { type: number, minimum: 0.2, maximum: 3, default: 0.5, description: "width of one clear gap in millimetres; a finer one shows more detail and needs a sharper printer" }
+  width: { type: number, minimum: 20, maximum: 400, default: 160, description: "width of the picture in millimetres; it gets smaller when the paper has no room" }
+  paper: { type: string, enum: [a4, a3, letter], default: a4 }
+deterministic: true
