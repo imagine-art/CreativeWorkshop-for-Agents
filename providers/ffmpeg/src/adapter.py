@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
-import wave
 import zipfile
 import zlib
 from fractions import Fraction
@@ -168,11 +167,19 @@ def _fullest_wav(infos):
     return "pcm_f64le" if {"pcm_s32le", "pcm_f32le"} <= codecs else max(codecs, key=WAV_CODECS.index)
 
 
-def _probe(path, *, exclude_cover_art=False):
+def _probe(path, *, exclude_cover_art=False, select_audio=False):
     """Extract duration, resolution, sample rate, and stream presence via `ffmpeg -i`."""
-    proc = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True,
+    # The default audio stream can be a later track with a different depth, rate and speaker layout.
+    selection = ["-vn", "-frames:a", "1", "-f", "null", "-"] if select_audio else []
+    proc = subprocess.run([FFMPEG, "-hide_banner", "-i", path, *selection], capture_output=True, text=True,
                           encoding="utf-8", errors="replace")
     text = proc.stderr or ""
+    stream = r"\d+:\d+"
+    if select_audio:
+        text, _, mapping = text.partition("\nStream mapping:")
+        chosen = re.search(r"Stream #(\d+:\d+) -> #0:0", mapping)
+        if chosen:
+            stream = chosen[1]
     if exclude_cover_art:
         text = "\n".join(line for line in text.splitlines() if "(attached pic)" not in line)
     info = {"duration": 0.0, "width": 0, "height": 0, "sample_rate": 44100, "has_video": False, "has_audio": False,
@@ -212,7 +219,7 @@ def _probe(path, *, exclude_cover_art=False):
         if turned and round(abs(float(turned.group(1)))) % 180 == 90:     # a phone held upright
             info["width"], info["height"] = info["height"], info["width"]
             info["pixel_aspect"] = 1 / info["pixel_aspect"]
-    am = re.search(r"Stream #\d+:\d+[^:]*: Audio:.*?,\s*(\d+)\s*Hz", text)
+    am = re.search(rf"Stream #{stream}[^:\n]*: Audio:.*?,\s*(\d+)\s*Hz", text)
     if am:
         info["has_audio"] = True
         info["sample_rate"] = int(am.group(1))
@@ -313,9 +320,9 @@ def _video_out(path, fmt="mp4"):
                                                    "has_audio": info["has_audio"], "format": fmt}}
 
 
-def _audio_filter(inp, af, out_dir, name="audio"):
+def _audio_filter(inp, af, out_dir, name="audio", *, codec=None):
     out = os.path.join(out_dir, f"{name}.wav")
-    _run(["-i", inp, "-vn", "-af", af, "-c:a", _probe(inp)["wav_codec"], out])
+    _run(["-i", inp, "-vn", "-af", af, "-c:a", codec or _probe(inp)["wav_codec"], out])
     return _audio_out(out, "wav")
 
 
@@ -774,11 +781,23 @@ def audio_effects_distort(inp, s, out_dir):
     return {"audio": _audio_filter(inp, af, out_dir)}
 
 
+def _limit_peaks(codec):
+    """A floating-point WAV can store values above full scale without clipping."""
+    return "" if codec.startswith("pcm_f") else ",alimiter=limit=1:level=0:latency=1"
+
+
+def _repeats(inp, af, out_dir):
+    """Lay copies of a sound over itself without cutting off the peaks. aecho does that above full scale even in
+    floating point, so it works on a quiet copy. Whole numbers cannot store more than full scale either."""
+    codec = _probe(inp, select_audio=True)["wav_codec"]
+    return _audio_filter(inp, f"volume={1 / 64}:precision=double,{af},volume=64:precision=double{_limit_peaks(codec)}",
+                         out_dir, codec=codec)
+
+
 def audio_effects_echo(inp, s, out_dir):
     delay = int(s.get("delay_ms", 250))
     decay = float(s.get("decay", 0.4))
-    af = f"aecho=0.8:0.88:{delay}:{decay}"
-    return {"audio": _audio_filter(inp, af, out_dir)}
+    return {"audio": _repeats(inp, f"aecho=0.8:0.88:{delay}:{decay}", out_dir)}
 
 
 def audio_effects_modulate(inp, s, out_dir):
@@ -791,7 +810,7 @@ def audio_effects_modulate(inp, s, out_dir):
         "tremolo": f"tremolo=f=5.0:d={d:.2f}",
         "vibrato": f"vibrato=f=5.0:d={d:.2f}",
     }
-    return {"audio": _audio_filter(inp, table[eff], out_dir)}
+    return {"audio": (_repeats if eff == "chorus" else _audio_filter)(inp, table[eff], out_dir)}
 
 
 def audio_effects_reverb(inp, s, out_dir):
@@ -801,7 +820,7 @@ def audio_effects_reverb(inp, s, out_dir):
     decays = {"small": f"{wet:.2f}|{wet * 0.7:.2f}|{wet * 0.45:.2f}",
               "medium": f"{wet:.2f}|{wet * 0.75:.2f}|{wet * 0.5:.2f}|{wet * 0.3:.2f}",
               "hall": f"{wet:.2f}|{wet * 0.8:.2f}|{wet * 0.6:.2f}|{wet * 0.4:.2f}"}[room]
-    return {"audio": _audio_filter(inp, f"aecho=0.8:0.9:{delays}:{decays}", out_dir)}
+    return {"audio": _repeats(inp, f"aecho=0.8:0.9:{delays}:{decays}", out_dir)}
 
 
 def audio_format_channels(inp, s, out_dir):
@@ -832,6 +851,14 @@ def _audio_codec(fmt, inp):
     return (_probe(inp)["wav_codec"] if fmt == "wav" else codec), lossy
 
 
+def _ogg_rate(inp, codec):
+    """The bundled Vorbis encoder accepts rates through 50 kHz. Resample only higher rates."""
+    if codec != "libvorbis":
+        return []
+    rate = _probe(inp, select_audio=True)["sample_rate"]
+    return ["-ar", "48000"] if rate > 50000 else []
+
+
 def _encode_lossy(args, codec, bitrate, out, after=()):
     try:
         _run(args + ["-b:a", bitrate, out, *after])
@@ -847,7 +874,7 @@ def audio_format_convert(inp, s, out_dir):
     bitrate = str(s.get("bitrate", "192k"))
     codec, lossy = _audio_codec(fmt, inp)
     out = os.path.join(out_dir, f"audio.{fmt}")
-    args = ["-i", inp, "-vn"] + (OPUS_SOUND if codec == "libopus" else ["-c:a", codec])
+    args = ["-i", inp, "-vn"] + (OPUS_SOUND if codec == "libopus" else ["-c:a", codec]) + _ogg_rate(inp, codec)
     if lossy:
         _encode_lossy(args, codec, bitrate, out)
     else:
@@ -901,16 +928,34 @@ def audio_master_normalize(inp, s, out_dir):
     return {"audio": _audio_filter(inp, af, out_dir)}
 
 
+def _pan_surround(layout, pan):
+    """Turn down the speakers on one side. The ones in the middle and every channel stay."""
+    layouts = subprocess.run([FFMPEG, "-hide_banner", "-layouts"], capture_output=True, text=True).stdout
+    names = re.search(rf"^{re.escape(layout or '')}\s+(\w+(?:\+\w+)+)\s*$", layouts, re.MULTILINE)
+    if not names:
+        raise Stop("audio.unnamed-speakers", "the left and right speakers could not be identified for this channel layout",
+                   "make it stereo with audio.format.channels first, or leave pan at 0")
+    gains = {"L": 1 - max(0.0, pan), "R": 1 + min(0.0, pan)}
+    # FL, BL and SL are on the left. So is FLC, left of the center.
+    # The pan filter reads LFE2 as LFE. Address the speakers by index
+    # in the order given by FFmpeg, using their names only for the gains.
+    speakers = names[1].split("+")
+    return f"pan={layout}|" + "|".join(
+        f"c{i}={gains.get(name.rstrip('C')[-1:], 1):.3f}*c{i}" for i, name in enumerate(speakers))
+
+
 def audio_mix_volume(inp, s, out_dir):
     gain = float(s.get("gain_db", 3.0))
     pan = float(s.get("pan", 0.0))
     parts = [f"volume={gain}dB:precision=double"]
+    info = _probe(inp, select_audio=True)
     if pan != 0.0:
-        if _probe(inp)["channels"] == 1:
+        if info["channels"] == 1:
             # FFmpeg would put a single channel on both sides 3 dB quieter. Both sides start as loud as it is.
             parts.append("pan=stereo|c0=c0|c1=c0")
-        parts.append(f"stereotools=balance_out={pan:.3f}")
-    return {"audio": _audio_filter(inp, ",".join(parts), out_dir)}
+        # stereotools would mix surround sound down to stereo
+        parts.append(_pan_surround(info["channel_layout"], pan) if info["channels"] > 2 else f"stereotools=balance_out={pan:.3f}")
+    return {"audio": _audio_filter(inp, ",".join(parts), out_dir, codec=info["wav_codec"])}
 
 
 def audio_restore_declick(inp, s, out_dir):
@@ -1266,7 +1311,7 @@ def video_audio_extract(inp, s, out_dir):
     codec, lossy = _audio_codec(fmt, inp)
     out = os.path.join(out_dir, f"audio.{fmt}")
     # Sound that starts after the picture keeps the silence before it, so that captions made from it fit the video.
-    args = ["-i", inp, "-vn", "-af", SOUND_FROM_START, "-c:a", codec]
+    args = ["-i", inp, "-vn", "-af", SOUND_FROM_START, "-c:a", codec] + _ogg_rate(inp, codec)
     if lossy:
         _encode_lossy(args, codec, "192k", out, _picture_in_play())
     else:
@@ -3085,35 +3130,39 @@ def audio_edit_split_pauses(inp, s, out_dir):
     with tempfile.TemporaryDirectory(dir=out_dir) as work:
         # Decode once to get a sample clock even for sources without a duration header.
         source = os.path.join(work, "recording.wav")
-        _run(["-i", inp, "-map", "0:a:0", "-c:a", "pcm_s16le", source])
+        codec = _probe(inp)["wav_codec"]
+        _run(["-i", inp, "-map", "0:a:0", "-map_metadata", "-1", "-c:a", codec, source])
         result = audio_analyze_silence(source, {"threshold_db": threshold, "min_duration": minimum}, work)
         with open(result["silences"]["path"], encoding="utf-8") as f:
             gaps = json.load(f)["silences"]
         stage = os.path.join(work, "clips")
         os.mkdir(stage)
         takes = []
-        with wave.open(source, "rb") as audio:
-            rate, total = audio.getframerate(), audio.getnframes()
-            first = 0
+        with open(source, "rb") as file:
+            audio = bleeps.Wav(file, codec)
+            rate, total = audio.rate, audio.frames
+            first, parts = 0, []
             for gap in gaps + [{"start": total / rate, "end": total / rate}]:
                 start = min(total, max(first, round(gap["start"] * rate)))
                 end = min(total, max(start, round(gap["end"] * rate)))
                 pad = min(round(padding * rate), (end - start) // 2)
                 if start > first:
-                    stop = start + pad
-                    name = f"take-{len(takes) + 1:04d}.wav"
-                    audio.setpos(first)
-                    with wave.open(os.path.join(stage, name), "wb") as clip:
-                        clip.setnchannels(audio.getnchannels())
-                        clip.setsampwidth(audio.getsampwidth())
-                        clip.setframerate(rate)
-                        while audio.tell() < stop:
-                            data = audio.readframes(min(65536, stop - audio.tell()))
-                            if not data:
-                                raise ValueError("recording ended before the last take")
-                            clip.writeframesraw(data)
-                    takes.append({"file": name, "start": first / rate, "end": stop / rate})
+                    parts.append((first, start + pad))
                 first = end if end == total else end - pad
+            for first, stop in parts:
+                if not audio.fits(stop - first):
+                    begin, finish = (f"{int(at // 3600)}:{int(at // 60 % 60):02d}:{int(at % 60):02d}" for at in (first / rate, stop / rate))
+                    raise Stop("audio.take-too-long", f"the take from {begin} to {finish} is too long for a WAV file, which holds 4 GB at most",
+                               "split at more pauses with a lower min_duration or a higher threshold_db, or cut the recording "
+                               "into shorter ones with audio.edit.trim first")
+            for first, stop in parts:
+                name = f"take-{len(takes) + 1:04d}.wav"
+                with open(os.path.join(stage, name), "wb") as clip:
+                    clip.write(audio.header(stop - first))
+                    for at in range(first, stop, 65536):
+                        clip.write(audio.read(at, min(65536, stop - at)))
+                    clip.write(bytes((stop - first) * audio.block % 2))
+                takes.append({"file": name, "start": first / rate, "end": stop / rate})
         if not takes:
             raise ValueError("no takes found, try a lower silence threshold")
         _pack_zip(stage, out, {"takes": takes})
@@ -4767,9 +4816,12 @@ def audio_mix_tracks(inp, s, out_dir):
             chain.append(f"adelay={delay_ms}:all=1")
         filters.append(f"[{idx}:a]{','.join(chain)}[a{idx}]")
         labels.append(f"[a{idx}]")
-    filters.append(f"{''.join(labels)}amix=inputs={len(tracks)}:duration=longest:normalize=0[aout]")
+    wav = _fullest_wav(infos)
+    # Loud tracks add up to more than whole numbers can store, and the peaks would be cut off flat. Floats can store it.
+    limit = _limit_peaks(wav)
+    filters.append(f"{''.join(labels)}amix=inputs={len(tracks)}:duration=longest:normalize=0{limit}[aout]")
     out = os.path.join(out_dir, "mixed.wav")
-    args += ["-filter_complex", ";".join(filters), "-map", "[aout]", "-c:a", _fullest_wav(infos), out]
+    args += ["-filter_complex", ";".join(filters), "-map", "[aout]", "-c:a", wav, out]
     _run(args)
     return {"audio": _audio_out(out, "wav")}
 
