@@ -20,9 +20,10 @@ from urllib.parse import unquote, unquote_plus
 
 import fitz
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deep_gray  # noqa: E402
 import table_of_contents  # noqa: E402
 from fitz import mupdf
-from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence
+from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence, ImageStat
 
 PROVIDER = "pymupdf"
 fitz.set_messages(stream=sys.stderr)    # MuPDF prints warnings about damaged files, which must not mix with the replies
@@ -424,9 +425,13 @@ def _has_attachments(doc):
             or any(a.type[0] == fitz.PDF_ANNOT_FILE_ATTACHMENT for page in doc for a in page.annots()))
 
 
+class PasswordProtected(ValueError):
+    """The PDF needs a password before its pages can be read."""
+
+
 def _require_unlocked(doc):
     if doc.needs_pass:
-        raise ValueError("this PDF is password-protected; run document.pdf.decrypt on it first")
+        raise PasswordProtected("this PDF is password-protected; run document.pdf.decrypt on it first")
 
 
 def pdf_redact(inp, s, out_dir):
@@ -680,6 +685,84 @@ def _insert_pages(result, source, start=0, stop=None):
             result.xref_set_key(link["xref"], "A/D", f"[{target.xref} 0 R{tail}]")
 
 
+def _clear_split_claims(doc):
+    """Redrawn pages do not inherit the source's tags or output intents."""
+    from xml.dom import minidom
+    from xml.parsers.expat import ExpatError
+
+    namespaces = ("http://www.aiim.org/pdfa/ns/id/", "http://www.aiim.org/pdfua/ns/id/")
+    print_namespaces = ("http://www.npes.org/pdfx/ns/id/", "http://ns.adobe.com/pdfx/1.3/")
+
+    def is_claim(field):
+        # The Adobe PDF/X namespace also carries user-defined properties.
+        return field.namespaceURI in namespaces or (
+            field.namespaceURI in print_namespaces and field.localName in ("GTS_PDFXVersion", "GTS_PDFXConformance"))
+
+    xref = doc.xref_xml_metadata()
+    if not xref:
+        return
+    xml = doc.xref_stream(xref)
+    # A UTF-16 packet also has zero bytes between the letters of its namespace.
+    if not xml:
+        return
+    plain = xml.replace(b"\0", b"")
+    if not any(ns.encode() in plain for ns in namespaces + print_namespaces):
+        return
+    try:
+        tree = minidom.parseString(xml)
+    except (ExpatError, LookupError, ValueError):
+        return  # leave unrecognised metadata as supplied
+    with tree:
+        changed = False
+        for node in tree.getElementsByTagName("*"):
+            if is_claim(node):
+                node.parentNode.removeChild(node)
+                changed = True
+            else:
+                for attr in list(node.attributes.values()):
+                    if is_claim(attr):
+                        node.removeAttributeNode(attr)
+                        changed = True
+        if changed:
+            doc.set_xml_metadata(tree.toxml())
+
+
+def _copy_files_and_xmp(source, target):
+    """Copy the attached files and the XML metadata as they are stored, with their dates and both of their names."""
+    from pymupdf import mupdf
+    name = mupdf.pdf_new_name
+    pdfs = [mupdf.pdf_specifics(doc.this) for doc in (source, target)]
+    roots = [mupdf.pdf_dict_get(mupdf.pdf_trailer(pdf), name("Root")) for pdf in pdfs]
+    copies = mupdf.pdf_new_graft_map(pdfs[1])                       # a file listed twice is copied once
+    for key in ("Metadata", "AF"):
+        value = mupdf.pdf_dict_get(roots[0], name(key))
+        if value.m_internal:
+            mupdf.pdf_dict_put(roots[1], name(key), mupdf.pdf_graft_mapped_object(copies, value))
+    tree = mupdf.pdf_dict_get(mupdf.pdf_dict_get(roots[0], name("Names")), name("EmbeddedFiles"))
+    if not tree.m_internal:
+        return
+    listed, pending, seen = mupdf.pdf_new_array(pdfs[1], 2), [tree], set()
+    while pending:                                                  # in the order of the tree, which is sorted
+        node = pending.pop(0)
+        number = mupdf.pdf_to_num(node)
+        if number:
+            if number in seen:
+                continue
+            seen.add(number)
+        pairs = mupdf.pdf_dict_get(node, name("Names"))
+        for i in range(mupdf.pdf_array_len(pairs)):
+            mupdf.pdf_array_push(listed, mupdf.pdf_graft_mapped_object(copies, mupdf.pdf_array_get(pairs, i)))
+        kids = mupdf.pdf_dict_get(node, name("Kids"))
+        pending[:0] = [mupdf.pdf_array_get(kids, i) for i in range(mupdf.pdf_array_len(kids))]
+    files = mupdf.pdf_new_dict(pdfs[1], 1)
+    mupdf.pdf_dict_put(files, name("Names"), listed)
+    names = mupdf.pdf_dict_get(roots[1], name("Names"))
+    if not names.m_internal:
+        names = mupdf.pdf_new_dict(pdfs[1], 1)
+        mupdf.pdf_dict_put(roots[1], name("Names"), names)
+    mupdf.pdf_dict_put(names, name("EmbeddedFiles"), files)
+
+
 def pdf_split_spreads(inp, s, out_dir):
     fraction = s.get("split_percent", 50)
     if type(fraction) not in (float, int) or not 1 <= fraction <= 99:
@@ -691,7 +774,9 @@ def pdf_split_spreads(inp, s, out_dir):
             raise ValueError("supply a scanned PDF")
         if source.get_ocgs():
             raise ValueError("this PDF has layers. Export a flat copy to preserve layer visibility")
+        starts = []                     # where each sheet's first page went
         for index, page in enumerate(source):
+            starts.append(len(result))
             if index == 0 and s.get("keep_cover"):
                 result.insert_pdf(source, from_page=0, to_page=0)
                 continue
@@ -713,6 +798,17 @@ def pdf_split_spreads(inp, s, out_dir):
                 target = result.new_page(width=side.width, height=side.height)
                 if page.get_contents():
                     target.show_pdf_page(target.rect, source, index, clip=side * unrotate, rotate=-rotation)
+        # The pages are drawn anew, so what belongs to the whole document has to be carried over.
+        result.set_metadata(source.metadata)
+        bookmarks = []
+        for level, title, number, dest in source.get_toc(simple=False):
+            if dest.get("kind") == fitz.LINK_URI:
+                bookmarks.append([level, title, -1, dest])
+            else:
+                bookmarks.append([level, title, starts[number - 1] + 1 if number > 0 else -1])
+        result.set_toc(bookmarks)
+        _copy_files_and_xmp(source, result)
+        _clear_split_claims(result)
         result.save(path, garbage=3, deflate=True, no_new_id=True)
         props = {"pages": len(result), "format": "pdf", "bytes": os.path.getsize(path)}
     return {"document": {"path": path, "format": "pdf", "props": props}}
@@ -817,6 +913,13 @@ def scan_cleanup(inp, s, out_dir):
     return {"document": {"path": out, "format": "pdf", "props": props}}
 
 
+def _keep_description(source, made):
+    """Give a new layout of a document the title, author, subject and keywords of the original."""
+    told = {key: source.metadata[key] for key in ("title", "author", "subject", "keywords") if source.metadata.get(key)}
+    if told:
+        made.set_metadata(told)
+
+
 def pdf_booklet(inp, s, out_dir):
     paper = s.get("paper", "a4")
     binding = s.get("binding", "left")
@@ -863,6 +966,7 @@ def pdf_booklet(inp, s, out_dir):
                     if rotation:
                         page.set_rotation(0)
                     side.show_pdf_page(slot, source, index, rotate=-rotation)
+        _keep_description(source, booklet)
         booklet.save(out, deflate=True, no_new_id=True)
     return {"document": {"path": out, "format": "pdf",
                          "props": {"format": "pdf", "pages": total // 2, "sheets": total // 4,
@@ -947,6 +1051,7 @@ def pdf_mini_zine(inp, s, out_dir):
             sheet.show_pdf_page(slot, source, index, rotate=(180 * upside_down - angle) % 360)
         if guides:
             _zine_guides(sheet, width, height)
+        _keep_description(source, zine)
         zine.save(out, deflate=True, no_new_id=True)
         blanks = 8 - len(source)
     return {"document": {"path": out, "format": "pdf",
@@ -1034,6 +1139,7 @@ def pdf_impose(inp, s, out_dir):
                 sheet.show_pdf_page(placed, source, index, rotate=-angle)
 
         _copy_imposed_links(output, page_links, placements)
+        _keep_description(source, output)
         output.save(out, deflate=True, no_new_id=True)
         count = len(output)
     return {"document": {"path": out, "format": "pdf",
@@ -1115,10 +1221,8 @@ def _plain_picture(image):
     """Upright 8-bit gray or RGB on white, as PNG data, and its size."""
     image = ImageOps.exif_transpose(image)
     profile = image.info.get("icc_profile")
-    if image.mode.startswith("I;16"):           # convert() would clip 16-bit grays to white
-        image = image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
-    elif image.mode in ("I", "F"):
-        raise ValueError("its pixels are measurements, not a picture; save it as an ordinary PNG first")
+    if image.mode.startswith(("I", "F")):
+        image = deep_gray.eight_bit(image)
     elif image.mode == "CMYK" and profile:
         image = ImageCms.profileToProfile(image, ImageCms.ImageCmsProfile(io.BytesIO(profile)),
                                           ImageCms.createProfile("sRGB"), outputMode="RGB")
@@ -1349,7 +1453,7 @@ def _unique_answers(pairs):
 def _answers(path):
     """Accept named answers or an edited export. An omitted answer leaves the field alone."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, "rb") as f:         # json finds out by itself whether it is UTF-8 or UTF-16
             # Keep the supplied digits for form text, including trailing zeros and exponents.
             data = json.load(f, object_pairs_hook=_unique_answers, parse_float=str)
     except json.JSONDecodeError as exc:
@@ -2102,24 +2206,24 @@ def pdf_compare_text(inp, s, out_dir, revised):
 def _ink(page):
     """The share of a page that is written on. Paper may be yellow or gray, and scans have specks, shadows along
     their edges and pale writing that shines through from the other side: none of that counts."""
-    picture = page.get_pixmap(dpi=72, colorspace=fitz.csGRAY, alpha=False)
-    image = Image.frombytes("L", (picture.width, picture.height), picture.samples)
+    picture = page.get_pixmap(dpi=72, colorspace=fitz.csRGB, alpha=False)
+    image = Image.frombytes("RGB", (picture.width, picture.height), picture.samples_mv)
+    del picture
     x, y = max(1, round(image.width * 0.03)), max(1, round(image.height * 0.03))
     if image.width > 4 * x and image.height > 4 * y:
         image = image.crop((x, y, image.width - x, image.height - y))
-    shades = image.histogram()
-    count, paper, seen = image.width * image.height, 255, 0
-    for shade in range(255, -1, -1):        # the shade of the paper: half of the page is at least that bright
-        seen += shades[shade]
-        if seen * 2 >= count:
-            paper = shade
-            break
-    dark = paper < 100                      # a black page is printed all over, not empty
-    marks = image.point(lambda shade: 255 if shade < paper - 45 else 0)
+    if ImageStat.Stat(image.convert("L")).median[0] < 100:
+        return 1.0                         # a dark page is printed all over, not empty
+    # Light lettering and coloured ink can be as bright as the paper or brighter.
+    # Measure contrast in both directions against the median of each paper channel.
+    marks = Image.new("L", image.size)
+    for band, paper in zip(image.getbands(), ImageStat.Stat(image).median):
+        contrast = image.getchannel(band).point(lambda value: 255 if abs(value - paper) > 45 else 0)
+        marks = ImageChops.lighter(marks, contrast)
     solid = marks.filter(ImageFilter.MinFilter(3)).histogram()[255] * 9     # wider than two dots
     lines = marks.filter(ImageFilter.BoxBlur(1)).histogram()
     drawn = sum(lines[85:])                 # at least three marks close together, such as letters and thin lines
-    return 1.0 if dark else max(solid, drawn) / count
+    return max(solid, drawn) / (image.width * image.height)
 
 
 def _untouched(page):
@@ -2138,8 +2242,9 @@ def pdf_remove_blank_pages(inp, s, out_dir):
             raise ValueError("needs a PDF with at least one page")
         empty = []
         for page in doc:
-            # A note or a form field is content, also when nothing is drawn yet.
-            if next(page.annots() or (), None) or next(page.widgets() or (), None):
+            # Include notes, widgets and links even when the viewer cannot
+            # resolve their action (for example, a named Print command).
+            if page.annot_xrefs():
                 continue
             if _ink(page) <= least if least else _untouched(page):
                 empty.append(page.number)
@@ -2236,9 +2341,11 @@ def _print_images(page, min_dpi, issues):
         if not width or not height or not math.isfinite(width + height):
             issues.append({"code": "unknown_image_dpi", "image": number})
             continue
-        dpi = [round(72 * image["width"] / width, 2), round(72 * image["height"] / height, 2)]
+        dpi = [72 * image["width"] / width, 72 * image["height"] / height]
         if min(dpi) < min_dpi:
-            issues.append({"code": "low_image_dpi", "image": number, "dpi": dpi,
+            # Keep near-threshold failures distinguishable from a passing value.
+            shown = [v if v < min_dpi <= round(v, 2) else round(v, 2) for v in dpi]
+            issues.append({"code": "low_image_dpi", "image": number, "dpi": shown,
                            "pixels": [image["width"], image["height"]]})
     return len(images)
 
@@ -2498,6 +2605,8 @@ def main():
                 fix = "use an unlocked PDF with 1 to 8 pages and no layers, and change the setting that the message names"
             elif capability == "image.convert.cross-stitch":
                 fix = "use an ordinary picture such as a PNG or JPEG, and change the setting that the message names"
+            elif isinstance(exc, PasswordProtected):
+                fix = "run document.pdf.decrypt with its password, then run this again on the unlocked copy"
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", fix)
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()

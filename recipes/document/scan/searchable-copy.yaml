@@ -1,0 +1,14 @@
+recipe: document.scan.searchable-copy
+version: 1.0.0
+summary: "Straighten a scanned PDF, lighten its shadows, make it searchable and shrink it, with its text and a first-page preview for checking."
+inputs: { scan: Document }
+outputs:
+  searchable: { type: Document, from: $small }
+  text: { type: Text, from: $text }
+  first-page: { type: Image, from: $page }
+steps:
+  clean: { use: document.scan.cleanup, in: $inputs.scan }
+  readable: { use: document.ocr.searchable-pdf, in: $clean }
+  small: { use: document.pdf.compress, in: $readable }
+  text: { use: document.extract.text, in: $small }
+  page: { use: document.render.pages, in: $small, with: { page: 1, dpi: 150 } }

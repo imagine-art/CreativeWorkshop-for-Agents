@@ -193,6 +193,30 @@ class BatchTests(unittest.TestCase):
         self.assertIn("entry 2 is empty", self.codes("name,url\na,x\nb,\n,\n")[0])        # half a row is a mistake
         self.assertIn("no rows", self.codes("name,url\n,\n,\n")[0])
 
+    def test_first_record_is_not_a_heading_when_its_first_line_looks_like_one(self):
+        text = '"Link\nhttps://a.example"\nhttps://b.example\n'
+        rows, _ = self.codes(text)
+        self.assertEqual([row["content"] for row in rows], ["Link\nhttps://a.example", "https://b.example"])
+
+    def test_a_missing_first_value_is_not_a_blank_row(self):
+        self.assertIn("entry 1 is empty", self.codes("\thttps://a.example\nhttps://b.example\n")[0])
+
+    def test_extra_cells_in_a_plain_list_are_not_silently_lost(self):
+        self.assertIn("row 2 has several cells", self.codes("text\na\tb\n")[0])
+
+    def test_a_quoted_comma_in_the_first_value_is_not_a_heading(self):
+        rows, _ = self.codes('"Hello, Ana\nBye"\nhttps://b.example\n')
+        self.assertEqual([row["content"] for row in rows], ["Hello, Ana\nBye", "https://b.example"])
+
+    def test_line_breaks_inside_a_cell_are_kept(self):
+        card = "BEGIN:VCARD\nVERSION:3.0\nFN:Ana\n\nEND:VCARD"
+        for text, wanted in ((f'text\n"{card}"\n\nhttps://a.example\n', [card, "https://a.example"]),
+                             (f'"{card}"\n  \nhttps://a.example\n', [card, "https://a.example"]),
+                             (f'\nname,text\nAna,"{card}"\n\nBob,x\n', [card, "x"])):
+            for ending in ("\n", "\r\n", "\r"):
+                with self.subTest(text=text, ending=ending):
+                    self.assertEqual([row["content"] for row in self.codes(text.replace("\n", ending))[0]], wanted)
+
     def test_mistakes_in_the_list_are_named(self):
         for text, settings, words in (("a,b\n1,2\n", {"content": "{c}"}, "no column named c. The list has: a, b"),
                                       ("name,url\nx,\n", {}, "entry 1 is empty"), ("name,url\n", {}, "no rows"), ("\n", {}, "empty"),

@@ -93,6 +93,32 @@ class ColourScienceTests(unittest.TestCase):
                 }})[0]
                 self.assertIn(note, reply.get("error", {}).get("message", ""))
 
+    def test_apply_lut_refuses_animations_and_pages_before_writing(self):
+        frames = [Image.new("RGB", (8, 8), c) for c in ("red", "blue", "green")]
+        for ext in ("gif", "webp", "png", "tiff", "mpo"):
+            with self.subTest(ext=ext):
+                photo = os.path.join(self.tmp, f"moving.{ext}")
+                frames[0].save(photo, save_all=True, append_images=frames[1:], duration=100)
+                out_dir = os.path.join(self.tmp, f"out-{ext}")
+                os.makedirs(out_dir)
+                reply = self.call({"method": "invoke", "params": {
+                    "capability": "image.adjust.apply-lut@1", "settings": {"preset": "identity"},
+                    "inputs": {"image": {"path": photo, "format": ext}}, "output_dir": out_dir,
+                }})[0]
+                self.assertIn("single-frame", reply.get("error", {}).get("message", ""))
+                self.assertEqual(os.listdir(out_dir), [])
+
+    def test_apply_lut_reads_a_phone_photo_with_a_small_preview(self):
+        photo = os.path.join(self.tmp, "phone.jpg")
+        Image.new("RGB", (32, 16), (128, 128, 128)).save(photo, "MPO", save_all=True,
+                                                         append_images=[Image.new("RGB", (8, 4), "red")])
+        out = self.call({"method": "invoke", "params": {
+            "capability": "image.adjust.apply-lut@1", "settings": {"preset": "identity"},
+            "inputs": {"image": {"path": photo, "format": "jpg"}}, "output_dir": self.tmp,
+        }})[0]["result"]["outputs"]["image"]
+        with Image.open(out["path"]) as result:
+            self.assertEqual(result.size, (32, 16))
+
     def test_json_with_a_byte_order_mark_is_read(self):
         spec = os.path.join(self.tmp, "marked.json")
         with open(spec, "w", encoding="utf-8-sig") as f:

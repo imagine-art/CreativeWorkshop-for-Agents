@@ -15,7 +15,7 @@ import zlib
 from unittest import mock
 
 import typst
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageStat
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 sys.path.insert(0, os.path.dirname(ADAPTER))
@@ -274,6 +274,46 @@ class CalendarTests(unittest.TestCase):
         self.assertIn("does not exist", self.calendar("2027-02-29,x", year=2027)[0])
         self.assertIn("earlier start", self.calendar(year=9998, months=36)[0])
 
+    def test_events_that_do_not_fit_into_a_day_are_refused(self):
+        long = "".join(f"08-31,{name} Ann arrived for a surprise birthday party\n" for name in ("Alpha", "Bravo", "Delta"))
+        august = {"year": 2027, "first_month": 8, "months": 1}
+        for events, settings in ((long, {"week_starts": "monday"}),                     # three names, but six lines
+                                 ("2027-08-31,Ann\n08-31,Bob\n1990-08-31,Cleo,birthday\n08-31,Dan\n", {}),
+                                 ("08-31,Ann\n" * 2, {"paper": "square"}),              # its boxes are lower
+                                 ("08-31,Peggy\n" * 8, {"paper": "a5", "orientation": "landscape"}),     # would touch the line below
+                                 ("08-31,Weihnachtsfeierlichkeiten\n", {"orientation": "landscape"})):     # wider than its box
+            with self.subTest(events=events, **settings):
+                self.assertIn("the events on 2027-08-31 do not fit", self.calendar(events, **august, **settings)[0])
+        self.assertEqual(self.calendar("08-31,Ann\n", **august, paper="square")[1]["events"], 1)
+        self.assertEqual(self.calendar("08-31,Weihnachtsfeier\n", **august, orientation="landscape")[1]["events"], 1)
+        self.assertEqual(self.calendar(long, year=2027, months=7)[1]["events"], 0)      # a month that is not printed
+
+    def test_every_event_is_printed_completely(self):
+        import photo_calendar
+        light = []
+
+        def draw(path, compile_=typst.compile):
+            light.append(ImageStat.Stat(Image.open(io.BytesIO(compile_(path, format="png", ppi=200))).convert("L")).sum[0])
+            return b"%PDF"
+
+        with mock.patch.object(photo_calendar.typst, "compile", draw):
+            for most, settings in ((3, {}), (8, {"orientation": "landscape"})):
+                light.clear()
+                for count in range(most + 1):
+                    photo_calendar.write(self.photos, "08-31,Peggy\n" * count, {"year": 2027, "first_month": 8, "months": 1, **settings}, self.tmp, "")
+                ink = [less - more for less, more in zip(light, light[1:])]
+                for name in ink:            # every name darkens the page as much as the first
+                    self.assertAlmostEqual(name / ink[0], 1, delta=0.02)
+
+    def test_letters_that_reach_below_their_box_are_not_cut_off(self):
+        import photo_calendar
+        source, light = os.path.join(self.tmp, "day.typ"), []
+        for height in (26, 60):         # Some alphabets go deeper than Latin letters. Here a large g does.
+            with open(source, "w", encoding="utf-8") as f:
+                f.write(f'#set page(width: 60pt, height: 80pt, margin: 5pt)\n{photo_calendar.DAY}\n#box(height: {height}pt, day("")[#text(size: 30pt, "g")])')
+            light.append(ImageStat.Stat(Image.open(io.BytesIO(typst.compile(source, format="png"))).convert("L")).sum[0])
+        self.assertEqual(*light)
+
     def test_photos_are_taken_in_the_order_of_their_numbers(self):
         import photo_calendar
         folder = tempfile.mkdtemp(dir=self.tmp)
@@ -288,6 +328,9 @@ class CalendarTests(unittest.TestCase):
         with zipfile.ZipFile(self.photos, "w") as archive:
             archive.writestr("a.jpg", "not a picture")
         self.assertIn("a.jpg is not a JPEG", self.calendar()[0])
+        with zipfile.ZipFile(self.photos, "w") as archive:
+            archive.writestr("a.png", self.dot(1)[:40])
+        self.assertIn("failed to decode image", self.calendar()[0])
 
 
 def gray(png):
@@ -579,11 +622,11 @@ class FillDesignTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def fill(self, inside, rows, photos=None, head='width="200" height="100"', **settings):
+    def fill(self, inside, rows, photos=None, head='width="200" height="100"', save=str.encode, **settings):
         """({name: picture or bytes}, props), or the error message. `rows` is a CSV, as text or bytes."""
         inputs = {}
         design = f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" {head}>{inside}</svg>'
-        for port, name, data in (("template", "design.svg", design), ("list", "list.csv", rows)):
+        for port, name, data in (("template", "design.svg", save(design)), ("list", "list.csv", rows)):
             path = os.path.join(self.tmp, name)
             with open(path, "wb") as f:
                 f.write(data if isinstance(data, bytes) else data.encode())
@@ -630,6 +673,16 @@ class FillDesignTests(unittest.TestCase):
         # the same words set directly give the same picture
         same, _ = self.fill(text.replace("{First Name}", "Mia") + '<text x="-99">{first name}</text>', "first name\nMia")
         self.assertEqual(same["Mia.png"].tobytes(), files["Mia.png"].tobytes())
+
+    def test_designs_saved_in_utf_16(self):
+        text = '<text x="10" y="50" font-size="20">{name} 45\u00b0</text>'
+        plain = self.fill(text, "name\nMia")[0]["Mia.png"].tobytes()
+        # PowerShell makes the first one: UTF-16 under a line that says UTF-8. An editor that saves UTF-16 again as UTF-8 makes the third.
+        for said, encoding, mark in (("UTF-8", "utf-16-le", "\ufeff"), ("UTF-8", "utf-16-be", "\ufeff"), ("UTF-16", "utf-8", "\ufeff"),
+                                    ("ISO-8859-1", "latin-1", "")):
+            with self.subTest(said=said, encoding=encoding):
+                made = self.fill(text, "name\nMia", save=lambda svg: f'{mark}<?xml version="1.0" encoding="{said}"?>{svg}'.encode(encoding))
+                self.assertEqual(made if isinstance(made, str) else made[0]["Mia.png"].tobytes(), plain)
 
     def test_lists_from_different_spreadsheets(self):
         text = '<rect width="{size}" height="100" fill="{colour}"/><text y="-50">{name}</text>'
