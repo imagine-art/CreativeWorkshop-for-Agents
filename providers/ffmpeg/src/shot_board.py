@@ -54,10 +54,12 @@ def _pictures(kit, inp, info, frames, tile, look, folder):
     """Read some frames of one shot, each as a tile in colour and as a small grey copy to judge."""
     args, graph = [], []
     for n, frame in enumerate(frames):
-        # half a frame early: rounding must not land on the next one
-        seek, rest = kit._seek(info, max(0.0, info["start"] + float((frame - 0.5) / info["rate"])))
-        args += [*seek, "-i", inp]
-        graph.append(f"[{n}:V:0]trim=start={rest:.6f},trim=end_frame=1,setpts=PTS-STARTPTS,{kit._sdr(info)}{kit._square(info)}"
+        # Keep the frame already on screen at the sample time. The next decoded frame
+        # can be in a different shot when a variable-rate video holds a still picture.
+        seek, rest = kit._seek(info, max(0.0, float(info["start"] + frame / info["rate"])))
+        args += [*seek, "-noaccurate_seek", "-i", inp]
+        pick = f"fps=fps={info['rate']}:start_time={rest:.6f}:round=up:eof_action=pass"
+        graph.append(f"[{n}:V:0]{pick},trim=end_frame=1,setpts=PTS-STARTPTS,{kit._sdr(info)}{kit._square(info)}"
                      f"scale={tile[0]}:{tile[1]}:flags=lanczos,setsar=1,format=rgb24,split[a{n}][b{n}];"
                      f"[b{n}]scale={look[0]}:{look[1]}:flags=area,format=gray[g{n}]")
     ends = range(len(frames))

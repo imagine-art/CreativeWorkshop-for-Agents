@@ -101,6 +101,18 @@ class ShotBoardTests(unittest.TestCase):
         self.assertEqual(len(report["shots"]), 1)
         self.assertTrue(1.28 <= report["shots"][0]["frame_time"] <= 1.92, report)
 
+    def test_held_frame_belongs_to_the_shot_before_the_cut(self):
+        import adapter
+        path = self.path("held.mkv")
+        ffmpeg("-f", "lavfi", "-i", "color=red:s=160x90:r=25:d=2", "-f", "lavfi", "-i",
+               "color=blue:s=160x90:r=25:d=1", "-filter_complex",
+               "concat=n=2,select='eq(n,0)+gte(n,50)'", "-fps_mode", "vfr", "-c:v", "ffv1", path)
+        info = adapter._edit_video_info(path)
+        for shot, colour in [((1, 0, 2), (255, 0, 0)), ((2, 2, 3), (0, 0, 255))]:
+            tile, at, _ = shot_board._best_picture(adapter, path, info, shot, 3, (160, 90), (160, 90), self.tmp)
+            self.assertTrue(shot[1] <= at < shot[2])
+            self.near(tile[:3], colour)
+
     def test_sharpness_and_frame_choice(self):
         flat, lines = bytes([90] * 400), bytes([0, 255] * 200)
         self.assertEqual(shot_board.sharpness(flat, 20, 20), 0)
