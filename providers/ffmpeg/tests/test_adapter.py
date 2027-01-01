@@ -442,7 +442,23 @@ class FFmpegAdapterTests(unittest.TestCase):
             "output_dir": out_dir,
         }})[0]
 
-    def test_split_pauses_refuses_silence(self):
+    def test_srt_from_ass_keeps_colours_without_font_sizes(self):
+        source = os.path.join(self.tmp, "fonts.ass")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Italic\n"
+                    "Style: Default,Verdana,48,0\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}one{\\i0} two\n"
+                    "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\c&H0000FF&}red{\\r} <font size=9> stays\n")
+        reply = self.invoke("video.subtitle.convert@1", "subtitle", source, {"format": "srt"})
+        with open(reply["result"]["outputs"]["subtitle"]["path"], encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("face=", text)
+        self.assertNotIn('size="', text)
+        self.assertIn("<i>one</i> two", text)
+        self.assertIn('<font color="#ff0000">red', text)
+        self.assertEqual(text.count("<font "), text.count("</font>"))
+
+
         source = os.path.join(self.tmp, "quiet.wav")
         with wave.open(source, "wb") as f:
             f.setparams((1, 2, 8000, 0, "NONE", ""))

@@ -2237,6 +2237,21 @@ def _shield_captions(text, ext, shields):
     return "\n".join(lines)
 
 
+def _without_fonts(text):
+    """SRT as FFmpeg writes it from ASS names the font and size of the script on every caption. Players
+    would draw that size on any screen, so only colours are kept. Words that look like tags are still shielded."""
+    kept = []
+
+    def tag(match):
+        if match[0] == "</font>":
+            return "</font>" if kept and kept.pop() else ""
+        attributes = re.sub(r'\s(?:face|size)="[^"]*"', "", match[1])
+        kept.append(bool(attributes))
+        return f"<font{attributes}>" if attributes else ""
+
+    return re.sub(r"<font([^<>]*)>|</font>", tag, text)
+
+
 def video_subtitle_convert(inp, s, out_dir):
     fmt = s.get("format", "vtt")
     codec = {"srt": "srt", "vtt": "webvtt", "ass": "ass"}[fmt]
@@ -2258,6 +2273,8 @@ def video_subtitle_convert(inp, s, out_dir):
         amp, left, right = (shields[char] for char in "&<>")
         text = re.sub(rf"{amp}(?={_CHARACTER_REFERENCE})", "&amp;", text)
         text = re.sub(rf"{left}(/?[A-Za-z][^{left}{right}\r\n]*){right}", r"&lt;\1&gt;", text)
+    if fmt == "srt" and ext in (".ass", ".ssa"):
+        text = _without_fonts(text)
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(text.translate({ord(shield): _CAPTION_TEXT[fmt].get(char, char) for char, shield in shields.items()}))
     return {"subtitle": {"path": out, "format": fmt, "props": {"format": fmt}}}
