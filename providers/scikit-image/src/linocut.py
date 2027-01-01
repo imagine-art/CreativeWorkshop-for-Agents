@@ -361,7 +361,7 @@ def draw(rgb, alpha, settings, icc=None, dpi=None):
     n = len(inks)
     tone = _up(L, (W, H))
     cuts = _bands(L, n, light_t)
-    sheet = _paper((H, W), unit, np.random.default_rng(3), hexrgb(s["paper"]), 0.4 + 0.6 * s["texture"])
+    sheet = _paper((H, W), unit, np.random.default_rng(3), hexrgb(s["paper"]), s["texture"])
     out = sheet.copy()
     layers = []
     edges = [-1.0] + cuts + [2.0]
@@ -370,7 +370,7 @@ def draw(rgb, alpha, settings, icc=None, dpi=None):
             cov = ink_t
         else:
             # ink k, counted from the lightest, prints where the tone is darker than the top of its band
-            darker = tone < edges[n - k]
+            darker = tone <= edges[n - k]
             cov = np.where(darker | (block > 0.35) & (tone >= light_t), ink_t, 0.0)
             if k == 0:
                 cov = ink_t

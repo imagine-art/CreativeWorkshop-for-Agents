@@ -184,6 +184,17 @@ class LinocutTests(unittest.TestCase):
         for detail in (0, 1):
             self.ok(src, {"detail": detail})
 
+    def test_flat_paper_and_darkest_ink_at_a_tied_tone(self):
+        picture = np.zeros((120, 180, 3), np.float32)
+        picture[:, 135:] = 1
+        for colors in (1, 2, 3):
+            with self.subTest(colors=colors):
+                print_image, _, _, _, info = linocut.draw(picture, None, {"colors": colors, "texture": 0})
+                darkest = bytes.fromhex(info["inks"][-1][1:])
+                paper = bytes.fromhex(info["paper"][1:])
+                self.assertEqual(bytes(print_image[60, 15, :3]), darkest)
+                self.assertTrue(np.all(print_image[25:95, 155:173, :3] == list(paper)))
+
     def test_one_to_three_ink_colours_as_reduction_layers(self):
         src = self.save(scene())
         for n in (1, 2, 3):
