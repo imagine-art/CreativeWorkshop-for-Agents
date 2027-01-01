@@ -170,6 +170,9 @@ def invoke(params):
     out_dir = params["output_dir"]
 
     with Image.open(src) as im:
+        if im.format != "MPO" and getattr(im, "n_frames", 1) > 1:     # an MPO holds a photo and its previews
+            raise ValueError("this picture has several frames or pages, and only a single picture can be cut out. "
+                             "Take one out first with image.animated.extract-frames")
         resolution = _resolution(im)
         im.load()
         im = _as_png_can_hold(ImageOps.exif_transpose(im), colored=cap == "image.background.remove@1")

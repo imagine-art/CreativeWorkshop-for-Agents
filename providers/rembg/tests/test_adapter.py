@@ -56,6 +56,15 @@ class TestRembgAdapter(unittest.TestCase):
             self.assertGreater(crop.width, 0)
             self.assertAlmostEqual(crop.width / crop.height, 1.0, delta=0.05)
 
+    def test_an_animation_is_refused_instead_of_losing_its_frames(self):
+        path = os.path.join(self.tmp.name, "moving.gif")
+        with Image.open(self.img) as im:
+            im.save(path, save_all=True, append_images=[im.rotate(90)])
+        for cap in ("image.background.remove@1", "image.segment.subject@1", "image.geometry.crop-to-subject@1"):
+            with self.assertRaisesRegex(ValueError, "several frames"):
+                adapter.invoke({"capability": cap, "inputs": {"image": {"path": path, "format": "gif"}},
+                                "output_dir": self.tmp.name})
+
     def test_input_transparency_is_kept(self):
         path = os.path.join(self.tmp.name, "logo.png")
         with Image.open(self.img) as im:

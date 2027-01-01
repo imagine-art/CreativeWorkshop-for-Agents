@@ -37,6 +37,16 @@ class ColourScienceTests(unittest.TestCase):
                              text=True, encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
+    def test_an_animation_is_refused_instead_of_losing_its_frames(self):
+        path = os.path.join(self.tmp, "moving.gif")
+        with Image.open(IMG) as im:
+            im.save(path, save_all=True, append_images=[im.rotate(180)])
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "image.adjust.apply-lut@1", "settings": {"preset": "warm"},
+            "inputs": {"image": {"path": path, "format": "gif"}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }})[0]
+        self.assertIn("several frames", reply["error"]["message"])
+
     def test_create_convert_and_apply_lut(self):
         lut = self.call({"method": "invoke", "params": {
             "capability": "color.lut.create@1", "settings": {"preset": "warm", "size": 9, "strength": 1.0},

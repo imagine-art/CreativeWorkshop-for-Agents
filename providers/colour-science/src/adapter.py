@@ -176,6 +176,9 @@ def apply_lut(inp, s, out_dir):
     strength = max(0.0, min(1.0, float(s.get("strength", 1.0))))
     lut = _read_lut(lut_path) if lut_path else _build_preset_lut(preset, size=17, strength=1.0)
     with Image.open(inp) as im:
+        if im.format != "MPO" and getattr(im, "n_frames", 1) > 1:     # an MPO holds a photo and its previews
+            raise ValueError("this picture has several frames or pages, and only a single picture can be graded. "
+                             "Take one out first with image.animated.extract-frames")
         im.load()
         dpi = im.info.get("dpi")
         ImageOps.exif_transpose(im, in_place=True)
