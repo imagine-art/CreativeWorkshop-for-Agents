@@ -750,6 +750,41 @@ class Decoupling(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("imports 'store_cas_fs'", result.stdout)
 
+    def test_shared_provider_package_allows_only_the_declared_root_import(self):
+        with validation_checkout() as root:
+            sample = os.path.join(root, "providers", "transformers-caption", "src", "_imports.py")
+            with open(sample, "w", encoding="utf-8") as f:
+                f.write("import transformers\n")
+            allowed = validate(root)
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+
+            with open(sample, "w", encoding="utf-8") as f:
+                f.write("import transformers\nimport transformers.models\nimport spandrel\n")
+            forbidden = validate(root)
+
+        self.assertEqual(forbidden.returncode, 1, forbidden.stdout + forbidden.stderr)
+        self.assertIn("imports 'transformers.models'", forbidden.stdout)
+        self.assertIn("imports 'spandrel'", forbidden.stdout)
+        self.assertNotIn("imports 'transformers'", forbidden.stdout)
+
+    def test_engine_module_cannot_use_the_shared_provider_import_exception(self):
+        with validation_checkout() as root:
+            module = os.path.join("modules", "executor-local")
+            manifest_path = os.path.join(root, module, "machine.yaml")
+            with open(manifest_path, encoding="utf-8") as f:
+                manifest = yaml.safe_load(f)
+            manifest["upstream"] = {"package": "pypi:transformers"}
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                yaml.safe_dump(manifest, f)
+
+            sample = os.path.join(module, "src", "_imports.py")
+            with open(os.path.join(root, sample), "w", encoding="utf-8") as f:
+                f.write("import transformers\n")
+            result = validate(root)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{sample}: imports 'transformers'", result.stdout)
+
 
 class Coverage(unittest.TestCase):
     """The goal is coverage of utilities: one implementation each, tools never visible."""

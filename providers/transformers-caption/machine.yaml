@@ -1,0 +1,67 @@
+machine: transformers-caption
+kind: provider
+implements: provider-protocol@1
+summary: Generate image captions on CPU with a pinned Florence-2 model.
+
+upstream:
+  repo: https://github.com/huggingface/transformers
+  package: pypi:transformers
+  version: "5.27.1"
+  license: Apache-2.0
+  forms: [library]
+  also:
+    - repo: https://huggingface.co/florence-community/Florence-2-large
+      owner: Florence-2 Community
+      version: "4271c66b88cdbc05735372ec13b2360108de5317"
+      license: MIT
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: florence-2-large/model.safetensors
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/model.safetensors
+      sha256: 7715423d6549bf1e71188bdd84f4ac960cc0597886af24a5ef7b66f128660685
+    - path: florence-2-large/config.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/config.json
+      sha256: 8412483f687f2f71587328a38c6fa70a68d9488f28e90607be3c182641f60f2c
+    - path: florence-2-large/generation_config.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/generation_config.json
+      sha256: 0251459c49cc358ac033b5d4b8569e61ac22bde5d76be404b97a44cfb33fb12e
+    - path: florence-2-large/preprocessor_config.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/preprocessor_config.json
+      sha256: 1396ec5a0a7adfe1c04fb777b09e8ba753be6dbb5868212ab3c3ef39d91fe031
+    - path: florence-2-large/processor_config.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/processor_config.json
+      sha256: cd0e3bf41a39b1276503fbd273bc03b9afc70d7a15ea681a92a1b4b77f858ee6
+    - path: florence-2-large/tokenizer.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/tokenizer.json
+      sha256: 3ad7001f773409abe6bba33eac92662611a73d72f459bda2f00d2a221dd31ce4
+    - path: florence-2-large/tokenizer_config.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/tokenizer_config.json
+      sha256: cb5f80bd9afa767bb1bb798ee5f0a79eae45239b8e72506166b4218175a16723
+    - path: florence-2-large/added_tokens.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/added_tokens.json
+      sha256: 1d75deda84dfa81fb6c09301f3fed00f9695059568bbb1403a6bf299cd84fc37
+    - path: florence-2-large/special_tokens_map.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/special_tokens_map.json
+      sha256: 72ff172dc769bc1551b1b4211628ce3271643bc60379e4da45d85a9be9332c39
+    - path: florence-2-large/vocab.json
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/vocab.json
+      sha256: ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e
+    - path: florence-2-large/merges.txt
+      url: https://huggingface.co/florence-community/Florence-2-large/resolve/4271c66b88cdbc05735372ec13b2360108de5317/merges.txt
+      sha256: 1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.caption@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
