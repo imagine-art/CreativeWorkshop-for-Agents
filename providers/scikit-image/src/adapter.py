@@ -627,6 +627,35 @@ def geometry_straighten(inp, s, out_dir):
     return result
 
 
+def convert_pointillism(inp, s, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
+    import pointillism
+    pointillism.settings_of(s)
+    try:
+        rgb, alpha = _load_rgb(inp)
+    except (OSError, SyntaxError) as exc:
+        raise ValueError(f"cannot read the picture: {exc}") from exc
+    with Image.open(inp) as source:
+        if source.format == "TIFF":
+            orientation = source.getexif().get(ExifTags.Base.Orientation)
+            bits = source.tag_v2.get(258, 8)
+            bits = bits[0] if isinstance(bits, tuple) else bits
+            if orientation in UPRIGHT and bits > 8 and len(source.getbands()) >= 2:
+                rgb = UPRIGHT[orientation](rgb)
+                alpha = None if alpha is None else UPRIGHT[orientation](alpha)
+    icc, dpi = _profile(inp), _resolution(inp)
+    picture, notes, details = pointillism.paint(rgb, alpha, s)
+    del rgb, alpha
+    out = os.path.join(out_dir, "pointillism.png")
+    Image.fromarray(picture).save(out, icc_profile=icc, **({"dpi": dpi} if dpi else {}))
+    h, w = picture.shape[:2]
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 def convert_paint_by_numbers(inp, s, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
@@ -671,6 +700,7 @@ HANDLERS = {
     "image.composite.mockup": composite_mockup,
     "image.convert.coloring-page": convert_coloring_page,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,
+    "image.convert.pointillism": convert_pointillism,
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
