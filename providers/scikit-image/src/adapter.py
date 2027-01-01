@@ -19,6 +19,7 @@ import coloring_page  # noqa: E402
 import depth  # noqa: E402
 import connect_dots  # noqa: E402
 import low_light  # noqa: E402
+import mirror_drawing  # noqa: E402
 import screen_print  # noqa: E402
 import string_art  # noqa: E402
 import surface_maker  # noqa: E402
@@ -215,6 +216,11 @@ def filter_edge_detect(inp, s, out_dir):
             edges = (edges & (alpha > 0)) | feature.canny(alpha, sigma=sigma)
         edges = edges.astype(np.float64)
     return _save_png(edges, None, out_dir, name="edges", dpi=_resolution(inp))
+
+
+def convert_mirror_drawing(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    return mirror_drawing.make(rgb, alpha, s, out_dir)
 
 
 def geometry_perspective(inp, s, out_dir):
@@ -674,6 +680,7 @@ HANDLERS = {
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
+    "image.convert.mirror-drawing": convert_mirror_drawing,
     "image.convert.string-art": string_art.make,
     "image.filter.edge-detect": filter_edge_detect,
     "image.geometry.perspective": geometry_perspective,

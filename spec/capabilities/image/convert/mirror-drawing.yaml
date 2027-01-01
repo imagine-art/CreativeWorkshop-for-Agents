@@ -1,0 +1,16 @@
+capability: image.convert.mirror-drawing
+version: 1.0.0
+title: Hide a picture in a drawing that only a round mirror can read
+summary: Bend a picture into a printable drawing that looks right again only in a shiny cup, can or tube standing on the paper.
+inputs:
+  image: { type: Image, primary: true, description: "one clear subject on a plain background works best" }
+outputs:
+  document: { type: Document, primary: true, description: "a one-page PDF to print at its real size, with a circle that shows where the mirror stands" }
+  preview: { type: Image, description: "a PNG of the paper with the mirror on it, as seen from the right spot" }
+settings:
+  mirror_diameter: { type: number, minimum: 15, maximum: 200, default: 70, description: "how wide the cup, can or tube is, in millimetres. It must stand straight, not get narrower" }
+  paper: { type: string, enum: [a4, a3, letter, tabloid], default: a4 }
+  eye_distance: { type: number, minimum: 200, maximum: 2000, default: 400, description: "how far in front of the mirror your eye is, along the table, in millimetres" }
+  eye_height: { type: number, minimum: 100, maximum: 2000, default: 400, description: "how high your eye is above the table, in millimetres" }
+  background: { type: string, default: "#ffffff", description: "hex colour behind a see-through picture" }
+deterministic: true
