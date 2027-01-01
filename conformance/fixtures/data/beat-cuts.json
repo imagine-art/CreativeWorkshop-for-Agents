@@ -1,0 +1,10 @@
+{
+  "length": 6,
+  "music_from": 0,
+  "cuts": [
+    { "start": 0, "clip": "1.mp4", "from": 0.5 },
+    { "start": 2, "clip": "2.mp4", "from": 1 },
+    { "start": 4, "clip": "3.mp4", "from": 0 },
+    { "start": 5, "clip": "1.mp4", "from": 3 }
+  ]
+}

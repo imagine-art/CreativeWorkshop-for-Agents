@@ -1,4 +1,4 @@
-"""librosa provider: speaks provider-protocol@1 for musical beat, tempo, pitch and key analysis, for fitting music to a length, for loops and for matching two recordings."""
+"""librosa provider: speaks provider-protocol@1 for musical beat, tempo, pitch and key analysis, for fitting music to a length, for loops, for matching two recordings and for cutting clips to a beat."""
 import json
 import os
 import subprocess
@@ -14,6 +14,7 @@ import numpy as np
 import soundfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import beat_edit  # noqa: E402
 import declip  # noqa: E402
 import de_ess  # noqa: E402
 import dynamic_range  # noqa: E402
@@ -271,6 +272,8 @@ def invoke(params):
         inputs = params["inputs"]
         return {"outputs": VIDEO_HANDLERS[cap](inputs["video"]["path"], inputs["audio"]["path"],
                                                params["settings"], params["output_dir"])}
+    if cap == "video.timeline.beat-edit":
+        return {"outputs": beat_edit.edit(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap not in HANDLERS:
         raise LookupError(cap)
     return {"outputs": HANDLERS[cap](params["inputs"]["audio"]["path"],
@@ -279,7 +282,7 @@ def invoke(params):
 
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": librosa.__version__,
-            "bindings": [f"{k}@1" for k in (*HANDLERS, *RECORDINGS_HANDLERS, *VIDEO_HANDLERS, *ARCHIVE_HANDLERS)]}
+            "bindings": [f"{k}@1" for k in (*HANDLERS, *RECORDINGS_HANDLERS, *VIDEO_HANDLERS, *ARCHIVE_HANDLERS, "video.timeline.beat-edit")]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}

@@ -79,6 +79,7 @@ CAPABILITY_FIXTURES = {
     "document.scan.searchable-copy": os.path.join(ROOT, "conformance", "fixtures", "document", "scan.pdf"),
     "vector.convert.icon-font": os.path.join(ROOT, "conformance", "fixtures", "archive", "icons.zip"),
     "image.layers.to-psd": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.ai"),
+    "video.timeline.beat-edit": os.path.join(ROOT, "conformance", "fixtures", "archive", "beat-clips.zip"),
     "audio.mix.match-room": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.edit.fit-length": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "audio.edit.bleep": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
@@ -121,6 +122,10 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     # the sample font names itself for old Macs only; nearly every font, and this copy, also does for Windows
     "document.generate.labels": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
     "document.generate.photo-calendar": {"events": os.path.join(ROOT, "conformance", "fixtures", "data", "dates.csv")},
+    "video.timeline.beat-edit": {
+        "audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
+        "edit": os.path.join(ROOT, "conformance", "fixtures", "data", "beat-cuts.json"),
+    },
     "video.timeline.chapters": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},
     "video.composite.twin-takes": {"second": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-second.mp4")},

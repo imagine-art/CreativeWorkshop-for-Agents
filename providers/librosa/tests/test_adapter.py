@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import mic_sync  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
+from test_beat_edit import BeatEditTests  # noqa: E402,F401
 from test_declip import DeclipTests  # noqa: E402,F401
 from test_fit_music import FitMusicTests  # noqa: E402,F401
 from test_loop import LoopTests  # noqa: E402,F401
