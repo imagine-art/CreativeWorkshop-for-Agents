@@ -1,0 +1,2 @@
+tzdata==2026.6
+uharfbuzz==0.57.0

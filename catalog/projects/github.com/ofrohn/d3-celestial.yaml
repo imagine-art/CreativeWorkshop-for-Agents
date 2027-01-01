@@ -1,0 +1,15 @@
+source: github.com/ofrohn/d3-celestial
+name: d3-celestial
+discovered: '2026-12-31'
+via:
+- contributor
+language: GeoJSON
+license: BSD-3-Clause
+forms:
+- library
+integration: library
+install: download the GeoJSON files
+status: integrated
+selected_for:
+- design.chart.star-map
+notes: 'design: The stars that the eye can see, the lines and names of the constellations, the Milky Way and the orbits of the planets.'

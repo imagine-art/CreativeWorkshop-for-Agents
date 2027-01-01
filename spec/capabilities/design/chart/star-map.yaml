@@ -1,0 +1,21 @@
+capability: design.chart.star-map
+version: 1.0.0
+title: Draw the night sky of a place and a time
+summary: Make a star map poster of the night sky above any city at a date and time, such as a birthday, a wedding or a first date, with constellations, the Milky Way, the moon and the planets.
+inputs:
+  night: { type: Text, primary: true, description: "line 1 is the place, such as Paris, France or Our cabin @ 61.2, 8.5 (north, then east); line 2 the local date and time, such as 2019-06-21 22:30; up to 4 more lines are printed under the sky, the first one large" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for the words under the sky, for letters that the built-in font does not have" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the poster, with its letters as outlines" }
+  report: { type: Data, description: "JSON with the place, the time in UTC, the phase of the moon, and where the moon and the planets stand" }
+settings:
+  size: { type: string, enum: [a4, a3, a2, letter, 18x24in, square], default: a4, description: "of the poster; square is 200 mm wide" }
+  style: { type: string, enum: [midnight, black, forest, wine, paper], default: midnight, description: "colours; paper is dark ink on light paper" }
+  lines: { type: boolean, default: true, description: "join the stars of the constellations" }
+  names: { type: string, enum: [none, constellations, stars, both], default: constellations }
+  planets: { type: boolean, default: true, description: "draw the moon with its phase, and the planets that the eye can see" }
+  milky_way: { type: boolean, default: true }
+  faintest: { type: number, minimum: 2.0, maximum: 6.0, default: 5.5, description: "faintest stars to draw, as a magnitude: 6 is the limit in a very dark place, 4 what a suburb shows" }
+  details: { type: boolean, default: true, description: "print the place, date, time and coordinates in small letters at the bottom" }
+  utc_offset: { type: string, default: auto, description: "hours ahead of UTC, such as +5:30 or -4; auto takes the time zone of the place, with summer time as it was then" }
+deterministic: true

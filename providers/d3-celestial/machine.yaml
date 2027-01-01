@@ -1,0 +1,72 @@
+machine: d3-celestial
+kind: provider
+implements: provider-protocol@1
+summary: Draws the night sky of any place and time, with the stars, constellations and Milky Way of d3-celestial. The sky, a list of cities and two fonts (25 MB) are downloaded once on first use, checksum-verified.
+
+upstream:
+  repo: https://github.com/ofrohn/d3-celestial
+  version: "0.7.35"
+  license: BSD-3-Clause
+  forms: [library]
+  also:
+    - repo: https://github.com/nvkelso/natural-earth-vector
+      version: "5.1.2"
+      license: CC0-1.0
+    - repo: https://github.com/harfbuzz/uharfbuzz
+      version: "0.57.0"
+      license: Apache-2.0
+    - repo: https://github.com/python/tzdata
+      version: "2026.6"
+      license: Apache-2.0
+    - repo: https://github.com/CatharsisFonts/Cormorant
+      version: Cormorant Garamond, title font
+      license: OFL-1.1
+    - repo: https://github.com/notofonts/latin-greek-cyrillic
+      version: Noto Sans, label font
+      license: OFL-1.1
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: sky/stars.6.json
+      url: https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/stars.6.json
+      sha256: 0297b8fa3adfbce1dc26566f61c4abcc1df4f29c6a28729ca06b56d1c6d25602
+    - path: sky/constellations.lines.json
+      url: https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/constellations.lines.json
+      sha256: 294f66bef5d5cf50b1e17f16d2efa1d97a15131612c68dd935adef6e7373e13c
+    - path: sky/constellations.json
+      url: https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/constellations.json
+      sha256: ab4ae692027cbc042c0d6791a84456a65eb7c55656107fd00c58ff6e55d4d8b2
+    - path: sky/starnames.json
+      url: https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/starnames.json
+      sha256: 19c84bc885f8a97c3b8e1f6a380084c575a9758dedfe35256e911a823ec3a695
+    - path: sky/mw.json
+      url: https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/mw.json
+      sha256: aee221a7a0e879418e685de00c3e68fbdfac5667c0a8aab74929ef9cf4aab4fb
+    - path: sky/planets.json
+      url: https://raw.githubusercontent.com/ofrohn/d3-celestial/7e720a3de062059d4c5400a379146a601d9010e0/data/planets.json
+      sha256: 5fca7ea95880f6feeaab75f306a058aa36f86deedd45ec82cd37e48d20899953
+    - path: map/ne_10m_populated_places.geojson
+      url: https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_populated_places.geojson
+      sha256: 9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b
+    # SIL Open Font License 1.1 in each upstream font directory
+    - path: font/CormorantGaramond.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/cormorantgaramond/CormorantGaramond%5Bwght%5D.ttf
+      sha256: b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0
+    - path: font/NotoSans.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf
+      sha256: bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.chart.star-map@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
