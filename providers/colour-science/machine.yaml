@@ -1,7 +1,7 @@
 machine: colour-science
 kind: provider
 implements: provider-protocol@1
-summary: 3D LUT creation, format conversion (CUBE, SPI3D, CSP), and LUT color grading powered by Colour.
+summary: 3D LUT creation, format conversion (CUBE, SPI3D, CSP), LUT color grading and colour blindness simulation powered by Colour.
 
 upstream:
   repo: https://github.com/colour-science/colour
@@ -23,8 +23,9 @@ bindings:
   - color.lut.create@1
   - color.lut.convert@1
   - image.adjust.apply-lut@1
+  - image.filter.simulate-cvd@1
 
-version: 0.1.6
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

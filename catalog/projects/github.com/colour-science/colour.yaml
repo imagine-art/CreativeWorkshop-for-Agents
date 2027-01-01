@@ -19,7 +19,6 @@ selected_for:
 - color.lut.convert
 - color.lut.create
 - image.adjust.apply-lut
-could_add:
 - image.filter.simulate-cvd
 notes: 'document-media-color: Scientific colour library with LUT read/write/apply and CVD matrices for
   images.'

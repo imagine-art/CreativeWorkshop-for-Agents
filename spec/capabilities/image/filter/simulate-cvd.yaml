@@ -1,0 +1,12 @@
+capability: image.filter.simulate-cvd
+version: 1.0.0
+title: See a picture the way color-blind people do
+summary: Show how a photo, design, chart or map looks to people with color blindness, to find colors they cannot tell apart.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  condition: { type: string, enum: [protan, deutan, tritan], default: deutan, description: "kind of color blindness: deutan (green-weak, the most common), protan (red-weak, and red also looks dark) or tritan (blue-weak, very rare)" }
+  amount:    { type: number, minimum: 0, maximum: 1, default: 1.0, description: "how strong it is, from 0 (normal sight) to 1 (complete); many people have a weaker form" }
+deterministic: true

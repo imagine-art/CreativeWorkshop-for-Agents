@@ -15,7 +15,5 @@ activity:
   latest_release: none
   archived: false
 status: triaged
-could_add:
-- image.filter.simulate-cvd
-notes: 'document-media-color: Good CVD simulation reference but no activity since 2021.'
+notes: 'document-media-color: Good CVD simulation reference but no activity since 2021. Covered by image.filter.simulate-cvd.'
 risks: Unmaintained.

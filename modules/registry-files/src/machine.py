@@ -34,6 +34,7 @@ MEANS = {
     "speech to text": "transcribe speech", "speech into text": "transcribe speech", "voice to text": "transcribe speech",
     "tts": "aloud", "voiceover": "aloud",
     "remove noise": "denoise", "speed up": "speed", "slow down": "speed", "file size": "compress shrink", "color blind": "simulate cvd",
+    "color blindness": "simulate cvd", "colour blind": "simulate cvd", "colour blindness": "simulate cvd",
     "smaller": "resize compress shrink", "shrink": "compress", "reduce": "compress", "bigger": "scale resize",
     "vertical": "reframe vertical", "portrait": "reframe vertical", "caption": "subtitle", "subs": "subtitle",
     "photo": "image", "picture": "image", "movie": "video", "footage": "video", "clip": "video", "sound": "audio",

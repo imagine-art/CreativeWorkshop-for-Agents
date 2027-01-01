@@ -1,4 +1,4 @@
-"""Provider tests for colour-science LUT adapter."""
+"""Provider tests for the colour-science adapter: LUTs, grading pictures and colour blindness."""
 import json
 import os
 import shutil
@@ -200,11 +200,11 @@ class ColourScienceTests(unittest.TestCase):
             self.assertIn("choose cube or csp", response["error"]["message"])
 
 
-    def grade(self, image, settings, name="photo.png", **options):
+    def grade(self, image, settings, name="photo.png", capability="image.adjust.apply-lut", **options):
         path = os.path.join(self.tmp, name)
         image.save(path, **options)
         response = self.call({"method": "invoke", "params": {
-            "capability": "image.adjust.apply-lut@1", "settings": settings,
+            "capability": f"{capability}@1", "settings": settings,
             "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
         self.assertNotIn("error", response, response.get("error"))
         with Image.open(response["result"]["outputs"]["image"]["path"]) as result:
@@ -285,6 +285,77 @@ class ColourScienceTests(unittest.TestCase):
         icc[128:] = bytes(len(icc) - 128)
         result = self.grade(Image.new("RGB", (8, 8), "white"), {"preset": "warm"}, icc_profile=bytes(icc))
         self.assertEqual(result.size, (8, 8))
+
+    def seen(self, colors, *views):
+        """These colours as people with each of these kinds of colour blindness see them."""
+        photo = os.path.join(self.tmp, "colors.png")
+        Image.frombytes("RGB", (len(colors), 1), bytes(value for color in colors for value in color)).save(photo)
+        replies = self.call(*({"method": "invoke", "params": {
+            "capability": "image.filter.simulate-cvd@1", "settings": {"condition": condition, "amount": amount},
+            "inputs": {"image": {"path": photo}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}} for condition, amount in views))
+        for reply in replies:
+            self.assertNotIn("error", reply, reply.get("error"))
+            with Image.open(reply["result"]["outputs"]["image"]["path"]) as result:
+                pixels = result.tobytes()
+            yield [tuple(pixels[i:i + 3]) for i in range(0, len(pixels), 3)]
+
+    def test_colour_blindness_looks_as_it_does_elsewhere(self):
+        colors = [(220, 40, 40), (60, 150, 60), (250, 170, 30), (40, 90, 200), (230, 130, 190)]
+        # Worked out with ColorAide 8.17: its machado method, and brettel for tritan.
+        # The strengths 0.95 and 0.55 are between two published steps.
+        expected = {
+            ("protan", 1): [(100, 89, 37), (153, 137, 51), (198, 175, 0), (0, 105, 204), (137, 153, 192)],
+            ("protan", 0.95): [(106, 89, 36), (151, 137, 51), (200, 175, 0), (0, 104, 204), (141, 152, 192)],
+            ("deutan", 1): [(143, 128, 30), (142, 129, 67), (217, 194, 37), (0, 90, 198), (163, 169, 187)],
+            ("deutan", 0.55): [(167, 110, 31), (127, 136, 65), (225, 187, 32), (0, 91, 199), (183, 158, 188)],
+            ("tritan", 1): [(221, 29, 77), (87, 139, 157), (255, 157, 169), (0, 110, 137), (225, 139, 149)],
+            ("tritan", 0.55): [(221, 35, 63), (76, 144, 125), (254, 163, 130), (0, 102, 169), (227, 135, 169)]}
+        for (view, wanted), seen in zip(expected.items(), self.seen(colors, *expected), strict=True):
+            for color, got, want in zip(colors, seen, wanted):
+                with self.subTest(view=view, color=color):
+                    self.assertLessEqual(max(abs(a - b) for a, b in zip(got, want)), 1, f"{got} instead of {want}")
+
+    def test_only_the_colours_that_a_condition_mixes_up_look_the_same(self):
+        pairs = {"protan": [(40, 100, 220), (240, 20, 220)], "deutan": [(180, 120, 220), (240, 20, 220)],
+                 "tritan": [(180, 200, 20), (200, 180, 220)]}
+        colors = [color for pair in pairs.values() for color in pair]
+        for condition, seen in zip(pairs, self.seen(colors, *((condition, 1) for condition in pairs)), strict=True):
+            for i, mixed_up_by in enumerate(pairs):
+                with self.subTest(condition=condition, pair=pairs[mixed_up_by]):
+                    difference = max(abs(a - b) for a, b in zip(seen[2 * i], seen[2 * i + 1]))
+                    if condition == mixed_up_by:
+                        self.assertLessEqual(difference, 2)
+                    else:
+                        self.assertGreater(difference, 50)
+
+    def test_colour_blindness_leaves_grays_alone(self):
+        grays = [(value, value, value) for value in range(256)]
+        views = [(condition, amount) for condition in ("protan", "deutan", "tritan") for amount in (0.55, 1)]
+        for view, seen in zip(views, self.seen(grays, *views), strict=True):
+            with self.subTest(view=view):
+                self.assertEqual(seen, grays)
+
+    def test_no_colour_blindness_changes_nothing(self):
+        steps = range(0, 256, 15)
+        colors = [(red, green, blue) for red in steps for green in steps for blue in steps]
+        views = [(condition, 0) for condition in ("protan", "deutan", "tritan")]
+        for view, seen in zip(views, self.seen(colors, *views), strict=True):
+            with self.subTest(view=view):
+                self.assertEqual(seen, colors)
+
+    def test_colour_blindness_preserves_a_png_transparency_key(self):
+        for mode, key, neighbour in (("RGB", (98, 101, 211), (99, 101, 211)), ("L", 98, 99), ("I;16", 32896, 32897)):
+            with self.subTest(mode=mode):
+                picture = Image.new(mode, (2, 1), key)
+                picture.putpixel((1, 0), neighbour)
+                result = self.grade(picture, {"amount": 0}, capability="image.filter.simulate-cvd", transparency=key)
+                self.assertEqual(result.convert("RGBA").getchannel("A").tobytes(), bytes([0, 255]))
+
+    def test_colour_blindness_keeps_transparency_and_print_size(self):
+        photo = Image.new("RGBA", (8, 8), (220, 40, 40, 90))
+        result = self.grade(photo, {}, capability="image.filter.simulate-cvd", dpi=(300, 300))
+        self.assertEqual(result.getpixel((4, 4)), (143, 128, 30, 90))
+        self.assertEqual(round(result.info["dpi"][0]), 300)
 
 
 if __name__ == "__main__":

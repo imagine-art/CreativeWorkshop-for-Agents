@@ -1,4 +1,4 @@
-"""Colour provider: speaks provider-protocol@1 for 3D LUT creation, conversion, and image LUT grading."""
+"""Colour provider: speaks provider-protocol@1 for 3D LUTs, grading pictures and simulating colour blindness."""
 import codecs
 import io
 import json
@@ -15,7 +15,13 @@ from PIL import Image, ImageCms, ImageOps
 PROVIDER = "colour-science"
 
 
-BLOCK = 1 << 18     # pixels graded at a time: the interpolation needs about 450 bytes for each
+BLOCK = 1 << 18     # pixels changed at a time: the interpolation of a LUT needs about 450 bytes for each
+
+# Tritan colour blindness, from Brettel, Vienot and Mollon (1997) with the numbers of libDaltonLens (public domain).
+# A plane through the grays splits the colours in two, and each side has its own matrix for linear light.
+TRITAN_SPLIT = np.array([0.03901, -0.02788, -0.01113])
+TRITAN = np.array([[[1.01277, 0.13548, -0.14826], [-0.01243, 0.86812, 0.14431], [0.07589, 0.80500, 0.11911]],
+                   [[0.93678, 0.18979, -0.12657], [0.06154, 0.81526, 0.12320], [-0.37562, 1.12767, 0.24796]]])
 
 
 READABLE = (".cube", ".spi3d", ".spi1d", ".csp")
@@ -53,15 +59,14 @@ def _read_lut(path):
     return lut
 
 
-def _grade(lut, image, strength):
-    """Grade a picture block by block. A photo in one piece takes several gigabytes of memory."""
+def _in_blocks(image, change):
+    """Change a picture block by block. A photo in one piece takes several gigabytes of memory."""
     pixels = np.asarray(image)
     out = np.empty_like(pixels)
     rows = max(1, BLOCK // pixels.shape[1])
     for top in range(0, len(pixels), rows):
         block = pixels[top:top + rows].astype(np.float64) / 255.0
-        graded = np.clip(lut.apply(block), 0.0, 1.0)
-        out[top:top + rows] = np.rint(np.clip((1.0 - strength) * block + strength * graded, 0.0, 1.0) * 255.0)
+        out[top:top + rows] = np.rint(np.clip(change(block), 0.0, 1.0) * 255.0)
     return Image.fromarray(out, mode="RGB")
 
 
@@ -198,38 +203,77 @@ def _several_frames(image):
         image.seek(0)
 
 
-def apply_lut(inp, s, out_dir):
-    lut_path = str(s.get("lut_path") or "").strip()
-    preset = str(s.get("preset", "warm"))
-    strength = max(0.0, min(1.0, float(s.get("strength", 1.0))))
-    lut = _read_lut(lut_path) if lut_path else _build_preset_lut(preset, size=17, strength=1.0)
+def _recolour(inp, out, change):
+    """Change the colours of any picture as sRGB values from 0 to 1. Keeps its transparency and print size."""
     with Image.open(inp) as im:
         if _several_frames(im):
             raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
+        # The decoder reduces RGB16 to eight bits. Adjacent colours can then match the same key.
+        if (im.format == "PNG" and im.mode == "RGB" and "transparency" in im.info
+                and any(tile.args == "RGB;16B" for tile in im.tile)):
+            raise ValueError("a 16-bit RGB transparency key can hide other colours. Export the original as RGBA first")
         im.load()
         dpi = im.info.get("dpi")
         ImageOps.exif_transpose(im, in_place=True)
         if im.mode in ("I", "F"):
             im = _from_32bit(im)
+        if im.mode.startswith("I;16") and "transparency" in im.info:
+            alpha = Image.fromarray(np.where(np.asarray(im) == im.info["transparency"], 0, 255).astype("uint8"))
+        else:
+            alpha = im.convert("RGBA").getchannel("A") if im.has_transparency_data else None
         if im.mode.startswith("I;16"):  # Pillow's convert() clips 16-bit grays to white
             im = im.convert("I").point(lambda value: (value + 128) / 257).convert("L")
-        has_alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
-        rgba = im.convert("RGBA") if has_alpha else None
-        result = _grade(lut, _to_srgb(im), strength)
-        if has_alpha:
-            result = result.convert("RGBA")
-            result.putalpha(rgba.getchannel("A"))
-    out = os.path.join(out_dir, "graded.png")
+        result = _in_blocks(_to_srgb(im), change)
+        if alpha is not None:
+            result.putalpha(alpha)
     result.save(out, "PNG", dpi=dpi)
-    return {"image": {"path": out, "format": "png",
-                      "props": {"width": result.width, "height": result.height, "format": "png",
-                                "preset": preset if not lut_path else os.path.basename(lut_path)}}}
+    return {"path": out, "format": "png", "props": {"width": result.width, "height": result.height, "format": "png"}}
+
+
+def apply_lut(inp, s, out_dir):
+    lut_path = str(s.get("lut_path") or "").strip()
+    preset = str(s.get("preset", "warm"))
+    strength = max(0.0, min(1.0, float(s.get("strength", 1.0))))
+    lut = _read_lut(lut_path) if lut_path else _build_preset_lut(preset, size=17, strength=1.0)
+
+    def graded(block):
+        return (1.0 - strength) * block + strength * np.clip(lut.apply(block), 0.0, 1.0)
+    image = _recolour(inp, os.path.join(out_dir, "graded.png"), graded)
+    image["props"]["preset"] = os.path.basename(lut_path) if lut_path else preset
+    return {"image": image}
+
+
+def _cvd_matrices(condition, amount):
+    """What this kind of colour blindness does to linear light: one matrix for each side of TRITAN_SPLIT."""
+    if condition == "tritan":       # Colour only has an approximation, which shows colours apart that look the same
+        return np.eye(3) + amount * (TRITAN - np.eye(3))
+    name = {"protan": "Protanomaly", "deutan": "Deuteranomaly"}[condition]
+    # The model of Machado, Oliveira and Fernandes (2009) is published in steps of 0.1. Between two steps, Colour 0.4.7
+    # reads the wrong ones (0.95 comes out as 1), so ask it for the nearest two and mix them here.
+    step = min(int(amount * 10), 9)
+    below, above = (colour.matrix_cvd_Machado2009(name, n / 10) for n in (step, step + 1))
+    return np.array([below + (amount * 10 - step) * (above - below)] * 2)
+
+
+def simulate_cvd(inp, s, out_dir):
+    condition = str(s.get("condition", "deutan"))
+    amount = max(0.0, min(1.0, float(s.get("amount", 1.0))))
+    one, other = _cvd_matrices(condition, amount)
+
+    def seen(block):
+        light = colour.cctf_decoding(block, function="sRGB")
+        light = np.where((light @ TRITAN_SPLIT)[..., None] >= 0, light @ one.T, light @ other.T)
+        return colour.cctf_encoding(np.clip(light, 0.0, 1.0), function="sRGB")
+    image = _recolour(inp, os.path.join(out_dir, f"{condition}.png"), seen)
+    image["props"].update(condition=condition, amount=amount)
+    return {"image": image}
 
 
 HANDLERS = {
     "color.lut.create": ("spec", lut_create),
     "color.lut.convert": ("lut", lut_convert),
     "image.adjust.apply-lut": ("image", apply_lut),
+    "image.filter.simulate-cvd": ("image", simulate_cvd),
 }
 
 
