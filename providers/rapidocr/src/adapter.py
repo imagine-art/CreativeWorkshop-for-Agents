@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 import fitz
 import numpy as np
-from PIL import ExifTags, Image, ImageOps
+from PIL import ExifTags, Image, ImageDraw, ImageOps
 from rapidocr_onnxruntime import RapidOCR
 
 _OCR = None
@@ -54,6 +54,37 @@ def _load(path):
         if im.mode.startswith("I;16"):
             return Image.fromarray((np.asarray(im) >> 8).astype(np.uint8))
         return im if tagged else path
+
+
+def _contrast(image, box):
+    """Estimate the visible luminance range inside one upright OCR polygon."""
+    xs, ys = zip(*box)
+    left, top = max(0, math.floor(min(xs))), max(0, math.floor(min(ys)))
+    right = min(image.width, math.ceil(max(xs)))
+    bottom = min(image.height, math.ceil(max(ys)))
+    if right <= left or bottom <= top:
+        return None
+
+    # Sample at most 512 pixels per axis, even for a long or tilted line.
+    size = min(512, right - left), min(512, bottom - top)
+    patch = image.resize(size, Image.Resampling.NEAREST, box=(left, top, right, bottom)).convert("RGBA")
+    paper = Image.new("RGB", size, "white")
+    paper.paste(patch, mask=patch.getchannel("A"))
+    mask = Image.new("L", size)
+    points = [((x - left) * size[0] / (right - left), (y - top) * size[1] / (bottom - top))
+              for x, y in box]
+    ImageDraw.Draw(mask).polygon(points, fill=1)
+    pixels = np.asarray(paper)[np.asarray(mask, dtype=bool)]
+    if not len(pixels):
+        return None
+
+    # Linearize sRGB before measuring relative luminance. Exclude isolated
+    # bright or dark pixels that would make faint lettering look distinct.
+    rgb = pixels.astype(np.float32) / 255
+    linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    luminance = linear[:, 0] * 0.2126 + linear[:, 1] * 0.7152 + linear[:, 2] * 0.0722
+    dark, light = np.percentile(luminance, [2, 98])
+    return round(float((light + 0.05) / (dark + 0.05)), 2)
 
 
 def _run_ocr(image_input, min_confidence):
@@ -128,7 +159,8 @@ def invoke(params):
         src = params["inputs"]["image"]["path"]
         fmt = str(s.get("format", "json")).lower()
         min_conf = float(s.get("min_confidence", 0.2))
-        items = _run_ocr(_load(src), min_conf)
+        image_input = _load(src)
+        items = _run_ocr(image_input, min_conf)
         full_text = "\n".join(item["text"] for item in items)
         if fmt == "txt":
             out = os.path.join(out_dir, "ocr.txt")
@@ -136,6 +168,11 @@ def invoke(params):
                 f.write(full_text + ("\n" if full_text else ""))
             return {"outputs": {"result": {"path": out, "format": "txt",
                                            "props": {"lines": len(items), "characters": len(full_text)}}}}
+        if items:
+            # Use the same orientation and bit depth as the recognition pass.
+            with (image_input if isinstance(image_input, Image.Image) else Image.open(src)) as image:
+                for item in items:
+                    item["contrast"] = _contrast(image, item["box"])
         out = os.path.join(out_dir, "ocr.json")
         payload = {"text": full_text, "lines": items, "line_count": len(items)}
         with open(out, "w", encoding="utf-8", newline="\n") as f:

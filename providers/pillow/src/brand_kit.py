@@ -110,7 +110,7 @@ def _brand_clean_text(text):
     cleaned = " ".join(unicodedata.normalize("NFC", str(text)).split())
     if len(cleaned) > 4096:
         raise ValueError("Shorten this text to 4096 characters or fewer")
-    _text_font(16, cleaned)
+    _text_font(16, cleaned)     # refuses what no font here can draw
     return cleaned
 
 
@@ -139,8 +139,9 @@ def _brand_fit_text(text, max_width, max_lines, start_size, min_size=14):
     clean = _brand_clean_text(text)
     if not clean:
         return (_brand_font(start_size), [])
+    font = _text_font(start_size, clean)
     for size in range(start_size, min_size - 1, -2):
-        font = _brand_font(size)
+        font = font.font_variant(size=size)
         lines = _brand_wrap(clean, font, max_width)
         if len(lines) <= max_lines and all(font.getlength(ln) <= max_width + 2 for ln in lines):
             return (font, lines)

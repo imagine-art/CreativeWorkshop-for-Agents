@@ -98,6 +98,9 @@ def words_around(row):
         raise Stop("math.dollar", f"a $ is missing in {row!r}", "write a formula in a sentence between two $ signs, and an amount as \\$5")
     out, last = [], 0
     for (at, start), (end, after) in zip(dollars[::2], dollars[1::2]):
+        if re.match(r"\.?\d", row[after:]):      # "$5 and $10": a formula does not close against a number
+            raise Stop("math.dollar", f"these $ signs look like amounts of money in {row!r}",
+                       "write an amount as \\$5, and a formula between two $ signs with a space before any number after it")
         if row[last:at].strip():
             out.append("\\text{" + row[last:at] + "}")
         out.append("{" + row[start:end] + "}")

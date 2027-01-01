@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
 from PIL import Image, ImageCms, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -52,6 +53,56 @@ class VisuallyLosslessTests(unittest.TestCase):
                 self.assertLess(out["props"]["bytes"], os.path.getsize(self.path))
                 with Image.open(out["path"]) as im:
                     self.assertEqual((im.format, im.size), (kind, (240, 160)))
+
+    def test_a_jpeg_keeps_the_print_resolution(self):
+        path = self.save(self.photo, "print.png", dpi=(300, 300))
+        with Image.open(self.image(path, format="jpeg", match=80)["path"]) as im:
+            self.assertEqual([round(float(n)) for n in im.info["dpi"]], [300, 300])
+
+    def test_converting_deep_gray_keeps_the_upright_print_resolution(self):
+        whole = np.asarray(self.photo.convert("L")).astype(np.uint16) * 257
+        gray = Image.fromarray(whole)
+        for orientation, expected in ((1, [300, 150]), (6, [150, 300])):
+            with self.subTest(orientation=orientation):
+                exif = Image.Exif()
+                exif[274] = orientation
+                path = self.save(gray, "gray.png", exif=exif, dpi=(300, 150))
+                with Image.open(self.image(path, format="jpeg", match=80)["path"]) as im:
+                    self.assertEqual([round(float(n)) for n in im.info["dpi"]], expected)
+
+    def test_rotated_uncompressed_gray_tiff_keeps_its_print_shape(self):
+        gray = Image.fromarray(np.asarray(self.photo.convert("L")).astype(np.uint16) * 257)
+        exif = Image.Exif()
+        exif[274] = 6
+        path = self.save(gray, "gray.tif", exif=exif, dpi=(300, 150))
+        with Image.open(self.image(path, format="jpeg", match=80)["path"]) as im:
+            self.assertEqual(im.size, (gray.height, gray.width))
+            self.assertEqual(im.info["dpi"], (150, 300))
+
+    def test_deep_gray_pictures_keep_their_shades(self):
+        gray = self.photo.convert("L")
+        whole = np.asarray(gray).astype(np.uint16) * 257
+        with Image.open(self.image(self.save(gray, "gray.png"))["path"]) as im:
+            wanted = im.convert("L").tobytes()
+        for name, picture in (("16-bit", Image.fromarray(whole)),
+                              ("16-bit big-endian", Image.frombytes("I;16B", gray.size, whole.astype(">u2").tobytes())),
+                              ("whole numbers", Image.fromarray(whole.astype(np.int32))),
+                              ("decimals", Image.fromarray(whole.astype(np.float32) / 65535))):
+            with self.subTest(name), Image.open(self.image(self.save(picture, "deep.tif"))["path"]) as im:
+                self.assertEqual(im.convert("L").tobytes(), wanted)
+        for mode, value in (("I", 70000), ("F", 200.0), ("F", float("nan"))):
+            with self.subTest(mode=mode, value=value):
+                reply = self.call(self.save(Image.new(mode, (40, 40), value), "odd.tif"))
+                self.assertIn("what is black", reply["error"]["message"])
+
+    def test_transparent_gray_is_matched_before_reducing_to_eight_bits(self):
+        levels = np.zeros((160, 240), dtype=np.uint16)
+        levels[40:120, 60:180] = 1
+        path = self.save(Image.fromarray(levels), "key.png", transparency=0)
+        with Image.open(self.image(path, format="webp")["path"]) as im:
+            alpha = im.convert("RGBA").getchannel("A")
+            self.assertEqual(alpha.getpixel((0, 0)), 0)
+            self.assertEqual(alpha.getpixel((120, 80)), 255)
 
     def test_a_lower_match_makes_a_smaller_file(self):
         sizes = [self.image(self.path, match=match)["props"]["bytes"] for match in (60, 75, 90)]
