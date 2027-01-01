@@ -19,8 +19,10 @@ def read_beats(path):
     try:
         with open(path, "rb") as f:
             times = json.load(f)["beats_sec"]
+        if not isinstance(times, list) or any(isinstance(t, bool) for t in times):
+            raise ValueError("expected an array of beat times")
         times = [float(t) for t in times]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
         raise ValueError("the beats file has no list of beat times") from exc
     if not times:
         raise ValueError("the beats file holds no beats")

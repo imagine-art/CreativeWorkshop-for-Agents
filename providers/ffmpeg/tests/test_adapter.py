@@ -79,6 +79,18 @@ def cut_off_jpeg(path, out):
     return out
 
 class SlideshowPlanTests(unittest.TestCase):
+    def test_beat_files_need_a_list_of_times(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "beats.json")
+            for times in ("123", {"1": 2}, [True, 2], [10 ** 400], [2, 0.5]):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump({"beats_sec": times}, f)
+                if times == [2, 0.5]:
+                    self.assertEqual(slideshow.read_beats(path), [0.5, 2])
+                else:
+                    with self.assertRaises(ValueError):
+                        slideshow.read_beats(path)
+
     def test_duplicate_beats_do_not_change_picture_order_or_end_time(self):
         options = dict(fps=10, seconds=1, first=2, every=2)
         runs = slideshow.plan(3, beats=[1, 1, 2, 3, 3, 4, 4], **options)
