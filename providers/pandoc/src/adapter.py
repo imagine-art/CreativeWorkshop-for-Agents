@@ -33,7 +33,10 @@ TO_FORMAT = {
 PACKED = (".docx", ".odt", ".epub", ".rtf")     # documents that carry their pictures inside
 MARKDOWN = (".md", ".markdown", ".txt")
 STARTS_BLOCK = re.compile(rb"[^\n]\r?\n[ >]*([-*+#>]|\d+[.)])")
-MISREAD = re.compile(rb"^[ \t>*+-]*(-{3}|\([cC]\)\s)|\A%[^ ]", re.M)       # a line, a copyright sign, or a percent sign at the start
+MISREAD = re.compile(rb"^[ \t>*+-]*(-{3}|\([cC]\)\s)|\A%\S", re.M)       # a line, a copyright sign, or a percent sign at the start
+COLUMNS = re.compile(rb"[ \t>]*(?=.*--)-+( +-+)+\s*$")       # the line of a table that shows how wide its columns are
+# The first line of metadata: a name of any alphabet, a note or a list in braces. YAML has another use for the signs left out.
+METADATA = re.compile(r"\s*(?:[#{]|(?!- )[^\s*>|\[`@%&!].*?:(?:\s|$))")
 TEXT = (".md", ".markdown", ".html", ".htm", ".rst", ".tex", ".txt", ".org", ".csv")
 
 
@@ -168,43 +171,54 @@ def _formula_lines(blocks):
     return protected
 
 
-def _placed(node):
+def _placed(blocks):
     """The line at which each block starts, at any depth, and its type."""
-    if isinstance(node, list):
-        for child in node:
-            yield from _placed(child)
-    elif isinstance(node, dict) and "c" in node:
-        heading = node["t"] == "Header"
-        if heading or node["t"] == "Div" and node["c"][1]:
-            position = dict(node["c"][1 if heading else 0][2]).get("data-pos", "")
-            places = [int(line) - 1 for line in re.findall(r"(?:^|[@;])(\d+):", position)]
-            if heading and len(places) > 1 and places[0] - places[-1] > 1:
-                yield places[0], "HorizontalRule"       # Pandoc underlines one line only, and prints the dashes below more
-            elif places:
-                yield places[0], node["t"] if heading else node["c"][1][0]["t"]
-        yield from _placed(node["c"])
+    waiting = [blocks]
+    while waiting:      # not a call for each level, because text can be nested deeper than Python allows
+        node = waiting.pop()
+        if isinstance(node, list):
+            waiting.extend(node)
+        elif isinstance(node, dict) and "c" in node:
+            waiting.append(node["c"])
+            heading = node["t"] == "Header"
+            if heading or node["t"] == "Div" and node["c"][1]:
+                position = dict(node["c"][1 if heading else 0][2]).get("data-pos", "")
+                places = [int(line) - 1 for line in re.findall(r"(?:^|[@;])(\d+):", position)]
+                if heading and len(places) > 1 and places[0] - places[-1] > 1:
+                    yield places[0], "HorizontalRule"       # Pandoc underlines one line only, and prints the dashes below more
+                elif places:
+                    yield places[0], node["t"] if heading else node["c"][1][0]["t"]
 
 
-def _keep_text(lines, blocks):
+def _in_formula(lines, number):
+    """Whether a line of dashes belongs to a formula, which cannot go on below an empty line."""
+    while number and lines[number - 1].strip(b" \t\r>"):
+        number -= 1
+        if b"$$" in lines[number]:
+            return True
+    return False
+
+
+def _keep_text(lines, blocks, protected):
     """Write what Pandoc takes for something else in a way that it cannot.
 
     Text between two lines of dashes is metadata or a table to Pandoc, and (c) is the third item of a list.
     """
-    columns = any(re.match(rb"[ ]*-{2,}( +-{2,})+\s*$", line) for line in lines)       # a table drawn with dashes
-    letters = {line.lstrip()[:3] for line in lines}
+    columns = any(map(COLUMNS.match, lines))
+    letters = {line.lstrip(b" \t>*+-")[:3] for line in lines}
     for number, kind in _placed(blocks):
         line = lines[number]
-        rule = re.search(rb"(-{3,})\s*$", line)
-        if kind == "HorizontalRule" and rule and (len(rule[1]) == 3 or not columns):
-            before, after = line[:rule.start()], line[rule.end(1):]
-            lines[number] = before + b"***" + after
-            if number and lines[number - 1].strip(b" \t\r>") and not before.strip(b" \t>"):
-                lines[number] = before + after + b"\n" + lines[number]      # else it is part of the text above
-        sign = re.match(rb"[ \t>*+-]*(?:\d+[.)]\s+)?(\(([cC])\))\s", line)
-        if kind in ("Para", "Plain") and sign and not letters & ({b"(b)", b"(d)"} if sign[2] == b"c" else {b"(B)", b"(D)"}):
-            lines[number] = line[:sign.start(1)] + b"\\" + line[sign.start(1):]
-    if re.match(rb"%[^ ]", lines[0]):       # "% Title" is the title of the document
-        lines[0] = b"\\" + lines[0]
+        if kind == "HorizontalRule" and not COLUMNS.match(line) and not (number in protected and _in_formula(lines, number)):
+            rule = re.search(rb"(-{3,})\s*$", line)
+            if rule and (len(rule[1]) == 3 or not columns):
+                before, after = line[:rule.start()], line[rule.end(1):]
+                lines[number] = before + b"___" + after
+                if number and lines[number - 1].strip(b" \t\r>") and not before.strip(b" \t>"):
+                    lines[number] = before + after + b"\n" + lines[number]      # else it is part of the text above
+        elif kind in ("Para", "Plain"):
+            sign = re.match(rb"[ \t>*+-]*(?:\d+[.)]\s+)?(\(([cC])\))\s", line)
+            if sign and not letters & ({b"(b)", b"(d)"} if sign[2] == b"c" else {b"(B)", b"(D)"}):
+                lines[number] = line[:sign.start(1)] + b"\\" + line[sign.start(1):]
 
 
 def _as_on_github(source, folder):
@@ -217,12 +231,12 @@ def _as_on_github(source, folder):
     if not STARTS_BLOCK.search(data) and not MISREAD.search(data.removeprefix(codecs.BOM_UTF8)):
         return source
     copy = os.path.join(folder, "as-on-github" + os.path.splitext(source)[1].lower())
-    data = data.removeprefix(codecs.BOM_UTF8).lstrip(b"\r\n")
+    text = data.removeprefix(codecs.BOM_UTF8)
+    data = text.lstrip(b"\r\n")
     with open(copy, "wb") as f:
         f.write(data)
     lines = data.split(b"\n")
-    # Metadata starts with a name or a note. Anything else below a first line of dashes is text.
-    metadata = len(lines) > 1 and re.match(rb"""\s*(#|[\w"'][^:]*:(\s|$))""", lines[1])
+    metadata = len(lines) > 1 and METADATA.match(lines[1].decode("utf-8", "replace"))
     proc = subprocess.run([_bin(), "--sandbox", "-f", "gfm+sourcepos" + ("+" if metadata else "-") + "yaml_metadata_block",
                            "-t", "json", copy], capture_output=True)
     if proc.returncode:
@@ -240,7 +254,9 @@ def _as_on_github(source, folder):
             places[line] = quote[:-1] if kind == "BlockQuote" and not previous_quote else quote
         previous_kind, previous_quote = kind, quote
     end = b"\r" if lines[0].endswith(b"\r") else b""
-    _keep_text(lines, blocks)
+    _keep_text(lines, blocks, protected)
+    if re.match(rb"%\S" if data == text else b"%", lines[0]):       # "% Title" on the first line is the title of the document
+        lines[0] = b"\\" + lines[0]
     with open(copy, "wb") as f:
         f.write(b"\n".join(places[i] + end + b"\n" + line if i in places else line for i, line in enumerate(lines)))
     return copy
@@ -294,7 +310,10 @@ def _render(args, log):
     if proc.returncode == 99:
         raise MissingResource("a required document resource was unavailable")
     if proc.returncode != 0:
-        raise RuntimeError(f"pandoc failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
+        message = (proc.stderr or proc.stdout).strip()
+        if len(message) > 400:      # the kind of mistake comes first, and then a path of any length
+            message = f"{message[:100]} ... {message[-300:]}"
+        raise RuntimeError(f"pandoc failed: {message}")
     with open(log, encoding="utf-8") as f:
         events = json.load(f)
     # TeX style packages use the same event type at INFO. Only missing content is a warning.
