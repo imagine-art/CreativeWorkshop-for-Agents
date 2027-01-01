@@ -4,6 +4,7 @@
 
 - Checking Content Credentials says when they are no longer valid, for example because the file was changed after it was signed. Before, such a file got the same status as an untouched one. The report also names the signer.
 - The name you give in `claim_by` is now saved in the Content Credentials. It used to be left out.
+- `document.pdf.redact` with a box also removes a signature or other drawing that goes on outside the box. The part below the box used to stay in the file. It now also says when a word was not found, or when a page has only drawings, which cannot be searched for words.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
 - Splitting a recording into MP3 parts gives parts without a gap at the start, and no broken last file. WAV, FLAC and MP3 parts are cut at the exact sample, where they could be up to a tenth of a second off.

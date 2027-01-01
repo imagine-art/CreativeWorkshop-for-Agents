@@ -213,6 +213,210 @@ class PyMuPdfTests(AdapterTestCase):
                     self.assertEqual({seen.pixel(*place) for place in ((12, 12), (98, 12), (12, 98), (98, 98))}, {(0, 0, 0)})
                     self.assertEqual({seen.pixel(*place) for place in ((8, 50), (102, 50), (50, 8), (50, 102))}, {(255, 255, 255)})
 
+    def test_box_removes_drawings_that_go_on_outside_it(self):
+        """A signature often runs past the box. The page around it, and lines that only pass through, stay."""
+        signature = b"q 1 0 0 RG 40 123.25 m 90 160 l 130 100 l 170 160 l 260 110 l S Q "
+        ends_below = b"q 1 0 0 RG 20 130 m 143.75 130 l S Q "
+        page_and_table = b"q .8 .9 1 rg 0 0 300 200 re f 0 0 1 RG 20 125 m 280 125 l 120 20 m 120 180 l 30 30 240 140 re S Q "
+        for turn, inside, unit in ((0, False, 1), (90, False, 1), (180, False, 1), (270, False, 1), (0, True, 1), (90, True, 2)):
+            with self.subTest(turn=turn, inside=inside, unit=unit):
+                source = os.path.join(self.tmp, f"signed-{turn}-{inside}-{unit}.pdf")
+                with fitz.open() as doc:
+                    page = doc.new_page(width=300, height=200)
+                    content = doc.get_new_xref()
+                    doc.update_object(content, "<<>>")
+                    doc.update_stream(content, page_and_table + signature + ends_below)
+                    page.set_contents(content)
+                    if inside:      # as a page that was placed on another page
+                        with fitz.open("pdf", doc.tobytes()) as placed:
+                            doc.new_page(width=300, height=200).show_pdf_page(fitz.Rect(0, 0, 300, 200), placed, 0)
+                        doc.delete_page(0)
+                    page = doc[0]
+                    page.set_cropbox(fitz.Rect(10, 10, 290, 190))
+                    page.set_rotation(turn)
+                    if unit > 1:    # for pages larger than five metres
+                        doc.xref_set_key(page.xref, "UserUnit", str(unit))
+                    doc.save(source)
+                with fitz.open(source) as doc:
+                    turned = doc[0].rotation_matrix
+                    box = (fitz.Rect(90, 40, 170, 90) * unit * fitz.Matrix(*turned[:4], turned.e * unit, turned.f * unit)).normalize()
+                res = self.call({"method": "invoke", "params": {
+                    "capability": "document.pdf.redact@1", "settings": {"terms": "Confidential", "box": ",".join(map(str, box))},
+                    "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                }})[0]["result"]["outputs"]["document"]
+                self.assertNotIn("warnings", res["props"])
+                with fitz.open(res["path"]) as doc:
+                    streams = b"".join(doc.xref_stream(x) or b"" for x in range(1, doc.xref_length()) if doc.xref_is_stream(x))
+                    self.assertNotIn(b"123.25", streams)
+                    self.assertNotIn(b"143.75", streams)
+                    seen = doc[0].get_pixmap()
+                    x, y = (box.tl + box.br) / 2
+                    self.assertEqual(seen.pixel(int(x), int(y)), (0, 0, 0))
+                    self.assertEqual(doc[0].rotation, turn)
+                    colours = [(drawing["color"], drawing["fill"], len(drawing["items"])) for drawing in doc[0].get_drawings()]
+                self.assertIn((None, (0.8, 0.9, 1.0)), [(line, tuple(round(v, 1) for v in fill)) for line, fill, _ in colours if fill and line is None])
+                self.assertEqual(sum(count for line, _, count in colours if line == (0, 0, 1)), 3)
+
+    def test_box_keeps_a_frame_around_a_signature(self):
+        """MuPDF counts the corners of a line up to ten times its width, so a frame can seem as large as the signature."""
+        twice = b"q .8 1 .8 rg 20 20 60 30 re f 0 1 0 RG 20 20 60 30 re S Q"       # filled, then outlined
+        for left, top, right, bottom in ((95, 105, 285, 195), (107, 117, 273, 183), (100, 110, 280, 190), (91, 101, 289, 199)):
+            for extra in ("", "twice", "field"):
+                with self.subTest(left=left, extra=extra):
+                    source = os.path.join(self.tmp, "framed.pdf")
+                    with fitz.open() as doc:
+                        page = doc.new_page(width=400, height=300)
+                        if extra == "twice":
+                            page.draw_line((0, 0), (1, 1))
+                            doc.update_stream(page.get_contents()[0], twice)
+                        page.draw_rect((left, top, right, bottom), color=(0, 0, 1), width=1)
+                        page.draw_polyline([(110, 150), (145, 120), (200, 180), (220, 130), (270, 175)], color=(1, 0, 0), width=2)
+                        if extra == "field":
+                            field = fitz.Widget()
+                            field.field_type, field.field_name, field.rect = fitz.PDF_WIDGET_TYPE_TEXT, "n", fitz.Rect(20, 20, 90, 40)
+                            field.border_color, field.border_width = (0, 0, 0), 1
+                            page.add_widget(field)
+                        doc.save(source)
+                    res = self.call({"method": "invoke", "params": {
+                        "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": "165,130,215,168"},
+                        "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                    }})[0]["result"]["outputs"]["document"]
+                    with fitz.open(source) as before, fitz.open(res["path"]) as after:
+                        was, now = before[0].get_pixmap(), after[0].get_pixmap()
+                        for place in ((135, top), (250, bottom), (left, 140), (right, 140)):
+                            self.assertEqual(now.pixel(*place), was.pixel(*place))
+                            self.assertNotEqual(now.pixel(*place), (255, 255, 255))
+                        self.assertNotIn((1.0, 0.0, 0.0), [drawing["color"] for drawing in after[0].get_drawings()])
+
+    def test_box_keeps_backgrounds_and_frames_that_it_cuts(self):
+        """Two sides of a frame show where its corner is, so nothing is gained by removing it with all that it holds."""
+        blue = (0, 0, 1)
+
+        def ground(page):
+            page.draw_rect(page.rect, color=None, fill=(0.2, 0.4, 0.8))
+
+        def frame(page):
+            page.draw_rect((50, 50, 350, 250), color=blue)
+
+        def round_frame(page):
+            page.draw_rect((50, 50, 350, 250), color=blue, radius=0.1)
+
+        def table(page):
+            for y in (50, 150, 250):
+                page.draw_line((50, y), (350, y), color=blue)
+            for x in (50, 160, 350):
+                page.draw_line((x, 50), (x, 250), color=blue)
+
+        def bar(page):
+            page.draw_rect((60, 60, 213.25, 80), color=None, fill=blue)
+
+        for draw, box, places, stays, notes in (
+            (ground, (0, 0, 120, 80), [(200, 150), (300, 20)], True, 0),
+            (ground, (0, 0, 400, 80), [(200, 200)], True, 0),
+            (frame, (40, 40, 120, 80), [(250, 50), (50, 150)], True, 0),
+            (frame, (40, 40, 360, 80), [(50, 150), (200, 250)], True, 1),
+            (round_frame, (40, 40, 120, 80), [(250, 50), (50, 150)], True, 0),
+            (table, (40, 40, 120, 80), [(250, 50), (50, 150)], True, 0),
+            (bar, (50, 50, 150, 90), [(200, 70)], False, 0),
+        ):
+            with self.subTest(drawing=draw.__name__, box=box):
+                source = os.path.join(self.tmp, "cut.pdf")
+                with fitz.open() as doc:
+                    page = doc.new_page(width=400, height=300)
+                    draw(page)
+                    page.insert_text((65, 72), "PRIVATE", fontsize=8)
+                    page.insert_text((200, 170), "public", color=(1, 1, 1) if draw is ground else (0, 0, 0))
+                    doc.save(source)
+                res = self.call({"method": "invoke", "params": {
+                    "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": ",".join(map(str, box))},
+                    "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                }})[0]["result"]["outputs"]["document"]
+                self.assertEqual(len(res["props"].get("warnings", [])), notes)
+                with fitz.open(source) as before, fitz.open(res["path"]) as after:
+                    self.assertEqual(after[0].get_text().split(), ["public"])
+                    streams = b"".join(after.xref_stream(x) or b"" for x in range(1, after.xref_length()) if after.xref_is_stream(x))
+                    self.assertNotIn(b"PRIVATE", streams)
+                    self.assertNotIn(b"PRIVATE".hex().encode(), streams.lower())
+                    was, now = before[0].get_pixmap(), after[0].get_pixmap()
+                    for place in places:
+                        self.assertEqual(now.pixel(*place) == was.pixel(*place), stays)
+                    below = fitz.Rect(195, 155, 240, 175)
+                    self.assertEqual(before[0].get_pixmap(clip=below).samples, after[0].get_pixmap(clip=below).samples)
+
+    def test_box_removes_curves_that_reach_all_sides_of_their_frame(self):
+        """The points of a curve can all lie on the sides of its frame, as those of a frame with round corners do."""
+        for name, curve, box, middle in (
+            ("arch", b"110.25 130 m 110.25 195 270 195 270 130 c S", "165,100,215,145", (190, 121)),
+            ("oval", b"110.25 150 m 110.25 200 270 200 270 150 c 270 100 110.25 100 110.25 150 c S", "165,95,215,130", (190, 112)),
+            ("tab", b"110.25 100 m 110.25 200 l 270 200 l 270 100 l 270 60 110.25 60 110.25 100 c S", "165,220,215,240", (190, 230)),
+        ):
+            with self.subTest(shape=name):
+                source = os.path.join(self.tmp, "curve.pdf")
+                with fitz.open() as doc:
+                    page = doc.new_page(width=400, height=300)
+                    page.draw_line((0, 0), (1, 1))
+                    doc.update_stream(page.get_contents()[0], b"q 1 0 0 RG 3 w " + curve + b" Q")
+                    self.assertEqual(page.get_pixmap().pixel(*middle), (255, 0, 0))
+                    doc.save(source)
+                res = self.call({"method": "invoke", "params": {
+                    "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": box},
+                    "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                }})[0]["result"]["outputs"]["document"]
+                with fitz.open(res["path"]) as doc:
+                    self.assertEqual(doc[0].get_pixmap().pixel(*middle), (0, 0, 0))
+                    self.assertNotIn((1.0, 0.0, 0.0), [drawing["color"] for drawing in doc[0].get_drawings()])
+                    streams = b"".join(doc.xref_stream(x) or b"" for x in range(1, doc.xref_length()) if doc.xref_is_stream(x))
+                    self.assertNotIn(b"110.25", streams)
+
+    def test_box_keeps_a_curve_that_only_comes_near(self):
+        """The points that bend a curve reach further than the curve. Its ink ends this far above or below the box."""
+        for gap, stays in ((4.75, True), (0.5, True), (-0.5, False), (-20, False)):
+            for upright in (True, False):       # below the box, and above it
+                with self.subTest(gap=gap, upright=upright):
+                    # The top of the curve is at 151.25, and half its width of 3 points above that.
+                    move = gap - 4.75
+                    points = [fitz.Point(x, y + move) for x, y in ((110, 200), (110, 135), (270, 135), (270, 200))]
+                    box = fitz.Rect(165, 100, 215, 145)
+                    if not upright:
+                        points, box = [fitz.Point(p.x, 300 - p.y) for p in points], fitz.Rect(165, 155, 215, 200)
+                    source = os.path.join(self.tmp, "near.pdf")
+                    with fitz.open() as doc:
+                        doc.new_page(width=400, height=300).draw_bezier(*points, color=(1, 0, 0), width=3)
+                        doc.save(source)
+                    res = self.call({"method": "invoke", "params": {
+                        "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": ",".join(map(str, box))},
+                        "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                    }})[0]["result"]["outputs"]["document"]
+                    with fitz.open(source) as before, fitz.open(res["path"]) as after:
+                        self.assertEqual((1.0, 0.0, 0.0) in [drawing["color"] for drawing in after[0].get_drawings()], stays)
+                        if stays:
+                            outside = fitz.Rect(100, 146, 280, 300) if upright else fitz.Rect(100, 0, 280, 154)
+                            self.assertEqual(before[0].get_pixmap(clip=outside).samples, after[0].get_pixmap(clip=outside).samples)
+
+    def test_says_when_words_may_be_left(self):
+        source, masked = (os.path.join(self.tmp, name) for name in ("outlines.pdf", "masked.pdf"))
+        with fitz.open() as doc:
+            doc.new_page().insert_text((72, 72), "SECRET public")
+            doc.new_page().draw_bezier((50, 50), (60, 90), (90, 90), (100, 50), fill=(0, 0, 0))
+            doc.save(source)
+        with fitz.open() as doc:
+            page = doc.new_page(width=300, height=200)
+            page.draw_line((0, 0), (1, 1))
+            doc.update_stream(page.get_contents()[0], b"q 50 50 m 100 150 l 150 50 l h W n 1 0 0 rg 0 0 300 200 re f Q")
+            doc.save(masked)
+        found = self.redact(source, "SECRET")["result"]["outputs"]["document"]["props"]
+        self.assertEqual(found["redactions"], 1)
+        self.assertEqual([note[:32] for note in found["warnings"]], ["Page 2 has drawings but no text."])
+        missing = self.redact(source, "SECRET, 4821")["result"]["outputs"]["document"]["props"]["warnings"]
+        self.assertEqual(len(missing), 2)
+        self.assertIn("'4821' is not in the text of any page", missing[0])
+        cut = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": "80,80,120,120"},
+            "inputs": {"document": {"path": masked}}, "output_dir": self.tmp}})[0]["result"]["outputs"]["document"]
+        self.assertIn("cuts out a drawing on page 1", cut["props"]["warnings"][0])
+        with fitz.open(cut["path"]) as doc:
+            self.assertEqual(doc[0].get_pixmap().pixel(10, 10), (255, 255, 255))     # the red stays in its shape
+
     def test_redacts_notes_fields_bookmarks_and_metadata(self):
         source = os.path.join(self.tmp, "hidden.pdf")
         with fitz.open() as doc:
