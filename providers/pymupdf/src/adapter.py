@@ -685,6 +685,84 @@ def _insert_pages(result, source, start=0, stop=None):
             result.xref_set_key(link["xref"], "A/D", f"[{target.xref} 0 R{tail}]")
 
 
+def _clear_split_claims(doc):
+    """Redrawn pages do not inherit the source's tags or output intents."""
+    from xml.dom import minidom
+    from xml.parsers.expat import ExpatError
+
+    namespaces = ("http://www.aiim.org/pdfa/ns/id/", "http://www.aiim.org/pdfua/ns/id/")
+    print_namespaces = ("http://www.npes.org/pdfx/ns/id/", "http://ns.adobe.com/pdfx/1.3/")
+
+    def is_claim(field):
+        # The Adobe PDF/X namespace also carries user-defined properties.
+        return field.namespaceURI in namespaces or (
+            field.namespaceURI in print_namespaces and field.localName in ("GTS_PDFXVersion", "GTS_PDFXConformance"))
+
+    xref = doc.xref_xml_metadata()
+    if not xref:
+        return
+    xml = doc.xref_stream(xref)
+    # A UTF-16 packet also has zero bytes between the letters of its namespace.
+    if not xml:
+        return
+    plain = xml.replace(b"\0", b"")
+    if not any(ns.encode() in plain for ns in namespaces + print_namespaces):
+        return
+    try:
+        tree = minidom.parseString(xml)
+    except (ExpatError, LookupError, ValueError):
+        return  # leave unrecognised metadata as supplied
+    with tree:
+        changed = False
+        for node in tree.getElementsByTagName("*"):
+            if is_claim(node):
+                node.parentNode.removeChild(node)
+                changed = True
+            else:
+                for attr in list(node.attributes.values()):
+                    if is_claim(attr):
+                        node.removeAttributeNode(attr)
+                        changed = True
+        if changed:
+            doc.set_xml_metadata(tree.toxml())
+
+
+def _copy_files_and_xmp(source, target):
+    """Copy the attached files and the XML metadata as they are stored, with their dates and both of their names."""
+    from pymupdf import mupdf
+    name = mupdf.pdf_new_name
+    pdfs = [mupdf.pdf_specifics(doc.this) for doc in (source, target)]
+    roots = [mupdf.pdf_dict_get(mupdf.pdf_trailer(pdf), name("Root")) for pdf in pdfs]
+    copies = mupdf.pdf_new_graft_map(pdfs[1])                       # a file listed twice is copied once
+    for key in ("Metadata", "AF"):
+        value = mupdf.pdf_dict_get(roots[0], name(key))
+        if value.m_internal:
+            mupdf.pdf_dict_put(roots[1], name(key), mupdf.pdf_graft_mapped_object(copies, value))
+    tree = mupdf.pdf_dict_get(mupdf.pdf_dict_get(roots[0], name("Names")), name("EmbeddedFiles"))
+    if not tree.m_internal:
+        return
+    listed, pending, seen = mupdf.pdf_new_array(pdfs[1], 2), [tree], set()
+    while pending:                                                  # in the order of the tree, which is sorted
+        node = pending.pop(0)
+        number = mupdf.pdf_to_num(node)
+        if number:
+            if number in seen:
+                continue
+            seen.add(number)
+        pairs = mupdf.pdf_dict_get(node, name("Names"))
+        for i in range(mupdf.pdf_array_len(pairs)):
+            mupdf.pdf_array_push(listed, mupdf.pdf_graft_mapped_object(copies, mupdf.pdf_array_get(pairs, i)))
+        kids = mupdf.pdf_dict_get(node, name("Kids"))
+        pending[:0] = [mupdf.pdf_array_get(kids, i) for i in range(mupdf.pdf_array_len(kids))]
+    files = mupdf.pdf_new_dict(pdfs[1], 1)
+    mupdf.pdf_dict_put(files, name("Names"), listed)
+    names = mupdf.pdf_dict_get(roots[1], name("Names"))
+    if not names.m_internal:
+        names = mupdf.pdf_new_dict(pdfs[1], 1)
+        mupdf.pdf_dict_put(roots[1], name("Names"), names)
+    mupdf.pdf_dict_put(names, name("EmbeddedFiles"), files)
+
+
 def pdf_split_spreads(inp, s, out_dir):
     fraction = s.get("split_percent", 50)
     if type(fraction) not in (float, int) or not 1 <= fraction <= 99:
@@ -696,7 +774,9 @@ def pdf_split_spreads(inp, s, out_dir):
             raise ValueError("supply a scanned PDF")
         if source.get_ocgs():
             raise ValueError("this PDF has layers. Export a flat copy to preserve layer visibility")
+        starts = []                     # where each sheet's first page went
         for index, page in enumerate(source):
+            starts.append(len(result))
             if index == 0 and s.get("keep_cover"):
                 result.insert_pdf(source, from_page=0, to_page=0)
                 continue
@@ -718,6 +798,17 @@ def pdf_split_spreads(inp, s, out_dir):
                 target = result.new_page(width=side.width, height=side.height)
                 if page.get_contents():
                     target.show_pdf_page(target.rect, source, index, clip=side * unrotate, rotate=-rotation)
+        # The pages are drawn anew, so what belongs to the whole document has to be carried over.
+        result.set_metadata(source.metadata)
+        bookmarks = []
+        for level, title, number, dest in source.get_toc(simple=False):
+            if dest.get("kind") == fitz.LINK_URI:
+                bookmarks.append([level, title, -1, dest])
+            else:
+                bookmarks.append([level, title, starts[number - 1] + 1 if number > 0 else -1])
+        result.set_toc(bookmarks)
+        _copy_files_and_xmp(source, result)
+        _clear_split_claims(result)
         result.save(path, garbage=3, deflate=True, no_new_id=True)
         props = {"pages": len(result), "format": "pdf", "bytes": os.path.getsize(path)}
     return {"document": {"path": path, "format": "pdf", "props": props}}
@@ -2141,8 +2232,9 @@ def pdf_remove_blank_pages(inp, s, out_dir):
             raise ValueError("needs a PDF with at least one page")
         empty = []
         for page in doc:
-            # A note or a form field is content, also when nothing is drawn yet.
-            if next(page.annots() or (), None) or next(page.widgets() or (), None):
+            # Include notes, widgets and links even when the viewer cannot
+            # resolve their action (for example, a named Print command).
+            if page.annot_xrefs():
                 continue
             if _ink(page) <= least if least else _untouched(page):
                 empty.append(page.number)

@@ -3,6 +3,7 @@ import base64
 import heapq
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -14,10 +15,13 @@ import fitz
 import mutagen
 import mutagen.apev2
 import piexif
-from mutagen.aiff import AIFFFile
+from mutagen._vorbis import VComment
+from mutagen.aiff import AIFF, AIFFFile
 from mutagen.easyid3 import EasyID3
-from mutagen.id3 import COMM, TCOP, TIT2, TPE1
-from mutagen.wave import RiffFile
+from mutagen.flac import FLAC
+from mutagen.id3 import COMM, TALB, TCON, TCOP, TDRC, TENC, TIT2, TPE1, TRCK, TSSE, TXXX
+from mutagen.ogg import OggPage
+from mutagen.wave import WAVE, RiffFile
 from PIL import ExifTags, Image, ImageOps, JpegImagePlugin, PngImagePlugin
 
 EasyID3.RegisterTXXXKey("description", "Description")
@@ -622,6 +626,131 @@ def _write_jpeg_exif(src, out, exif):
         f.write(made)
 
 
+# The tags that WAV and AIFF files have of their own, next to ID3
+_OWN_TAGS = {"INAM": TIT2, "IART": TPE1, "ICOP": TCOP, "ICMT": COMM, "IPRD": TALB, "ICRD": TDRC, "IGNR": TCON, "IPRT": TRCK,
+             "ITRK": TRCK, "ISFT": TSSE, "ITCH": TENC, "NAME": TIT2, "AUTH": TPE1, "(c)": TCOP, "ANNO": COMM}
+_ID3_DATE = re.compile(r"\d{4}(-\d\d(-\d\d([T ]\d\d(:\d\d(:\d\d)?)?)?)?)?", re.ASCII)
+_OTHER_NAMES = {"IENG": "engineer", "IKEY": "keywords", "ILNG": "language", "ISBJ": "subject", "ISRC": "source"}
+
+
+def _info_items(data):
+    """The (id, value) pairs of a LIST INFO chunk of a WAV, or None if it is damaged."""
+    items, at = [], 4
+    while at + 8 <= len(data):
+        size = int.from_bytes(data[at + 4:at + 8], "little")
+        if at + 8 + size > len(data):
+            return None
+        items.append((data[at:at + 4], data[at + 8:at + 8 + size]))
+        at += 8 + size + size % 2
+    return items
+
+
+def _own_tags(path, wav, new):
+    """Put new values in the tags a WAV or AIFF has of its own, so they do not contradict the ID3 tag. Returns all of them."""
+    found, left = [], dict(new)
+    with open(path, "r+b") as f:
+        for chunk in (RiffFile if wav else AIFFFile)(f).root.subchunks():
+            if not (chunk.id == "LIST" and chunk.name == "INFO" if wav else chunk.id in _OWN_TAGS):
+                continue
+            data = chunk.read()
+            items = _info_items(data) if wav else [(chunk.id.encode(), data)]
+            if not items or len(data) < chunk.data_size:        # damaged, so there is no safe place to write
+                continue
+            data, changed = b"INFO" if wav else b"", False
+            for key, value in items:
+                name = key.decode("latin-1").strip()
+                frame = _OWN_TAGS.get(name)
+                if left.get(frame):
+                    value, changed = left[frame].encode() + b"\0" * wav, True
+                    if not wav:
+                        del left[frame]         # an AIFF can have more notes, which are not this one
+                data += value if not wav else key + struct.pack("<I", len(value)) + value + b"\0" * (len(value) % 2)
+                text = value.split(b"\0")[0]
+                try:
+                    text = text.decode("utf-8")
+                except UnicodeDecodeError:
+                    text = text.decode("cp1252" if wav else "mac_roman", "replace")
+                if text.strip():
+                    found.append((name, text.strip()))
+            if changed:
+                chunk.resize(len(data))
+                chunk.write(data)
+    return found
+
+
+def _add_own_tags(tags, own, description):
+    """Fill missing ID3 fields from native tags without overwriting existing values."""
+    # An existing ID3 comment wins unless the caller is replacing it. Keep whole
+    # native notes together because a single AIFF annotation can span several lines.
+    keep_comment = "COMM::XXX" in tags and not description
+    notes = [description] if description else []
+    for name, text in own:
+        frame = _OWN_TAGS.get(name)
+        if frame is COMM:
+            if not keep_comment and text not in notes:
+                notes.append(text)
+            continue
+        if frame and (frame is not TDRC or _ID3_DATE.fullmatch(text)):
+            made = frame(encoding=3, text=text)
+        else:                                   # ID3 would make year 5 of a date such as 05/01/2020
+            made = TXXX(encoding=3, desc="date" if frame else _OTHER_NAMES.get(name, name), text=text)
+        if made.HashKey not in tags:
+            tags.add(made)
+    if notes:
+        tags.add(COMM(encoding=3, text="\n".join(notes)))
+
+
+# What comes before the tags, for each kind of sound in an Ogg file
+_OGG_START = {"OggVorbis": 7, "OggOpus": 8, "OggTheora": 7, "OggFLAC": 4, "OggSpeex": 0}
+
+
+class _Kept(str):
+    """Text that is written back with the bytes it was read from."""
+
+    def encode(self, *_):
+        return self.raw
+
+
+def _keep_old_text(path, audio):
+    """Mutagen replaces the letters of a FLAC, Ogg or Opus tag that are not UTF-8. Keep the tag as it is in the file."""
+    if not isinstance(audio.tags, VComment) or not any("\ufffd" in value for _, value in audio.tags):
+        return
+    data = b""
+    with open(path, "rb") as f:
+        if isinstance(audio, FLAC):
+            head = f.read(10)
+            if head[:3] == b"ID3":
+                f.seek(10 + sum(byte << shift for byte, shift in zip(head[6:], (21, 14, 7, 0))))
+            else:
+                f.seek(0)
+            f.seek(4, os.SEEK_CUR)
+            last = False
+            while not last and not data:
+                head = f.read(4)
+                last, block = head[0] & 128 or len(head) < 4, f.read(int.from_bytes(head[1:], "big"))
+                data = block if head[0] & 127 == 4 else b""
+        else:
+            pages, whole = [], 0
+            while whole < 2:                    # the tags are the second packet, often over many pages
+                page = OggPage(f)
+                if page.serial == audio.info.serial:
+                    pages.append(page)
+                    whole += len(page.packets) - (not page.complete)
+            data = OggPage.to_packets(pages)[1][_OGG_START.get(type(audio).__name__, 0):]
+    kept, at = {}, 4 + int.from_bytes(data[:4], "little")
+    for _ in range(int.from_bytes(data[at:at + 4], "little")):
+        size = int.from_bytes(data[at + 4:at + 8], "little")
+        key, _, value = data[at + 8:at + 8 + size].partition(b"=")
+        kept.setdefault((key.decode("ascii", "replace").lower(), value.decode("utf-8", "replace")), []).append(value)
+        at += 4 + size
+    for n, (key, value) in enumerate(audio.tags):
+        raw = kept.get((key.lower(), value))
+        if raw:
+            text = _Kept(value)
+            text.raw = raw.pop(0)
+            list.__setitem__(audio.tags, n, (key, text))
+
+
 def _write_metadata(src, out_dir, s):
     ext = os.path.splitext(src)[1].lower().lstrip(".") or "bin"
     out = os.path.join(out_dir, f"tagged.{ext}")
@@ -640,8 +769,10 @@ def _write_metadata(src, out_dir, s):
                 meta["author"] = author
             if description:
                 meta["subject"] = description
-            if copyright_str:
-                meta["keywords"] = copyright_str
+            known = meta.get("keywords") or ""
+            if copyright_str and f", {copyright_str}, " not in f", {known}, ":
+                # A PDF has no field for it. The keywords show it, after the ones that are there already.
+                meta["keywords"] = f"{known}, {copyright_str}" if known else copyright_str
             doc.set_metadata(meta)
             pages = len(doc)
             doc.save(out, deflate=True)
@@ -701,12 +832,16 @@ def _write_metadata(src, out_dir, s):
         if audio is None:
             raise ValueError("unrecognized audio file")
         if ext in ("wav", "aiff"):
+            new = {TIT2: title, TPE1: author, TCOP: copyright_str, COMM: description}
+            own = _own_tags(out, isinstance(audio, WAVE), new) if isinstance(audio, (WAVE, AIFF)) else []
             if audio.tags is None:
                 audio.add_tags()
-            for frame, value in ((TIT2, title), (TPE1, author), (TCOP, copyright_str), (COMM, description)):
-                if value:
+            for frame, value in new.items():
+                if value and frame is not COMM:
                     audio.tags.add(frame(encoding=3, text=value))
+            _add_own_tags(audio.tags, own, description)
         else:
+            _keep_old_text(out, audio)
             for key, value in (("title", title), ("artist", author), ("copyright", copyright_str), ("description", description)):
                 if value:
                     audio[key] = [value]
