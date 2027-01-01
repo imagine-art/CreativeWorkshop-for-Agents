@@ -167,5 +167,13 @@ class TestDepthAdapter(unittest.TestCase):
             self._invoke(capability="image.analyze.text@1")
 
 
+def load_tests(loader, tests, pattern):
+    sys.path.insert(0, HERE)
+    from test_dolly_zoom import DollyTests
+
+    tests.addTests(loader.loadTestsFromTestCase(DollyTests))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main()

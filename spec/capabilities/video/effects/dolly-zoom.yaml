@@ -1,0 +1,11 @@
+capability: video.effects.dolly-zoom
+version: 1.0.0
+summary: Increase the scale of the background over a shot while keeping a nearer subject at its original size.
+inputs:
+  video: { type: Video, primary: true, description: "one continuous SDR shot up to 10 seconds and 1920 pixels on its longest side, with a clearly separated foreground" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 with the background zoom and the first audio track, if present" }
+settings:
+  amount: { type: number, minimum: 0, maximum: 0.35, default: 0.12, description: "final background enlargement as a fraction of its original scale" }
+  subject: { type: string, default: "", description: "optional left,top,right,bottom box as fractions of the frame, enclosing the near subject and some background for the full shot" }
+deterministic: false

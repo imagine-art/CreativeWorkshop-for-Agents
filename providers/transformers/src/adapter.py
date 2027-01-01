@@ -11,9 +11,16 @@ from PIL import Image, ImageOps
 PROVIDER = "transformers"
 UPSTREAM_VERSION = "5.27.1"
 CAPABILITY = "image.analyze.depth@1"
+DOLLY_ZOOM = "video.effects.dolly-zoom@1"
 MODEL_FILES = "depth-anything-v2-small"
 _PROCESSOR = None
 _MODEL = None
+
+
+class ProviderError(Exception):
+    def __init__(self, code, message, fix):
+        super().__init__(message)
+        self.code, self.fix = code, fix
 
 
 def _model_dir():
@@ -139,8 +146,29 @@ def _to_8bit(image):
     return image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
 
 
+def _dolly_zoom(params):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import dolly_zoom
+    import focus_video
+
+    output_dir = params["output_dir"]
+    os.makedirs(output_dir, exist_ok=True)
+    try:
+        return {"outputs": dolly_zoom.run(params["inputs"]["video"]["path"], params.get("settings") or {},
+                                          output_dir, _estimate)}
+    except FileNotFoundError as exc:
+        raise ProviderError("provider.missing-model", str(exc), "run: bin/cw add transformers") from exc
+    except focus_video.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except ValueError as exc:
+        raise ProviderError("input.unsuitable", str(exc), "use a short shot with a clearly separated foreground") from exc
+
+
 def invoke(params):
     capability = params["capability"]
+    if capability == DOLLY_ZOOM:
+        return _dolly_zoom(params)
     if capability != CAPABILITY:
         raise LookupError(f"{PROVIDER} does not implement {capability}")
 
@@ -178,7 +206,7 @@ def main():
             method = request.get("method")
             if method == "describe":
                 result = {"provider": PROVIDER, "upstream_version": UPSTREAM_VERSION,
-                          "bindings": [CAPABILITY]}
+                          "bindings": [CAPABILITY, DOLLY_ZOOM]}
             elif method == "invoke":
                 result = invoke(request.get("params") or {})
             elif method == "shutdown":
@@ -189,6 +217,10 @@ def main():
             else:
                 raise ValueError(f"unknown method: {method}")
             response = {"jsonrpc": "2.0", "id": request_id, "result": result}
+        except ProviderError as exc:
+            response = {"jsonrpc": "2.0", "id": request_id,
+                        "error": {"code": -32000, "message": str(exc),
+                                  "data": {"code": exc.code, "message": str(exc), "fix": exc.fix}}}
         except Exception as exc:
             response = {"jsonrpc": "2.0", "id": request_id,
                         "error": {"code": -32000, "message": str(exc),
