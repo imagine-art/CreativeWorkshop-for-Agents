@@ -34,7 +34,7 @@
     Document: "file.pdf", Font: "font.ttf", Mesh: "model.glb", Subtitle: "captions.srt",
     Text: "text.txt", Data: "data.json", Palette: "colors.palette", LUT: "look.cube",
     ColorProfile: "profile.icc", Archive: "files.zip", Any: "file.png",
-    LayeredImage: "character.psd", RawImage: "photo.nef", Rig: "character.rig", Animation: "animation.lottie",
+    LayeredImage: "character.psd", RawImage: "photo.nef", PhonePhoto: "photo.heic", Rig: "character.rig", Animation: "animation.lottie",
   };
   const EXAMPLE_FILES = {
     "document.convert.markup": "article.md",

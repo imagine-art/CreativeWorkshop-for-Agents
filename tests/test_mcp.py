@@ -315,8 +315,13 @@ class Tools(unittest.TestCase):
         self.assertFalse(error, data)
 
     def test_raw_photos_need_development_before_main_or_extra_image_inputs(self):
-        raw = "camera.DNG"
-        shutil.copy(os.path.join(ROOT, "conformance", "fixtures", "raw", "landscape.dng"), os.path.join(self.work, raw))
+        self.check_opened_first("raw/landscape.dng", "camera.DNG", "image.format.develop-raw")
+
+    def test_heic_photos_need_conversion_before_main_or_extra_image_inputs(self):
+        self.check_opened_first("heic/landscape.heic", "IMG_0001.HEIC", "image.format.open-heic")
+
+    def check_opened_first(self, fixture, raw, opener):
+        shutil.copy(os.path.join(ROOT, "conformance", "fixtures", *fixture.split("/")), os.path.join(self.work, raw))
         for method in ("plan", "run"):
             with self.subTest(method=method):
                 for target, files, settings in (
@@ -326,11 +331,12 @@ class Tools(unittest.TestCase):
                     ("image.composite.overlay", ["photo.png"], {"overlay_path": raw}),
                     ("image.composite.mask", ["photo.png"], {"mask_path": raw}),
                     ("image.analyze.compare", ["photo.png"], {"reference": raw}),
+                    ("image.color.match", ["photo.png"], {"reference": raw}),
                 ):
                     data, error = self.call(method, target=target, files=files, settings=settings)
                     self.assertTrue(error)
                     self.assertEqual(data["code"], "wire.type-mismatch")
-                    self.assertIn("image.format.develop-raw", data["fix"])
+                    self.assertIn(opener, data["fix"])
 
     def test_blank_extra_file_entries_do_not_select_a_file_starting_with_a_comma(self):
         shutil.copy(os.path.join(os.path.dirname(FIXTURE), "text-sample.png"), os.path.join(self.work, ",photo.png"))

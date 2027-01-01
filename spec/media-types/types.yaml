@@ -12,6 +12,10 @@ types:
     home: image           # what a camera's sensor measured, before it is developed into a picture
     interchange: [dng]
     extensions: [dng, cr2, cr3, crw, nef, nrw, arw, sr2, raf, orf, rw2, rwl, pef, srw, dcr, kdc]
+  PhonePhoto:
+    home: image           # the format in which iPhones and some other phones and cameras save photos
+    interchange: [heic]
+    extensions: [heic, heif, hif]
   LayeredImage:
     home: image           # a picture kept as named layers, such as a character split into parts
     interchange: [psd]

@@ -70,6 +70,8 @@ FIRST = {
     "sign a pdf": "document.sign.apply",
     "remove exif from photo": "media.metadata.strip",
     "strip location from video": "media.metadata.strip",
+    "convert heic to jpg": "image.format.open-heic",
+    "open iphone photo": "image.format.open-heic",
     "remove gps from photo": ("media.metadata.strip", "image.privacy.clean-share"),
     "lottie to mp4": "animation.render.video",
     "lottie to json": "animation.lottie.convert",

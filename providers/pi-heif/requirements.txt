@@ -1,0 +1,3 @@
+pi-heif==1.4.0
+numpy==2.5.5
+pillow==13.0.0

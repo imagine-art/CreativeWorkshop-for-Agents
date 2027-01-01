@@ -1,0 +1,12 @@
+capability: image.format.open-heic
+version: 1.0.0
+summary: Turn a HEIC photo, as iPhones save them, into a JPEG that every program can open.
+inputs:
+  image: { type: PhonePhoto, primary: true, description: "a .heic, .heif or .hif file; if it holds several pictures, the main one is used" }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  format: { type: string, enum: [jpg, png], default: jpg, description: "png keeps see-through parts and adds no compression marks, but the file is much larger; jpg has white there" }
+  quality: { type: integer, minimum: 1, maximum: 100, default: 92, description: "for jpg" }
+  keep_details: { type: boolean, default: true, description: "keep the date, the camera and the place where it was taken; turn off before sharing" }
+deterministic: true

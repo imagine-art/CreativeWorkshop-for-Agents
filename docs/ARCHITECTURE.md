@@ -341,6 +341,7 @@ signature (`Image → Vector`), so placement never hides anything.
 |---|---|---|
 | `Image` | image | PNG, TIFF, EXR, with color space and bit depth |
 | `RawImage` | image | DNG (what a camera's sensor measured); developed into an `Image` through `image.format.develop-raw` |
+| `PhonePhoto` | image | HEIC (how iPhones save photos); opened as an `Image` through `image.format.open-heic` |
 | `LayeredImage` | image | PSD (named layers, such as a character split into parts); Illustrator `.ai` is read through `image.layers.to-psd` |
 | `Video`, `ImageSequence`, `Subtitle` | video | lossless/mezzanine codec (FFV1, ProRes); numbered frames; SRT/VTT |
 | `Audio` | audio | WAV, FLAC |

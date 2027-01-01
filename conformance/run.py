@@ -24,6 +24,7 @@ from compose import compose  # noqa: E402
 FIXTURES = {
     "Image": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"),
     "RawImage": os.path.join(ROOT, "conformance", "fixtures", "raw", "landscape.dng"),
+    "PhonePhoto": os.path.join(ROOT, "conformance", "fixtures", "heic", "landscape.heic"),
     "LayeredImage": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.psd"),
     "Rig": os.path.join(ROOT, "conformance", "fixtures", "rig", "character.rig"),
     "Animation": os.path.join(ROOT, "conformance", "fixtures", "animation", "sample.json"),

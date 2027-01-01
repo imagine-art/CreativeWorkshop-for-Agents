@@ -45,14 +45,28 @@ Image:
     description: Convert images between PNG, JPG, WebP and TIFF without an upload. Choose the format and quality for one picture or a whole folder.
     text: >-
       Choose WebP to keep a PNG’s transparent background. Choose JPG for a photo you want to share widely. Any
-      clear areas will turn white in the JPG. You can also convert TIFF files, but you’ll need to convert
-      iPhone HEIC photos to a supported format first.
+      clear areas will turn white in the JPG. You can also convert TIFF files. iPhone HEIC photos have a tool of
+      their own.
     say:
       - Convert this PNG to WebP.
       - Save all the pictures in this folder as JPG at quality 85.
     tools:
       image.format.convert: picture.png --format webp
-    related: [compress-image-to-target-size, remove-image-background, convert-svg-to-png]
+    related: [convert-heic-to-jpg, compress-image-to-target-size, remove-image-background, convert-svg-to-png]
+
+  - slug: convert-heic-to-jpg
+    title: Convert iPhone HEIC photos to JPG
+    description: Turn HEIC photos from an iPhone into JPG or PNG files that open everywhere, without uploading them. Keep or remove the date and place.
+    text: >-
+      iPhones save photos as HEIC, which many programs and websites cannot open. This makes a JPG or PNG of them on
+      your own computer. Photos come out the right way up and in the right colors, HDR photos too. The date, camera
+      and place are kept unless you turn that off, which is a good idea before you share a photo.
+    say:
+      - Convert these iPhone photos to JPG.
+      - Turn this HEIC into a JPG without the location.
+    tools:
+      image.format.open-heic: photo.heic
+    related: [convert-png-to-webp-or-jpg, remove-photo-metadata, compress-image-to-target-size]
 
   - slug: extract-text-from-image
     title: Extract text from an image or screenshot

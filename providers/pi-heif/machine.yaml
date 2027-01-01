@@ -1,0 +1,28 @@
+machine: pi-heif
+kind: provider
+implements: provider-protocol@1
+summary: libheif, which reads the HEIC photos of iPhones and other phones, through a Python binding that can only read.
+
+upstream:
+  repo: https://github.com/bigcat88/pillow_heif
+  package: pypi:pi-heif
+  version: "1.4.0"
+  license: BSD-3-Clause      # with libheif and libde265 (LGPL-3.0) as separate libraries, and without the GPL encoder x265
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.13"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.format.open-heic@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
