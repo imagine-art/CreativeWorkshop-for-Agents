@@ -1,0 +1,18 @@
+capability: image.analyze.print-size
+version: 1.0.0
+summary: Say how large a photo can be printed and still look sharp, and for each paper size how sharp it will be, how much gets cut off and what to do if it is too small.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: "JSON with the pixels as viewers show them, the largest print at each quality and one entry in prints per size: dpi, quality (sharp, good, fair or soft), cut_off_percent, ok and, when it is not sharp enough, fix"
+settings:
+  paper: { type: string, enum: [all, 10x15cm, 13x18cm, 4x6in, 5x7in, 8x10in, a6, a5, a4, a3, a2, a1, letter, custom], default: all, description: "the print size to judge; custom uses width_mm and height_mm" }
+  width_mm: { type: number, minimum: 0, maximum: 10000, default: 0.0, description: "with paper custom" }
+  height_mm: { type: number, minimum: 0, maximum: 10000, default: 0.0, description: "with paper custom" }
+  fit: { type: string, enum: [fill, whole], default: fill, description: "fill covers the paper and cuts off what sticks out; whole shows all of the photo and leaves a white edge" }
+  quality: { type: string, enum: [sharp, good, fair], default: good, description: "what counts as ok: sharp is 300 dots per inch for looking closely, good is 200, fair is 150 for looking at arm's length or further" }
+  on_fail: { type: string, enum: [report, stop], default: report, description: "stop ends the run with an error when no size asked for is ok" }
+deterministic: true
