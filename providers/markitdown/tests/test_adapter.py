@@ -151,6 +151,16 @@ class TestMarkitdownAdapter(unittest.TestCase):
         self.assertEqual(rows, [["Name", "Cost"], ["Banner", 25], ["Icon", 5]])
         self.assertIn("| Banner | 25 |", adapter._extract_markdown(path))
 
+    def test_a_formula_is_written_once(self):
+        path = os.path.join(self.tmp.name, "formula.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('<p>Energy <math><semantics><mrow><mi>E</mi><mo>=</mo><mi>m</mi></mrow>'
+                    '<annotation encoding="application/x-tex">E=m_0</annotation></semantics></math> here</p>'
+                    '<math display="block"><mi>y</mi></math>')
+        text = adapter._extract_markdown(path)
+        self.assertIn("Energy $E=m_0$ here", text)
+        self.assertIn("y", text)
+
     def test_markdown_keeps_its_letters_in_any_encoding(self):
         text = "# Caf\u00e9 \u2013 men\u00fc\n"
         path = os.path.join(self.tmp.name, "menu.md")
