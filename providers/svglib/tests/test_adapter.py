@@ -83,6 +83,13 @@ class SvglibTests(unittest.TestCase):
                 '<linearGradient id="fade"><stop stop-color="#ff0"/><stop offset="1" stop-color="#808" stop-opacity="0"/></linearGradient>'
                 '<clipPath id="c"><circle cx="50" cy="50" r="30"/></clipPath>')
 
+    def test_html_labels_are_not_lost_without_a_word(self):
+        label = '<foreignObject width="90" height="20"><p xmlns="http://www.w3.org/1999/xhtml">Start</p></foreignObject>'
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><rect width="9" height="9"/>{}</svg>'
+        self.assertIn("vector.svg.normalize", self.convert_text(svg.format(label)).get("error", {}).get("message", ""))
+        for kept in (f"<switch>{label}<text y='20'>Start</text></switch>", '<foreignObject width="1" height="1"/>'):
+            self.assertIn("result", self.convert_text(svg.format(kept)), kept)
+
     def drawn(self, artwork):
         """What the PDF draws, and the rest of the file."""
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100" viewBox="0 0 100 100">'

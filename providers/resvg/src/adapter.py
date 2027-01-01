@@ -21,6 +21,9 @@ from urllib.parse import unquote, urlsplit
 import resvg_py
 from PIL import ExifTags, Image, ImageCms, ImageOps
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import html_labels  # noqa: E402
+
 PROVIDER = "resvg"
 MAX_PIXELS = 32768 * 32768  # 4 GiB of RGBA
 MAX_SVG_BYTES = 256 * 1024 * 1024  # of a compressed SVG, once unpacked
@@ -418,16 +421,46 @@ def _write_utf8(inp, out_dir):
     return out
 
 
-@contextlib.contextmanager
-def _readable(inp, out_dir):
-    """The SVG in a form that resvg reads in full: UTF-8, with the values of CSS variables."""
-    text = _write_utf8(inp, out_dir)
-    path = text
+def _write_labels(inp, out_dir, default_font):
+    """Write the HTML labels into a copy of the SVG as text, and say what of them cannot be shown."""
+    with open(inp, "rb") as f:
+        if b"foreignObject" not in f.read():
+            return inp, []
     try:
-        path = _write_variables(text, out_dir)
-        yield path
+        tree = ET.parse(inp)
+    except (ET.ParseError, LookupError, ValueError):
+        return inp, []      # resvg explains what is wrong
+
+    def measure(lines):
+        with tempfile.TemporaryDirectory(dir=out_dir) as work:
+            source, outlined = os.path.join(work, "probes.svg"), os.path.join(work, "outlined.svg")
+            ET.ElementTree(html_labels.probes(lines)).write(source, encoding="utf-8")
+            _outline_text(source, outlined, [])
+            return html_labels.widths(ET.parse(outlined).getroot(), len(lines))
+
+    _, left_out = html_labels.draw(tree.getroot(), _rules, measure, default_font if default_font in GENERIC_FONTS else repr(default_font))
+    ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", XLINK_NS)
+    handle, out = tempfile.mkstemp(".svg", dir=out_dir)
+    with os.fdopen(handle, "wb") as f:
+        tree.write(f, encoding="utf-8")
+    return out, [f"Only the words of the HTML in this SVG are shown, without {', '.join(left_out)}"] if left_out else []
+
+
+@contextlib.contextmanager
+def _readable(inp, out_dir, base_dir, default_font="serif"):
+    """The SVG in a form that resvg reads in full, and warnings: UTF-8, with the values of CSS variables, HTML labels as
+    text, and no pictures from outside its folder."""
+    copies = [inp]
+    try:
+        copies.append(_write_utf8(inp, out_dir))
+        copies.append(_write_variables(copies[-1], out_dir))
+        labelled, notes = _write_labels(copies[-1], out_dir, default_font)
+        copies.append(labelled)
+        with _contained(labelled, out_dir, base_dir) as (drawing, warnings):
+            yield drawing, notes + warnings
     finally:
-        for copy in {text, path} - {inp}:
+        for copy in set(copies) - {inp}:
             os.remove(copy)
 
 
@@ -445,7 +478,7 @@ def render_raster(inp, s, out_dir):
         kwargs["zoom"] = zoom
 
     base_dir = Path(inp).parent.resolve()
-    with _readable(inp, out_dir) as readable, _contained(readable, out_dir, base_dir) as (drawing, warnings):
+    with _readable(inp, out_dir, base_dir) as (drawing, warnings):
         _check_size(drawing, width, height, zoom, out_dir)
         with _with_pictures_as_shown(drawing, base_dir, out_dir) as shown:
             png_bytes = resvg_py.svg_to_bytes(svg_path=shown, **kwargs)
@@ -464,7 +497,7 @@ def render_raster(inp, s, out_dir):
 def svg_normalize(inp, s, out_dir):
     indent = int(s.get("indent", 2))
     out = os.path.join(out_dir, "normalized.svg")
-    with _readable(inp, out_dir) as readable, _contained(readable, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
+    with _readable(inp, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
         warnings += _outline_text(drawing, out, [*_resources(inp), "--indent", str(indent) if indent > 0 else "none"])
     with open(out, encoding="utf-8") as f:
         svg = f.read()
@@ -477,7 +510,7 @@ def svg_normalize(inp, s, out_dir):
 def text_to_path(inp, s, out_dir):
     default_font = str(s.get("default_font", "sans-serif")).strip() or "sans-serif"
     out = os.path.join(out_dir, "outlined.svg")
-    with _readable(inp, out_dir) as readable, _contained(readable, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
+    with _readable(inp, out_dir, Path(inp).parent.resolve(), default_font) as (drawing, warnings):
         warnings += _outline_text(drawing, out, _resources(inp), default_font)
     with open(out, encoding="utf-8") as f:
         svg = f.read()

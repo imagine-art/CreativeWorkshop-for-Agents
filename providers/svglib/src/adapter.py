@@ -542,6 +542,12 @@ def _require_supported(root):
     used = set(re.findall(r"""url\(\s*["']?#([^)"']+)""", " ".join(text or "" for text in styles)))
     kinds = {el.tag.rpartition("}")[2] for el in elements if el.get("id") in used
              and not (el.tag.endswith("}mask") and _covers(el, root))}
+    for label in elements:
+        # A program for diagrams can write plain text beside its HTML, and that is drawn.
+        beside = label.getparent() if label.tag.endswith("}foreignObject") and "".join(label.itertext()).strip() else None
+        if beside is not None and not (beside.tag == "{http://www.w3.org/2000/svg}switch" and len(beside) > 1):
+            raise ValueError("the HTML labels of this SVG, such as those of a Mermaid diagram, would be missing from the PDF. "
+                             "Run vector.svg.normalize first to turn them into shapes")
     if "marker" in kinds:
         raise ValueError("line markers such as arrowheads would be missing from the PDF. "
                          "Run vector.svg.normalize first to turn them into shapes")
