@@ -23,6 +23,7 @@
 - Reverb, echo and chorus no longer cut the peaks of loud music off flat, which crackles.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
 - Converting older web pages keeps their text when they name an encoding such as `windows-1251` or `Shift_JIS`. Russian, Japanese, Arabic and other text became unreadable before, without a warning.
+- Converting Markdown keeps text between two `---` lines, a first line such as `%TEMP%`, and `(c)` in a copyright notice. They disappeared or became a table or a list before, and some files could not be converted.
 
 ## 0.2.0 (2026-12-29)
 
