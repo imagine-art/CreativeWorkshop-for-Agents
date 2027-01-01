@@ -8,12 +8,20 @@ Letter, with bleed and cut marks, so you can print the sheet and cut the
 prints out.
 
 Put the photos in a ZIP file. They are printed in the order of their names,
-with numbers in counting order, so `2.jpg` comes before `10.jpg`. One photo on
-its own also works.
+with numbers in counting order, so `2.jpg` comes before `10.jpg`.
+
+**The command line and recipes need a ZIP file, even for one photo.** The
+`photos` input is an Archive, so passing a single PNG or JPEG directly to
+`bin/cw run`, or to this step in a recipe, stops with `wire.type-mismatch`.
+Put that one photo in a ZIP:
 
 ```sh
+python3 -m zipfile -c photos.zip photo.png
 bin/cw run document.generate.instant-prints photos.zip -o prints/
 ```
+
+Only the typst adapter, when it is called directly, also accepts a single
+picture without a ZIP.
 
 The folder gets two files: `photos.document.pdf`, the sheets to print, and
 `photos.preview.png`, a picture of every sheet, one under the other.
@@ -44,13 +52,21 @@ How many prints fit on one sheet:
 | Film | A4 | Letter |
 | --- | --- | --- |
 | `classic` | 4 (2 × 2) | 4 (2 × 2) |
-| `mini` | 8 (4 × 2, sheet turned) | 8 (4 × 2, sheet turned) |
+| `mini` | 9 (3 × 3) | 8 (4 × 2, sheet turned) |
 | `wide` | 4 (2 × 2, sheet turned) | 4 (2 × 2, sheet turned) |
+
+These counts are for the default bleed of 2 mm. US Letter is shorter than A4
+(279.4 mm instead of 297 mm), so it holds eight mini prints: three rows of
+mini prints with bleed and cut marks do not fit on it.
 
 With `orientation auto`, the sheet is turned when more prints fit that way.
 `portrait` or `landscape` keeps it as asked; for example `wide` on A4 in
-portrait holds 2 prints. When there are more photos than fit on one sheet,
+portrait holds 3 prints. When there are more photos than fit on one sheet,
 more sheets follow.
+
+Between the bleed of neighbouring prints there is always 4 mm of empty paper.
+The cut marks are in the margin outside the bleed, at least 4 mm from the edge
+of the sheet.
 
 ## Captions
 
@@ -77,7 +93,7 @@ printing an empty box; give a font that has it with `--font`.
 
 ## Frames and film look
 
-![Instax mini prints with cream frames and the instant tone](instant-prints/mini.png)
+![Nine Instax mini prints on one A4 sheet with cream frames and the instant tone](instant-prints/mini.png)
 
 ![Instax Wide prints with black frames and the warm tone](instant-prints/wide.png)
 

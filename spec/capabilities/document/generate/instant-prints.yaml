@@ -2,7 +2,7 @@ capability: document.generate.instant-prints
 version: 1.0.0
 summary: Turn your photos into Polaroid and Instax style instant prints with a white frame and a thick bottom edge, laid out at real size on A4 or Letter with bleed and cut marks, ready to print and cut.
 inputs:
-  photos: { type: Archive, primary: true, description: "a ZIP of photos, printed in the order of their names (2 before 10), or one photo on its own" }
+  photos: { type: Archive, primary: true, description: "a ZIP of photos, printed in the order of their names (2 before 10); the command line and recipes need a ZIP even for one photo" }
   captions: { type: Text, optional: true, description: "captions, one line for each photo in the same order, or a CSV with a caption column and optionally a photo column that names the file" }
   font: { type: Font, optional: true, description: "a TTF or OTF for the captions; without one they use a handwritten style when such a font is installed" }
 outputs:

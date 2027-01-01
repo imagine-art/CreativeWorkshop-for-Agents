@@ -165,7 +165,7 @@ def _natural(name):
 
 
 def photos_in(path, folder):
-    """The photos of the input: a ZIP in the order of its names (2 before 10), or one picture on its own."""
+    """The photos of the input: a ZIP in the order of its names (2 before 10), or one picture given directly to the adapter."""
     found = []
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
@@ -418,7 +418,9 @@ def unicodedata_wide(char):
 def layout(film, paper, orientation, bleed):
     """The sheet, how many prints fit across and down, and where each print goes, in millimetres."""
     pw, ph = film["print"]
-    margin = SAFE + MARK_GAP + MARK + bleed
+    # The space outside the bleed for the cut marks. Each step below already counts the bleed on both sides of every
+    # print, so the bleed around the outside of the grid is not counted a second time here.
+    margin = SAFE + MARK_GAP + MARK
     best = None
     for turned in (False, True):
         if orientation == "portrait" and turned or orientation == "landscape" and not turned:

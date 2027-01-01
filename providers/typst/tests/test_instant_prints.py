@@ -70,6 +70,7 @@ def pdf_pages(path):
         marks = []
         for m in re.finditer(r"q 1 0 0 -1 ([\d.]+) ([\d.]+) cm/c\d+ CS [^\n]*? 0 0 m ([\d.]+) ([\d.]+) l\nS", content):
             x, y, dx, dy = (float(v) * PT for v in m.groups())
+            y = height - y              # the PDF measures up from the bottom of the sheet
             marks.append((x, y, x + dx, y + dy))
         order = lambda r: (round(r[1], 1), round(r[0], 1))
         frames.sort(key=order)
@@ -196,14 +197,114 @@ class InstantPrintTests(unittest.TestCase):
                 counts[film, paper] = (props["prints_per_page"], props["orientation"], props["sheet_mm"])
         self.assertEqual(counts["classic", "a4"][:2], (4, "portrait"))
         self.assertEqual(counts["classic", "letter"][:2], (4, "portrait"))
-        self.assertEqual(counts["mini", "a4"][0], 8)
+        self.assertEqual(counts["mini", "a4"], (9, "portrait", [210.0, 297.0]))
+        self.assertEqual(counts["mini", "letter"], (8, "landscape", [279.4, 215.9]))
         self.assertEqual(counts["wide", "a4"][:2], (4, "landscape"))
         self.assertEqual(counts["wide", "a4"][2], [297.0, 210.0])
         self.assertEqual(counts["wide", "letter"][2], [279.4, 215.9])
         upright = self.props(film="wide", paper="a4", orientation="portrait")
-        self.assertEqual((upright["orientation"], upright["prints_per_page"]), ("portrait", 2))
+        self.assertEqual((upright["orientation"], upright["prints_per_page"]), ("portrait", 3))
         mini_letter = self.props(film="mini", paper="letter", orientation="portrait")
         self.assertEqual(mini_letter["prints_per_page"], 6)
+
+    def test_nine_mini_prints_fit_on_one_a4_sheet(self):
+        photos = self.zip([(f"{n:02d}.png", Image.new("RGB", (300, 400), (n * 25, 80, 200 - n * 15)), {})
+                           for n in range(1, 10)])
+        done = self.run_tool(photos, film="mini", paper="a4", bleed_mm=2)
+        self.assertIn("document", done, done)
+        props = done["document"]["props"]
+        self.assertEqual((props["photos"], props["pages"], props["prints_per_page"], props["grid"], props["orientation"]),
+                         (9, 1, 9, [3, 3], "portrait"))
+        self.assertEqual(sorted(done), ["document", "preview"])
+        self.assertEqual(set(props), {"format", "pages", "paper", "sheet_mm", "orientation", "film", "print_mm",
+                                      "picture_mm", "prints_per_page", "grid", "photos", "bleed_mm", "frame_color",
+                                      "tone", "photo_dpi", "warnings", "bytes"})
+        self.assertEqual(set(done["preview"]["props"]), {"width", "height", "pages"})
+        self.assertEqual(done["preview"]["props"]["pages"], 1)
+        pages = pdf_pages(done["document"]["path"])
+        self.assertEqual(len(pages), 1)
+        page = pages[0]
+        width, height = page["size"]
+        self.assertAlmostEqual(width, 210, places=1)
+        self.assertAlmostEqual(height, 297, places=1)
+        frames = page["frames"]
+        self.assertEqual(len(frames), 9)
+        self.assertEqual(len(page["pictures"]), 9)
+        for n, (x, y, w, h) in enumerate(frames):
+            with self.subTest(print=n + 1):
+                self.assertAlmostEqual(w, 54 + 4, places=1)
+                self.assertAlmostEqual(h, 86 + 4, places=1)
+                # the grid with its bleed is 182 by 278 mm, centred on the sheet
+                self.assertAlmostEqual(x, 14 + (n % 3) * 62, places=1)
+                self.assertAlmostEqual(y, 9.5 + (n // 3) * 94, places=1)
+                if n % 3 < 2:
+                    self.assertAlmostEqual(frames[n + 1][0] - (x + w), 4, places=1)
+                if n < 6:
+                    self.assertAlmostEqual(frames[n + 3][1] - (y + h), 4, places=1)
+        marks = page["marks"]
+        self.assertEqual(len(marks), 24)
+        distances = []
+        for x0, y0, x1, y1 in marks:
+            for x, y in ((x0, y0), (x1, y1)):
+                distances.append(min(x, y, width - x, height - y))
+            # every mark is wholly outside the bleed of every print
+            for x, y, w, h in frames:
+                self.assertTrue(max(x0, x1) <= x + 0.01 or min(x0, x1) >= x + w - 0.01
+                                or max(y0, y1) <= y + 0.01 or min(y0, y1) >= y + h - 0.01)
+        self.assertAlmostEqual(min(distances), 5.5, places=1)
+        # the four outer corners of the grid each have cut marks on both of their axes
+        for x, y, w, h in (frames[0], frames[2], frames[6], frames[8]):
+            corner_x = x + 2 if x < 100 else x + w - 2
+            corner_y = y + 2 if y < 100 else y + h - 2
+            self.assertTrue(any(abs(a - corner_x) < 0.05 and abs(c - corner_x) < 0.05 for a, _, c, _ in marks))
+            self.assertTrue(any(abs(b - corner_y) < 0.05 and abs(d - corner_y) < 0.05 for _, b, _, d in marks))
+
+    def test_nine_mini_prints_go_on_two_letter_sheets(self):
+        def many(count):
+            return self.zip([(f"{n:02d}.png", Image.new("RGB", (100, 140), (n * 20, 80, 160)), {})
+                             for n in range(1, count + 1)])
+        letter = self.run_tool(many(9), film="mini", paper="letter")
+        self.assertIn("document", letter, letter)
+        props = letter["document"]["props"]
+        self.assertEqual((props["pages"], props["prints_per_page"], props["grid"], props["orientation"]),
+                         (2, 8, [4, 2], "landscape"))
+        pages = pdf_pages(letter["document"]["path"])
+        self.assertEqual([len(p["frames"]) for p in pages], [8, 1])
+        self.assertEqual([len(p["marks"]) for p in pages], [24, 8])
+        for page in pages:
+            width, height = page["size"]
+            for x0, y0, x1, y1 in page["marks"]:
+                self.assertGreaterEqual(min(x0, x1), 3.99)
+                self.assertGreaterEqual(min(y0, y1), 3.99)
+                self.assertLessEqual(max(x0, x1), width - 3.99)
+                self.assertLessEqual(max(y0, y1), height - 3.99)
+        ten = self.run_tool(many(10), film="mini", paper="a4")
+        pages = pdf_pages(ten["document"]["path"])
+        self.assertEqual([len(p["frames"]) for p in pages], [9, 1])
+        self.assertEqual([len(p["marks"]) for p in pages], [24, 8])
+
+    def test_every_bleed_keeps_prints_and_cut_marks_inside_the_printable_area(self):
+        for name, film in instant_prints.FILMS.items():
+            for paper in ("a4", "letter"):
+                for orientation in ("portrait", "landscape"):
+                    for bleed in (0, 1, 2, 3, 4, 5):
+                        with self.subTest(film=name, paper=paper, orientation=orientation, bleed=bleed):
+                            lay = instant_prints.layout(film, paper, orientation, bleed)
+                            width, height = lay["page"]
+                            pw, ph = film["print"]
+                            for x, y in lay["places"]:
+                                self.assertGreaterEqual(x - bleed, 8 - 0.001)
+                                self.assertGreaterEqual(y - bleed, 8 - 0.001)
+                                self.assertLessEqual(x + pw + bleed, width - 8 + 0.001)
+                                self.assertLessEqual(y + ph + bleed, height - 8 + 0.001)
+                            marks = instant_prints.cut_marks(lay["places"], film, lay["page"], bleed)
+                            # none is dropped: every column and every row has two cut edges marked on two sides
+                            self.assertEqual(len(marks), 4 * (lay["across"] + lay["down"]))
+                            # one more column or row would not fit outside the printer margin
+                            across = (lay["across"] + 1) * (pw + 2 * bleed) + lay["across"] * 4
+                            down = (lay["down"] + 1) * (ph + 2 * bleed) + lay["down"] * 4
+                            self.assertGreater(across + 16, width)
+                            self.assertGreater(down + 16, height)
 
     def test_more_photos_than_fit_go_on_more_pages(self):
         photos = self.zip([(f"{n:02d}.png", Image.new("RGB", (300, 300), (n * 20, 80, 160)), {}) for n in range(1, 10)])
@@ -418,7 +519,8 @@ class InstantPrintTests(unittest.TestCase):
 
     def test_one_photo_on_its_own_and_the_order_of_names(self):
         single = self.save(quarters(300, 300), "single.png")
-        self.assertEqual(self.props(single)["photos"], 1)
+        self.assertEqual(self.props(single)["photos"], 1)       # the adapter called directly takes one picture
+        self.assertEqual(self.props(self.zip([("single.png", quarters(300, 300), {})]))["photos"], 1)
         photos = self.zip([("10.png", Image.new("RGB", (300, 300), RED), {}),
                            ("2.png", Image.new("RGB", (300, 300), BLUE), {}),
                            ("notes.txt", Image.new("RGB", (10, 10)), {})])
