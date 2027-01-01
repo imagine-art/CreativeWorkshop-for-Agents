@@ -1,0 +1,11 @@
+capability: image.restore.dehaze
+version: 1.0.0
+summary: Take the haze, fog or smog out of a hazy or foggy photo so that distant hills, skylines and colours come back (dehaze).
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "the clearer photo; it reports how much of its light was haze, in percent" }
+settings:
+  strength: { type: number, minimum: 0, maximum: 1, default: 0.8, description: "how much of the haze to take away; 1 removes all of it, which can look harsh, and lower values keep some of the depth that haze gives a view" }
+  brighten: { type: boolean, default: true, description: "give back most of the brightness that goes with the haze, so the photo does not turn dark" }
+deterministic: true

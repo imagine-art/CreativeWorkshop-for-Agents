@@ -627,6 +627,33 @@ def geometry_straighten(inp, s, out_dir):
     return result
 
 
+def restore_dehaze(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import dehaze
+    rgb, alpha = _load_rgb(inp)
+    hidden = rgb[alpha == 0] if alpha is not None and alpha.min() == 0 else None
+    rgb = _spread(rgb, alpha).astype(np.float32)
+    seen, part, haze = None, rgb, 0.0
+    if hidden is not None:
+        seen = alpha > 0
+        if seen.any():
+            # A clear margin is no part of the photo: only the rows and columns in which something shows are read.
+            rows, columns = np.flatnonzero(seen.any(axis=1)), np.flatnonzero(seen.any(axis=0))
+            box = np.s_[rows[0]:rows[-1] + 1, columns[0]:columns[-1] + 1]
+            seen, part = seen[box], rgb[box]
+    found = dehaze.measure(part, seen)
+    if found:
+        haze = dehaze.clear(part, *found, float(s.get("strength", 0.8)), bool(s.get("brighten", True)), seen)
+    if hidden is not None:
+        rgb[alpha == 0] = hidden        # what does not show stays as it was
+    result = _save_png(rgb, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
+    # The share of the light in the photo that came from the air and not from the scene, in percent.
+    result["image"]["props"]["haze"] = round(100 * haze, 1)
+    if haze < dehaze.HARDLY:
+        result["image"]["props"]["warnings"] = ["Hardly any haze was found, so the photo is almost unchanged."]
+    return result
+
+
 def convert_paint_by_numbers(inp, s, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
@@ -674,6 +701,7 @@ HANDLERS = {
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
+    "image.restore.dehaze": restore_dehaze,
     "image.convert.string-art": string_art.make,
     "image.filter.edge-detect": filter_edge_detect,
     "image.geometry.perspective": geometry_perspective,

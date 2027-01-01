@@ -1324,6 +1324,125 @@ class StraightenTests(AdapterTestCase):
         self.assertTrue(all(abs(got - sky) <= 3 for got, sky in zip(out.getpixel((5, 5))[:3], (150, 190, 230))))
 
 
+class DehazeTests(AdapterTestCase):
+    """A scene of dark and bright things with haze that thickens towards the top, where only sky is left."""
+    AIR = (0.85, 0.88, 0.92)
+    FAR, NEAR, SKY = slice(60, 140), slice(290, 320), slice(0, 35)
+
+    @classmethod
+    def setUpClass(cls):
+        dice = np.random.default_rng(3)
+        clear = np.zeros((320, 480, 3))
+        for _ in range(900):
+            x, y, wide, high = dice.integers(0, 480), dice.integers(40, 320), dice.integers(6, 30), dice.integers(6, 22)
+            clear[y:y + high, x:x + wide] = dice.choice([0.03, 0.35, 0.8], 3, p=[0.45, 0.3, 0.25])
+        depth = np.clip((300 - np.arange(320)) / 260, 0, 1)[:, None, None]
+        cls.kept = np.exp(-1.7 * depth) * (np.arange(320) >= 40)[:, None, None]        # nothing shows through the sky
+        cls.clear, cls.hazy = clear, clear * cls.kept + np.array(cls.AIR) * (1 - cls.kept)
+
+    def dehaze(self, picture, name="photo.png", **settings):
+        """The properties of the result and its pixels from 0 to 1. A picture may be an array or a file."""
+        path = picture
+        if not isinstance(picture, str):
+            path = os.path.join(self.tmp, name)
+            Image.fromarray(np.rint(picture * 255).astype(np.uint8)).save(path)
+        image = self.invoke("image.restore.dehaze@1", settings, path)["result"]["outputs"]["image"]
+        with Image.open(image["path"]) as made:
+            self.assertEqual(made.size, (image["props"]["width"], image["props"]["height"]))
+            return image["props"], np.asarray(made, float) / 255
+
+    def test_what_is_far_away_comes_back(self):
+        props, result = self.dehaze(self.hazy, strength=1, brighten=False)
+        self.assertNotIn("warnings", props)
+        self.assertAlmostEqual(props["haze"], 100 * float((1 - self.kept).mean()), delta=6)     # 54.8 % in truth
+        before = np.abs(self.hazy - self.clear)[self.FAR].mean()
+        self.assertLess(np.abs(result - self.clear)[self.FAR].mean(), 0.7 * before)
+        self.assertGreater(result[self.FAR].std(), 2 * self.hazy[self.FAR].std())
+        self.assertLessEqual(result[self.FAR].std(), self.clear[self.FAR].std())               # no more than was there
+
+    def test_what_is_near_and_the_sky_stay_as_they_are(self):
+        _, result = self.dehaze(self.hazy, brighten=False)
+        self.assertLess(np.abs(result - self.hazy)[self.NEAR].mean(), 0.05)
+        self.assertLess(np.abs(result - self.hazy)[self.SKY].max(), 0.01)
+
+    def test_strength_goes_from_nothing_to_all_of_it(self):
+        contrast = []
+        for strength in (0, 0.4, 0.8, 1):
+            _, result = self.dehaze(self.hazy, strength=strength, brighten=False)
+            contrast.append(result[self.FAR].std())
+            if not strength:
+                self.assertLess(np.abs(result - self.hazy).max(), 0.01)
+        self.assertEqual(contrast, sorted(contrast))
+        self.assertGreater(contrast[-1], 1.2 * contrast[-2])
+
+    def test_the_photo_does_not_turn_dark(self):
+        _, dark = self.dehaze(self.hazy, brighten=False)
+        _, result = self.dehaze(self.hazy)
+        lost, given_back = self.hazy.mean() - dark.mean(), result.mean() - dark.mean()
+        self.assertGreater(lost, 0.08)
+        self.assertTrue(0.4 * lost < given_back < lost)
+        self.assertLess(result[self.clear < 0.1].min(), 0.02)           # black stays black
+
+    def test_a_clear_photo_is_left_almost_alone_and_says_so(self):
+        props, result = self.dehaze(self.clear)
+        self.assertLess(props["haze"], 5)
+        self.assertIn("Hardly any haze", props["warnings"][0])
+        self.assertLess(np.abs(result - self.clear).mean(), 0.02)
+
+    def test_transparency_colour_profile_and_print_size_stay(self):
+        sheet = np.dstack([self.hazy, np.ones((320, 480))])
+        sheet[100:200, 200:300] = (1, 1, 1, 0)              # a hole with white hidden in it, which is not haze
+        path = os.path.join(self.tmp, "cutout.png")
+        icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        Image.fromarray(np.rint(sheet * 255).astype(np.uint8)).save(path, icc_profile=icc, dpi=(300, 300))
+        image = self.invoke("image.restore.dehaze@1", {"strength": 1, "brighten": False}, path)["result"]["outputs"]["image"]
+        whole, _ = self.dehaze(self.hazy, strength=1, brighten=False)
+        self.assertAlmostEqual(image["props"]["haze"], whole["haze"], delta=4)
+        with Image.open(image["path"]) as made:
+            self.assertEqual((made.mode, made.info.get("icc_profile")), ("RGBA", icc))
+            self.assertAlmostEqual(made.info["dpi"][0], 300, delta=1)
+            result = np.asarray(made, float) / 255
+        self.assertTrue(np.array_equal(result[:, :, 3], sheet[:, :, 3]))
+        self.assertTrue((result[100:200, 200:300, :3] == 1).all())
+        nothing = os.path.join(self.tmp, "nothing.png")
+        Image.new("RGBA", (40, 30), (200, 210, 220, 0)).save(nothing)
+        props, result = self.dehaze(nothing)
+        self.assertEqual((props["haze"], result.shape), (0.0, (30, 40, 4)))
+
+    def test_a_clear_margin_around_a_cutout_changes_nothing(self):
+        """Only what shows is read, so room around a cutout is not taken for air."""
+        y, x = np.mgrid[0:320, 0:480]
+        oval = ((x - 240) / 236) ** 2 + ((y - 160) / 156) ** 2 < 1
+        whole, plain = self.dehaze(self.hazy, strength=1, brighten=False)
+        for name, shows in (("all", np.ones((320, 480), bool)), ("oval", oval)):
+            for brighten in (False, True):
+                with self.subTest(name=name, brighten=brighten):
+                    tight = np.dstack([self.hazy, shows])
+                    roomy = np.zeros((720, 880, 4))
+                    roomy[200:520, 200:680] = tight
+                    (near, small), (far, large) = (self.dehaze(sheet, strength=1, brighten=brighten) for sheet in (tight, roomy))
+                    self.assertEqual(near["haze"], far["haze"])
+                    self.assertTrue(np.array_equal(small, large[200:520, 200:680]))
+                    large[200:520, 200:680] = 0
+                    self.assertFalse(large.any())                                    # the margin is still empty
+                    self.assertAlmostEqual(near["haze"], whole["haze"], delta=3)
+                    if not brighten:
+                        self.assertLess(np.abs(small[:, :, :3] - plain)[shows].mean(), 0.02)
+
+    def test_any_picture_and_the_same_file_every_time(self):
+        for name, picture in (("dot.png", Image.new("RGB", (1, 1), (120, 130, 140))),
+                              ("strip.png", Image.new("L", (300, 2), 128)),
+                              ("deep.png", Image.fromarray(np.rint(self.hazy.mean(axis=2) * 65535).astype(np.uint16)))):
+            with self.subTest(name=name):
+                path = os.path.join(self.tmp, name)
+                picture.save(path)
+                props, _ = self.dehaze(path)
+                self.assertEqual((props["width"], props["height"]), picture.size)
+        first, second = (self.invoke("image.restore.dehaze@1", {}, IMG)["result"]["outputs"]["image"]["path"] for _ in "12")
+        with open(first, "rb") as one, open(second, "rb") as two:
+            self.assertEqual(one.read(), two.read())
+
+
 class SurfaceMapTests(AdapterTestCase):
     """Shapes whose slopes are known, painted as height."""
 
