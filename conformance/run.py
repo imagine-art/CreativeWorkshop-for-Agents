@@ -59,6 +59,7 @@ CAPABILITY_FIXTURES = {
     "video.composite.twin-takes": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-first.mp4"),
     "video.transform.flatten-360": os.path.join(ROOT, "conformance", "fixtures", "video", "room-360.mp4"),
     "video.restore.lock-background": os.path.join(ROOT, "conformance", "fixtures", "video", "background-wobble.mkv"),
+    "video.subtitle.extract": os.path.join(ROOT, "conformance", "fixtures", "video", "captions.mkv"),
     "video.composite.green-screen": os.path.join(ROOT, "conformance", "fixtures", "video", "green-screen.mp4"),
     "video.restore.texture-shimmer": os.path.join(ROOT, "conformance", "fixtures", "video", "shimmer-texture.mkv"),
     "image.organize.deduplicate": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),

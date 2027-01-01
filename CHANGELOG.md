@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
+- Take the subtitles out of a video as an SRT, WebVTT or ASS file.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
 - Fading and trimming MP3 and AAC recordings that do not store their length work. Before, a fade-out could silence the last seconds or do nothing, and a trim near the end could be refused.
 - OGG conversion and extraction keep sample rates through 50 kHz. Higher rates such as 96 kHz now convert at 48 kHz.

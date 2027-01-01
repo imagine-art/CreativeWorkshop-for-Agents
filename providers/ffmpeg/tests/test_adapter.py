@@ -6824,5 +6824,159 @@ class PercentInFolderNameTests(VideoFixture):
         self.assertEqual(path % 7, os.path.join("/tmp", "100% done %d", "frame_0007.png"))
 
 
+class SubtitleExtractTests(VideoFixture):
+    """Subtitles inside a video come out as a file, with the words and times they have in the video."""
+    WORDS = ("1\n00:00:00,200 --> 00:00:01,200\nHello <i>there</i> & 3 < 4\n\n"
+             "2\n00:00:01,400 --> 00:00:02,800\n{line} one\n\u06cc\u06c1 \u0627\u06c1\u0645 \u06c1\u06d2\n\n")
+
+    def video(self, name, *tracks, late=0, extra=()):
+        """Three seconds of picture with one subtitle track for each (codec, text, marks)."""
+        inputs, maps = [], ["-map", "0"]
+        for n, (codec, text, marks) in enumerate(tracks):
+            path = os.path.join(self.dir, f"{name}-{n}{'.ass' if text.startswith('[Script') else '.srt'}")
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            inputs += ["-i", path]
+            maps += ["-map", str(n + 1), f"-c:s:{n}", codec, f"-disposition:s:{n}", marks.get("flags", "0")]
+            maps += [arg for key in ("language", "title") if key in marks for arg in (f"-metadata:s:s:{n}", f"{key}={marks[key]}")]
+        return self.clip(name, *(["-itsoffset", str(late)] if late else []), "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=3",
+                         *inputs, *maps, *extra)
+
+    def take(self, path, **settings):
+        folder = tempfile.mkdtemp(dir=self.dir)
+        output = adapter.invoke({"capability": "video.subtitle.extract", "inputs": {"video": {"path": path}},
+                                 "settings": {"language": "", "track": 0, "format": "srt", **settings}, "output_dir": folder})["outputs"]["subtitle"]
+        self.assertEqual(os.listdir(folder), [os.path.basename(output["path"])])
+        with open(output["path"], encoding="utf-8", newline="") as f:
+            return f.read(), output["props"]
+
+    def refused(self, path, **settings):
+        with self.assertRaises(adapter.Stop) as stop:
+            self.take(path, **settings)
+        return stop.exception
+
+    def test_words_and_times_come_out_as_they_went_in(self):
+        for name, codec in (("a.mkv", "srt"), ("a.mp4", "mov_text"), ("a.mov", "mov_text"), ("a.webm", "webvtt")):
+            with self.subTest(name):
+                text, props = self.take(self.video(name, (codec, self.WORDS, {"language": "eng"})))
+                self.assertEqual(text.strip(), self.WORDS.strip())
+                self.assertEqual(props, {"format": "srt", "track": 1, "language": "eng", "captions": 2})
+
+    def test_writes_each_format(self):
+        path = self.video("a.mkv", ("srt", self.WORDS, {}))
+        text, _ = self.take(path, format="vtt")
+        self.assertTrue(text.startswith("WEBVTT"))
+        self.assertIn("<i>there</i> &amp; 3 &lt; 4", text)
+        self.assertIn(r"Hello {\i1}there{\i0} & 3 < 4", self.take(path, format="ass")[0])
+
+    def test_styled_subtitles_keep_their_look_as_ass(self):
+        styled = ("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, Alignment\n"
+                  "Style: Sign,Georgia,31,&H0000FFFF,8\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                  "Dialogue: 0,0:00:00.50,0:00:01.50,Sign,,0,0,0,,{\\pos(9,9)}Open\n")
+        path = self.video("a.mkv", ("ass", styled, {}))
+        text, props = self.take(path, format="ass")
+        self.assertIn("Style: Sign,Georgia,31,&H0000FFFF,8", text)
+        self.assertRegex(text, r"Dialogue: 0,0:00:00.50,0:00:01.50,Sign,.*\{\\pos\(9,9\)\}Open")
+        self.assertEqual(props["captions"], 1)
+        self.assertIn("Open", self.take(path)[0])
+
+    def test_caption_count_matches_the_saved_file_after_converting_ass(self):
+        styled = ("[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                  "Dialogue: 0,0:00:00.00,0:00:00.80,Default,,0,0,0,,First\n"
+                  "Dialogue: 0,0:00:01.00,0:00:01.80,Default,,0,0,0,,{\\p1}m 0 0 l 5 5{\\p0}\n"
+                  "Dialogue: 0,0:00:02.00,0:00:02.80,Default,,0,0,0,,Last\n")
+        path = self.video("drawing.mkv", ("ass", styled, {}))
+        for fmt in ("srt", "vtt"):
+            with self.subTest(format=fmt):
+                text, props = self.take(path, format=fmt)
+                self.assertIn("First", text)
+                self.assertIn("Last", text)
+                self.assertEqual(props["captions"], text.count("-->"))
+        self.assertEqual(self.take(path, format="ass")[1]["captions"], 3)
+
+    def test_takes_the_track_with_all_the_words_unless_told_otherwise(self):
+        def words(text):
+            return f"1\n00:00:00,200 --> 00:00:01,200\n{text}\n"
+        path = self.video("a.mkv", ("srt", words("signs"), {"language": "eng", "flags": "default+forced"}),
+                          ("srt", words("sounds"), {"language": "eng", "flags": "hearing_impaired", "title": "English SDH"}),
+                          ("srt", words("full"), {"language": "eng"}), ("srt", words("urdu"), {"language": "urd"}))
+        text, props = self.take(path)
+        self.assertIn("full", text)
+        self.assertEqual(props["warnings"], ['took subtitle track 3 (eng). The video also has 1 (eng, forced), 2 (eng, hearing impaired, "English SDH"), '
+                                             "4 (urd). Choose one with track"])
+        for code in ("urd", "ur", "UR-PK"):
+            text, props = self.take(path, language=code)
+            self.assertEqual(("urdu" in text, props["track"], "warnings" in props), (True, 4, False))
+        text, props = self.take(path, track=2, language="urd")
+        self.assertEqual(("sounds" in text, "warnings" in props), (True, False))
+        self.assertIn('4 (urd). Choose one with track', self.refused(path, language="fra").fix)
+        self.assertIn("no subtitle track 5", str(self.refused(path, track=5)))
+
+    def test_malayalam_and_kannada_tracks_match_both_language_codes(self):
+        for short, stored in (("ml", "mal"), ("kn", "kan")):
+            with self.subTest(language=stored):
+                path = self.video(stored + ".mkv", ("srt", self.WORDS, {"language": "eng"}),
+                                  ("srt", self.WORDS, {"language": stored}))
+                for code in (short, stored):
+                    _, props = self.take(path, language=code)
+                    self.assertEqual((props["track"], props["language"], props["captions"]), (2, stored, 2))
+
+    def test_a_language_with_two_codes_is_found_by_each(self):
+        path = self.video("a.mkv", ("srt", self.WORDS, {"language": "ger"}))
+        for code in ("ger", "deu", "de"):
+            self.assertEqual(self.take(path, language=code)[1]["track"], 1)
+
+    def test_every_language_code_finds_its_track_in_a_real_file(self):
+        self.assertEqual(sum(len(code) == 2 for code in adapter.LANGUAGES), 183)        # all that ISO 639-1 has
+        names = sorted(set(adapter.LANGUAGES.values()))
+        other = {main: code for code, main in adapter.LANGUAGES.items() if len(code) == 3}      # such as ger for deu
+        words = os.path.join(self.dir, "words.srt")
+        with open(words, "w", encoding="utf-8") as f:
+            f.write(self.WORDS)
+        for name, codec, stored in (("a.mkv", "srt", names), ("b.mkv", "srt", [other.get(main, main) for main in names]), ("a.mp4", "mov_text", names)):
+            marks = [arg for n, code in enumerate(stored) for arg in ("-map", "1", f"-metadata:s:s:{n}", f"language={code}")]
+            path = self.clip(name, "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=3", "-i", words, "-map", "0", *marks, "-c:s", codec)
+            tracks = adapter._tracks(path)["subtitles"]
+            self.assertEqual([track["language"] for track in tracks], stored)
+            for code, main in adapter.LANGUAGES.items():
+                with self.subTest(file=name, code=code):
+                    self.assertEqual(adapter._pick_subtitles(tracks, code, 0)[0], names.index(main) + 1)
+
+    def test_times_fit_a_video_whose_clock_starts_late(self):
+        words = "".join(f"{n}\n00:00:0{a},000 --> 00:00:0{b},500\n{word}\n\n" for n, a, b, word in ((1, 0, 0, "gone"), (2, 1, 2, "cut"), (3, 3, 4, "whole")))
+        path = self.video("a.mkv", ("srt", words, {}), late=2)
+        self.assertEqual(self.take(path)[0].strip(), "1\n00:00:00,000 --> 00:00:00,500\ncut\n\n2\n00:00:01,000 --> 00:00:02,500\nwhole")
+        self.assertRegex(self.take(path, format="ass")[0], r"(?s)Dialogue: \d,0:00:00.00,0:00:00.50.*cut.*Dialogue: \d,0:00:01.00,0:00:02.50.*whole")
+        web = self.clip("a.webm", "-copyts", "-i", path, "-map", "0", "-c:v", "libvpx", "-c:s", "webvtt", "-avoid_negative_ts", "disabled")
+        self.assertRegex(self.take(web, format="vtt")[0], r"(?s)^WEBVTT\s+00:00.000 --> 00:00.500\ncut\s+00:01.000 --> 00:02.500\nwhole")
+        styled = self.clip("b.mkv", "-copyts", "-i", path, "-map", "0", "-c", "copy", "-c:s", "ass", "-avoid_negative_ts", "disabled")
+        text = self.take(styled, format="ass")[0]
+        self.assertRegex(text, r"(?s)0:00:00.00,0:00:00.50.*cut.*0:00:01.00,0:00:02.50.*whole")
+        self.assertNotIn("gone", text)
+
+    def test_explains_what_it_cannot_give(self):
+        silent = self.refused(self.clip("a.mp4", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=1"))
+        self.assertEqual(silent.code, "video.no-subtitles")
+        self.assertIn("video.subtitle.generate", silent.fix)
+        source = self.video("b.mkv", ("srt", self.WORDS, {"language": "eng"}))
+        track = {**adapter._tracks(source)["subtitles"][0], "codec": "hdmv_pgs_subtitle"}
+        for codec, code in (("hdmv_pgs_subtitle", "video.picture-subtitles"), ("arib_caption", "video.unreadable-subtitles")):
+            tracks = {"picture": "0:V:0", "sound": [], "subtitles": [{**track, "codec": codec}]}
+            with patch.object(adapter, "_tracks", return_value=tracks), \
+                    patch.object(adapter, "_readable_codecs", return_value=frozenset({"hdmv_pgs_subtitle"})):
+                self.assertEqual(self.refused(source).code, code)
+
+    def test_the_result_goes_back_into_a_video(self):
+        text, _ = self.take(self.video("a.mp4", ("mov_text", self.WORDS, {})))
+        words = os.path.join(self.dir, "edited.srt")
+        with open(words, "w", encoding="utf-8") as f:
+            f.write(text.replace("one", "two"))
+        made = adapter.invoke({"capability": "video.subtitle.add-track", "settings": {"format": "mkv", "language": "eng"}, "output_dir": self.dir,
+                               "inputs": {"video": {"path": self.clip("c.mp4", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=3")},
+                                          "subtitle": {"path": words}}})["outputs"]["video"]["path"]
+        self.assertIn("two", self.take(made)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

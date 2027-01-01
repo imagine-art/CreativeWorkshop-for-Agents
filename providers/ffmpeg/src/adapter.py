@@ -5,6 +5,7 @@ Knows only FFmpeg and the protocol; knows nothing about the rest of CreativeWork
 """
 import functools
 import html
+import itertools
 import json
 import math
 import os
@@ -356,11 +357,16 @@ def _tracks(path):
     """The sound and subtitle tracks that belong to the first picture. A TV recording can hold other channels too."""
     text = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True,
                           encoding="utf-8", errors="replace").stderr
-    channel, home, found = None, None, []
+    channel, home, found, latest = None, None, [], None
     for line in text.splitlines():
+        title = re.match(r"\s+title\s*: (.*\S)", line)
+        if title and latest:
+            latest["title"] = title[1]
         if re.match(r"\s*(?:Program \d+|No Program)", line):
             channel = line.strip()
         track = TRACK.match(line)
+        if "Stream #" in line:
+            latest = None
         if not track:
             continue
         index, language, kind, codec, rest = track.groups()
@@ -368,8 +374,9 @@ def _tracks(path):
             if home is None and "(attached pic)" not in rest:
                 home = (channel,)
             continue
-        found.append({"index": int(index), "language": language, "kind": kind, "codec": codec, "channel": channel,
-                      "flags": [flag.replace(" ", "_") for flag in TRACK_FLAGS if f"({flag})" in rest]})
+        latest = {"index": int(index), "language": language, "kind": kind, "codec": codec, "channel": channel, "title": "",
+                  "flags": [flag.replace(" ", "_") for flag in TRACK_FLAGS if f"({flag})" in rest]}
+        found.append(latest)
     ours = [track for track in found if home is None or track["channel"] == home[0]]
     return {"picture": "0:V:0" if home else "0:v:0", "sound": [t for t in ours if t["kind"] == "Audio"],
             "subtitles": [t for t in ours if t["kind"] == "Subtitle"]}
@@ -4150,6 +4157,133 @@ def video_composite_titles(inp, s, out_dir, titles=None, font=None):
     return {"video": made}
 
 
+# Files name a language in two letters or three, and some languages have two codes of three letters.
+# These are all the pairs of ISO 639-1 and ISO 639-2.
+LANGUAGES = {
+    "aa": "aar", "ab": "abk", "ae": "ave", "af": "afr", "ak": "aka", "am": "amh", "an": "arg", "ar": "ara", "as": "asm", "av": "ava",
+    "ay": "aym", "az": "aze", "ba": "bak", "be": "bel", "bg": "bul", "bi": "bis", "bm": "bam", "bn": "ben", "bo": "bod", "br": "bre",
+    "bs": "bos", "ca": "cat", "ce": "che", "ch": "cha", "co": "cos", "cr": "cre", "cs": "ces", "cu": "chu", "cv": "chv", "cy": "cym",
+    "da": "dan", "de": "deu", "dv": "div", "dz": "dzo", "ee": "ewe", "el": "ell", "en": "eng", "eo": "epo", "es": "spa", "et": "est",
+    "eu": "eus", "fa": "fas", "ff": "ful", "fi": "fin", "fj": "fij", "fo": "fao", "fr": "fra", "fy": "fry", "ga": "gle", "gd": "gla",
+    "gl": "glg", "gn": "grn", "gu": "guj", "gv": "glv", "ha": "hau", "he": "heb", "hi": "hin", "ho": "hmo", "hr": "hrv", "ht": "hat",
+    "hu": "hun", "hy": "hye", "hz": "her", "ia": "ina", "id": "ind", "ie": "ile", "ig": "ibo", "ii": "iii", "ik": "ipk", "io": "ido",
+    "is": "isl", "it": "ita", "iu": "iku", "ja": "jpn", "jv": "jav", "ka": "kat", "kg": "kon", "ki": "kik", "kj": "kua", "kk": "kaz",
+    "kl": "kal", "km": "khm", "kn": "kan", "ko": "kor", "kr": "kau", "ks": "kas", "ku": "kur", "kv": "kom", "kw": "cor", "ky": "kir",
+    "la": "lat", "lb": "ltz", "lg": "lug", "li": "lim", "ln": "lin", "lo": "lao", "lt": "lit", "lu": "lub", "lv": "lav", "mg": "mlg",
+    "mh": "mah", "mi": "mri", "mk": "mkd", "ml": "mal", "mn": "mon", "mr": "mar", "ms": "msa", "mt": "mlt", "my": "mya", "na": "nau",
+    "nb": "nob", "nd": "nde", "ne": "nep", "ng": "ndo", "nl": "nld", "nn": "nno", "no": "nor", "nr": "nbl", "nv": "nav", "ny": "nya",
+    "oc": "oci", "oj": "oji", "om": "orm", "or": "ori", "os": "oss", "pa": "pan", "pi": "pli", "pl": "pol", "ps": "pus", "pt": "por",
+    "qu": "que", "rm": "roh", "rn": "run", "ro": "ron", "ru": "rus", "rw": "kin", "sa": "san", "sc": "srd", "sd": "snd", "se": "sme",
+    "sg": "sag", "si": "sin", "sk": "slk", "sl": "slv", "sm": "smo", "sn": "sna", "so": "som", "sq": "sqi", "sr": "srp", "ss": "ssw",
+    "st": "sot", "su": "sun", "sv": "swe", "sw": "swa", "ta": "tam", "te": "tel", "tg": "tgk", "th": "tha", "ti": "tir", "tk": "tuk",
+    "tl": "tgl", "tn": "tsn", "to": "ton", "tr": "tur", "ts": "tso", "tt": "tat", "tw": "twi", "ty": "tah", "ug": "uig", "uk": "ukr",
+    "ur": "urd", "uz": "uzb", "ve": "ven", "vi": "vie", "vo": "vol", "wa": "wln", "wo": "wol", "xh": "xho", "yi": "yid", "yo": "yor",
+    "za": "zha", "zh": "zho", "zu": "zul", "alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "chi": "zho", "cze": "ces", "dut": "nld",
+    "fre": "fra", "geo": "kat", "ger": "deu", "gre": "ell", "ice": "isl", "mac": "mkd", "mao": "mri", "may": "msa", "per": "fas",
+    "rum": "ron", "slo": "slk", "tib": "bod", "wel": "cym",
+}
+
+
+def _language(code):
+    code = re.split("[-_]", (code or "und").strip().lower())[0]
+    return LANGUAGES.get(code, code)
+
+
+def _name_subtitles(number, track):
+    facts = [track["language"] or "no language", *(flag.replace("_", " ") for flag in track["flags"] if flag != "default")]
+    facts += ["pictures, not text"] * (track["codec"] in PICTURE_SUBTITLES) + [f'"{track["title"]}"'] * bool(track["title"])
+    return f"{number} ({', '.join(facts)})"
+
+
+def _pick_subtitles(tracks, language, number):
+    """The track the person means, and its number. Without a choice, the one with all the words in it."""
+    numbered = list(enumerate(tracks, 1))
+    listed = "the video has: " + ", ".join(_name_subtitles(n, track) for n, track in numbered)
+    if number:
+        if number > len(tracks):
+            raise Stop("video.no-such-subtitles", f"there is no subtitle track {number}", listed)
+        return numbered[number - 1]
+    if language:
+        numbered = [(n, track) for n, track in numbered if _language(track["language"]) == _language(language)]
+        if not numbered:
+            raise Stop("video.no-such-subtitles", f"no subtitle track is marked as {language}", f"{listed}. Choose one with track")
+
+    def rank(item):
+        track = item[1]
+        some_lines = "forced" in track["flags"] or re.search(r"\b(forced|signs)\b", track["title"], re.IGNORECASE)
+        return (track["codec"] in PICTURE_SUBTITLES, bool(some_lines), "comment" in track["flags"],
+                "default" not in track["flags"], "hearing_impaired" in track["flags"], item[0])
+    return min(numbered, key=rank)
+
+
+def _from_the_start(text, ext):
+    """Captions that begin before the picture does get a time below zero, which no player reads."""
+    clock = r"(-?\d+:[-\d:.,]*\d)"
+    if ext == ".ass":
+        cue = re.compile(rf"^(Dialogue:[^,]*,){clock}(,){clock}(,.*\n?)", re.MULTILINE)
+    else:
+        cue = re.compile(rf"^((?:[^\n]+\n)?){clock}( --> ){clock}((?:.*\n?)(?:.+\n?)*\n*)", re.MULTILINE)
+
+    numbers, zero = itertools.count(1), {".srt": "00:00:00,000", ".vtt": "00:00.000", ".ass": "0:00:00.00"}[ext]
+
+    def fix(found):
+        before, start, between, end, rest = found.groups()
+        if "-" in end or not end.strip("0:.,"):
+            return ""
+        if ext == ".srt":
+            before = f"{next(numbers)}\n"
+        return before + (zero if "-" in start else start) + between + end + rest
+    return cue.sub(fix, text)
+
+
+def _caption_count(text, fmt):
+    if fmt == "ass":
+        return sum(line.startswith("Dialogue:") for line in text.splitlines())
+    return sum(1 for line in text.splitlines() if CUE_TIMES.match(line))
+
+
+def video_subtitle_extract(inp, s, out_dir):
+    fmt = s.get("format", "srt")
+    tracks = _tracks(inp)["subtitles"]
+    if not tracks:
+        raise Stop("video.no-subtitles", "this video has no subtitle track",
+                   "words you can see all the time are part of the picture. To make subtitles from the speech, use video.subtitle.generate")
+    number, track = _pick_subtitles(tracks, str(s.get("language") or ""), int(s.get("track") or 0))
+    if track["codec"] in PICTURE_SUBTITLES:
+        raise Stop("video.picture-subtitles", f"subtitle track {_name_subtitles(number, track)} holds pictures of words, as on a DVD or Blu-ray",
+                   "to make subtitles from the speech instead, use video.subtitle.generate")
+    if track["codec"] not in _readable_codecs():
+        raise Stop("video.unreadable-subtitles", f"subtitle track {_name_subtitles(number, track)} is in a format that cannot be read",
+                   "to make subtitles from the speech instead, use video.subtitle.generate")
+    # Take the track as it is where a file can hold it. FFmpeg changes some characters when it translates.
+    ext, codec = {"subrip": (".srt", "copy"), "webvtt": (".vtt", "copy"), "ass": (".ass", "copy")}.get(track["codec"], (".srt", "srt"))
+    out = os.path.join(out_dir, f"subtitles.{fmt}")
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        raw = os.path.join(stage, "track" + ext)
+        _run(["-i", inp, "-map", f"0:{track['index']}", "-c:s", codec, "-avoid_negative_ts", "disabled", raw])
+        text = _from_the_start(_read_subtitles(raw), ext)
+        count = _caption_count(text, ext[1:])
+        if count:
+            with open(raw, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            if ext != "." + fmt:
+                # An ASS drawing can disappear when saved as plain text. Count what the reader receives.
+                raw = video_subtitle_convert(raw, {"format": fmt}, stage)["subtitle"]["path"]
+                count = _caption_count(_read_subtitles(raw), fmt)
+        if not count:
+            raise Stop("video.no-subtitles", f"subtitle track {_name_subtitles(number, track)} has no captions in {fmt.upper()}",
+                       "choose another track, or use ASS to keep drawings")
+        os.replace(raw, out)
+    props = {"format": fmt, "track": number, "language": track["language"] or "und", "captions": count}
+    asked = s.get("language")
+    others = [_name_subtitles(n, other) for n, other in enumerate(tracks, 1)
+              if n != number and (not asked or _language(other["language"]) == _language(asked))]
+    if others and not s.get("track"):
+        props["warnings"] = [f"took subtitle track {_name_subtitles(number, track)}. The video also has {', '.join(others)}. "
+                             "Choose one with track"]
+    return {"subtitle": {"path": out, "format": fmt, "props": props}}
+
+
 def video_subtitle_sync(inp, s, out_dir, video=None):
     if not video:
         raise ValueError("give the video whose soundtrack the captions should follow")
@@ -5652,6 +5786,7 @@ HANDLERS = {
     "video.subtitle.burn-in": ("video", video_subtitle_burn_in),
     "video.subtitle.convert": ("subtitle", video_subtitle_convert),
     "video.subtitle.make-readable": ("subtitle", video_subtitle_make_readable),
+    "video.subtitle.extract": ("video", video_subtitle_extract),
     "video.subtitle.sync": ("subtitle", video_subtitle_sync),
     "video.timeline.apply-edit-blueprint": ("video", video_timeline_apply_edit_blueprint),
     "video.timeline.auto-clip": ("video", video_timeline_auto_clip),
