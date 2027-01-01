@@ -76,6 +76,12 @@ def cut_off_jpeg(path, out):
     return out
 
 class SlideshowPlanTests(unittest.TestCase):
+    def test_duplicate_beats_do_not_change_picture_order_or_end_time(self):
+        options = dict(fps=10, seconds=1, first=2, every=2)
+        runs = slideshow.plan(3, beats=[1, 1, 2, 3, 3, 4, 4], **options)
+        self.assertEqual(runs, [(0, 20), (1, 20), (2, 10)])
+        self.assertEqual(slideshow.plan(2, beats=[0, 0], fps=10, seconds=2), [(0, 20)])
+
     def test_beats_are_rounded_one_by_one_so_a_long_song_does_not_drift(self):
         beats = [n * 0.3013 for n in range(1, 600)]
         runs = slideshow.plan(3, fps=30, seconds=1, beats=beats, music=200)
@@ -91,11 +97,11 @@ class SlideshowPlanTests(unittest.TestCase):
 
 
 class ChartRaceTests(unittest.TestCase):
-    def table(self, text):
+    def table(self, text, encoding="utf-8"):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         path = os.path.join(folder, "table.csv")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding=encoding, newline="") as f:
             f.write(text)
         return path
 
@@ -103,9 +109,69 @@ class ChartRaceTests(unittest.TestCase):
         names, moments, rows = chart_race.read_table(self.table('Year,A,B\n2021,"1,200",\n2022,,5\n'))
         self.assertEqual((names, moments, rows), (["A", "B"], ["2021", "2022"], [[1200.0, 0.0], [1200.0, 5.0]]))
 
+    def test_literal_inches_and_multiline_column_names(self):
+        for header, expected in [('40";50", flat', ['40"', '50", flat']),
+                                 ('"A, B, C,\nD";Total', ["A, B, C,\nD", "Total"])]:
+            with self.subTest(header=header):
+                text = f"Year;{header}\n2024;1;2\n2025;3;4\n"
+                names, _, rows = chart_race.read_table(self.table(text))
+                self.assertEqual(names, expected)
+                self.assertEqual(rows, [[1, 2], [3, 4]])
+
+    def test_multiline_headings_render_as_one_line(self):
+        for line_break in ("\r\n", "\r", "\n"):
+            with self.subTest(line_break=line_break):
+                text = f'Year,"North{line_break}East",West\r\n2024,1,2\r\n2025,3,4\r\n'
+                table = chart_race.read_table(self.table(text))
+                drawing, _ = chart_race.script(*table, width=640, height=360, fps=10)
+                self.assertIn("North East\n", drawing)
+                self.assertNotIn("\r", drawing)
+
+    def test_unquoted_punctuation_that_does_not_recur_in_the_rows(self):
+        for sep, label in [(";", "North, East, West, South"), (",", "A;B;C;D"), ("\t", "A,B,C,D")]:
+            with self.subTest(separator=sep):
+                text = f'Year{sep}{label}{sep}Total\n2024{sep}1{sep}2\n2025{sep}3{sep}4\n'
+                names, _, rows = chart_race.read_table(self.table(text))
+                self.assertEqual(names, [label, "Total"])
+                self.assertEqual(rows, [[1, 2], [3, 4]])
+
+    def test_quoted_punctuation_does_not_choose_the_table_separator(self):
+        for sep, label in ((";", "North, East, West, South"), ("\t", "A,B,C"), (",", "A;B;C;D")):
+            text = f'\nYear{sep}"{label}"{sep}Total\n2024{sep}1{sep}2\n2025{sep}3{sep}4\n'
+            names, _, rows = chart_race.read_table(self.table(text))
+            self.assertEqual(names, [label, "Total"])
+            self.assertEqual(rows, [[1, 2], [3, 4]])
+
+    def test_decimal_commas_can_tie_the_number_of_column_separators(self):
+        for ending in ("\n", "\r\n", "\r"):
+            with self.subTest(ending=ending):
+                text = ending.join(["Time;Sales, North, 1;South", '"2026; Q1";1,5;2,5', "2027;3,5;4,5"])
+                names, periods, rows = chart_race.read_table(self.table(text))
+                self.assertEqual(names, ["Sales, North, 1", "South"])
+                self.assertEqual(periods, ["2026; Q1", "2027"])
+                self.assertEqual(rows, [[1.5, 2.5], [3.5, 4.5]])
+
+    def test_semicolons_in_the_first_column_do_not_change_a_comma_table(self):
+        text = "Time;Month;Day,A,B\n2026;2;6,1,2\n2027;3;5,3,4\n"
+        names, periods, rows = chart_race.read_table(self.table(text))
+        self.assertEqual((names, periods, rows), (["A", "B"], ["2026;2;6", "2027;3;5"], [[1, 2], [3, 4]]))
+
     def test_semicolon_tables_are_read(self):
         names, _, rows = chart_race.read_table(self.table("Year;A;B\n1;2;3\n2;4;5\n"))
         self.assertEqual((names, rows), (["A", "B"], [[2.0, 3.0], [4.0, 5.0]]))
+
+    def test_tables_saved_as_unicode_text_are_read(self):
+        for encoding in ("utf-8-sig", "utf-16"):        # utf-16 with tabs is what Excel calls Unicode Text
+            with self.subTest(encoding=encoding):
+                names, moments, rows = chart_race.read_table(self.table("Year\tZ\u00fcrich\tB\n1\t2\t3\n2\t4\t5\n", encoding))
+                self.assertEqual((names, moments, rows), (["Z\u00fcrich", "B"], ["1", "2"], [[2.0, 3.0], [4.0, 5.0]]))
+        for encoding in ("cp1252", "utf-16"):
+            path = self.table("Year,Z\u00fcrich,B\n1,2,3\n2,4,5\n", encoding)
+            if encoding == "utf-16":
+                with open(path, "ab") as f:
+                    f.write(b"\0")                      # half a letter: the file was cut off
+            with self.subTest(damaged=encoding), self.assertRaisesRegex(ValueError, "save it as CSV UTF-8"):
+                chart_race.read_table(path)
 
     def test_comma_decimals_require_valid_thousands_groups(self):
         _, _, rows = chart_race.read_table(self.table("Year;A;B\n2020;1.234.567,8;0,25\n2021;2,1;3\n"))
@@ -5358,6 +5424,28 @@ class AssDrawingTests(unittest.TestCase):
                 self.assertEqual(f.read().count("m 0 0"), 2)        # ASS can draw them, so they stay
 
 
+class SubtitleClockTests(unittest.TestCase):
+    def test_shift_preserves_indentation_and_byte_order_mark(self):
+        for prefix in ["\u00a0", "\u2003", " \ufeff", "\ufeff  ", "\t"]:
+            with self.subTest(prefix=prefix):
+                line = prefix + "00:01.500 --> 00:02.500"
+                self.assertEqual(subtitle_sync.read_cues(line), [(1.5, 2.5)])
+                self.assertEqual(subtitle_sync.shift_text(line, 1, 2), prefix + "00:03.500 --> 00:04.500")
+
+    def test_timing_example_in_caption_is_not_a_cue(self):
+        caption = "Example: 00:10.000 --> 00:20.000"
+        text = "WEBVTT\n\n00:01.000 --> 00:02.000 align:start\n" + caption
+        self.assertEqual(subtitle_sync.read_cues(text), [(1, 2)])
+        self.assertEqual(subtitle_sync.shift_text(text, 1, 2),
+                         "WEBVTT\n\n00:03.000 --> 00:04.000 align:start\n" + caption)
+
+    def test_ass_dialogue_with_an_arrow_moves_only_its_event_times(self):
+        line = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,10:00.000 --> 20:00.000"
+        self.assertEqual(subtitle_sync.read_cues(line), [(1, 2)])
+        self.assertEqual(subtitle_sync.shift_text(line, 1, 1),
+                         line.replace("01.00,0:00:02.00", "02.00,0:00:03.00"))
+
+
 class SubtitleSyncTests(unittest.TestCase):
     """Captions that arrive late, early, or drift are put back on the speech."""
 
@@ -6286,6 +6374,58 @@ class GreenScreenTests(VideoFixture):
         with self.assertRaisesRegex(adapter.Stop, "close to gray"):
             self.key(plain, {"color": "#808080"})
 
+    def test_a_background_video_with_no_decodable_frame_is_refused_quickly(self):
+        scene = self.clip("faststart.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=3",
+                          "-pix_fmt", "yuv420p", "-movflags", "+faststart")
+        broken = os.path.join(self.dir, "broken.mp4")
+        with open(scene, "rb") as source, open(broken, "wb") as target:
+            target.write(source.read(3000))
+        self.assertTrue(adapter._probe(broken)["has_video"])     # the header looks fine
+        start = time.time()
+        with self.assertRaises(adapter.Stop) as caught:
+            self.key(self.filmed(), background=broken)
+        self.assertEqual(caught.exception.code, "video.no-background")
+        self.assertIn("no picture can be decoded", str(caught.exception))
+        self.assertTrue(caught.exception.fix)
+        self.assertLess(time.time() - start, 15)
+
+    def test_a_background_that_cannot_be_probed_in_time_is_refused(self):
+        scene = self.clip("slow.mp4", "-f", "lavfi", "-i", "color=0x4040c0:s=64x64:d=0.4:r=25")
+        with patch.object(adapter.subprocess, "run", side_effect=subprocess.TimeoutExpired("ffmpeg", 30)):
+            with self.assertRaises(adapter.Stop) as caught:
+                adapter._loopable_background(scene)
+        self.assertEqual(caught.exception.code, "video.no-background")
+        self.assertIn("no picture can be decoded", str(caught.exception))
+
+    def test_the_last_progress_count_is_the_decoded_frame_count(self):
+        self.assertEqual(adapter._progress_frame_count(""), 0)
+        self.assertEqual(adapter._progress_frame_count("frame=0\nprogress=end\n"), 0)
+        progress = ("frame=0\nfps=0.0\nprogress=continue\n"
+                    "frame=1\nfps=25.0\nprogress=continue\n"
+                    "frame=1\nprogress=end\n")
+        self.assertEqual(adapter._progress_frame_count(progress), 1)
+        self.assertEqual(adapter._progress_frame_count("frame=  12 \n"), 12)
+
+    def test_stderr_text_and_an_early_zero_do_not_decide_the_background(self):
+        # A title or an intermediate stats line in stderr can contain frame=1 while no frame decoded.
+        spoofed = subprocess.CompletedProcess(
+            ["ffmpeg"], 0, stdout="frame=0\nprogress=end\n",
+            stderr="title=frame=1\nframe=1\rframe=0\n")
+        with patch.object(adapter.subprocess, "run", return_value=spoofed) as run:
+            with self.assertRaises(adapter.Stop) as caught:
+                adapter._loopable_background("spoofed.mp4")
+        self.assertEqual(caught.exception.code, "video.no-background")
+        command = run.call_args.args[0]
+        self.assertIn("-progress", command)
+        self.assertEqual(command[command.index("-progress") + 1], "pipe:1")
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+        # Progress reports zero first and the decoded frame only in its final block: that background is readable.
+        recovered = subprocess.CompletedProcess(
+            ["ffmpeg"], 0, stdout="frame=0\nprogress=continue\nframe=1\nprogress=end\n", stderr="")
+        with patch.object(adapter.subprocess, "run", return_value=recovered):
+            adapter._loopable_background("recovered.mp4")
+
 
 class BeforeAfterTests(VideoFixture):
     """The first version is red, the second blue, so each point shows which of them is seen."""
@@ -6393,7 +6533,7 @@ class BeforeAfterTests(VideoFixture):
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_time_slice import TimeSliceTests  # noqa: E402, F401
+from test_time_slice import FeatherTests, TimeSliceTests  # noqa: E402, F401
 
 class PercentInFolderNameTests(VideoFixture):
     """FFmpeg reads %d and the like in a path as part of a numbering, also in the folder's name."""
