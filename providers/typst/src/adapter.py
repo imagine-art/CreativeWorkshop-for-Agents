@@ -48,6 +48,8 @@ def _read_text(path):
     """The text of a file. PowerShell and Notepad also save UTF-16, and older programs Windows-1252."""
     with open(path, "rb") as f:
         data = f.read()
+    if data.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")):      # Excel or Word: else its bytes are read as words
+        raise ValueError("this is an office file and not plain text. Save a sheet as CSV UTF-8 first")
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return data.decode("utf-16")
     try:
