@@ -26,6 +26,7 @@ scene,shot,picture,action,dialogue,camera,seconds
   top of the page shows the running time.
 - Every other column, such as `camera`, `sound` or `lens`, is printed below the picture under its own name.
 - Headings such as `image`, `description` and `duration` are understood too. The columns can stand in any order.
+  A `time` column next to a `duration` is taken as the start of the shot and printed as it is.
 
 Without a shot list, the pictures are only numbered.
 

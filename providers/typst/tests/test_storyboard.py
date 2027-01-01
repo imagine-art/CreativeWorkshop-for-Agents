@@ -76,6 +76,13 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual([first["picture"], third["picture"]], ["picture0001.png", "picture0000.png"])
         self.assertEqual((board["running"], made["props"]["seconds"]), ("Running time 1:10.5", 70.5))
 
+    def test_a_start_time_is_not_taken_for_the_length(self):
+        for text in ("shot,time,duration\n1,0:00,4\n2,0:04,3", "shot,duration,time\n1,4,0:00\n2,3,0:04"):
+            shots, columns = boards.read_shots(text)
+            self.assertEqual([shot["length"] for shot in shots], [4, 3])
+            self.assertEqual(([shot["time"] for shot in shots], sorted(columns)), (["0:00", "0:04"], ["seconds", "shot", "time"]))
+        self.assertEqual([shot["length"] for shot in boards.read_shots("shot,time\n1,4")[0]], [4])
+
     def test_a_missing_length_gives_no_wrong_times(self):
         made, board = self.make(["1.png", "2.png"], "shot,seconds\n1,3\n2,\n")
         self.assertEqual([shot["time"] for shot in board["shots"]], ["3 s", ""])

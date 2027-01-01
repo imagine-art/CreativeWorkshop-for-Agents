@@ -14,9 +14,10 @@ import typst
 MOST_BYTES = 400_000_000
 MOST_SHOTS = 1000
 SHAPES = {"16:9": 16 / 9, "9:16": 9 / 16, "4:3": 4 / 3, "1:1": 1, "4:5": 4 / 5, "1.85:1": 1.85, "2.39:1": 2.39}
-# What a column is called in the lists that people already have. Every other column is printed under its own name.
+# What a column is called in the lists that people already have. Every other column is printed under its own name. When a list
+# has several of these, the first one here counts: next to a duration, time is when the shot begins.
 KNOWN = {"picture": "picture image file filename panel frame photo", "scene": "scene sc", "shot": "shot no number # nr",
-         "seconds": "seconds duration time length secs sec", "action": "action description notes note what"}
+         "seconds": "seconds duration length secs sec time", "action": "action description notes note what"}
 
 
 class Stop(ValueError):
@@ -80,11 +81,11 @@ def read_shots(text):
     first = text.split("\n", 1)[0]
     rows = list(csv.reader(io.StringIO(text), delimiter=max(",;\t", key=re.sub(r'"[^"]*"', "", first).count)))
     heads, known = [cell.strip() for cell in rows[0]], {}
-    for n, head in enumerate(heads):
-        plain = re.sub(r"\s*\(.*\)$|[.:]$", "", head).strip().lower()
-        for name, words in KNOWN.items():
-            if plain in words.split() and (name not in known or plain == name):
-                known[name] = n
+    plain = [re.sub(r"\s*\(.*\)$|[.:]$", "", head).strip().lower() for head in heads]
+    for name, words in KNOWN.items():
+        found = next((word for word in words.split() if word in plain), None)
+        if found:
+            known[name] = plain.index(found)
     if not any(re.search(r"\w", head) for head in heads) or not known:
         raise Stop(f"the first row of the shot list has no heading that is known: {', '.join(heads)[:100]}",
                    "begin the CSV with headings such as scene,shot,picture,action,dialogue,seconds")
