@@ -365,6 +365,38 @@ def bit_depth(pixel):
     return 8
 
 
+FULL_RANGE_PIXELS = {"yuvj420p", "yuvj422p", "yuvj444p", "yuvj440p", "yuvj411p"}
+# swscale emits this deprecation notice for valid full-range video. Match the whole
+# line and its component so that a decoder error is never discarded with it.
+DEPRECATED_PIXEL_WARNING = re.compile(
+    r"\s*(?:\[[^\[\]\n]+ @ (?:0x)?[0-9a-fA-F]+\] )*"
+    r"\[swscaler @ (?:0x)?[0-9a-fA-F]+\] "
+    r"deprecated pixel format used, make sure you did set range correctly\s*"
+)
+
+
+def colour_range(pixel, desc):
+    """Read the range attached to the pixel format, not other parts of the stream description."""
+    if not pixel:
+        return "unspecified"
+    if pixel in FULL_RANGE_PIXELS:
+        return "full"
+    for part in re.finditer(r"(?:^|,\s*)" + re.escape(pixel) + r"\(([^()]*)\)", desc):
+        first = part.group(1).split(",", 1)[0].strip()
+        if first in ("pc", "jpeg"):
+            return "full"
+        if first in ("tv", "mpeg"):
+            return "limited"
+    if pixel.startswith(("rgb", "bgr", "argb", "abgr", "gbr", "0rgb", "0bgr", "x2rgb", "x2bgr")) or pixel == "pal8":
+        return "full"
+    return "unspecified"
+
+
+def range_filter(info, output=None):
+    source = {"full": "pc", "limited": "tv"}.get(info.get("colour_range"), "auto")
+    return f":in_range={source}:out_range={output or source}"
+
+
 def probe(ffmpeg, path):
     if not os.path.isfile(path):
         raise ValueError("the input file does not exist")
@@ -481,6 +513,7 @@ def probe(ffmpeg, path):
         "fps": fps, "duration_seconds": duration,
         "hdr": bool(re.search(r"arib-std-b67|smpte2084", desc)),
         "colour_description": desc,
+        "colour_range": colour_range(pixel, desc),
         "alpha_channel": bool(alpha_format(pixel)),
         "webm_alpha": bool(re.search(r"^\s*1\s*$", v["metadata"].get("alpha_mode", v["metadata"].get("ALPHA_MODE", "")))),
         "audio": audio, "extra_streams": extra,
@@ -504,12 +537,24 @@ def scan(ffmpeg, path, info):
     args += ["-map", f"0:{info['video_index']}"]
     for a in info["audio"]:
         args += ["-map", f"0:{a['index']}"]
-    args += ["-vf", "scale=2:2:flags=neighbor,setsar=1,format=gray", "-fps_mode", "passthrough",
+    args += ["-vf", "scale=2:2:flags=neighbor" + range_filter(info, "pc") + ",setsar=1,format=gray",
+             "-fps_mode", "passthrough",
              "-c:v", "rawvideo", "-c:a", "pcm_s16le", "-f", "framecrc", "-"]
     code, out, err = run_ff(ffmpeg, args, check=False)
-    significant = [line for line in err.splitlines() if line.strip()
-                   and "The bitrate parameter is set too low" not in line
-                   and not re.search(r"Guessed Channel Layout:\s*\S+", line)]
+    significant = []
+    ignored_conversion = False
+    for line in err.splitlines():
+        if not line.strip():
+            continue
+        if DEPRECATED_PIXEL_WARNING.fullmatch(line):
+            ignored_conversion = True
+            continue
+        if ignored_conversion and re.fullmatch(r"\s*Last message repeated \d+ times?\s*", line):
+            continue
+        ignored_conversion = False
+        if "The bitrate parameter is set too low" in line or re.search(r"Guessed Channel Layout:\s*\S+", line):
+            continue
+        significant.append(line)
     if code or significant:
         detail = " | ".join(significant[-4:])
         raise ValueError("the video is damaged or truncated" + (": " + detail if detail else ""))
@@ -609,7 +654,7 @@ def samples(ffmpeg, path, info, times, s):
     w, h = sample_size(info["width"], info["height"])
     # times are sorted; select by decoded frame order.
     expr = "+".join(r"eq(n\,{})".format(i) for i in indices)
-    vf = f"select={expr},scale={w}:{h}:flags=area,format=rgba"
+    vf = f"select={expr},scale={w}:{h}:flags=area{range_filter(info, 'pc')},format=rgba"
     args = ["-v", "error", "-xerror"] + input_args(path, info)
     args += ["-map", f"0:{info['video_index']}", "-vf", vf, "-fps_mode", "passthrough",
              "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
@@ -873,7 +918,8 @@ def encode(ffmpeg, path, dest, info, s, plan, start, length, rate, tmp, bitrate=
     hdr = hdr_filter(info)
     if hdr:
         chain.append(hdr.rstrip(","))
-    chain += [f"scale={w}:{h}:flags=lanczos", "setsar=1"]
+    source_range = ":in_range=pc:out_range=pc" if hdr else range_filter(info)
+    chain += [f"scale={w}:{h}:flags=lanczos{source_range}", "setsar=1"]
     if (x0, y0, x1, y1) != (0, 0, w, h):
         # RGB working format avoids chroma-dependent rounding in the crop filter.
         chain += ["format=rgba", f"crop=w={x1-x0}:h={y1-y0}:x={x0}:y={y0}:exact=1"]
@@ -884,7 +930,7 @@ def encode(ffmpeg, path, dest, info, s, plan, start, length, rate, tmp, bitrate=
         f"[0:{info['video_index']}]" + ",".join(chain) + "[fg];"
         + f"color=c={bg}:s={fw}x{fh}:r={fps}:d={num(float(length))},format=rgba[bg];"
         + f"[bg][fg]overlay=x={ox}:y={oy}:shortest=1:format=rgb,"
-        + "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1[v]"
+        + "scale=in_range=pc:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1[v]"
     )
     audio = info["audio"] if s["sound"] == "keep" else []
     for j, a in enumerate(audio):
@@ -1128,6 +1174,8 @@ def run(ffmpeg, path, given, out_dir):
             if info["extra_streams"]:
                 changes.append(f"Removed {len(info['extra_streams'])} additional non-audio stream(s), "
                                "such as data, subtitles or attachments.")
+            if info.get("colour_range") == "full":
+                changes.append("Converted full-range colours to limited-range video.")
             if info["bit_depth"] > 8:
                 changes.append(f"Converted {info['bit_depth']}-bit video to 8-bit.")
             if compressed:
@@ -1156,7 +1204,8 @@ def offsets(ffmpeg, path, info):
     args += ["-map", f"0:{info['video_index']}"]
     for a in info["audio"]:
         args += ["-map", f"0:{a['index']}"]
-    args += ["-vf", "scale=2:2:flags=neighbor,setsar=1,format=gray", "-fps_mode", "passthrough",
+    args += ["-vf", "scale=2:2:flags=neighbor" + range_filter(info, "pc") + ",setsar=1,format=gray",
+             "-fps_mode", "passthrough",
              "-c:v", "rawvideo", "-c:a", "pcm_s16le", "-f", "framecrc", "-"]
     if not info["audio"]:
         return

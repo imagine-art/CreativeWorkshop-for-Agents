@@ -8,9 +8,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import tifffile
@@ -533,6 +535,110 @@ class ReferenceImageTests(unittest.TestCase):
                     x, y = (320 - expected[0]) // 2, (240 - expected[1]) // 2
                     np.testing.assert_array_equal(np.asarray(im.convert("RGB")),
                                                   self.picture((320, 240))[y:y + expected[1], x:x + expected[0]])
+
+
+    def test_image_deprecation_warnings_do_not_reject_valid_images(self):
+        pixels = self.picture()
+        paths = [
+            self.save("warning.png", pixels),
+            self.save("warning.jpg", pixels, subsampling=0),
+            self.save("warning.webp", pixels, lossless=True),
+        ]
+        tiff = self.path("warning.tiff")
+        tifffile.imwrite(tiff, pixels)
+        paths.append(tiff)
+        categories = [DeprecationWarning, PendingDeprecationWarning]
+        for p in paths:
+            baseline, base_info, _ = ref.read_image(p)
+            real = ref.normalize
+
+            for category in categories:
+                with self.subTest(file=os.path.basename(p), warning=category.__name__):
+                    def emit():
+                        warnings.warn("deprecated image conversion", category)
+
+                    original_convert = Image.Image.convert
+
+                    def convert(im, *args, **kwargs):
+                        emit()
+                        return original_convert(im, *args, **kwargs)
+
+                    def normalize(*args, **kwargs):
+                        emit()
+                        return real(*args, **kwargs)
+
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("error")
+                        with patch.object(Image.Image, "convert", convert), patch.object(ref, "normalize", normalize):
+                            arr, info, _ = ref.read_image(p)
+                            report, _ = self.run_tool(p) if p.endswith(".tiff") else self.run_tool(p, on_fail="stop")
+                            prepared, media = self.run_tool(p, action="prepare", output_format="png", strip_metadata=True)
+                        # The caller's warning settings are restored afterwards.
+                        with self.assertRaises(category):
+                            warnings.warn("outside the image reader", category)
+                    np.testing.assert_array_equal(arr, baseline)
+                    self.assertEqual(info["mode"], base_info["mode"])
+                    self.assertNotIn("unreadable", self.codes(report))
+                    if p.endswith(".tiff"):
+                        self.assertEqual(self.codes(report) & {"format"}, {"format"})
+                    else:
+                        self.assertTrue(report["ready"], report["issues"])
+                    self.assertTrue(prepared["ready"], prepared["issues"])
+                    self.assertIsNotNone(media)
+
+    def test_palette_conversion_warning_keeps_transparency(self):
+        p = self.path("palette.png")
+        im = Image.new("P", (32, 32))
+        im.putpalette([0, 0, 255, 255, 255, 255] + [0] * (256 * 3 - 6))
+        im.putdata([0 if x < 16 else 1 for y in range(32) for x in range(32)])
+        im.save(p, transparency=bytes([100, 255]))
+        baseline, _, _ = ref.read_image(p)
+        real = Image.Image.convert
+
+        def convert(image, *args, **kwargs):
+            warnings.warn("Palette images with Transparency expressed in bytes should be "
+                          "converted to RGBA images", UserWarning)
+            return real(image, *args, **kwargs)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with patch.object(Image.Image, "convert", convert):
+                arr, _, _ = ref.read_image(p)
+                report, _ = self.run_tool(p, on_fail="stop")
+        np.testing.assert_array_equal(arr, baseline)
+        self.assertTrue(report["ready"], report["issues"])
+        self.assertAlmostEqual(float(arr[0, 0, 3]), 100 / 255, places=5)
+        self.assertEqual(float(arr[0, -1, 3]), 1.0)
+
+    def test_truncated_images_still_fail_with_deprecation_warnings(self):
+        for fmt, ext in [("PNG", "png"), ("JPEG", "jpg"), ("WEBP", "webp"), ("TIFF", "tiff")]:
+            with self.subTest(format=fmt):
+                p = self.path("truncated." + ext)
+                Image.fromarray(self.picture()).save(p, fmt)
+                data = Path(p).read_bytes()
+                Path(p).write_bytes(data[:len(data) // 2])
+                real_open = Image.open
+
+                def open_image(*args, **kwargs):
+                    warnings.warn("deprecated image conversion", DeprecationWarning)
+                    return real_open(*args, **kwargs)
+
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    with patch.object(Image, "open", open_image):
+                        report, media = self.run_tool(p)
+                        self.assertFalse(report["ready"])
+                        self.assertIsNone(media)
+                        self.assertIn("unreadable", self.codes(report))
+                        with self.assertRaises(ValueError):
+                            self.run_tool(p, action="prepare")
+
+    def test_image_decompression_warning_remains_an_error(self):
+        p = self.save("bomb.png")
+        with patch.object(Image, "MAX_IMAGE_PIXELS", 320 * 288 - 100):
+            report, _ = self.run_tool(p)
+        self.assertFalse(report["ready"])
+        self.assertIn("unreadable", self.codes(report))
 
 
 if __name__ == "__main__":

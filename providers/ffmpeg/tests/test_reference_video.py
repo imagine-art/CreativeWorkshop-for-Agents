@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import imageio_ffmpeg
 
@@ -482,6 +483,175 @@ class ReferenceVideoTests(unittest.TestCase):
             result = ref.run(FFMPEG, self.base, {"action": "prepare", "output_format": "mov"}, out)
             paths.append(Path(result["package"]["path"]).read_bytes())
         self.assertEqual(paths[0], paths[1])
+
+
+    def range_clip(self, name, pixel="yuvj420p", colour=None):
+        p = self.path(name)
+        args = ["-f", "lavfi", "-i", "testsrc2=size=640x480:rate=25:duration=2"]
+        if colour:
+            args += ["-vf", "setparams=range=" + colour + ":colorspace=bt709:color_primaries=bt709:color_trc=bt709"]
+        args += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-pix_fmt", pixel]
+        ff(*args, "-movflags", "+faststart", p)
+        return p
+
+    def test_full_range_yuvj420p_passes_and_reports_full_range(self):
+        full = self.range_clip("full.mp4")
+        limited = self.range_clip("limited.mp4", "yuv420p", "tv")
+        info = ref.probe(FFMPEG, full)
+        self.assertEqual(info["pixel_format"], "yuvj420p")
+        original = Path(full).read_bytes()
+        report, media = self.run_tool(full, on_fail="stop")
+        self.assertTrue(report["ready"], report["issues"])
+        self.assertIsNone(media)
+        self.assertNotIn("unreadable", self.codes(report))
+        self.assertEqual(report["input"]["pixel_format"], "yuvj420p")
+        self.assertEqual(report["input"]["colour_range"], "full")
+        self.assertEqual(report["input"]["frame_count"], 50)
+        self.assertEqual(report["input"]["duration_seconds"], 2)
+
+        report, _ = self.run_tool(limited, on_fail="stop")
+        self.assertTrue(report["ready"], report["issues"])
+        self.assertEqual(report["input"]["colour_range"], "limited")
+        report, _ = self.run_tool(self.base)
+        self.assertEqual(report["input"]["colour_range"], "unspecified")
+
+        report, media = self.run_tool(full, action="prepare")
+        self.assertTrue(report["output"]["unchanged"])
+        self.assertEqual(Path(media).read_bytes(), original)
+        self.assertEqual(report["output"]["colour_range"], "full")
+        self.assertEqual(Path(full).read_bytes(), original)
+
+    def test_other_full_range_formats_and_colour_descriptions(self):
+        for pixel in ("yuvj422p", "yuvj444p"):
+            with self.subTest(pixel=pixel):
+                p = self.range_clip(pixel + ".mov", pixel)
+                report, _ = self.run_tool(p, on_fail="stop")
+                self.assertTrue(report["ready"], report["issues"])
+                self.assertEqual(report["input"]["colour_range"], "full")
+        p = self.range_clip("full10.mp4", "yuv420p10le", "full")
+        report, _ = self.run_tool(p, on_fail="stop")
+        self.assertTrue(report["ready"], report["issues"])
+        self.assertEqual(report["input"]["colour_range"], "full")
+        self.assertEqual(ref.colour_range("yuv420p", "h264 (High), yuv420p(tv, bt709, progressive), 64x48"), "limited")
+        self.assertEqual(ref.colour_range("yuv420p", "h264 (High), yuv420p(pc, progressive), 64x48"), "full")
+        self.assertEqual(ref.colour_range("yuv420p", "h264 (High), yuv420p(top first), 64x48"), "unspecified")
+
+    def test_preparing_full_and_limited_range_preserves_brightness(self):
+        w, h = 64, 48
+        for name, levels, colour in [
+            ("full", [0, 64, 128, 192, 255], "full"),
+            ("limited", [16, 64, 128, 192, 235], "tv"),
+        ]:
+            with self.subTest(range=name):
+                y = bytes(levels[x * len(levels) // w] for _ in range(h) for x in range(w))
+                frame = y + bytes([128]) * (w * h // 2)
+                p = self.path(name + "-levels.mov")
+                ff("-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}", "-r", "10", "-i", "pipe:0",
+                   "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4",
+                   "-vf", "setparams=range=" + colour + ":colorspace=bt709:color_primaries=bt709:color_trc=bt709",
+                   "-c:v", "libx264", "-crf", "0",
+                   "-pix_fmt", "yuvj420p" if name == "full" else "yuv420p", "-c:a", "pcm_s16le",
+                   "-shortest", p, data=frame * 4)
+                report, media = self.run_tool(p, action="prepare", output_format="mp4")
+                self.assertTrue(report["ready"], report["issues"])
+                self.assertEqual(report["input"]["colour_range"], name)
+                self.assertFalse(report["output"]["unchanged"])
+                self.assertEqual(report["output"]["pixel_format"], "yuv420p")
+                self.assertEqual(report["output"]["colour_range"], "limited")
+                self.assertEqual(len(report["output"]["audio"]), 1)
+                data = ff("-i", media, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-")
+                rgb = ff("-i", media, "-frames:v", "1", "-vf", "scale=in_range=tv:out_range=pc,format=rgb24",
+                         "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
+                for k, level in enumerate(levels):
+                    x = int((k + .5) * w / len(levels))
+                    i = 24 * w + x
+                    expected = level if name == "full" else (level - 16) * 255 / 219
+                    expected_y = 16 + expected * 219 / 255
+                    self.assertAlmostEqual(data[i], expected_y, delta=8, msg=f"{name} level {level}")
+                    self.assertColor(tuple(rgb[i * 3:i * 3 + 3]), (expected,) * 3, tolerance=10)
+
+                info = ref.probe(FFMPEG, p)
+                # The analysis samples must use the same interpretation of the source range.
+                calls = []
+                real = ref.run_ff
+                def record(ffmpeg, args, **kwargs):
+                    result = real(ffmpeg, args, **kwargs)
+                    calls.append((args, result))
+                    return result
+                with patch.object(ref, "run_ff", side_effect=record):
+                    times = ref.scan(FFMPEG, p, info)
+                    ref.samples(FFMPEG, p, info, times, ref.settings({"samples": 2}))
+                sampled = calls[-1][1][1]
+                expected_input = "pc" if name == "full" else "tv"
+                for args, _result in calls:
+                    vf = args[args.index("-vf") + 1]
+                    self.assertIn(f"in_range={expected_input}", vf)
+                    self.assertIn("out_range=pc", vf)
+                for k, level in enumerate(levels):
+                    x = int((k + .5) * w / len(levels))
+                    i = (24 * w + x) * 4
+                    expected = level if name == "full" else (level - 16) * 255 / 219
+                    self.assertColor(tuple(sampled[i:i + 3]), (expected,) * 3, tolerance=8)
+
+    def test_full_range_truncated_and_damaged_videos_are_rejected(self):
+        full = self.range_clip("full.mp4")
+        data = Path(full).read_bytes()
+        mkv = self.path("full.mkv")
+        ff("-i", full, "-c", "copy", mkv)
+        mkv_data = Path(mkv).read_bytes()
+        report, _ = self.run_tool(mkv)
+        self.assertEqual(report["input"]["colour_range"], "full")
+        self.assertNotIn("unreadable", self.codes(report))
+
+        variants = {
+            "truncated-full.mp4": data[:len(data) // 2],
+            "one-byte-missing.mp4": data[:-1],
+            "truncated-full.mkv": mkv_data[:len(mkv_data) // 2],
+            "end-missing.mkv": mkv_data[:-100],
+        }
+        for name, content in variants.items():
+            with self.subTest(name=name):
+                p = self.path(name)
+                Path(p).write_bytes(content)
+                report, media = self.run_tool(p)
+                self.assertFalse(report["ready"])
+                self.assertIsNone(media)
+                self.assertIn("unreadable", self.codes(report))
+                with self.assertRaises(ValueError):
+                    self.run_tool(p, on_fail="stop")
+                self.refused(p)
+                if name.endswith(".mkv"):
+                    info = ref.probe(FFMPEG, mkv)
+                    with self.assertRaisesRegex(ValueError, "damaged or truncated"):
+                        ref.scan(FFMPEG, p, info)
+
+    def test_only_exact_conversion_deprecation_warning_is_ignored(self):
+        p = self.range_clip("full-warning.mp4")
+        info = ref.probe(FFMPEG, p)
+        real = ref.run_ff
+        warning = "[swscaler @ 0x1234] deprecated pixel format used, make sure you did set range correctly"
+
+        def with_log(code, log):
+            def fake(ffmpeg, args, **kwargs):
+                actual, out, err = real(ffmpeg, args, **kwargs)
+                return code if code is not None else actual, out, err + log
+            return patch.object(ref, "run_ff", side_effect=fake)
+
+        with with_log(None, warning + "\n    Last message repeated 2 times\n"):
+            self.assertEqual(len(ref.scan(FFMPEG, p, info)), 50)
+        with self.assertRaisesRegex(ValueError, "damaged or truncated"):
+            with with_log(1, warning + "\n"):
+                ref.scan(FFMPEG, p, info)
+        for error in [
+            "[h264 @ 0x1234] corrupt decoded frame",
+            "[swscaler @ 0x1234] impossible to convert between the formats",
+            "[h264 @ 0x1234] deprecated pixel format used, make sure you did set range correctly",
+            warning + " corrupt decoded frame",
+        ]:
+            with self.subTest(error=error):
+                with self.assertRaisesRegex(ValueError, "damaged or truncated"):
+                    with with_log(None, warning + "\n" + error + "\n"):
+                        ref.scan(FFMPEG, p, info)
 
 
 if __name__ == "__main__":

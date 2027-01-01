@@ -1,4 +1,5 @@
 """Check still reference images before AI generation and optionally write a prepared package."""
+import functools
 import hashlib
 import io
 import json
@@ -437,6 +438,23 @@ def srgb():
     return bytes(data)
 
 
+def ignore_image_deprecations(fn):
+    """Deprecations do not mean that an image is damaged; real decoding errors still fail."""
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=DeprecationWarning)
+            warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
+            warnings.filterwarnings(
+                "ignore",
+                message=r"Palette images with Transparency expressed in bytes should be converted to RGBA images$",
+                category=UserWarning,
+            )
+            return fn(*args, **kwargs)
+    return wrapped
+
+
+@ignore_image_deprecations
 def read_image(path):
     notes = []
     with open(path, "rb") as f:
@@ -879,6 +897,7 @@ def public_info(info):
     return {k: v for k, v in info.items() if k not in ("preserve_icc",)}
 
 
+@ignore_image_deprecations
 def run(path, given, out_dir):
     s = settings(given)
     try:
