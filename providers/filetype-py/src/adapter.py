@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import zipfile
 import zlib
 
 import filetype
@@ -87,6 +88,25 @@ def _other_signature(sample):
     return None
 
 
+def _macro_enabled(src, extension):
+    """A Word, Excel or PowerPoint file that can run macros: the library only sees the document in it."""
+    try:
+        with zipfile.ZipFile(src) as package:
+            if package.getinfo("[Content_Types].xml").file_size > 1 << 20:
+                return None
+            kinds = package.read("[Content_Types].xml")
+    except (KeyError, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error):
+        return None
+    if b"macroEnabled" not in kinds:
+        return None
+    letter, template = extension[:1], b"template.macroEnabled" in kinds
+    ending = {"d": ("docm", "dotm"), "x": ("xlsm", "xltm"), "p": ("pptm", "potm")}[letter][template]
+    product = {"d": "ms-word", "x": "ms-excel", "p": "ms-powerpoint"}[letter]
+    kind = {"d": "template" if template else "document", "x": "template" if template else "sheet",
+            "p": "template" if template else "presentation"}[letter]
+    return ending, f"application/vnd.{product}.{kind}.macroEnabled.12", "application"
+
+
 def _probe_file_type(src):
     size = os.path.getsize(src)
     with open(src, "rb") as f:
@@ -96,6 +116,8 @@ def _probe_file_type(src):
     # Signatures can be as short as "BM" or "MZ", which ordinary sentences start with too.
     if kind is not None and (text is None or kind.extension in TEXT_FORMATS):
         found = kind.extension, kind.mime, kind.mime.split("/", 1)[0]
+        if kind.extension in ("docx", "xlsx", "pptx"):
+            found = _macro_enabled(src, kind.extension) or found
     else:
         found = _other_signature(sample) if text is None else None
     if found:

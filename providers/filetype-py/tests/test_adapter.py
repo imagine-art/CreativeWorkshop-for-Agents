@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import adapter  # noqa: E402
@@ -61,7 +62,21 @@ class TestFiletypePyAdapter(unittest.TestCase):
         for text in (b" WEBVTT", b"\nWEBVTT", "WEBVTT".encode("utf-16"), b"WebVTT notes", b"WEBVTT-file", b"WEBVTT2", b"WEBVTT --> invalid"):
             self.assertEqual(self.probe(text), ("txt", "text"))
 
-    def test_subtitles_are_recognised(self):
+    def test_documents_that_can_run_macros_are_named_as_such(self):
+        main = "application/vnd.{}.main+xml"
+        for content, part, extension in (
+                ("ms-word.document.macroEnabled", "word/document.xml", "docm"),
+                ("ms-excel.sheet.macroEnabled", "xl/workbook.xml", "xlsm"),
+                ("ms-powerpoint.presentation.macroEnabled", "ppt/presentation.xml", "pptm"),
+                ("openxmlformats-officedocument.wordprocessingml.document", "word/document.xml", "docx")):
+            with self.subTest(extension), tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "file")
+                with zipfile.ZipFile(path, "w") as package:
+                    package.writestr("[Content_Types].xml", f'<Types><Override ContentType="{main.format(content)}"/></Types>')
+                    package.writestr(part, "<x/>")
+                self.assertEqual(adapter._probe_file_type(path)["extension"], extension)
+
+
         self.assertEqual(self.probe(b"\xef\xbb\xbf1\r\n00:00:01,000 --> 00:00:02,000\r\nHi\r\n"), ("srt", "subtitle"))
         self.assertEqual(self.probe(b"[Script Info]\nTitle: x\n"), ("ass", "subtitle"))
         self.assertEqual(self.probe(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"), ("vtt", "subtitle"))
