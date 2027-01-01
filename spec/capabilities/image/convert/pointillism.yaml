@@ -1,0 +1,14 @@
+capability: image.convert.pointillism
+version: 1.0.0
+title: Turn a photo into a pointillist painting of coloured dots
+summary: Turn a photo into a Seurat-style pointillist painting made of coloured paint dots and dabs on a canvas, laid out on a jittered, size-varied pattern, with pure-hue divisionist colours or the colours of the photo.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or illustration; transparent parts stay bare canvas" }
+outputs:
+  image: { type: Image, primary: true, description: "an 8-bit PNG of the painting, the same size as the upright input; props list the dot size, density, palette, canvas colour, number of dabs and any warnings" }
+settings:
+  dot_size: { type: number, minimum: 0, maximum: 80, default: 0, description: "typical diameter of a paint dab in pixels; 0 chooses a size from the picture, about 1/110 of its longer side" }
+  density:  { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how closely the dabs are packed: 0 leaves more canvas between them, 1 packs them tightly" }
+  palette:  { type: string, enum: [divisionist, photo], default: divisionist, description: "divisionist paints pure hues that the eye mixes, with small touches of colour in neutral areas; photo keeps the colours of the photo" }
+  canvas:   { type: string, default: "#f2ead8", description: "colour of the canvas showing between the dabs, as hex" }
+deterministic: true

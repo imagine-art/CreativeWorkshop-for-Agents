@@ -15,6 +15,8 @@ FIRST = {
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
     "brighten a dark photo": "image.enhance.low-light",
+    "pointillism": "image.convert.pointillism",
+    "seurat": "image.convert.pointillism",
     "photo too dark": "image.enhance.low-light",
     "convert nef to png": "image.format.develop-raw",
     "develop raw photo": "image.format.develop-raw",
