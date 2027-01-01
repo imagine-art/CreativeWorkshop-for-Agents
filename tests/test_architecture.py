@@ -1082,6 +1082,43 @@ class Cache(unittest.TestCase):
                 store.cache_put("test", {"image": object()})
             self.assertEqual(store.cache_get("test"), outputs)
 
+    def test_a_file_that_another_run_stored_and_opened_is_used(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store, other = (system_with(state_dir=folder)["store"] for _ in range(2))
+            copyfile, opened = shutil.copyfile, []
+
+            def copy_after_the_other_run(source, target):
+                with mock.patch("shutil.copyfile", copyfile):
+                    opened.append(open(other.put(FIXTURE, "Image")["path"], "rb"))
+                return copyfile(source, target)
+
+            try:
+                with mock.patch("shutil.copyfile", copy_after_the_other_run):
+                    ref = store.put(FIXTURE, "Image")       # Windows refuses to replace an open file
+            finally:
+                for f in opened:
+                    f.close()
+            self.assertEqual(ref, other.put(FIXTURE, "Image"))
+
+    def test_files_in_use_for_a_moment_are_tried_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = system_with(state_dir=folder)["store"]
+            for name, real, call in (("os.replace", os.replace, lambda: store.put(FIXTURE, "Image")),
+                                     ("os.replace", os.replace, lambda: store.cache_put("test", {})),
+                                     ("builtins.open", open, lambda: store.cache_get("test"))):
+                with self.subTest(name), mock.patch(name, wraps=real, side_effect=[PermissionError("in use"), *[mock.DEFAULT] * 9]):
+                    call()
+            self.assertEqual(store.cache_get("test"), {})
+
+    def test_a_lasting_refusal_is_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = system_with(state_dir=folder)["store"]
+            with mock.patch("os.replace", side_effect=PermissionError("no access")), mock.patch("time.sleep"):
+                for call in (lambda: store.put(FIXTURE, "Image"), lambda: store.cache_put("test", {})):
+                    with self.assertRaises(PermissionError):
+                        call()
+            self.assertIsNone(store.cache_get("test"))
+
     def test_cache_entry_outside_the_store_is_ignored(self):
         with tempfile.TemporaryDirectory() as folder:
             store = system_with(state_dir=folder)["store"]

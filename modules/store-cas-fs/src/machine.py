@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
 from contextlib import contextmanager
 
 
@@ -24,8 +25,12 @@ class Store:
         target = os.path.join(folder, f"{digest}.{fmt}")
         if not os.path.exists(target):
             os.makedirs(folder, exist_ok=True)
-            with _staged(target) as tmp:
-                shutil.copyfile(path, tmp)
+            try:
+                with _staged(target) as tmp:
+                    shutil.copyfile(path, tmp)
+            except PermissionError:
+                if not os.path.exists(target):      # else another run stored the same file and has it open
+                    raise
         return {"hash": f"sha256:{digest}", "type": type, "format": fmt, "path": target, "props": props or {}}
 
     def export(self, ref, dest):
@@ -47,7 +52,7 @@ class Store:
 
     def cache_get(self, key):
         try:
-            with open(self._cache_path(key), encoding="utf-8") as f:
+            with _when_free(open, self._cache_path(key), encoding="utf-8") as f:
                 outputs = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             return None
@@ -74,12 +79,22 @@ def _resolve_output_target(path):
     return path
 
 
+def _when_free(action, *args, **options):
+    """Windows refuses to open or replace a file while another run is replacing or reading it, so try for a moment."""
+    for pause in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5):
+        try:
+            return action(*args, **options)
+        except PermissionError:
+            time.sleep(pause)
+    return action(*args, **options)
+
+
 @contextmanager
 def _staged(path):
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path)), prefix=".cw-tmp-") as folder:
         tmp = os.path.join(folder, "data")
         yield tmp
-        os.replace(tmp, path)
+        _when_free(os.replace, tmp, path)
 
 
 def _sha256(path):
