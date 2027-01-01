@@ -2222,6 +2222,12 @@ class CompareTests(AdapterTestCase):
 
 
 class FillFormTests(AdapterTestCase):
+    def test_form_constants(self):
+        for token in ("NaN", "Infinity", "-Infinity"):
+            reply = self.fill('{"name": ' + token + '}')
+            self.assertIn("not valid JSON", str(reply.get("error")))
+        self.filled({"name": "NaN"})
+
     """Values are checked twice: what the file stores, and what a reader sees on the page."""
     BOXES = {"name": (150, 70, 400, 90), "auto": (150, 110, 400, 130), "notes": (150, 150, 400, 190),
              "agree": (150, 200, 165, 215), "country": (150, 230, 300, 250), "size": (150, 260, 300, 300),

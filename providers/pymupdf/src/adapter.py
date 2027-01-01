@@ -1450,12 +1450,16 @@ def _unique_answers(pairs):
     return result
 
 
+def _invalid_constant(token):
+    raise ValueError(f"the data file is not valid JSON: {token}")
+
+
 def _answers(path):
     """Accept named answers or an edited export. An omitted answer leaves the field alone."""
     try:
         with open(path, "rb") as f:         # json finds out by itself whether it is UTF-8 or UTF-16
             # Keep the supplied digits for form text, including trailing zeros and exponents.
-            data = json.load(f, object_pairs_hook=_unique_answers, parse_float=str)
+            data = json.load(f, object_pairs_hook=_unique_answers, parse_float=str, parse_constant=_invalid_constant)
     except json.JSONDecodeError as exc:
         raise ValueError(f"the data file is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
