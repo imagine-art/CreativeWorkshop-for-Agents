@@ -2787,6 +2787,22 @@ class FFmpegAdapterTests(unittest.TestCase):
             self.assertEqual((props["width"], props["height"], props["has_audio"]), (400, 500, True))
             self.assertAlmostEqual(props["duration"], 2, delta=0.1)
 
+    def test_the_colour_under_a_covers_clear_pixels_never_shows(self):
+        # a blue square on clear pixels; files keep any colour there, and the blurred backdrop used to show it
+        frames = []
+        for hidden in ("0xFFFFFF", "0xFF00FF", "0x000000"):
+            cover = os.path.join(self.tmp, f"clear-{hidden}.png")
+            subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i",
+                            f"color=c={hidden}:s=240x240,format=rgba,drawbox=x=80:y=80:w=80:h=80:c=0x2060C0:t=fill,"
+                            "geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(between(X,80,159)*between(Y,80,159),255,0)'",
+                            "-frames:v", "1", cover], check=True, capture_output=True)
+            path = self.run_with("video.generate.audiogram@1", {"audio": self.audio, "cover": cover})["result"]["outputs"]["video"]["path"]
+            frames.append(subprocess.run([FFMPEG, "-v", "error", "-ss", "0.5", "-i", path, "-frames:v", "1", "-f", "rawvideo",
+                                          "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout)
+        for other in frames[1:]:
+            self.assertEqual(len(other), len(frames[0]))
+            self.assertLessEqual(max(abs(a - b) for a, b in zip(frames[0], other)), 8)
+
     def test_a_cover_that_cannot_be_read_is_refused_at_once(self):
         # FFmpeg with -loop 1 retried both of these forever
         cut = cut_off_jpeg(os.path.join(self.tmp, "whole.jpg"), os.path.join(self.tmp, "cut.jpg"))

@@ -4349,10 +4349,15 @@ def video_generate_audiogram(inp, s, out_dir, cover=None):
                        "save the cover again as a JPEG or PNG, or leave it out")
         side = _even(short * 0.52)
         args += ["-loop", "1", "-framerate", "30", "-t", f"{seconds:.3f}", "-i", cover]
-        scene = (f"[1:v]split[a][b];[a]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+        # A cover can keep any colour under its clear pixels. Scale it with that colour weighed by how much shows, and
+        # lay the backdrop on the background colour, so nothing hidden is smeared into the blur or round the art.
+        scene = (f"[1:v]format=rgba,premultiply=inplace=1,split[a][b];"
+                 f"color=c=0x{back}:s={width}x{height}:r=30,format=rgba[base];"
+                 f"[a]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1[full];"
+                 f"[base][full]overlay=format=rgb:alpha=premultiplied:shortest=1,"
                  f"gblur=sigma={short * .05:.1f},eq=brightness=-0.22:saturation=1.1,setsar=1[bg];"
                  f"[b]scale={side}:{side}:force_original_aspect_ratio=increase,crop={side}:{side},setsar=1[art];"
-                 f"[bg][art]overlay=(W-w)/2:H*0.36-h/2[scene]")
+                 f"[bg][art]overlay=(W-w)/2:H*0.36-h/2:format=rgb:alpha=premultiplied[scene]")
         middle = 0.36 + (side / 2 + short * 0.1 + wave_h / 2) / height
     else:
         lighter = "".join(f"{min(255, int(back[i:i + 2], 16) + 46):02X}" for i in (0, 2, 4))
