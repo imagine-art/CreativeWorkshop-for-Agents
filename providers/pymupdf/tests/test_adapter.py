@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -1903,6 +1904,85 @@ class ScanCleanupTests(AdapterTestCase):
 
 
 class SpreadTests(AdapterTestCase):
+    def test_bookmarks_title_attachments_and_xml_metadata_are_kept(self):
+        path = os.path.join(self.tmp, "annual.pdf")
+        with fitz.open() as book:
+            for _ in range(3):
+                book.new_page(width=800, height=600).insert_text((50, 50), "spread")
+            book.set_toc([[1, "One", 1], [2, "Three", 3]])
+            book.set_metadata({"title": "My Book"})
+            book.set_xml_metadata('<x:xmpmeta xmlns:x="adobe:ns:meta/">kept-marker</x:xmpmeta>')
+            book.embfile_add("notes", b"hi", filename="fallback.txt", ufilename="R\u00e9sum\u00e9.txt",
+                             desc="my notes")
+            book.save(path)
+
+        def split():
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "document.pdf.split-spreads@1", "settings": {},
+                "inputs": {"document": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            return reply["result"]["outputs"]["document"]["path"]
+
+        first = split()
+        time.sleep(1.1)             # dates made anew would differ
+        with open(first, "rb") as one, open(split(), "rb") as two:
+            self.assertEqual(one.read(), two.read())
+        with fitz.open(path) as source, fitz.open(first) as result:
+            self.assertEqual(result.get_toc(), [[1, "One", 1], [2, "Three", 5]])
+            self.assertEqual(result.metadata["title"], "My Book")
+            self.assertEqual(result.get_xml_metadata(), source.get_xml_metadata())
+            self.assertEqual(result.embfile_names(), source.embfile_names())
+            kept, given = result.embfile_info("notes"), source.embfile_info("notes")
+            del kept["length"], given["length"]         # the stored bytes may be compressed on saving
+            self.assertEqual(kept, given)
+            self.assertEqual(result.embfile_get("notes"), b"hi")
+
+    def test_split_preserves_web_bookmarks_but_not_conformance_claims(self):
+        path = os.path.join(self.tmp, "book.pdf")
+        url = "https://example.org/index"
+        with fitz.open() as book:
+            for _ in range(3):
+                book.new_page(width=800, height=400)
+            book.set_toc([[1, "Third", 3], [1, "Index", -1, {"kind": fitz.LINK_URI, "uri": url}]])
+            book.set_xml_metadata(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                '<rdf:Description xmlns:a="http://www.aiim.org/pdfa/ns/id/" xmlns:u="http://www.aiim.org/pdfua/ns/id/" '
+                'xmlns:dc="http://purl.org/dc/elements/1.1/" a:part="3" a:conformance="B">'
+                '<u:part>1</u:part><dc:title>My book</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>')
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {"keep_cover": True, "right_to_left": True},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as result:
+            xml = result.get_xml_metadata()
+            self.assertIn("<dc:title>My book</dc:title>", xml)
+            self.assertNotIn("a:part", xml)
+            self.assertNotIn("a:conformance", xml)
+            self.assertNotIn("u:part", xml)
+            first, site = result.get_toc(simple=False)
+            self.assertEqual(first[:3], [1, "Third", 4])
+            self.assertEqual(site[3].get("uri"), url)
+
+    def test_split_removes_print_claims_but_keeps_custom_press_metadata(self):
+        path = os.path.join(self.tmp, "print.pdf")
+        with fitz.open() as book:
+            sheet = book.new_page(width=800, height=400)
+            book.xref_set_key(sheet.xref, "TrimBox", "[5 5 795 395]")
+            book.xref_set_key(book.pdf_catalog(), "OutputIntents", "[<< /S /GTS_PDFX /OutputConditionIdentifier (FOGRA39) >>]")
+            book.set_xml_metadata(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                '<rdf:Description xmlns:p="http://www.npes.org/pdfx/ns/id/" xmlns:custom="http://ns.adobe.com/pdfx/1.3/" '
+                'p:GTS_PDFXVersion="PDF/X-4" custom:Press="Station 2">'
+                '<custom:GTS_PDFXConformance>PDF/X-4</custom:GTS_PDFXConformance>'
+                '</rdf:Description></rdf:RDF></x:xmpmeta>')
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as result:
+            xml = result.get_xml_metadata()
+            self.assertIn('custom:Press="Station 2"', xml)
+            self.assertNotIn("GTS_PDFX", xml)
+
     def split(self, rotation=0, **settings):
         path = os.path.join(self.tmp, "book.pdf")
         with fitz.open() as book:
@@ -3046,6 +3126,24 @@ class BlankPageTests(AdapterTestCase):
             image.save(data, "PNG")
             page.insert_image(page.rect, stream=data.getvalue())
         return paint
+
+    def test_link_only_page_survives_blank_removal(self):
+        def link(page):
+            page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(40, 40, 160, 80),
+                              "uri": "https://example.org/"})
+
+        for tolerance in (0, 0.002):
+            self.assertEqual(self.cleaned(self.text(), link, None, tolerance=tolerance), [3])
+
+    def test_named_print_action_keeps_its_page_even_without_a_resolved_link(self):
+        def print_link(page):
+            doc = page.parent
+            link = doc.get_new_xref()
+            doc.update_object(link, "<< /Type /Annot /Subtype /Link /Rect [10 10 50 30] /A << /S /Named /N /Print >> >>")
+            doc.xref_set_key(page.xref, "Annots", f"[{link} 0 R]")
+
+        for tolerance in (0, 0.002):
+            self.assertEqual(self.cleaned(self.text(), print_link, None, tolerance=tolerance), [3])
 
     def test_empty_pages_go_and_written_ones_stay(self):
         self.assertEqual(self.cleaned(self.text(), None, self.text("7", 9), None), [2, 4])

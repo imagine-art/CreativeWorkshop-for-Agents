@@ -139,6 +139,12 @@ def plain(text):
 def backdrop(path, size):
     """The picture, scaled and cropped to fill the frame. Its transparent parts become black."""
     width, height = size
+    # FFmpeg would take the first frame of an animation, or of a video, and drop the rest without a word
+    counted = subprocess.run([ffmpeg(), "-v", "error", "-i", path, "-map", "0:v:0", "-frames:v", "2", "-f", "null", "-",
+                              "-progress", "pipe:1"], capture_output=True, text=True).stdout
+    if re.findall(r"^frame=(\d+)$", counted, re.MULTILINE)[-1:] == ["2"]:
+        raise ValueError("the background picture has several frames: choose one still picture, "
+                         "for example one frame saved from the animation")
     fill = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
     graph = f"[0:v]{fill},format=rgba[p];color=black:s={width}x{height},format=rgba[b];[b][p]overlay=format=rgb:shortest=1"
     raw = subprocess.run([ffmpeg(), "-v", "error", "-i", path, "-filter_complex", graph, "-frames:v", "1",
