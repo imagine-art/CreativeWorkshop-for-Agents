@@ -175,6 +175,80 @@ class CartoonTests(unittest.TestCase):
         warm, _, _ = cartoon.draw(picture, None, {"style": "retro", "vibrance": 0.5})
         self.assertGreater(warm[0, 0, 0], warm[0, 0, 2])
 
+    def test_small_pictures_have_distinct_ordered_outlines(self):
+        for w, h in ((400, 300), (300, 400), (160, 120), (64, 48), (16, 16)):
+            arr = np.empty((h, w, 4), np.uint8)
+            arr[:] = (240, 220, 150, 102 if w == 64 else 255)
+            arr[:, w // 2:] = (90, 170, 230, 102 if w == 64 else 255)
+            src = self.save(arr, f"small-{w}-{h}.png")
+            styles = cartoon.CHOICES["style"] if (w, h) in ((400, 300), (64, 48)) else ("classic",)
+            for style in styles:
+                with self.subTest(w=w, h=h, style=style):
+                    previous, _, _ = self.ok(src, {"style": style, "outlines": "none", "ink": "black"})
+                    previous_ink = 0
+                    plain = previous[..., :3].astype(int)
+                    results = {}
+                    for outline in ("thin", "medium", "bold"):
+                        out, _, data = self.ok(src, {"style": style, "outlines": outline, "ink": "black"})
+                        results[outline] = data
+                        rgb = out[..., :3].astype(int)
+                        old = previous[..., :3].astype(int)
+                        self.assertTrue((rgb <= old).all(), (outline, "a wider outline must not use less ink"))
+                        ink = int((plain - rgb).sum())
+                        self.assertGreater(ink, previous_ink)
+                        visible = (old - rgb).max(axis=-1) >= 20
+                        self.assertGreaterEqual(int(visible.sum()), max(4, h // 2), outline)
+                        if out.shape[2] == 4:
+                            np.testing.assert_array_equal(out[..., 3], arr[..., 3])
+                        previous, previous_ink = out, ink
+                    default = self.ok(src, {"style": style, "ink": "black"})[2]
+                    self.assertEqual(default, results["medium"])
+
+    def test_outline_coverage_increases_continuously(self):
+        d = np.linspace(0, 10, 201, dtype=np.float32)
+        for style, (_, _, _, factor) in cartoon.STYLES.items():
+            previous = {o: np.zeros_like(d) for o in ("thin", "medium", "bold")}
+            for n in (2, 16, 64, 160, 240, 250, 280, 400, 416, 417, 500, 501, 600, 750, 751, 1000, 1920):
+                covered = []
+                for outline in ("thin", "medium", "bold"):
+                    line = cartoon.LINES[outline] * factor * n
+                    line = min(max(line, min(1.0, float(n))), max(1.0, n / 3.0))
+                    c = cartoon._outline_coverage(d, line, outline)
+                    self.assertTrue((c >= previous[outline] - 1e-6).all(), (style, n, outline))
+                    self.assertTrue(((c >= 0) & (c <= 1)).all())
+                    previous[outline] = c
+                    covered.append(c)
+                    original = np.clip(max(1.0, line / 2.0 + 0.25) - d, 0, 1).astype(np.float32)
+                    if outline == "medium":
+                        np.testing.assert_array_equal(c, original)
+                self.assertTrue((covered[0] <= covered[1] + 1e-6).all(), (style, n))
+                self.assertTrue((covered[1] <= covered[2] + 1e-6).all(), (style, n))
+
+        # Passing the point where the small-picture adjustment ends does not cause a jump.
+        for outline, boundary in (("thin", 1.5), ("medium", 1.5), ("bold", 2.5)):
+            a = cartoon._outline_coverage(d, boundary - 1e-4, outline)
+            b = cartoon._outline_coverage(d, boundary + 1e-4, outline)
+            np.testing.assert_allclose(a, b, atol=0.001)
+
+    def test_zero_vibrance_is_neutral_for_every_style_and_outline(self):
+        arr = np.empty((120, 160, 4), np.uint8)
+        arr[:] = (255, 255, 255, 102)
+        arr[:, :80, :3] = (0, 0, 255)
+        for style in cartoon.CHOICES["style"]:
+            for outline in cartoon.CHOICES["outlines"]:
+                for ink in ("dark", "black"):
+                    with self.subTest(style=style, outline=outline, ink=ink):
+                        rgb = arr[..., :3].astype(np.float32) / 255
+                        out, _, props = cartoon.draw(rgb, arr[..., 3].astype(np.float32) / 255,
+                                                     {"style": style, "outlines": outline, "ink": ink, "vibrance": 0})
+                        np.testing.assert_array_equal(out[..., 0], out[..., 1])
+                        np.testing.assert_array_equal(out[..., 0], out[..., 2])
+                        np.testing.assert_array_equal(out[..., 3], arr[..., 3])
+                        self.assertGreater(int(out[60, 140, 0]) - int(out[60, 20, 0]), 100)
+                        palette = palette_of(props)
+                        np.testing.assert_array_equal(palette[:, 0], palette[:, 1])
+                        np.testing.assert_array_equal(palette[:, 0], palette[:, 2])
+
     def test_styles_detail_and_vibrance(self):
         rng = np.random.default_rng(8)
         arr = scene(320, 240)
@@ -237,18 +311,28 @@ class CartoonTests(unittest.TestCase):
         corners = [(0, 0), (0, -1), (-1, 0), (-1, -1)]
         for (y, x), colour in zip(corners, quads):
             self.assertLessEqual(int(np.abs(a[y, x].astype(int) - colour).max()), 3, (w, h, y, x))
+        plain = None
+        if settings.get("outlines") == "thin":
+            plain = self.ok(src, {"vibrance": .5, **settings, "outlines": "none"})[0]
         borders = [
             (a[0], quads[0], quads[1], w // 2),
             (a[-1], quads[2], quads[3], w // 2),
             (a[:, 0], quads[0], quads[2], h // 2),
             (a[:, -1], quads[1], quads[3], h // 2),
         ]
-        for border, first, second, middle in borders:
+        plain_borders = None if plain is None else (plain[0], plain[-1], plain[:, 0], plain[:, -1])
+        for index, (border, first, second, middle) in enumerate(borders):
             reach = int(np.ceil(props["outline_width"])) + int(np.ceil(max(w, h) / 1200)) + 3
             np.testing.assert_array_less(np.abs(border[:middle - reach].astype(int) - first), 4)
             np.testing.assert_array_less(np.abs(border[middle + reach:].astype(int) - second), 4)
             junction = border[middle - reach:middle + reach]
-            if settings.get("outlines") != "none":
+            if plain_borders is not None:
+                # Thin outlines on small pictures use partial coverage but still reach every border.
+                fill = plain_borders[index][middle - reach:middle + reach].astype(int)
+                darkening = fill - junction.astype(int)
+                self.assertTrue(((darkening >= 0).all(axis=-1) & (darkening.max(axis=-1) >= 80)).any(),
+                                "the outline must reach the image border")
+            elif settings.get("outlines") != "none":
                 self.assertTrue((junction.max(axis=-1) < 80).any(), "the outline must reach the image border")
 
     def test_exact_corners_and_borders_hd(self):

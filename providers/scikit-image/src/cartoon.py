@@ -316,7 +316,12 @@ def _style_colour(rgb, style, vibrance):
         trial = lab.copy()
         trial[..., 1:] *= np.where(outside, low, 1.0)[..., None]
         out = convert(trial)
-    return np.clip(out[0], 0, 1).astype(F)
+    out = np.clip(out[0], 0, 1).astype(F)
+    if vibrance == 0:
+        # Remove tiny colour differences left by the Lab conversion, which anti-aliased ink can expose.
+        grey = out @ np.array([0.2126, 0.7152, 0.0722], dtype=F)
+        out = np.repeat(grey[:, None], 3, axis=1).astype(F)
+    return out
 
 
 def _edges(labels, palette, threshold, alpha):
@@ -592,7 +597,7 @@ def draw(rgb, alpha, settings):
         coverage = np.zeros(part_labels.shape, F)
         if distance is not None:
             d = grid.sample(distance, start, stop) * factor
-            coverage = np.clip(max(1.0, line / 2.0 + 0.25) - d, 0, 1).astype(F)
+            coverage = _outline_coverage(d, line, s["outlines"])
         if s["ink"] == "black":
             ink = np.zeros_like(part)
         elif s["ink"] == "brown":
@@ -624,6 +629,20 @@ def draw(rgb, alpha, settings):
         "bit_depth": 8,
     }
     return out, notes, details
+
+
+def _outline_coverage(d, line, outlines):
+    """Anti-aliased ink coverage. Small pictures need separate steps for the narrowest outlines."""
+    radius = max(1.0, line / 2.0 + 0.25)
+    if outlines == "bold":
+        # Spread bold outlines onto neighbouring pixels even when the picture is small.
+        radius = max(1.5, radius)
+    coverage = np.clip(radius - d, 0, 1).astype(F)
+    if outlines == "thin" and line < 1.5:
+        # A line narrower than one pixel is drawn with partial coverage, becoming fully solid at 1.5.
+        opacity = 0.60 + 0.40 * (max(1.0, line) - 1.0) / 0.5
+        coverage *= F(opacity)
+    return coverage
 
 
 def _minimum(shape, detail, factor):

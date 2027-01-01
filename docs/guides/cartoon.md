@@ -29,6 +29,30 @@ using their orientation tag. Colour profiles and print resolution are kept. Full
 refused, and colours hidden under fully transparent pixels do not affect the cartoon. A picture of a single
 flat colour stays flat and returns a warning.
 
+## Outline width on small pictures
+
+`outlines` accepts `none`, `thin`, `medium` or `bold`. Width grows with the longer side of the picture, and the
+`bold` style draws wider outlines while the `portrait` style draws narrower ones. All outlines have soft,
+anti-aliased edges. On small pictures, rounding alone would make several settings draw the same single line,
+so the settings use different coverage instead:
+
+- `thin` draws a lighter line with 60% ink coverage when its nominal width is 1 pixel. The coverage rises
+  gradually to 100% at a nominal width of 1.5 pixels; above that it widens as usual.
+- `medium`, the default, draws a solid line along the detected edge and widens when its nominal width exceeds
+  1.5 pixels.
+- `bold` always spreads ink onto the pixels next to the detected edge, using a minimum coverage radius of
+  1.5 pixels, and widens further on larger pictures.
+
+For example, on a 400 × 300 picture with the `classic` style, thin outlines are lighter, medium outlines are
+fully dark, and bold outlines are wider. Choose `none` to draw no outlines. A picture with no visible edges,
+such as a single flat colour, looks the same with every setting. On an extremely small picture, medium and
+bold can still look the same if the whole picture is already covered by ink. The returned `outline_width`
+is the nominal width in pixels, at least 1 whenever outlines are enabled, so on tiny pictures it can be the
+same for settings that now draw differently.
+
+To make a neutral grey cartoon, set `vibrance` to `0` and use `dark` or `black` ink. This works with every
+style, including `retro`, whose warm tint fades away as vibrance approaches 0. `brown` ink remains brown.
+
 ## Choosing another art effect
 
 - `image.convert.coloring-page` makes black outlines on white paper for colouring by hand.
