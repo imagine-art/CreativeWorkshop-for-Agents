@@ -1,0 +1,16 @@
+capability: image.effects.halftone
+version: 1.0.0
+summary: Draw a photo with printing dots, lines or squares, as in comics, newspapers, pop art and screen prints.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "the same size as the input" }
+settings:
+  style: { type: string, enum: [ink, color], default: ink, description: "ink prints one colour; color prints the photo with the four inks of a printing press" }
+  shape: { type: string, enum: [dot, line, square], default: dot }
+  size: { type: number, minimum: 0, maximum: 500, default: 0, description: "distance between dots in pixels, 2 or more; 0 chooses one that fits the picture" }
+  angle: { type: number, minimum: -180, maximum: 180, default: 45, description: "direction of the rows in degrees" }
+  ink: { type: string, default: "#000000", description: "the colour of the dots, when style is ink" }
+  paper: { type: string, default: "#ffffff", description: "the colour behind the dots, or transparent for shirts and stickers" }
+  invert: { type: boolean, default: false, description: "print the bright parts instead of the dark ones, for light ink on dark paper" }
+deterministic: true

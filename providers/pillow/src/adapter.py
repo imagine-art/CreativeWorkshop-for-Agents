@@ -37,6 +37,7 @@ import dither as dither_mod  # noqa: E402
 import duotone as duotone_mod  # noqa: E402
 from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
+from halftone import halftone  # noqa: E402
 import jigsaw  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
@@ -2204,6 +2205,7 @@ IMAGE_TO_IMAGE = {
     "image.filter.vignette": vignette,
     "image.filter.dither": dither_mod.apply_dither,
     "image.color.convert-profile": convert_profile,
+    "image.effects.halftone": lambda image, s: halftone(_to_rgb(image), s, _parse_color),
     "image.composite.border": border,
     "image.composite.blend": composite_blend,
     "image.composite.grid": composite_grid,

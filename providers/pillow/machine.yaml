@@ -29,6 +29,7 @@ fusable: false
 
 bindings:
   - image.geometry.scale@1
+  - image.effects.halftone@1
   - image.composite.print-sheet@1
   - image.geometry.resize@1
   - image.geometry.rotate@1
