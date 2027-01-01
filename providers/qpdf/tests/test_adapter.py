@@ -129,6 +129,29 @@ class QpdfTests(unittest.TestCase):
             }})[0]
             self.assertIn(expected, response["error"]["message"])
 
+    def test_page_selections_as_the_other_pdf_tools_read_them(self):
+        source = os.path.join(self.tmp, "five.pdf")
+        with pikepdf.new() as pdf:
+            for _ in range(5):
+                pdf.add_blank_page(page_size=(600, 800))
+            pdf.save(source)
+
+        def crop(pages):
+            return self.call({"method": "invoke", "params": {
+                "capability": "document.pdf.crop@1", "settings": {"left": 10, "pages": pages},
+                "inputs": {"document": {"path": source, "format": "pdf"}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+
+        for pages, expected in (("4-", [4, 5]), ("-2", [1, 2]), ("l", [5]), ("3-L", [3, 4, 5]), ("1 - 3", [1, 2, 3]),
+                                ("1\u20133, 5", [1, 2, 3, 5]), ("2,even", [2, 4]), ("", [1, 2, 3, 4, 5])):
+            with self.subTest(pages=pages):
+                reply = crop(pages)
+                self.assertNotIn("error", reply)
+                with pikepdf.open(reply["result"]["outputs"]["document"]["path"]) as pdf:
+                    self.assertEqual([n for n, page in enumerate(pdf.pages, 1) if "/CropBox" in page.obj], expected)
+        for pages in ("-", "1,,2", "two", "0", "3-2", "4-9", "1-2-3"):
+            with self.subTest(pages=pages):
+                self.assertIn("invalid page selection", crop(pages)["error"]["message"])
+
     def test_extract_annotations_as_json_and_filter_pages(self):
         source = os.path.join(self.tmp, "annotated.pdf")
         with pikepdf.new() as pdf:
