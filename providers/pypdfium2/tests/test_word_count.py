@@ -38,6 +38,11 @@ class CountTests(unittest.TestCase):
         self.assertEqual(count("an exam-\nple of this")[0], 4)
         self.assertEqual(count(""), (0, 0, 0))
 
+    def test_punctuation_and_windows_line_breaks(self):
+        self.assertEqual(count("・")[0], 0)
+        self.assertEqual(count("トム・ハンクス")[0], 6)
+        self.assertEqual(count("an exam-\r\nple"), count("an example"))
+
     def test_languages(self):
         self.assertEqual(count("آپ کیسے ہیں؟")[0], 3)
         self.assertEqual(count("我喜欢茶。")[0], 4)

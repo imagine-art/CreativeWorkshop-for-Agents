@@ -7,9 +7,9 @@ UNSPACED = re.compile("[\u3041-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00
 
 def count(text):
     """(words, characters with single spaces, characters without spaces) of the text of a page."""
-    text = text.replace("-\n", "")          # a word broken at the end of a line is one word
+    text = text.replace("-\r\n", "").replace("-\n", "")          # a word broken at the end of a line is one word
     pieces = text.split()
-    single = len(UNSPACED.findall(text))
+    single = sum(c.isalnum() for c in UNSPACED.findall(text))
     spaced = sum(1 for piece in UNSPACED.sub(" ", text).split() if any(c.isalnum() for c in piece))
     solid = sum(len(piece) for piece in pieces)
     return single + spaced, solid + max(len(pieces) - 1, 0), solid
