@@ -4802,6 +4802,14 @@ class ColorLookTests(unittest.TestCase):
         self.assertEqual(reply["error"]["data"]["code"], "video.color-look-reference")
 
 
+class LadderNumbersTests(unittest.TestCase):
+    def test_ladder_numbers(self):
+        for ladder in ("[720.5]", "[1e999]", '[{"height":720,"video_bitrate":1e999}]'):
+            with self.subTest(ladder=ladder), self.assertRaises(ValueError):
+                adapter.streams.read_ladder(ladder)
+        self.assertEqual(adapter.streams.read_ladder("[720.0]"), adapter.streams.read_ladder("[720]"))
+
+
 class PackageStreamTests(unittest.TestCase):
     """Adaptive streaming bundles from a short clip."""
 

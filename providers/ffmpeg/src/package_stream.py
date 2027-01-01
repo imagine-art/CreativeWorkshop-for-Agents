@@ -32,6 +32,8 @@ def _height_of(value):
     if isinstance(value, bool):
         raise ValueError("rendition height must be a number")
     if isinstance(value, (int, float)):
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError("rendition height must be a whole number")
         height = int(value)
     elif isinstance(value, str):
         text = value.strip().lower()
@@ -48,7 +50,7 @@ def _height_of(value):
 
 
 def _bitrate(value, name, low, high):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or int(value) != value:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and not value.is_integer()):
         raise ValueError(f"{name} must be a whole number of kbps")
     value = int(value)
     if not low <= value <= high:
