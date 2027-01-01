@@ -1,0 +1,16 @@
+capability: document.pdf.text-safety
+version: 1.0.0
+summary: Find text that crosses the cut line or sits too close to the finished edge of a PDF page before printing.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true, description: "A marked preview for review, with the cut line and text at risk." }
+  report: { type: Data, description: "JSON with affected pages, text locations and estimated distances to the cut edges." }
+settings:
+  margin_mm:
+    type: number
+    minimum: 0
+    maximum: 100
+    default: 3
+    description: Minimum clearance inside the cut in millimetres. Zero flags only text extending past an edge.
+deterministic: true

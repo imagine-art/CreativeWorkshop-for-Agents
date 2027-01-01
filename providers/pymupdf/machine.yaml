@@ -32,6 +32,7 @@ bindings:
   - document.compare.text@1
   - document.pdf.preflight@1
   - document.pdf.print-marks@1
+  - document.pdf.text-safety@1
   - document.pdf.booklet@1
   - document.pdf.trim-margins@1
   - document.pdf.impose@1
@@ -46,7 +47,7 @@ bindings:
   - document.extract.attachments@1
   - vector.convert.to-svg@1
 
-version: 0.15.5
+version: 0.16.0
 status: experimental
 license: Apache-2.0
 maintainers: []

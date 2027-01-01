@@ -1485,6 +1485,168 @@ class BookmarkTests(AdapterTestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "bookmarked.pdf")))
 
 
+class TextSafetyTests(AdapterTestCase):
+    def check_pdf(self, path, **settings):
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.text-safety@1", "settings": settings,
+            "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": self.tmp,
+        }})[0]
+        if "error" in reply:
+            raise ValueError(reply["error"]["message"])
+        outputs = reply["result"]["outputs"]
+        with open(outputs["report"]["path"], "rb") as f:
+            report = f.read()
+        with open(outputs["document"]["path"], "rb") as f:
+            preview = f.read()
+        return json.loads(report), report, preview
+
+    def test_trim_clearance_marks_text_and_leaves_the_original_unchanged(self):
+        path = os.path.join(self.tmp, "flyer.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page(width=300, height=400)
+            page.draw_rect(page.rect, fill=(0.9, 0.95, 1))
+            page.insert_text((20 + 72 / 25.4, 340), "Footer")
+            page.insert_text((60, 100), "Title")
+            page.set_trimbox(fitz.Rect(20, 20, 280, 380))
+            doc.save(path)
+        with open(path, "rb") as f:
+            original = f.read()
+        data, raw, preview = self.check_pdf(path)
+        self.assertEqual(data["pages_with_issues"], [1])
+        result = data["pages"][0]
+        self.assertEqual(result["reference"], "trim_box")
+        self.assertEqual(len(result["issues"]), 1)
+        self.assertEqual(result["issues"][0]["clearance_mm"], {"left": 1.0})
+        with fitz.open(stream=preview, filetype="pdf") as proof:
+            self.assertEqual(len(proof), 1)
+            self.assertIn("1 flagged", proof[0].get_text())
+            cut, warning = proof[0].get_drawings()
+            self.assertGreater(warning["color"][0], 0.9)
+            self.assertAlmostEqual(warning["rect"].x0 - cut["rect"].x0, 72 / 25.4 * 900 / 400, places=3)
+        self.assertEqual((raw, preview), self.check_pdf(path)[1:])
+        self.assertEqual(self.check_pdf(path, margin_mm=1)[0]["pages_with_issues"], [])
+        with open(path, "rb") as f:
+            self.assertEqual(original, f.read())
+
+    def test_rotated_offset_crops_and_user_units_use_the_displayed_edge(self):
+        path = os.path.join(self.tmp, "rotated.pdf")
+        with fitz.open() as doc:
+            for angle in (0, 90, 180, 270):
+                page = doc.new_page(width=400, height=500)
+                page.insert_text((55, 180), "Label")
+                page.set_cropbox(fitz.Rect(50, 60, 350, 460))
+                page.set_trimbox(fitz.Rect(52, 65, 345, 455))
+                page.set_rotation(angle)
+                doc.xref_set_key(page.xref, "UserUnit", "2")
+            doc.save(path)
+        data, _, preview = self.check_pdf(path)
+        self.assertEqual(data["pages_with_issues"], [1, 2, 3, 4])
+        with fitz.open(stream=preview, filetype="pdf") as proof:
+            for i, edge in enumerate(("left", "top", "right", "bottom")):
+                issue = data["pages"][i]["issues"][0]
+                self.assertEqual(issue["clearance_mm"], {edge: round(6 * 25.4 / 72, 4)})
+                cut, mark = proof[i].get_drawings()
+                self.assertTrue(cut["rect"].contains(mark["rect"]))
+
+    def test_zero_margin_flags_only_crossings_including_two_edges(self):
+        path = os.path.join(self.tmp, "corner.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page()
+            page.insert_text((16, 24), "Corner")
+            page.insert_text((22, 120), "Close")
+            page.set_trimbox(fitz.Rect(20, 20, 550, 800))
+            doc.save(path)
+        issues = self.check_pdf(path, margin_mm=0)[0]["pages"][0]["issues"]
+        self.assertEqual(len(issues), 1)
+        gaps = issues[0]["clearance_mm"]
+        self.assertEqual(set(gaps), {"left", "top"})
+        self.assertLess(max(gaps.values()), 0)
+
+    def test_zero_margin_flags_intentional_label_in_waste_area(self):
+        path = os.path.join(self.tmp, "printer-label.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page(width=300, height=400)
+            page.insert_text((58, 320), "Footer")
+            page.insert_text((12, 100), "Job 42", fontsize=8)
+            page.insert_text((90, 180), "Keep")
+            page.set_trimbox(fitz.Rect(60, 60, 240, 340))
+            doc.save(path)
+        with open(path, "rb") as stream:
+            original = stream.read()
+        data, _, preview = self.check_pdf(path, margin_mm=0)
+        self.assertEqual(data["pages_with_issues"], [1])
+        info = data["pages"][0]
+        self.assertEqual(info["reference"], "trim_box")
+        self.assertEqual(info["runs_checked"], 3)
+        self.assertEqual(len(info["issues"]), 2)
+        footer, label = sorted(info["issues"], key=lambda item: item["bounds_mm"][0], reverse=True)
+        cut_mm = 60 * 25.4 / 72
+        self.assertLess(footer["bounds_mm"][0], cut_mm)
+        self.assertGreater(footer["bounds_mm"][2], cut_mm)
+        self.assertLess(label["bounds_mm"][2], cut_mm)
+        self.assertEqual(footer["clearance_mm"], {"left": round(-2 * 25.4 / 72, 4)})
+        self.assertEqual(label["clearance_mm"], {"left": round(-48 * 25.4 / 72, 4)})
+        with fitz.open(stream=preview, filetype="pdf") as proof:
+            self.assertIn("2 flagged", proof[0].get_text())
+            cut, marks = proof[0].get_drawings()
+            self.assertEqual(len(marks["items"]), 2)
+            self.assertLess(min(item[1].x1 for item in marks["items"]), cut["rect"].x0)
+        with open(path, "rb") as stream:
+            self.assertEqual(stream.read(), original)
+
+    def test_visible_crop_fallback_skips_spaces_hidden_and_duplicate_text(self):
+        path = os.path.join(self.tmp, "crop.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page()
+            page.insert_text((54, 160), "Label", render_mode=2)
+            page.insert_text((51, 200), "OCR", render_mode=3)
+            page.insert_text((51, 260), "Hidden", fill_opacity=0)
+            page.insert_text((51, 330), "     Indented")
+            page.insert_text((5, 440), "Off")
+            page.set_cropbox(fitz.Rect(50, 60, 350, 460))
+            doc.save(path)
+        info = self.check_pdf(path)[0]["pages"][0]
+        self.assertEqual(info["reference"], "visible_crop")
+        self.assertEqual(info["runs_checked"], 2)
+        self.assertEqual(len(info["issues"]), 1)
+        self.assertEqual(info["issues"][0]["clearance_mm"], {"left": round(4 * 25.4 / 72, 4)})
+
+    def test_artwork_only_poster_calls_for_visual_review(self):
+        path = os.path.join(self.tmp, "poster.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page(width=5000, height=7000)
+            page.draw_rect(page.rect, fill=(0, 0.5, 0.8))
+            doc.save(path)
+        data, _, preview = self.check_pdf(path)
+        self.assertEqual(data["pages_with_issues"], [])
+        self.assertEqual(data["pages"][0]["runs_checked"], 0)
+        with fitz.open(stream=preview, filetype="pdf") as proof:
+            self.assertIn("check visually", proof[0].get_text())
+            self.assertLessEqual(max(proof[0].get_images()[0][2:4]), 1801)
+
+    def test_invalid_trim_on_later_page_does_not_write_partial_results(self):
+        path = os.path.join(self.tmp, "broken.pdf")
+        for box in ("[1 2 3]", "[-10 40 100 200]"):
+            with fitz.open() as doc:
+                doc.new_page()
+                page = doc.new_page()
+                doc.xref_set_key(page.xref, "TrimBox", box)
+                doc.save(path)
+            with self.assertRaisesRegex(ValueError, "page 2.*TrimBox"):
+                self.check_pdf(path)
+            self.assertEqual(os.listdir(self.tmp), ["broken.pdf"])
+
+    def test_invalid_clearance_and_locked_file(self):
+        for value in (True, -1, 101, "3"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "margin_mm"):
+                self.check_pdf(PDF, margin_mm=value)
+        path = os.path.join(self.tmp, "locked.pdf")
+        with fitz.open(PDF) as doc:
+            doc.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="open", owner_pw="own")
+        with self.assertRaisesRegex(ValueError, "decrypt"):
+            self.check_pdf(path)
+
+
 class TrimMarginsTests(AdapterTestCase):
     def trim(self, doc, **settings):
         """Trim a document, returning what was reported, the document before and the one after."""

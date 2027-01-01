@@ -2504,6 +2504,114 @@ def image_to_cross_stitch(inp, s, out_dir):
     return cross_stitch.write(inp, s, out_dir)
 
 
+def _safety_frame(page, pdf):
+    """Map the cut and text to physical points from the displayed top left."""
+    number = page.number + 1
+    obj = mupdf.pdf_load_object(pdf, page.xref)
+    unit = mupdf.pdf_dict_gets(obj, "UserUnit")
+    scale = mupdf.pdf_to_real(unit) if unit.m_internal else 1
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError(f"invalid UserUnit on page {number}")
+    # Text traces already include UserUnit. The translation in rotation_matrix may not.
+    rotation = fitz.Matrix(page.rotation)
+    if page.rotation in (90, 180):
+        rotation.e = page.rect.width
+    if page.rotation in (180, 270):
+        rotation.f = page.rect.height
+    value = mupdf.pdf_dict_gets(obj, "TrimBox")
+    if not value.m_internal:
+        return page.rect, "visible_crop", rotation
+    trim = _mark_box(value, "TrimBox", number)
+    media = _mark_box(mupdf.pdf_dict_get_inheritable(obj, mupdf.pdf_new_name("MediaBox")), "MediaBox", number)
+    value = mupdf.pdf_dict_get_inheritable(obj, mupdf.pdf_new_name("CropBox"))
+    crop = (_mark_box(value, "CropBox", number) & media) if value.m_internal else media
+    if not crop.contains(trim):
+        raise ValueError(f"page {number} has a TrimBox outside the visible crop")
+    to_points = fitz.Matrix(scale, 0, 0, -scale, -crop.x0 * scale, crop.y1 * scale)
+    return trim * to_points * rotation, "trim_box", rotation
+
+
+def _safety_runs(page, rotation):
+    """Ignore whitespace, invisible text and duplicate fill/stroke passes."""
+    seen = set()
+    visible = page.rect
+    for span in page.get_texttrace():
+        if span["type"] == 3 or span["opacity"] <= 0:
+            continue
+        bounds = fitz.Rect()
+        for code, _, _, box in span["chars"]:
+            if 0 <= code <= 0x10FFFF and chr(code).isspace():
+                continue
+            glyph = fitz.Rect(box) * rotation
+            if glyph.intersects(visible):
+                bounds |= glyph
+        if not bounds.is_empty and tuple(bounds) not in seen:
+            seen.add(tuple(bounds))
+            yield bounds
+
+
+def _safety_preview(proof, page, trim, flagged, label):
+    """Keep the preview bounded even for a large poster. Measurements use the original geometry."""
+    factor = min(720 / page.rect.width, 900 / page.rect.height)
+    width, height = page.rect.width * factor, page.rect.height * factor
+    sheet = proof.new_page(width=max(440, width + 28), height=height + 54)
+    left = (sheet.rect.width - width) / 2
+    target = fitz.Rect(left, 40, left + width, 40 + height)
+    pix = page.get_pixmap(matrix=fitz.Matrix(2 * factor, 2 * factor), annots=False)
+    sheet.insert_image(target, pixmap=pix, keep_proportion=False)
+    sheet.insert_text((14, 16), label, fontsize=10, fontname="hebo")
+    sheet.insert_text((14, 30), "Blue: cut line     Red: check text     Review copy only", fontsize=9)
+    transform = page.rect.torect(target)
+    sheet.draw_rect(trim * transform, color=(0, 0.4, 0.9), width=1)
+    if flagged:
+        marks = sheet.new_shape()
+        for box in flagged:
+            marks.draw_rect((box & page.rect) * transform)
+        marks.finish(color=(0.93, 0.05, 0.18), width=1.4)
+        marks.commit()
+
+
+def pdf_text_safety(inp, s, out_dir):
+    margin = s.get("margin_mm", 3)
+    if type(margin) not in (int, float) or not 0 <= margin <= 100:
+        raise ValueError("margin_mm must be from 0 to 100")
+    preview = os.path.join(out_dir, "text-safety.pdf")
+    report = os.path.join(out_dir, "text-safety.json")
+    pages, flagged = [], []
+    mm = 25.4 / 72
+    with fitz.open(inp) as doc, fitz.open() as proof:
+        _require_unlocked(doc)
+        if not doc.is_pdf or not len(doc):
+            raise ValueError("supply a PDF with at least one page")
+        pdf = mupdf.pdf_document_from_fz_document(doc.this)
+        for number, page in enumerate(doc, 1):
+            trim, source, rotation = _safety_frame(page, pdf)
+            issues, marks = [], []
+            checked = 0
+            for box in _safety_runs(page, rotation):
+                checked += 1
+                gaps = {"left": box.x0 - trim.x0, "top": box.y0 - trim.y0,
+                        "right": trim.x1 - box.x1, "bottom": trim.y1 - box.y1}
+                distances = {edge: round(gap * mm, 4) for edge, gap in gaps.items()}
+                edges = {edge: gap for edge, gap in distances.items() if gap < margin}
+                if edges:
+                    marks.append(box)
+                    issues.append({"bounds_mm": [round(v * mm, 4) for v in box], "clearance_mm": edges})
+            if issues:
+                flagged.append(number)
+            pages.append({"page": number, "reference": source, "runs_checked": checked, "issues": issues})
+            status = f"{len(issues)} flagged" if checked else "No text detected - check visually"
+            label = f"Page {number}   /   {source.replace('_', ' ')}   /   {margin:g} mm   /   {status}"
+            _safety_preview(proof, page, trim, marks, label)
+        proof.save(preview, deflate=True, garbage=3, no_new_id=True)
+    with open(report, "w", encoding="utf-8") as stream:
+        json.dump({"margin_mm": margin, "pages_with_issues": flagged, "pages": pages,
+                   "scope": "Estimated text bounds only. Check scans and outlined lettering visually."},
+                  stream, indent=2, allow_nan=False)
+    return {"document": {"path": preview, "format": "pdf", "props": {"pages": len(pages)}},
+            "report": {"path": report, "format": "json", "props": {"pages_with_issues": len(flagged)}}}
+
+
 def pdf_trim_margins(inp, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
     import margins
@@ -2529,6 +2637,7 @@ HANDLERS = {
     "document.compare.text": pdf_compare_text,
     "document.pdf.preflight": pdf_preflight,
     "document.pdf.print-marks": pdf_print_marks,
+    "document.pdf.text-safety": pdf_text_safety,
     "document.pdf.booklet": pdf_booklet,
     "document.pdf.trim-margins": pdf_trim_margins,
     "document.pdf.impose": pdf_impose,
