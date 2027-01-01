@@ -392,6 +392,24 @@ def brighten_faces(path, settings, out_dir):
                             "check the settings with: bin/cw describe image.adjust.brighten-faces") from exc
 
 
+def hide_faces(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import hide_faces as hiding
+    import photos
+    import portrait
+    try:
+        return {"image": hiding.hide(path, settings, out_dir, _detector)}
+    except hiding.NoFace as exc:
+        raise ProviderError("image.nothing-to-hide", str(exc),
+                            "check the photo: if there is a face in it, look again with a lower confidence such as 0.2") from exc
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "save the photo as an 8-bit or 16-bit PNG, JPEG or TIFF first") from exc
+
+
 def action_photo(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -423,6 +441,7 @@ def stack_focus(path, settings, out_dir, following):
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
+            "image.privacy.hide-faces": ("image", hide_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),

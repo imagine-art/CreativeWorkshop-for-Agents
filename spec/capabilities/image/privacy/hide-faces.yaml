@@ -1,0 +1,12 @@
+capability: image.privacy.hide-faces
+version: 1.0.0
+summary: Blur or pixelate every face found in a photo before sharing it. Review the result, because detection can miss faces.
+inputs:
+  image: { type: Image, primary: true, description: "photo with people in it" }
+outputs:
+  image: { type: Image, primary: true, description: "the same photo with the found faces hidden, as a PNG without location or camera details; stops with a message when no face is found" }
+settings:
+  style:      { type: string, enum: [blur, pixelate], default: blur, description: "how to hide a face; both average it into a few large patches, so the detail is gone for good" }
+  grow:       { type: number, minimum: 0, maximum: 2, default: 0.3, description: "how far to hide beyond each side of a face, as a share of its size" }
+  confidence: { type: number, minimum: 0.1, maximum: 0.99, default: 0.4, description: "how sure to be that something is a face; lower finds more faces and may hide other things too, such as hands" }
+deterministic: true

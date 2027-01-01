@@ -41,8 +41,8 @@ checked by SHA-256, kept in the local .cw folder, and never stored in this repos
 Test speech: conformance/fixtures/audio/speech.flac is an excerpt of President John F. Kennedy's
 inaugural address, January 20, 1961, a work of the United States government in the public domain.
 
-Face finding (video.analyze.track-faces) downloads YuNet by Shiqi Yu and contributors (MIT) from the
+Face finding (video.analyze.track-faces, image.privacy.hide-faces) downloads YuNet by Shiqi Yu and contributors (MIT) from the
 OpenCV model zoo the first time it is used, checked by SHA-256 and never stored in this repository.
 
-Test face: conformance/fixtures/video/face.mp4 shows a small copy of NASA's portrait of astronaut
+Test face: conformance/fixtures/video/face.mp4 and image/faces.png show a small copy of NASA's portrait of astronaut
 Eileen Collins, a public-domain work of the United States government. NASA does not endorse this project.
