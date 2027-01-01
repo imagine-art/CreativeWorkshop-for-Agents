@@ -1,0 +1,17 @@
+capability: video.effects.rack-focus
+version: 1.0.0
+summary: Move the focus of a finished video from one thing to another, or blur what is in front of and behind one thing, like a real camera lens.
+inputs:
+  video: { type: Video, primary: true, description: "one shot without cuts, up to 60 seconds, with some things clearly nearer than others" }
+outputs:
+  video:   { type: Video, primary: true, description: "the same shot with its sound, as MP4" }
+  preview: { type: Video, description: "how near everything was judged to be, lighter is nearer, with what is in focus in green" }
+settings:
+  points:      { type: string, default: "0,0.5,0.5", description: "what to focus on and when, as second,x,y with a space between points; x and y are shares of the picture from its top left, so 0,0.3,0.5 2,0.7,0.4 moves the focus to the second thing by 2 seconds. Between points the focus follows the thing as it moves" }
+  pull:        { type: number, minimum: 0.04, maximum: 10, default: 0.8, description: "seconds that each move of the focus takes; it ends at the second of its point" }
+  ease:        { type: string, enum: [smooth, linear, slow-start, slow-end], default: smooth, description: "how the focus speeds up and slows down on its way" }
+  amount:      { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how strong the blur is, like opening the lens; 0 leaves the picture sharp" }
+  sharp_depth: { type: number, minimum: 0, maximum: 0.5, default: 0.1, description: "how far in front of and behind the focus things stay sharp, as a share of the depth of the scene" }
+  blades:      { type: integer, enum: [0, 5, 6, 7, 8, 9], default: 0, description: "sides of the shape that blurred lights turn into; 0 is round" }
+  highlights:  { type: number, minimum: 0, maximum: 1, default: 0.3, description: "how much small lights brighten when they are blurred; 0 turns it off" }
+deterministic: true

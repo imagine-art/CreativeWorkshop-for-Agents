@@ -1,4 +1,4 @@
-"""Transformers provider: CPU relative-depth estimation with Depth Anything V2 Small."""
+"""Transformers provider: depth maps and focus pulls on the CPU with Depth Anything V2 Small."""
 import json
 import math
 import os
@@ -11,9 +11,16 @@ from PIL import Image, ImageOps
 PROVIDER = "transformers"
 UPSTREAM_VERSION = "5.27.1"
 CAPABILITY = "image.analyze.depth@1"
+RACK_FOCUS = "video.effects.rack-focus@1"
 MODEL_FILES = "depth-anything-v2-small"
 _PROCESSOR = None
 _MODEL = None
+
+
+class ProviderError(Exception):
+    def __init__(self, code, message, fix):
+        super().__init__(message)
+        self.code, self.fix = code, fix
 
 
 def _model_dir():
@@ -139,8 +146,33 @@ def _to_8bit(image):
     return image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
 
 
+def _rack_focus(params):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import focus_video
+    import rack_focus
+
+    try:
+        nearness = rack_focus.estimator(_load_estimator)
+        os.makedirs(params["output_dir"], exist_ok=True)
+        return {"outputs": rack_focus.run(params["inputs"]["video"]["path"], params.get("settings") or {},
+                                          params["output_dir"], nearness)}
+    except FileNotFoundError as exc:
+        raise ProviderError("provider.missing-model", str(exc), "run: bin/cw add transformers") from exc
+    except focus_video.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except rack_focus.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), "use one shot in which some things are clearly nearer "
+                            "than others, and points on things at different distances") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "write each point as second,x,y with a space between points, "
+                            "such as 0,0.3,0.5 2,0.7,0.4") from exc
+
+
 def invoke(params):
     capability = params["capability"]
+    if capability == RACK_FOCUS:
+        return _rack_focus(params)
     if capability != CAPABILITY:
         raise LookupError(f"{PROVIDER} does not implement {capability}")
 
@@ -178,7 +210,7 @@ def main():
             method = request.get("method")
             if method == "describe":
                 result = {"provider": PROVIDER, "upstream_version": UPSTREAM_VERSION,
-                          "bindings": [CAPABILITY]}
+                          "bindings": [CAPABILITY, RACK_FOCUS]}
             elif method == "invoke":
                 result = invoke(request.get("params") or {})
             elif method == "shutdown":
@@ -189,6 +221,10 @@ def main():
             else:
                 raise ValueError(f"unknown method: {method}")
             response = {"jsonrpc": "2.0", "id": request_id, "result": result}
+        except ProviderError as exc:
+            response = {"jsonrpc": "2.0", "id": request_id,
+                        "error": {"code": -32000, "message": str(exc),
+                                  "data": {"code": exc.code, "message": str(exc), "fix": exc.fix}}}
         except Exception as exc:
             response = {"jsonrpc": "2.0", "id": request_id,
                         "error": {"code": -32000, "message": str(exc),

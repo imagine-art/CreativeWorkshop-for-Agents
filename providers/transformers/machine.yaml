@@ -1,7 +1,7 @@
 machine: transformers
 kind: provider
 implements: provider-protocol@1
-summary: Image understanding and relative depth estimation using pinned Transformers models.
+summary: Estimate relative depth in pictures, and move the focus of a video from one thing to another, using pinned Transformers models.
 
 upstream:
   repo: https://github.com/huggingface/transformers
@@ -9,6 +9,16 @@ upstream:
   version: "5.27.1"
   license: Apache-2.0
   forms: [library]
+  also:
+    - repo: https://github.com/DepthAnything/Depth-Anything-V2
+      version: "2"
+      license: Apache-2.0
+    - repo: https://github.com/opencv/opencv-python
+      version: "4.11.0.86"
+      license: Apache-2.0
+    - repo: https://github.com/imageio/imageio-ffmpeg
+      version: "0.8.2"
+      license: BSD-2-Clause
 integration: library
 
 runtime:
@@ -31,8 +41,9 @@ fusable: false
 
 bindings:
   - image.analyze.depth@1
+  - video.effects.rack-focus@1
 
-version: 0.1.1
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

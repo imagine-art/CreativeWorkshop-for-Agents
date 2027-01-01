@@ -11,7 +11,9 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
+sys.path.insert(0, HERE)                                             # tests run isolated: name our own folder
 import adapter  # noqa: E402
+from test_rack_focus import RackFocus  # noqa: E402,F401
 
 
 class FakeTorch:
