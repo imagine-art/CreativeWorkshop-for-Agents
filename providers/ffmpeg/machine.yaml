@@ -63,6 +63,7 @@ bindings:
   - audio.restore.declick@1
   - audio.restore.dehum@1
   - audio.restore.denoise@1
+  - audio.synthesize.sound-effect@1
   - audio.synthesize.tone@1
   - image.effects.before-after@1
   - image.effects.camera-move@1

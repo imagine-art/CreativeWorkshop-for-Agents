@@ -35,6 +35,7 @@ import subtitle_readable  # noqa: E402
 import subtitle_sync  # noqa: E402
 import sound_mix  # noqa: E402
 import mono_compat  # noqa: E402
+import sound_effect  # noqa: E402
 import package_stream as streams  # noqa: E402
 import sprite_sheet as sprites  # noqa: E402
 import speed_ramp as ramps  # noqa: E402
@@ -976,6 +977,10 @@ def audio_restore_denoise(inp, s, out_dir):
     late = 2 * (_probe(inp)["sample_rate"] // 80)  # samples: afftdn works in windows and lets the sound out this much later
     af = f"apad=pad_len={late},afftdn=nr={nr}:nf={nf},atrim=start_sample={late},asetpts=PTS-STARTPTS"
     return {"audio": _audio_filter(inp, af, out_dir)}
+
+
+def audio_synthesize_sound_effect(spec_path, s, out_dir):
+    return sound_effect.render(s, out_dir, sys.modules[__name__])
 
 
 def audio_synthesize_tone(spec_path, s, out_dir):
@@ -5599,6 +5604,7 @@ HANDLERS = {
     "audio.restore.declick": ("audio", audio_restore_declick),
     "audio.restore.dehum": ("audio", audio_restore_dehum),
     "audio.restore.denoise": ("audio", audio_restore_denoise),
+    "audio.synthesize.sound-effect": ("spec", audio_synthesize_sound_effect),
     "audio.synthesize.tone": ("spec", audio_synthesize_tone),
     "image.effects.before-after": ("image", image_effects_before_after),
     "image.effects.camera-move": ("image", image_effects_camera_move),

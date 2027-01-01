@@ -1,0 +1,59 @@
+capability: audio.synthesize.sound-effect
+version: 1.0.0
+summary: Make a whoosh, riser, impact, sub drop, click, swell or reverse cymbal from scratch for transitions and hits in an edit.
+inputs:
+  spec:
+    type: Data
+    primary: true
+outputs:
+  audio:
+    type: Audio
+    primary: true
+settings:
+  kind:
+    type: string
+    enum: [whoosh, riser, impact, sub-drop, click, swell, reverse-cymbal]
+    default: whoosh
+    description: which sound to make
+  duration:
+    type: number
+    minimum: 0.05
+    maximum: 20
+    default: 1.0
+    description: length in seconds
+  tone:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.5
+    description: from deep and dark (0) to high and bright (1)
+  intensity:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.7
+    description: how loud it is, from 24 dB down (0) to just under full level (1)
+  stereo_width:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.5
+    description: from the same sound in both speakers (0) to very wide (1)
+  fade_out:
+    type: number
+    minimum: 0
+    maximum: 5
+    default: 0.1
+    description: seconds over which the end fades to silence; use 0 for a riser or reverse cymbal that stops dead on the cut
+  sample_rate:
+    type: integer
+    enum: [44100, 48000]
+    default: 48000
+    description: samples per second; video uses 48000
+  seed:
+    type: integer
+    minimum: 0
+    maximum: 2147483647
+    default: 1
+    description: another number gives another take of the same sound
+deterministic: true
