@@ -4,7 +4,7 @@ import os
 from PIL import Image, ImageOps
 
 # GIF counts in steps of 10 ms. Browsers show a GIF frame of 10 ms or less for 100 ms, and are not
-# reliable much below 20 ms, so no frame is written shorter than that.
+# reliable much below 20 ms, so newly timed frames use this minimum.
 STEP = {"gif": 10, "webp": 1, "png": 1}
 SHORTEST = 20
 BROWSER_DEFAULT = 100
@@ -112,7 +112,9 @@ def retime(path, settings, out_dir, *, reading, playback_frames, to_8bit, gif_fr
         raise ValueError(f"start_seconds is past the end: the animation is {length / 1000:g} seconds long")
     kept = keep_part(durations, start, end or length)
     ordered = in_order(kept, settings.get("direction", "forward"))
-    frames = retimed(ordered, speed, STEP[fmt])
+    # Changing the loop count alone must not discard existing short WebP or PNG frames.
+    same_timing = speed == 1 and not start and not end and settings.get("direction", "forward") == "forward"
+    frames = ordered if same_timing and fmt in ("webp", "png") else retimed(ordered, speed, STEP[fmt])
     loop = _loop(settings.get("repeat", "keep"), fmt, original)
     _save([pictures[number] for number, _ in frames], [time for _, time in frames], out, fmt, loop, gif_frame)
     props = {"width": pictures[0].width, "height": pictures[0].height, "format": fmt, "frames": len(frames),

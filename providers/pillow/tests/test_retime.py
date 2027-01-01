@@ -83,6 +83,18 @@ class RetimeTests(unittest.TestCase):
         frames = retime.retimed([(n, 100) for n in range(30)], 3, 10)
         self.assertEqual(sum(time for _, time in frames), 1000)
 
+    def test_repeat_keeps_short_frames_and_delays(self):
+        colours = [(i * 4, 90, 170) for i in range(60)]
+        times = [17, 16, 17] * 20
+        for fmt in ("webp", "png"):
+            with self.subTest(fmt=fmt):
+                path = self.animation(fmt, colours=colours, times=times, loop=1)
+                _, shown, delays, loop = self.run_retime(path, repeat="forever")
+                self.assertEqual(loop, 0)
+                self.assertEqual(len(shown), 60)
+                self.assertEqual(shown, colours)
+                self.assertEqual(delays, times)
+
     def test_repeat(self):
         once = self.animation()                          # no loop count: a GIF plays once
         self.assertIsNone(self.run_retime(once)[3])
