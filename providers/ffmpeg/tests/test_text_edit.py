@@ -47,6 +47,27 @@ class ReadingAnEdit(unittest.TestCase):
         text = "I am Annalis Kowalksik from Lauds today"
         self.assertEqual(self.kept(text, "I am Anneliese Kowalczyk from Łódź today")[:2], (text, []))
 
+    def test_a_correction_beside_a_deletion_does_not_bring_the_deleted_word_back(self):
+        for before, alone, both, left in (
+                ("hello um Kowalchik today", "hello um Kowalczyk today", "hello Kowalczyk today", "hello Kowalchik today"),
+                ("hello Kowalchik um today", "hello Kowalczyk um today", "hello Kowalczyk today", "hello Kowalchik today"),
+                ("um Kowalchik", "um Kowalczyk", "Kowalczyk", "Kowalchik"),
+                ("hello um Umer today", "hello um Umar today", "hello Umar today", "hello Umer today"),
+                ("from um Kasim abad uh today", "from um Qasimabad uh today", "from Qasimabad today", "from Kasim abad today"),
+                ("I am uh Annalis um Kowalksik today", "I am uh Anneliese um Kowalczyk today",
+                 "I am Anneliese Kowalczyk today", "I am Annalis Kowalksik today")):
+            with self.subTest(both=both):
+                self.assertEqual(self.kept(before, alone)[:2], (before, []))
+                self.assertEqual(self.kept(before, both)[:2], (left, []))
+
+    def test_a_correction_too_different_to_recognise_beside_a_deletion_is_reported(self):
+        self.assertEqual(self.kept("from um Lauds today", "from um Łódź today")[:2], ("from um Lauds today", []))
+        self.assertEqual(self.kept("from um Lauds today", "from Łódź today")[:2], ("from today", ["łodz"]))
+
+    def test_a_word_added_in_place_of_a_long_deletion_keeps_nothing_by_chance(self):
+        before = "we go there and every time it rains we say never again but then home"
+        self.assertEqual(self.kept(before, "we go over home")[:2], ("we go home", ["over"]))
+
     def test_a_second_take_is_kept_whole_and_not_mixed_from_both(self):
         _, _, keep = self.kept("we start on Monday we start on Monday morning", "we start on Monday morning")
         self.assertEqual(keep, [4, 5, 6, 7, 8])

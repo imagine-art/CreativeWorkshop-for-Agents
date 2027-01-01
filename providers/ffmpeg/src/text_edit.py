@@ -13,6 +13,11 @@ ADDED = 6.0           # cost of a word the recording does not hold; a cut costs 
 PAUSE_BONUS = 0.3     # how much cheaper a cut gets on each side that has half a second of silence
 RATE, HOP = 8000, 80  # sound for finding quiet places: samples a second, samples in 10 ms
 REACH = 0.08          # heard word times are this far off at most, so a cut may move into a word's edge
+ALIKE = 0.5           # from here on two spellings can be one word
+ALIKE_FAR = 0.7       # the same where much was deleted, so that some word is a little like the new one by chance
+GROUP = 4             # words that can be one word in the other spelling: "Mac Donald", "McDonald"
+JOIN = 3              # letters that have to be won for every further word in such a group
+MOST = 20_000         # new words times old words in one place that are still compared one by one
 
 
 def _unspaced(char):
@@ -95,6 +100,56 @@ def match(wanted, spoken, pauses):
     return pairs[::-1]
 
 
+def _letters_won(one, other, enough):
+    """How much better it is to read two spellings as one word than as a deleted and an added one, or None."""
+    size = len(one) + len(other)
+    if 2 * min(len(one), len(other)) < enough * size:
+        return None
+    same = sum(block.size for block in SequenceMatcher(None, one, other, autojunk=False).get_matching_blocks())
+    return 4 * same - size if 2 * same >= enough * size else None
+
+
+def respelled(new, old):
+    """[((a, b), (c, d))]: new[a:b] is old[c:d] in another spelling. Old words outside of these were deleted."""
+    enough = ALIKE if len(old) <= 4 * len(new) else ALIKE_FAR
+    shapes = [(1, 1)] + [shape for n in range(2, GROUP + 1) for shape in ((1, n), (n, 1))]
+    best = [[(0, None)] * (len(old) + 1) for _ in range(len(new) + 1)]
+    for i in range(1, len(new) + 1):
+        for j in range(1, len(old) + 1):
+            top = max(best[i - 1][j], best[i][j - 1], key=lambda way: way[0])
+            for a, b in shapes:
+                if a > i or b > j:
+                    continue
+                won = _letters_won("".join(new[i - a:i]), "".join(old[j - b:j]), enough)
+                if won is None:
+                    continue
+                won += best[i - a][j - b][0] - JOIN * (a + b - 2)
+                if won > top[0]:
+                    top = (won, ((i - a, i), (j - b, j), best[i - a][j - b][1]))
+            best[i][j] = top
+    found, way = [], best[-1][-1][1]
+    while way:
+        found.append(way[:2])
+        way = way[2]
+    return found[::-1]
+
+
+def _rewritten(new, old):
+    """(places in `old` that are still said, words of `new` that are not) between two words that did not change."""
+    if len(new) * len(old) > MOST:
+        alike = SequenceMatcher(None, "".join(new), "".join(old), autojunk=False).ratio()
+        return (range(len(old)), []) if alike >= ALIKE else ([], new)
+    still, added, i, j = [], [], 0, 0
+    for (a, b), (c, d) in respelled(new, old) + [((len(new),) * 2, (len(old),) * 2)]:
+        if 0 < a - i == c - j <= 2:          # one or two words in the place of as many: corrected, however different
+            still += range(j, c)
+        else:
+            added += new[i:a]
+        still += range(c, d)
+        i, j = b, d
+    return still, added
+
+
 def kept_words(words, text):
     """(the numbers of the words to keep, the wanted words nobody says there). words: [(text, start, end)]"""
     spoken, owner = [], []
@@ -109,14 +164,10 @@ def kept_words(words, text):
     edges = [(-1, -1)] + pairs + [(len(wanted), len(spoken))]
     for (i, j), (next_i, next_j) in zip(edges, edges[1:]):
         new, old = wanted[i + 1:next_i], spoken[j + 1:next_j]
-        if not new:
-            continue
-        # a corrected spelling is not a cut: the words between two kept ones were rewritten, not removed
-        alike = SequenceMatcher(None, "".join(new), "".join(old), autojunk=False).ratio() if old else 0
-        if old and (alike >= 0.5 or len(new) == len(old) <= 2):
-            keep.update(owner[j + 1:next_j])
-        else:
-            added += new
+        if new:             # a corrected spelling is not a cut, and a deletion beside it still is one
+            still, unsaid = _rewritten(new, old)
+            keep.update(owner[j + 1 + n] for n in still)
+            added += unsaid
     # a mark or a sound without letters goes with the word before it
     lettered = set(owner)
     for n in range(len(words)):

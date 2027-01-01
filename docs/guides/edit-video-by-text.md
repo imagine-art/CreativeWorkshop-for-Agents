@@ -30,7 +30,8 @@ On Windows, use `bin\cw.cmd` in place of `bin/cw`.
 | `breath` | `0.15` | The most silence left on each side of a cut, in seconds. Pauses between words you keep stay as they are. |
 
 **What counts as a change.** Only missing words do. Case, punctuation, line breaks and
-corrected spelling cut nothing. When a sentence was said twice and you leave one, the
+corrected spelling cut nothing. You can correct a name and delete the word beside it in one
+edit. If the new spelling is too different to recognise there, a warning names it. When a sentence was said twice and you leave one, the
 video keeps one take whole.
 
 **What it cannot do.** Text can only be taken out. Words you add, or sentences you move,
