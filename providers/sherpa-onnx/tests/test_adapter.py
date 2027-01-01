@@ -108,6 +108,12 @@ class SplitTests(unittest.TestCase):
             self.assertEqual([voice for voice, _ in adapter.split(edge, turns)], [BEN])
         self.assertEqual(len(adapter.split(whole, [(0, .5, ANA), (.5, 1.2, BEN), (1.2, 2, ANA)])), 3)
 
+    def test_a_slip_in_the_middle_is_judged_before_the_edges(self):
+        whole = sentence("I am here now.", ("I", 0, .3), ("am", .3, .6), ("here now.", .6, 2))
+        self.assertEqual([(voice, part["text"]) for voice, part in adapter.split(whole, [(0, .3, ANA), (.3, .6, BEN), (.6, 2, ANA)])], [(ANA, "I am here now.")])
+        whole = sentence("Here now I am.", ("Here now", 0, 1.4), ("I", 1.4, 1.7), ("am.", 1.7, 2))
+        self.assertEqual([(voice, part["text"]) for voice, part in adapter.split(whole, [(0, 1.4, ANA), (1.4, 1.7, BEN), (1.7, 2, ANA)])], [(ANA, "Here now I am.")])
+
 
 class TranscriptTests(Files):
     def test_says_when_it_is_no_transcript_of_this_recording(self):

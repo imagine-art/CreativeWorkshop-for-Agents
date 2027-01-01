@@ -117,24 +117,38 @@ def runs(values):
     return list(zip(edges, edges[1:]))
 
 
+def next_slip(words, voices):
+    """(first, after last, real voice) of a short word heard as another person, or None.
+
+    One between two parts of the same person comes before one at an edge: only it has a neighbour on both sides.
+    """
+    parts, edges = runs(voices), []
+    for first, last in parts if len(parts) > 1 else []:
+        if words[last - 1]["end"] - words[first]["start"] >= SLIP:
+            continue
+        # A pause separates a short reply from a timestamp slip within continuous speech.
+        if first and words[first]["start"] - words[first - 1]["end"] >= SLIP:
+            continue
+        if last < len(words) and words[last]["start"] - words[last - 1]["end"] >= SLIP:
+            continue
+        if not first or last == len(words):
+            edges.append((first, last, voices[first - 1] if first else voices[last]))
+        elif voices[first - 1] == voices[last]:
+            return first, last, voices[last]
+    return edges[0] if edges else None
+
+
 def split(segment, turns):
     """One sentence as [(voice, segment)], cut where another person goes on."""
     words = segment["words"]
     if not words:
         return [(who(segment["start"], segment["end"], turns), dict(segment))]
     voices = [who(word["start"], word["end"], turns) for word in words]
-    parts = runs(voices)
-    for i, (first, last) in enumerate(parts):       # one short word heard as another person
-        if len(parts) > 1 and words[last - 1]["end"] - words[first]["start"] < SLIP:
-            # A pause separates a short reply from a timestamp slip within continuous speech.
-            if first and words[first]["start"] - words[first - 1]["end"] >= SLIP:
-                continue
-            if last < len(words) and words[last]["start"] - words[last - 1]["end"] >= SLIP:
-                continue
-            before = voices[first - 1] if i else voices[last]
-            after = voices[last] if i < len(parts) - 1 else before
-            if before == after:
-                voices[first:last] = [before] * (last - first)
+    slip = next_slip(words, voices)
+    while slip:
+        first, last, voice = slip
+        voices[first:last] = [voice] * (last - first)
+        slip = next_slip(words, voices)             # the runs are others now
     parts = runs(voices)
     if len(parts) == 1:
         return [(voices[0], dict(segment))]
