@@ -1,0 +1,14 @@
+capability: vector.convert.react-component
+version: 1.0.0
+title: Turn an SVG into a React component
+summary: Turn an SVG icon or drawing into a React component, as a TypeScript or JavaScript file packed in a ZIP, so it can be used in a website or app and styled with props.
+inputs:
+  vector: { type: Vector, primary: true, description: "the SVG to turn into a component" }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with one component file, .tsx for TypeScript or .jsx for JavaScript" }
+settings:
+  typescript:     { type: boolean, default: true, description: "write a TypeScript component (.tsx); off writes a JavaScript component (.jsx)" }
+  component_name: { type: string, default: "", description: "name of the component, written in PascalCase; empty uses the name of the SVG file" }
+  current_color:  { type: boolean, default: false, description: "paint the drawing in the text colour of the page, so the icon follows the colour around it" }
+  size:           { type: number, minimum: 0, maximum: 10000, default: 0, description: "width and height of the component in pixels; 0 keeps the size written in the SVG" }
+deterministic: true

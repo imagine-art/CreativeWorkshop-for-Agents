@@ -1,3 +1,4 @@
+import json
 import math
 import os
 import sys
@@ -5,6 +6,7 @@ import tempfile
 import time
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -1205,6 +1207,252 @@ class TestScourAdapter(unittest.TestCase):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_svg_validate import SvgValidateTests  # noqa: E402, F401
+
+class TestReactComponent(unittest.TestCase):
+    SVG = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!-- drawn in an editor -->\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="24" height="24" viewBox="0 0 24 24">\n'
+        '  <defs><clipPath id="c"><rect width="10" height="10"/></clipPath></defs>\n'
+        '  <g class="icon" clip-path="url(#c)" fill-rule="evenodd">\n'
+        '    <path d="M1 1 L2 2" stroke-width="2" stroke-linecap="round" style="fill: red; stroke-width: 3px; -webkit-foo: 1"'
+        ' data-id="x" aria-hidden="true" tabindex="0"/>\n'
+        '    <use xlink:href="#c"/>\n'
+        '    <text xml:space="preserve" font-size="12">a  b {x} &amp; y</text>\n'
+        '  </g>\n'
+        '  <style>.a{fill:blue}</style>\n'
+        '</svg>\n'
+    )
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.svg = self.write("arrow-left.svg", self.SVG)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def run_convert(self, path=None, **settings):
+        out = tempfile.mkdtemp(dir=self.tmp.name)
+        result = adapter.invoke({
+            "capability": "vector.convert.react-component@1",
+            "inputs": {"vector": {"path": path or self.svg, "format": "svg"}},
+            "settings": settings,
+            "output_dir": out,
+        })
+        archive = result["outputs"]["archive"]
+        with open(archive["path"], "rb") as f:
+            data = f.read()
+        with zipfile.ZipFile(archive["path"]) as z:
+            names = z.namelist()
+            code = z.read(names[0]).decode("utf-8")
+            infos = z.infolist()
+        return archive, data, names, code, infos
+
+    def fails(self, path, text):
+        with self.assertRaises(ValueError) as caught:
+            self.run_convert(path)
+        self.assertIn(text, str(caught.exception))
+        self.assertTrue(getattr(caught.exception, "fix", ""), "the error should say how to fix it")
+
+    def test_typescript_component_from_the_file_name(self):
+        archive, _, names, code, _ = self.run_convert()
+        self.assertEqual(archive["format"], "zip")
+        self.assertEqual(names, ["ArrowLeft.tsx"])
+        self.assertEqual(archive["props"]["component"], "ArrowLeft")
+        self.assertIn('import * as React from "react";', code)
+        self.assertIn("export function ArrowLeft(props: React.SVGProps<SVGSVGElement>) {", code)
+        self.assertIn("export default ArrowLeft;", code)
+        self.assertIn("{...props}", code)
+        self.assertNotIn("<!--", code)
+        self.assertNotIn("<?xml", code)
+
+    def test_javascript_component(self):
+        _, _, names, code, _ = self.run_convert(typescript=False)
+        self.assertEqual(names, ["ArrowLeft.jsx"])
+        self.assertIn("export function ArrowLeft(props) {", code)
+        self.assertNotIn("SVGProps", code)
+
+    def test_attributes_get_their_react_spelling(self):
+        _, _, _, code, _ = self.run_convert()
+        for expected in ('className="icon"', 'clipPath="url(#c)"', 'fillRule="evenodd"', 'strokeLinecap="round"',
+                         'strokeWidth="2"', 'fontSize="12"', 'xmlSpace="preserve"', 'xlinkHref="#c"',
+                         'tabIndex="0"', 'viewBox="0 0 24 24"'):
+            self.assertIn(expected, code)
+        for leftover in (" class=", "clip-path=", "stroke-linecap=", "xlink:href=", "xml:space=", "fill-rule="):
+            self.assertNotIn(leftover, code)
+
+    def test_data_and_aria_attributes_stay_as_written(self):
+        _, _, _, code, _ = self.run_convert()
+        self.assertIn('data-id="x"', code)
+        self.assertIn('aria-hidden="true"', code)
+
+    def test_label_for_becomes_html_for(self):
+        path = self.write("form.svg", '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject>'
+                          '<label xmlns="http://www.w3.org/1999/xhtml" for="a">Name</label></foreignObject></svg>')
+        _, _, _, code, _ = self.run_convert(path)
+        self.assertIn('htmlFor="a">Name</label>', code)
+        self.assertNotIn(" for=", code)
+
+    def test_inline_style_becomes_a_style_object(self):
+        _, _, _, code, _ = self.run_convert()
+        self.assertRegex(code, r'style=\{\{\s*WebkitFoo: "1", fill: "red", strokeWidth: "3px"\} as React\.CSSProperties}')
+        self.assertNotIn('style="', code)
+
+    def test_typescript_casts_inline_styles_and_javascript_does_not(self):
+        path = self.write("typed.svg", '<svg xmlns="http://www.w3.org/2000/svg" style="--brand: #fff; -webkit-foo: 1">'
+                          '<rect width="1" height="1" style="fill: red; unknown-property: 2"/></svg>')
+        root_style = '{"--brand": "#fff", WebkitFoo: "1"}'
+        child_style = '{fill: "red", unknownProperty: "2"}'
+        _, _, ts_names, tsx, _ = self.run_convert(path, typescript=True)
+        self.assertEqual(ts_names, ["Typed.tsx"])
+        self.assertIn("style={" + root_style + " as React.CSSProperties}", tsx)
+        self.assertIn("style={" + child_style + " as React.CSSProperties}", tsx)
+        _, _, js_names, jsx, _ = self.run_convert(path, typescript=False)
+        self.assertEqual(js_names, ["Typed.jsx"])
+        self.assertIn("style={" + root_style + "}", jsx)
+        self.assertIn("style={" + child_style + "}", jsx)
+        self.assertNotIn("as React.CSSProperties", jsx)
+
+    def test_style_keeps_important_custom_properties_and_fonts(self):
+        path = self.write("styled.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><text style=\"font-family: 'A B'; "
+                          "fill: red !important; --brand: #fff\">Hi</text></svg>")
+        _, _, _, code, _ = self.run_convert(path)
+        self.assertIn('fontFamily: "' + json.dumps('"A B"')[1:-1] + '"', code)
+        self.assertIn('fill: "red !important"', code)
+        self.assertIn('"--brand": "#fff"', code)
+
+    def test_text_with_braces_and_spaces_is_kept(self):
+        _, _, _, code, _ = self.run_convert()
+        self.assertIn('{"a  b {x} & y"}', code)
+        path = self.write("words.svg", '<svg xmlns="http://www.w3.org/2000/svg"><text>Hello <tspan>big</tspan> world</text>'
+                          '<text>a<tspan>b</tspan> <tspan>c</tspan></text><text>&lt;tag&gt;</text></svg>')
+        _, _, _, code, _ = self.run_convert(path)
+        self.assertIn('<text>{"Hello "}<tspan>big</tspan>{" world"}</text>', code)
+        self.assertIn('<text>a<tspan>b</tspan>{" "}<tspan>c</tspan></text>', code)
+        self.assertIn('<text>{"<tag>"}</text>', code)
+
+    def test_style_sheet_is_kept_as_text(self):
+        _, _, _, code, _ = self.run_convert()
+        self.assertIn('<style>{".a{fill:blue}"}</style>', code)
+
+    def test_stored_input_named_by_its_hash_gives_icon(self):
+        stored = self.write("fb014ef54b4c27d96c82b862b0a6ad66d80eacfe9d2ccb3374018ec3ad47a8e1.svg", self.SVG)
+        _, _, names, code, _ = self.run_convert(stored)
+        self.assertEqual(names, ["Icon.tsx"])
+        self.assertIn("export default Icon;", code)
+        _, _, names, _, _ = self.run_convert(stored, component_name="arrow left")
+        self.assertEqual(names, ["ArrowLeft.tsx"])
+
+    def test_component_names_are_made_safe(self):
+        import react_component
+        cases = {"arrow-left": "ArrowLeft", "3d cube": "Svg3dCube", "class": "ClassIcon", "switch": "SwitchIcon",
+                 "foo.bar baz": "FooBarBaz", "React": "ReactIcon", "myIcon": "MyIcon", "über-cool": "UberCool",
+                 "XMLHttpRequest": "XMLHttpRequest"}
+        for given, want in cases.items():
+            self.assertEqual(react_component.component_name(given, "x.svg"), want, given)
+        self.assertEqual(react_component.component_name("", "/tmp/123.svg"), "Svg123")
+        with self.assertRaises(ValueError):
+            react_component.component_name("___", "x.svg")
+        _, _, names, code, _ = self.run_convert(component_name="home icon")
+        self.assertEqual(names, ["HomeIcon.tsx"])
+        self.assertIn("export default HomeIcon;", code)
+
+    def test_current_color_paints_the_drawing_in_the_text_colour(self):
+        path = self.write("paint.svg", '<svg xmlns="http://www.w3.org/2000/svg"><style>.a{fill:blue;stroke:none}</style>'
+                          '<rect width="1" height="1" fill="#f00" stroke="none" style="stroke: blue"/>'
+                          '<circle r="1" fill="url(#g)"/></svg>')
+        _, _, _, plain, _ = self.run_convert(path)
+        self.assertIn('fill="#f00"', plain)
+        _, _, _, code, _ = self.run_convert(path, current_color=True)
+        self.assertIn('fill="currentColor"', code)
+        self.assertNotIn('stroke="currentColor"', code)
+        self.assertIn('fill="url(#g)"', code)
+        self.assertIn('stroke: "currentColor"', code)
+        self.assertIn(".a{fill:currentColor;stroke:none}", code)
+
+    def test_current_color_covers_implicit_black_fill_without_overriding_none(self):
+        bare = self.write("bare.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>')
+        _, _, _, code, _ = self.run_convert(bare, current_color=True)
+        self.assertIn('fill="currentColor"', code)
+
+        # Without current_color, no root fill is injected.
+        _, _, _, plain, _ = self.run_convert(bare, current_color=False)
+        self.assertNotIn("fill=", plain)
+
+        # Inherited fill="none" on the root or a group is preserved.
+        outline_root = self.write(
+            "outline_root.svg",
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" fill="none" stroke="#111"><path d="M0 0h9v9z"/></svg>',
+        )
+        _, _, _, outline_code, _ = self.run_convert(outline_root, current_color=True)
+        self.assertIn('fill="none"', outline_code)
+        self.assertNotIn('fill="currentColor"', outline_code)
+        self.assertIn('stroke="currentColor"', outline_code)
+
+        # Explicit fill="none" on a child overrides root currentColor.
+        outline_child = self.write(
+            "outline_child.svg",
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z" fill="none" stroke="#111"/></svg>',
+        )
+        _, _, _, child_code, _ = self.run_convert(outline_child, current_color=True)
+        self.assertIn('fill="none"', child_code)
+        self.assertIn('stroke="currentColor"', child_code)
+
+    def test_size_sets_width_and_height(self):
+        _, _, _, code, _ = self.run_convert(size=32)
+        self.assertIn('width="32" height="32"', code)
+        path = self.write("nosize.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>')
+        _, _, _, code, _ = self.run_convert(path, size=16.5)
+        self.assertIn('width="16.5"', code)
+        self.assertIn('height="16.5"', code)
+
+    def test_zip_is_the_same_on_every_run(self):
+        _, first, _, _, infos = self.run_convert()
+        _, second, _, _, _ = self.run_convert()
+        self.assertEqual(first, second)
+        self.assertEqual(infos[0].date_time, (1980, 1, 1, 0, 0, 0))
+        self.assertEqual(infos[0].create_system, 3)
+
+    def test_optimizer_cleans_the_svg(self):
+        path = self.write("messy.svg", '<svg xmlns="http://www.w3.org/2000/svg"><metadata>editor data</metadata>'
+                          '<!-- comment --><rect width="1.00000" height="1" fill="#ff0000"/></svg>')
+        _, _, _, code, _ = self.run_convert(path)
+        self.assertNotIn("editor data", code)
+        self.assertNotIn("comment", code)
+        self.assertIn('fill="#f00"', code)
+        self.assertIn('width="1"', code)
+
+    def test_bad_input_is_reported_with_a_fix(self):
+        ns = 'xmlns="http://www.w3.org/2000/svg"'
+        self.fails(self.write("broken.svg", f"<svg {ns}><rect></svg>"), "not a readable SVG")
+        self.fails(self.write("page.svg", "<html><body/></html>"), "not an SVG")
+        self.fails(self.write("empty.svg", ""), "not a readable SVG")
+        self.fails(self.write("notes.svg", "just text"), "not a readable SVG")
+        self.fails(self.write("entity.svg", f'<!DOCTYPE svg [<!ENTITY a "b">]><svg {ns}><text>&a;</text></svg>'), "entities")
+        self.fails(self.write("script.svg", f"<svg {ns}><script>alert(1)</script></svg>"), "script")
+        self.fails(self.write("load.svg", f'<svg {ns} onload="alert(1)"/>'), "event handler")
+        self.fails(self.write("link.svg", f'<svg {ns}><a href="javascript:alert(1)"><rect width="1" height="1"/></a></svg>'),
+                   "javascript:")
+
+    def test_errors_carry_their_fix_in_the_protocol(self):
+        path = self.write("script.svg", '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "vector.convert.react-component@1",
+            "inputs": {"vector": {"path": path, "format": "svg"}},
+            "settings": {}, "output_dir": self.tmp.name}}
+        import subprocess
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", adapter.__file__], input=json.dumps(request) + "\n",
+                              capture_output=True, text=True, encoding="utf-8")
+        reply = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertIn("script", reply["error"]["message"])
+        self.assertIn("remove the <script>", reply["error"]["data"]["fix"])
+
 
 if __name__ == "__main__":
     unittest.main()

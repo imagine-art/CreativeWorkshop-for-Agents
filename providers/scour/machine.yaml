@@ -25,8 +25,9 @@ bindings:
   - vector.svg.crop-to-content@1
   - vector.analyze.properties@1
   - vector.svg.validate@1
+  - vector.convert.react-component@1
 
-version: 0.2.8
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []
