@@ -124,6 +124,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.timeline.chapters": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},
     "video.composite.twin-takes": {"second": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-second.mp4")},
+    "video.effects.copy-camera": {"reference": os.path.join(ROOT, "conformance", "fixtures", "video", "passer-by.mp4")},      # its camera moves
     "font.merge.combine": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},
     "3d.uv.unwrap": {"painting": os.path.join(ROOT, "conformance", "fixtures", "image", "codes.png")},
     "image.composite.panorama": {"following": os.path.join(ROOT, "conformance", "fixtures", "image", "panorama-right.jpg")},

@@ -1,0 +1,15 @@
+capability: video.effects.copy-camera
+version: 1.0.0
+summary: Copy the camera movement of one video onto another, with the same pan, tilt, zoom, roll and hand shake at the same moments.
+inputs:
+  video: { type: Video, primary: true, description: "the video that should move" }
+  reference: { type: Video, description: "one shot without cuts whose camera movement you like; most of its picture should be background" }
+outputs:
+  video: { type: Video, primary: true, description: "the video with the copied movement, at the same size, length and frame rate and with its own sound, as MP4" }
+  path: { type: Data, description: "how well the movement could be measured, how much the picture was enlarged, and the movement as up to 64 keyframes for the custom path of video.effects.camera-move" }
+settings:
+  amount: { type: number, minimum: 0, maximum: 2, default: 1, description: "how much of the movement: 0.5 is half, 1 is the same, 2 is double" }
+  part: { type: string, enum: [all, smooth, shake], default: all, description: "smooth copies the move without the trembling of the hand, shake copies only the trembling" }
+  fit: { type: string, enum: [hold, stretch, back-and-forth], default: hold, description: "when the videos differ in length: hold keeps the speed of the move and then stays where it ended, stretch makes the move last as long as the video, back-and-forth plays it forward and backward again and again" }
+  edges: { type: string, enum: [zoom-in, mirror], default: zoom-in, description: "zoom-in enlarges the picture just enough that no empty edge shows, mirror keeps its size and fills the edges with a mirror image" }
+deterministic: true

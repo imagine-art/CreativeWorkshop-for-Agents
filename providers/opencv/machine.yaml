@@ -40,6 +40,7 @@ bindings:
   - video.analyze.global-motion@1
   - video.analyze.track-faces@1
   - video.composite.replace-surface@1
+  - video.effects.copy-camera@1
   - video.effects.motion-blur@1
   - video.composite.twin-takes@1
   - video.frames.action-photo@1

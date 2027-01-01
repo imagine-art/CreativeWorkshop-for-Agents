@@ -358,6 +358,20 @@ def twin_takes(path, settings, out_dir, second):
         raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
 
 
+def copy_camera(path, settings, out_dir, reference):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import copy_camera as camera
+    import surface
+
+    try:
+        return camera.copy(path, reference, settings, out_dir)
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check both videos or export them again") from exc
+    except camera.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
+
+
 def long_exposure_photo(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -430,6 +444,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),
             "video.composite.replace-surface": ("video", replace_surface),
+            "video.effects.copy-camera": ("video", copy_camera),
             "video.effects.motion-blur": ("video", add_motion_blur),
             "video.composite.twin-takes": ("video", twin_takes),
             "video.frames.long-exposure": ("video", long_exposure_photo),
