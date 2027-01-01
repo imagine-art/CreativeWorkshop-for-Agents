@@ -24,9 +24,10 @@ def shown(font, text):
 
 
 def own_characters(font, unicodes):
-    """Letters and signs of a font without English ones, in the order of their codes."""
+    """Prefer letters, then show digits and signs in code point order."""
     letters = [chr(code) for code in sorted(unicodes)
                if unicodedata.category(chr(code))[0] in "LNPS" and font.get_nominal_glyph(code) is not None]
+    letters.sort(key=lambda c: not unicodedata.category(c).startswith("L"))
     return "".join(letters[:40])
 
 

@@ -58,6 +58,15 @@ class SpecimenTests(unittest.TestCase):
     def test_the_same_run_gives_the_same_picture(self):
         self.assertEqual(self.call()[1], self.call()[1])
 
+    def test_letters_come_before_punctuation_in_the_sample(self):
+        from specimen import own_characters
+        font = SimpleNamespace(get_nominal_glyph=lambda code: code)
+        codes = {n for n in range(33, 127) if not chr(n).isalpha()}
+        sample = own_characters(font, codes | set(map(ord, "Հայերեն")))
+        self.assertTrue(set("Հայերեն") <= set(sample))
+        self.assertLessEqual(len(sample), 40)
+        self.assertTrue(own_characters(font, codes))
+
     def test_a_font_without_english_letters(self):
         props, png = self.call("greek.ttf")
         self.assertIsNotNone(png, props)
