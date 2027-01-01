@@ -11,8 +11,9 @@ This finds marks that are thin and stand out from their surroundings, and fills
 only those. A second output, `mask`, shows every pixel that changed. Look at it
 before you keep the result.
 
-- **Marks stay behind:** raise `size` to the width of the thickest one, or raise
-  `sensitivity`.
+- **Marks stay behind:** try increasing `size` or `sensitivity` a little, then
+  check the mask. A scratch narrower than `size` can still be missed, especially
+  if it looks like a line in the picture.
 - **Real details vanish** (stars, glints, freckles, thin wires): lower
   `sensitivity`, or lower `size`. `--defects light` leaves dark details alone.
 - **In busy places** (grass, hair, gravel, fabric) much of the dust stays. The

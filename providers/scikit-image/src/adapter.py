@@ -616,6 +616,13 @@ def restore_dust(inp, s, out_dir):
     deep, gray = arr.dtype.itemsize > 1, arr.ndim == 2
     del arr
     rgb, alpha = _load_rgb(inp)
+    if deep and not gray:  # _load_rgb already orients 8-bit and single-channel scans
+        with Image.open(inp) as im:
+            if im.format == "TIFF":
+                turn = UPRIGHT.get(im.getexif().get(ExifTags.Base.Orientation))
+                if turn:
+                    rgb = turn(rgb)
+                    alpha = None if alpha is None else turn(alpha)
     result, marks, found = dust.clean(rgb if alpha is None else _spread(rgb, alpha), s)
     if alpha is not None:       # hidden pixels keep their own colour
         result = np.where(marks[..., None], result, rgb)

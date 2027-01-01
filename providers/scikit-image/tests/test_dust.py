@@ -113,6 +113,21 @@ class DustTests(unittest.TestCase):
         _, result, marks = self.cleaned(self.save(picture.convert("L")))
         self.assertTrue(marks.any())
 
+    def test_sideways_rgb16_scan_turns_the_picture_and_mask(self):
+        import tifffile
+
+        path = os.path.join(self.tmp, "scan.tif")
+        pixels = np.full((40, 60, 3), 160 * 257, dtype=np.uint16)
+        pixels[6:8, 10:12] = 0
+        pixels[:, -15:, 0] = 220 * 257
+        tifffile.imwrite(path, pixels, photometric="rgb")
+        _, image, marks = self.cleaned(path)
+        self.assertTrue(marks.any())
+        tifffile.imwrite(path, pixels, photometric="rgb", extratags=[(274, "H", 1, 6, False)])
+        _, rotated, rotated_marks = self.cleaned(path)
+        np.testing.assert_array_equal(rotated, np.rot90(image, 3))
+        np.testing.assert_array_equal(rotated_marks, np.rot90(marks, 3))
+
     def test_sideways_photo_is_turned_and_keeps_its_print_size(self):
         picture, _ = dirty((250, 250, 250))
         exif = Image.Exif()
