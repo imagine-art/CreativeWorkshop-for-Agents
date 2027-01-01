@@ -84,7 +84,7 @@ def parse(text, vtt):
     while i < len(lines):
         if not lines[i].strip():
             note = False
-        elif vtt and (not i or not lines[i - 1].strip()) and re.match(r"(?:NOTE|STYLE|REGION)(?:\s|$)", lines[i]):
+        elif vtt and (not i or not lines[i - 1].strip()) and re.match(r"NOTE(?:[ \t]|$)|(?:STYLE|REGION)[ \t]*$", lines[i]):
             note = True
         times = None if note else TIMES.match(lines[i])
         if not times:
