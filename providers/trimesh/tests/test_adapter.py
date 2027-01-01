@@ -702,6 +702,66 @@ class TrimeshTests(unittest.TestCase):
         parts = [(trimesh.creation.box(), (2 * n, 0, 0)) for n in range(501)]
         self.assertIn("500", self.pieces(self.kit(*parts))[0])
 
+    def in_unit(self, unit, scene=None):
+        """A 3MF that names this unit, or none at all. Without a scene it holds a box of 1 x 2 x 3."""
+        path = os.path.join(self.tmp, f"{unit}.3mf")
+        data = (scene or trimesh.creation.box((1, 2, 3))).export(file_type="3mf")
+        named = f' unit="{unit}"'.encode() if unit else b""
+        with zipfile.ZipFile(io.BytesIO(data)) as old, zipfile.ZipFile(path, "w") as new:
+            for name in old.namelist():
+                part = old.read(name)
+                if name.endswith(".model"):
+                    self.assertEqual(part.count(b' unit="millimeter"'), 1)
+                    part = part.replace(b' unit="millimeter"', named)
+                new.writestr(name, part)
+        return path
+
+    def run_all(self, jobs):
+        """The first output of every (utility, file, settings), all from one start of the tool."""
+        replies = self.call(*({"method": "invoke", "params": {
+            "capability": cap, "settings": settings, "inputs": {"mesh": {"path": path, "format": "3mf"}},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp)}} for cap, path, settings in jobs))
+        self.assertEqual([reply.get("error") for reply in replies], [None] * len(jobs))
+        return [next(iter(reply["result"]["outputs"].values())) for reply in replies]
+
+    def test_a_3mf_in_any_unit_keeps_its_size(self):
+        units = {"micron": 0.001, "millimeter": 1, "centimeter": 10, "inch": 25.4, "foot": 304.8, "meter": 1000,
+                 None: 1}       # the format says millimetres when a file names no unit
+        jobs = [(cap, self.in_unit(unit), {"format": fmt, **more}) for unit in units for fmt in ("3mf", "stl")
+                for cap, more in (("3d.format.convert@1", {}), ("3d.mesh.transform@1", {}),
+                                  ("3d.mesh.repair@1", {}), ("3d.mesh.decimate@1", {"faces": 12}))]
+        sizes = [size for size in units.values() for _ in range(8)]
+        for job, size, made in zip(jobs, sizes, self.run_all(jobs), strict=True):
+            with self.subTest(job[0], file=os.path.basename(job[1]), to=job[2]["format"]):
+                scene = trimesh.load_scene(made["path"])
+                np.testing.assert_allclose(scene.extents, np.array([1, 2, 3]) * size, rtol=1e-5)
+                if job[2]["format"] == "3mf":
+                    self.assertEqual(scene.units, "millimeter")
+
+    def test_a_3mf_in_inches_is_measured_in_millimetres(self):
+        path = self.in_unit("inch")
+        report, sizes = self.run_all([("3d.analyze.inspect@1", path, {}), ("3d.analyze.measure@1", path, {})])
+        with open(report["path"], encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["extents"], [25.4, 50.8, 76.2])
+        with open(sizes["path"], encoding="utf-8") as f:
+            sizes = json.load(f)
+        self.assertEqual(sizes["extents"], {"x": 25.4, "y": 50.8, "z": 76.2})
+        self.assertAlmostEqual(sizes["volume"], 6 * 25.4 ** 3, places=3)
+
+    def test_placed_copies_in_inches_keep_their_distance(self):
+        scene, ball = trimesh.Scene(), trimesh.creation.icosphere(subdivisions=2)
+        for x in (0, 10):
+            scene.add_geometry(ball, geom_name="ball", transform=trimesh.transformations.translation_matrix([x, 0, 0]))
+        path = self.in_unit("inch", scene)
+        for made in self.run_all([("3d.format.convert@1", path, {"format": "stl"}),
+                                  ("3d.mesh.decimate@1", path, {"format": "3mf", "keep": 0.5})]):
+            with self.subTest(made["format"]):
+                balls = trimesh.load(made["path"], force="mesh").split(only_watertight=False)
+                middles = sorted(ball.bounds.mean(axis=0)[0] for ball in balls)
+                self.assertEqual(len(middles), 2)
+                self.assertAlmostEqual(middles[1] - middles[0], 254, delta=3)
+                np.testing.assert_allclose([ball.extents for ball in balls], 50.8, rtol=0.05)
+
 
 class SlicesTests(unittest.TestCase):
     def setUp(self):
