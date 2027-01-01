@@ -1,0 +1,69 @@
+machine: d3-sankey
+kind: provider
+implements: provider-protocol@1
+summary: Draws how amounts flow, as Sankey diagrams. d3-sankey runs in an embedded JavaScript engine, without Node. Its scripts and two fonts are downloaded once on first use, checksum-verified.
+
+upstream:
+  repo: https://github.com/d3/d3-sankey
+  version: "0.12.3"
+  license: BSD-3-Clause
+  forms: [library]
+  also:
+    - repo: https://github.com/d3/d3-array
+      version: "2.12.1"
+      license: BSD-3-Clause
+    - repo: https://github.com/d3/d3-shape
+      version: "1.3.7"
+      license: BSD-3-Clause
+    - repo: https://github.com/d3/d3-path
+      version: "1.0.9"
+      license: BSD-3-Clause
+    - repo: https://github.com/bpcreech/PyMiniRacer
+      version: "0.14.1"
+      license: ISC
+    - repo: https://github.com/harfbuzz/uharfbuzz
+      version: "0.57.0"
+      license: Apache-2.0
+    - repo: https://github.com/notofonts/latin-greek-cyrillic
+      version: Noto Sans, label font
+      license: OFL-1.1
+    - repo: https://github.com/rastikerdar/vazirmatn
+      version: Vazirmatn, label font
+      license: OFL-1.1
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: js/d3-array.min.js
+      url: https://cdn.jsdelivr.net/npm/d3-array@2.12.1/dist/d3-array.min.js
+      sha256: 9e752e57b8b956e5b326000fa8c0a77a172e5701e84c5f54ece8b225fbb23e9a
+    - path: js/d3-path.min.js
+      url: https://cdn.jsdelivr.net/npm/d3-path@1.0.9/dist/d3-path.min.js
+      sha256: 35d6c296a68e9af977a3ba0806b9105a031b4365dbd097261be32f884d25578a
+    - path: js/d3-shape.min.js
+      url: https://cdn.jsdelivr.net/npm/d3-shape@1.3.7/dist/d3-shape.min.js
+      sha256: 3a5efc850c8c157b42687a9a7872c37977ca250c07e4111d82bb3a4dce2b91e3
+    - path: js/d3-sankey.min.js
+      url: https://cdn.jsdelivr.net/npm/d3-sankey@0.12.3/dist/d3-sankey.min.js
+      sha256: 8286db5d6aa049cc6e8a546708943b79dfb4daaefb0ccf42af674ec0ee4c86be
+    # SIL Open Font License 1.1 in each upstream font directory
+    - path: font/NotoSans.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf
+      sha256: bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d
+    - path: font/Vazirmatn.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf
+      sha256: 696249a2c74b39ffdef55de4df2809c5b639d3ff80d618d8160a095d2fd49dca
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.chart.flow@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

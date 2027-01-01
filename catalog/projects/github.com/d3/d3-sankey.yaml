@@ -1,0 +1,20 @@
+source: github.com/d3/d3-sankey
+name: d3-sankey
+discovered: '2026-12-31'
+via:
+- contributor
+language: JavaScript
+license: BSD-3-Clause
+forms:
+- library
+integration: library
+install: npm install d3-sankey
+activity:
+  stars: 944
+  last_push: '2023-11-13'
+  latest_release: '0.12.3'
+  archived: false
+status: integrated
+selected_for:
+- design.chart.flow
+notes: 'design: Finds the places of nodes and links in a Sankey diagram. Runs in an embedded JavaScript engine.'

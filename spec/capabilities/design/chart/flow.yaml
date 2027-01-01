@@ -1,0 +1,25 @@
+capability: design.chart.flow
+version: 1.0.0
+summary: Draw how amounts flow from one place to the next, as a Sankey diagram. Shows where money, visitors, energy or votes come from and where they go, for slides, reports, posts and videos.
+inputs:
+  flows: { type: Any, primary: true, description: "a text file or CSV: one flow per line, such as Salary -> Rent: 900 or Salary [900] Rent, or a table with the columns from, to and amount" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words, such as the font of your brand, or one with the letters of your language" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the chart, with its letters as outlines" }
+settings:
+  title: { type: string, default: "" }
+  note: { type: string, default: "", description: "small words under the chart, such as the source of the numbers" }
+  values: { type: boolean, default: true, description: "write the amount under each name" }
+  share: { type: boolean, default: false, description: "also write each amount as a part of everything that comes in" }
+  numbers: { type: string, enum: [auto, full, short], default: auto, description: "short writes 1.2M for 1,200,000; auto does so when an amount reaches 100,000" }
+  unit: { type: string, default: "", description: "such as kg, % or $; empty takes the sign that all amounts have" }
+  colors: { type: string, default: "", description: "colours separated by commas, or name=colour such as Profit=#0a9d58; the rest get their own" }
+  ribbons: { type: string, enum: [blend, from, to, gray], default: blend, description: "colour of the flows: from one end to the other, that of the start, that of the end, or grey" }
+  align: { type: string, enum: [justify, left, right, center], default: justify, description: "where names stand; justify puts all ends in the last column" }
+  order: { type: string, enum: [auto, file], default: auto, description: "auto avoids crossings; file keeps the order of your lines from top to bottom" }
+  theme: { type: string, enum: [light, dark], default: light }
+  background: { type: string, enum: [solid, transparent], default: solid }
+  text_size: { type: number, minimum: 0.5, maximum: 2.5, default: 1, description: "1 is normal, 1.5 is half as large again" }
+  width: { type: integer, minimum: 300, maximum: 4000, default: 1200, description: "in pixels" }
+  height: { type: integer, minimum: 0, maximum: 6000, default: 0, description: "in pixels; 0 lets it fit" }
+deterministic: true
