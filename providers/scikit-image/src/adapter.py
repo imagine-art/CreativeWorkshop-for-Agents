@@ -645,13 +645,9 @@ def convert_oil_painting(inp, s, out_dir):
             sixteen = (arr.dtype.kind in "iu" and arr.dtype.itemsize >= 2) or arr.dtype.kind == "f"
             del arr
             rgb, alpha = _load_rgb(inp)
-        with Image.open(inp) as source:
-            several = getattr(source, "n_frames", 1) > 1
     except (OSError, SyntaxError) as exc:
         raise ValueError(f"cannot read the picture: {exc}") from exc
     painting, notes, details = oil_painting.draw(rgb, alpha, s, sixteen=sixteen)
-    if several:
-        notes.append("the file holds several pictures or frames; only the first one was painted")
     out = os.path.join(out_dir, "oil-painting.png")
     oil_painting.save(out, painting, icc=_profile(inp), dpi=_resolution(inp))
     h, w = painting.shape[:2]

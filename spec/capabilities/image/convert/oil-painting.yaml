@@ -2,9 +2,9 @@ capability: image.convert.oil-painting
 version: 1.0.0
 summary: Turn a photo into an oil painting, with opaque layers of directional brush strokes, raised impasto paint and woven canvas texture.
 inputs:
-  image: { type: Image, primary: true, description: "a photo or illustration; transparent parts stay transparent unless background is canvas" }
+  image: { type: Image, primary: true, description: "a single still photo or illustration; files with several frames, pages or views are refused, except camera photos whose extra pictures are only previews; transparent parts stay transparent unless background is canvas" }
 outputs:
-  image: { type: Image, primary: true, description: "a PNG painting, 16-bit for 16-bit or floating-point input and 8-bit otherwise, with transparency kept by default; props tell the style, direction, canvas, background, bit depth, seed, number of strokes and any warnings" }
+  image: { type: Image, primary: true, description: "a PNG painting, 16-bit for 16-bit or floating-point input and 8-bit otherwise, with transparency and RGB colour profiles kept by default; props tell the style, direction, canvas, background, bit depth, seed, number of strokes and any warnings" }
 settings:
   style:           { type: string, enum: [classic, portrait, expressive, palette-knife], default: classic, description: "classic makes balanced curved brush strokes; portrait uses smaller strokes and keeps more fine features; expressive uses long sweeping strokes; palette-knife uses broad flat-ended strokes" }
   brush:           { type: number, minimum: 0, maximum: 1, default: 0.5, description: "size of the brush: 0 is small strokes, 1 is broad bold strokes" }
@@ -12,7 +12,7 @@ settings:
   impasto:         { type: number, minimum: 0, maximum: 1, default: 0.5, description: "lighting on the raised paint and brush ridges; 0 turns this lighting off" }
   direction:       { type: string, enum: [follow, horizontal, vertical, diagonal, cross-diagonal], default: follow, description: "follow paints along the contours of the picture; diagonal rises from bottom left to top right; cross-diagonal falls from top left to bottom right" }
   light:           { type: string, enum: [top-left, top-right, bottom-left, bottom-right], default: top-left, description: "where the light falls on the raised paint" }
-  vibrance:        { type: number, minimum: 0, maximum: 1, default: 0.6, description: "colour strength: 0 is grey, 0.5 keeps the photo's colours, 1 makes them more vivid" }
+  vibrance:        { type: number, minimum: 0, maximum: 1, default: 0.6, description: "colour strength: 0 is neutral grey based on brightness, 0.5 keeps the photo's colours, 1 makes them more vivid" }
   canvas:          { type: string, enum: ["none", fine, linen, coarse], default: linen, description: "weave of the canvas underneath the paint; none has no canvas texture" }
   canvas_strength: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how visible the canvas weave is; 0 turns it off" }
   background:      { type: string, enum: [preserve, canvas], default: preserve, description: "preserve keeps the transparency of a cutout; canvas puts the painting onto an opaque warm canvas" }

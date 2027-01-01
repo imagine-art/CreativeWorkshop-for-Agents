@@ -440,14 +440,161 @@ class OilPaintingTests(unittest.TestCase):
             self.assertTrue(any("single flat colour" in n for n in props["warnings"]))
             self.assertLess(np.abs(a.astype(int) - np.asarray(colour)).mean(), 45)
 
-    def test_animation_uses_first_frame_and_warns(self):
+    def test_multiple_frames_pages_and_views_are_refused(self):
         first = Image.fromarray(scene(140, 130))
         second = Image.new("RGB", first.size, (10, 20, 200))
-        path = os.path.join(self.tmp, "anim.gif")
-        first.save(path, save_all=True, append_images=[second], duration=100, loop=0)
-        a, props, _ = self.ok(path)
-        self.assertTrue(any("first" in n for n in props["warnings"]))
-        self.assertGreater(int(a[65, 50, 0]), int(a[65, 50, 2]))
+        for name, fmt, other, options in (
+            ("anim.gif", "GIF", second, {"duration": 100, "loop": 0}),
+            ("anim.png", "PNG", second, {"duration": 100, "loop": 0}),
+            ("anim.webp", "WEBP", second, {"duration": 100, "loop": 0, "lossless": True}),
+            ("pages.tiff", "TIFF", second, {}),
+            ("stereo.jpg", "MPO", second, {}),
+            ("stereo.mpo", "MPO", second, {}),
+            # Narrower but not shorter: another view, not a smaller preview.
+            ("view.jpg", "MPO", Image.new("RGB", (100, 130), (10, 20, 200)), {}),
+        ):
+            path = os.path.join(self.tmp, name)
+            first.save(path, fmt, save_all=True, append_images=[other], **options)
+            with Image.open(path) as im:
+                self.assertEqual(im.n_frames, 2)
+            with open(path, "rb") as f:
+                original = f.read()
+            for settings in ({}, dict(oil_painting.DEFAULTS)):
+                with self.subTest(file=name, settings=settings):
+                    resp = self.fails(path, settings, message="single-frame image for 'image'")
+                    self.assertEqual(resp["error"]["data"]["code"], "provider.failed")
+                    self.assertIn("choose one still frame, page or view", resp["error"]["data"]["fix"])
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), original)
+
+    def test_single_frame_files_keep_their_output(self):
+        first = Image.fromarray(scene(140, 130))
+        expected = {"width", "height", "format", "style", "direction", "canvas",
+                    "background", "bit_depth", "seed", "strokes"}
+        for name, fmt in (("single.png", "PNG"), ("single.gif", "GIF"), ("single.webp", "WEBP"),
+                          ("single.tiff", "TIFF"), ("single.jpg", "JPEG")):
+            with self.subTest(file=name):
+                path = os.path.join(self.tmp, name)
+                first.save(path, fmt, **({"lossless": True} if fmt == "WEBP" else {}))
+                resp, _ = self.invoke(path)
+                self.assertNotIn("error", resp, resp)
+                self.assertEqual(set(resp["result"]), {"outputs"})
+                self.assertEqual(set(resp["result"]["outputs"]), {"image"})
+                out = resp["result"]["outputs"]["image"]
+                self.assertEqual(set(out), {"path", "format", "props"})
+                self.assertEqual(os.path.basename(out["path"]), "oil-painting.png")
+                self.assertEqual(out["format"], "png")
+                props = out["props"]
+                self.assertEqual(set(props), expected)
+                self.assertEqual({k: v for k, v in props.items() if k != "strokes"},
+                                 {"width": 140, "height": 130, "format": "png", "style": "classic",
+                                  "direction": "follow", "canvas": "linen", "background": "opaque",
+                                  "bit_depth": 8, "seed": 0})
+                self.assertGreater(props["strokes"], 0)
+                with Image.open(path) as im:
+                    reference = np.asarray(im.convert("RGB")).copy()
+                a = read(out["path"])
+                np.testing.assert_array_equal(a, self.ok(self.save(reference, "reference.png"))[0])
+
+    def test_phone_mpo_paints_primary_image_and_keeps_profile(self):
+        first = Image.fromarray(scene(160, 120))
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        for orientation in (1, 6):
+            with self.subTest(orientation=orientation):
+                exif = Image.Exif()
+                exif[ExifTags.Base.Orientation] = orientation
+                options = dict(icc_profile=profile, dpi=(200, 200), exif=exif, quality=95)
+                path = os.path.join(self.tmp, f"phone-{orientation}.jpg")
+                preview = Image.new("RGB", (40, 30), (10, 20, 200))
+                first.save(path, "MPO", save_all=True, append_images=[preview], **options)
+                with Image.open(path) as im:
+                    self.assertEqual((im.format, im.n_frames), ("MPO", 2))
+                    upright = np.asarray(ImageOps.exif_transpose(im).convert("RGB")).copy()
+                resp, _ = self.invoke(path)
+                self.assertNotIn("error", resp, resp)
+                out = resp["result"]["outputs"]["image"]
+                a = read(out["path"])
+                np.testing.assert_array_equal(a, self.ok(self.save(upright, "primary.png"))[0])
+                self.assertEqual(set(out["props"]), {"width", "height", "format", "style", "direction", "canvas",
+                                                     "background", "bit_depth", "seed", "strokes"})
+                with Image.open(out["path"]) as painted:
+                    self.assertEqual(painted.size, (120, 160) if orientation == 6 else (160, 120))
+                    self.assertEqual(painted.info.get("icc_profile"), profile)
+                    self.assertAlmostEqual(painted.info["dpi"][0], 200, delta=1)
+
+    def test_vibrance_zero_is_luma_grey_in_every_style(self):
+        photo = np.full((120, 160, 3), 255, np.uint8)
+        photo[:, :80] = (0, 0, 255)
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        deep = os.path.join(self.tmp, "grey16.png")
+        oil_painting.save(deep, photo.astype(np.uint16) * 257, icc=profile)
+        src = self.save(photo, "grey.png", icc_profile=profile)
+        jobs = [(src, style, 255) for style in oil_painting.CHOICES["style"]] + [(deep, "classic", 65535)]
+        for path, style, maximum in jobs:
+            with self.subTest(style=style, maximum=maximum):
+                resp, _ = self.invoke(path, {"style": style, "vibrance": 0, "canvas": "none", "impasto": 0})
+                self.assertNotIn("error", resp, resp)
+                out = resp["result"]["outputs"]["image"]["path"]
+                a = read(out).astype(float) * 255 / maximum
+                np.testing.assert_array_equal(a[..., 0], a[..., 1])
+                np.testing.assert_array_equal(a[..., 0], a[..., 2])
+                blue, white = a[20:100, 20:60].mean(), a[20:100, 100:140].mean()
+                self.assertGreater(white - blue, 100)
+                self.assertAlmostEqual(float(blue), 255 * .0722, delta=12)
+                with Image.open(out) as im:
+                    self.assertEqual(im.info.get("icc_profile"), profile)
+
+    def test_uniform_translucency_keeps_visible_colours(self):
+        photo = np.zeros((130, 160, 4), np.uint8)
+        photo[:] = (30, 60, 220, 102)       # alpha 0.4
+        photo[:, :80, :3] = (230, 50, 30)
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        deep = os.path.join(self.tmp, "translucent16.png")
+        oil_painting.save(deep, photo.astype(np.uint16) * 257, icc=profile)
+        for path, maximum in ((self.save(photo, "translucent.png", icc_profile=profile), 255), (deep, 65535)):
+            with self.subTest(maximum=maximum):
+                resp, _ = self.invoke(path, {"canvas": "none"})
+                self.assertNotIn("error", resp, resp)
+                out = resp["result"]["outputs"]["image"]
+                props = out["props"]
+                a = read(out["path"])
+                self.assertEqual(props["background"], "transparent")
+                self.assertGreater(props["strokes"], 0)
+                np.testing.assert_array_equal(a[..., 3], np.full((130, 160), round(102 * maximum / 255)))
+                rgb = a[..., :3].astype(float) * 255 / maximum
+                for y, x in ((0, 0), (0, 79), (0, 80), (0, 159), (129, 0), (129, 79), (129, 80), (129, 159),
+                             (65, 40), (65, 120)):
+                    if x < 80:
+                        self.assertGreater(rgb[y, x, 0], rgb[y, x, 2] + 80, (y, x, rgb[y, x]))
+                    else:
+                        self.assertGreater(rgb[y, x, 2], rgb[y, x, 0] + 80, (y, x, rgb[y, x]))
+                with Image.open(out["path"]) as im:
+                    self.assertEqual(im.info.get("icc_profile"), profile)
+                canvas, cp, _ = self.ok(path, {"canvas": "none", "background": "canvas"})
+                self.assertEqual(cp["background"], "canvas")
+                self.assertEqual(canvas.shape, (130, 160, 3))
+                c = canvas.astype(float) * 255 / maximum
+                self.assertGreater(c[65, 40, 0], c[65, 40, 2] + 30)
+                self.assertGreater(c[65, 120, 2], c[65, 120, 0] + 30)
+
+    def test_non_rgb_colour_profiles_are_not_attached_to_rgb_png(self):
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        for mode, name, kind in (("CMYK", "cmyk-profile.jpg", b"CMYK"), ("L", "gray-profile.png", b"GRAY")):
+            with self.subTest(mode=mode):
+                other = profile[:16] + kind + profile[20:]
+                im = Image.fromarray(scene(140, 130)).convert(mode)
+                path = self.save(im, name, icc_profile=other, dpi=(150, 150))
+                with Image.open(path) as opened:
+                    self.assertEqual(opened.info.get("icc_profile"), other)
+                    equivalent = np.asarray(opened.convert("RGB")).copy()
+                resp, _ = self.invoke(path)
+                self.assertNotIn("error", resp, resp)
+                out = resp["result"]["outputs"]["image"]["path"]
+                with Image.open(out) as painted:
+                    self.assertEqual(painted.mode, "RGB")
+                    self.assertNotIn("icc_profile", painted.info)
+                    self.assertAlmostEqual(painted.info["dpi"][0], 150, delta=1)
+                np.testing.assert_array_equal(read(out), self.ok(self.save(equivalent, "plain.png"))[0])
 
     def test_16_bit_png_filters_and_interlacing(self):
         """Decode independently built PNGs with every filter, both colour types and Adam7 interlacing."""
@@ -551,8 +698,11 @@ class OilPaintingTests(unittest.TestCase):
         broken = os.path.join(self.tmp, "broken.png")
         with open(broken, "wb") as f:
             f.write(b"this is not a picture")
-        self.fails(broken, message="cannot read")
-        self.fails(os.path.join(self.tmp, "missing.png"), message="cannot read")
+        for path, reason in ((broken, "unidentifiedimageerror"), (os.path.join(self.tmp, "missing.png"), "filenotfounderror")):
+            with self.subTest(path=path):
+                error = self.fails(path, message=reason)["error"]["data"]
+                self.assertEqual(error["code"], "provider.failed")
+                self.assertIn("valid image", error["fix"])
         with open(src, "rb") as f:
             data = f.read()
         truncated = os.path.join(self.tmp, "truncated.png")
