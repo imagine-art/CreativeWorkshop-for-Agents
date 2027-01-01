@@ -238,6 +238,13 @@ class ChartRaceTests(unittest.TestCase):
 
 
 class FrameScreenPlanTests(unittest.TestCase):
+    def test_close_zooms_finish_on_schedule(self):
+        zooms = frame_screen.read_zooms([{"at": 1, "duration": 4}, {"at": 1.1, "duration": .2, "zoom": 3}])
+        path = frame_screen.camera_path(zooms, 2)
+        self.assertAlmostEqual(path[-1]["t"], 1.3)
+        self.assertAlmostEqual(next(f["t"] for f in path if f["zoom"] == 3), 1.2)
+        self.assertTrue(all(a["t"] < b["t"] for a, b in zip(path, path[1:])))
+
     def test_zooms_are_filled_in_and_read_from_text(self):
         self.assertEqual(frame_screen.read_zooms('[{"at": 1}]'),
                          [{"at": 1.0, "duration": 2.5, "x": 0.5, "y": 0.5, "zoom": 2.0}])

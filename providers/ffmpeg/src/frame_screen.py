@@ -54,6 +54,9 @@ def camera_path(zooms, ease):
     frames = []
 
     def add(t, zoom, x, y):
+        if frames and t == frames[-1]["t"] and (zoom, x, y) == (
+                frames[-1]["zoom"], frames[-1]["x"], frames[-1]["y"]):
+            return
         if frames and t <= frames[-1]["t"] + 1e-6:
             t = frames[-1]["t"] + 1e-3
         frames.append({"t": t, "zoom": zoom, "x": x, "y": y})
@@ -68,7 +71,8 @@ def camera_path(zooms, ease):
             add(z["at"], 1.0, z["x"], z["y"])
         else:
             add(z["at"], previous["zoom"], previous["x"], previous["y"])
-        add(z["at"] + move, z["zoom"], z["x"], z["y"])
+        arrival = min(z["at"] + move, following["at"]) if joined else z["at"] + move
+        add(arrival, z["zoom"], z["x"], z["y"])
         if not joined:
             add(end - move, z["zoom"], z["x"], z["y"])
             add(end, 1.0, z["x"], z["y"])
