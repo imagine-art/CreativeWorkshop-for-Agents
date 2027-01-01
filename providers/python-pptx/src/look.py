@@ -190,7 +190,10 @@ class Look:
             boxes.setdefault("title" if kind in TITLES else "body" if kind in BODIES else "small", self.box(shape))
         edge = self.width * 0.045
         self.title_box = boxes.get("title") or (edge, self.height * 0.05, self.width - 2 * edge, self.height * 0.14)
-        self.body_box = boxes.get("body") or (edge, self.height * 0.22, self.width - 2 * edge, self.height * 0.68)
+        top, bottom = self.height * 0.22, self.height * 0.9
+        below = self.title_box[1] + self.title_box[3] + self.height * 0.02
+        top = below if top < below < self.height * 0.65 else top            # a title that stands lower than usual
+        self.body_box = boxes.get("body") or (edge, top, self.width - 2 * edge, bottom - top)
 
     @staticmethod
     def box(shape):
@@ -209,6 +212,10 @@ class Look:
         level = styles.find(qn("p:titleStyle" if title else "p:bodyStyle")) if styles is not None else None
         size = next((e.get("sz") for e in level.iter(qn("a:defRPr")) if e.get("sz")), None) if level is not None else None
         return int(size) / 100 if size else 32.0
+
+    def has_body(self, name):
+        """Whether a layout has a place for words below the title. Some templates have none."""
+        return any(shape.placeholder_format.type in BODIES for shape in self.layouts[name].placeholders)
 
     def add(self, name):
         return self.deck.slides.add_slide(self.layouts[name])

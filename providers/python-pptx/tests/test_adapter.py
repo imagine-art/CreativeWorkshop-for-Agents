@@ -219,6 +219,21 @@ class Making(Files):
             self.assertFalse(any(b"Old words" in archive.read(name) for name in archive.namelist()))
         self.stops("template.unreadable", self.make, "x", template=self.file("no", "t.pptx"))
 
+    def test_a_template_with_places_for_titles_only(self):
+        own = Presentation()
+        for layout in own.slide_layouts:
+            for shape in list(layout.placeholders):
+                if shape.placeholder_format.type not in look.TITLES:
+                    shape._element.getparent().remove(shape._element)
+        path = os.path.join(self.folder, "titles.pptx")
+        own.save(path)
+        deck, _ = self.make("# One\n\nFirst words\n\n# Two\n\nSecond words\n\n# Three", template=path)
+        self.assertEqual([[shape.text_frame.text for shape in slide.shapes if shape.has_text_frame] for slide in deck.slides], [["One", "First words"], ["Two", "Second words"], ["Three"]])
+        for slide in list(deck.slides)[:2]:
+            title, words = slide.shapes
+            self.assertGreaterEqual(words.top, title.top + title.height)
+            self.assertLessEqual(words.top + words.height, deck.slide_height)
+
     def test_urdu(self):
         deck, _ = self.make("## منصوبہ\n\n- تین دکانیں\n- Two shops\n\n|||\n\nدوسرا")
         first, second = [shape for shape in deck.slides[0].placeholders if shape.placeholder_format.idx in (1, 2)]

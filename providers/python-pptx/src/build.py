@@ -296,8 +296,9 @@ class Builder:
         simple = len(columns) < 2 and all(isinstance(block, Text) for column in columns for block in column)
         paras = columns[0][0].paras if columns and simple else []
         short = simple and all(para.kind in ("text", "quote") for para in paras)
-        if slide.level == 1 and slide.title and short and len(paras) <= (4 if number == 1 else 1):
-            self._cover(slide, paras, "first" if number == 1 else "section")
+        cover = "first" if number == 1 else "section"
+        if slide.level == 1 and slide.title and short and len(paras) <= (4 if number == 1 else 1) and (not paras or self.look.has_body(cover)):
+            self._cover(slide, paras, cover)
             return
         columns = self._beside(columns)
         text = plain(slide.title or []) or " ".join(plain(para.runs) for column in columns for block in column if isinstance(block, Text) for para in block.paras)
