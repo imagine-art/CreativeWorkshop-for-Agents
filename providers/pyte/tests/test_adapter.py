@@ -180,6 +180,19 @@ class Screens(unittest.TestCase):
         terminal.write("\x1b[?1049l!")
         self.assertEqual(shown(terminal)[:2], ["one", "two!"])
 
+    def test_colour_values_are_not_style_commands(self):
+        for code, fg, bg in (("38;2;58;150;221", "3a96dd", "default"),
+                             ("48;2;12;58;15", "default", "0c3a0f"),
+                             ("38;2;12;15;58", "0c0f3a", "default"),
+                             ("38;5;58;48;5;58", "5f5f00", "5f5f00"),
+                             ("58;5;58;31", "red", "default"),
+                             ("38:2::58:150:221", "3a96dd", "default")):
+            with self.subTest(code=code):
+                terminal = Terminal(80, 24)
+                terminal.write("\x1b[" + code + "mX")
+                cell = terminal.screen.buffer[0][0]
+                self.assertEqual((cell.fg, cell.bg), (fg, bg))
+
     def test_colours(self):
         cells = self.terminal("\x1b[91ma\x1b[38;5;1mb\x1b[38;5;208mc\x1b[38;2;1;2;3md\x1b[38:2::1:2:3me\x1b[0;4:3;58;5;9mf\x1b[4:0mg\x1b[0;105mh").screen.buffer[0]
         self.assertEqual([cells[n].fg for n in range(5)], ["brightred", "red", "ff8700", "010203", "010203"])

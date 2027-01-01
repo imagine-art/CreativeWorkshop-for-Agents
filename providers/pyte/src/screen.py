@@ -23,7 +23,13 @@ def _style(code):
     wanted, parts = [], code[2:-1].split(";")
     while parts:
         part = parts.pop(0)
-        if part.startswith("4:"):
+        if part in ("38", "48") and parts and parts[0] in ("2", "5"):
+            # A palette index or RGB component can itself be 58.
+            count = 2 if parts[0] == "5" else 4
+            wanted.append(part)
+            wanted.extend(parts[:count])
+            del parts[:count]
+        elif part.startswith("4:"):
             wanted.append("24" if part == "4:0" else "4")   # wavy and dotted lines become plain ones
         elif part.startswith("58"):                         # the colour of an underline
             if part == "58" and parts:
