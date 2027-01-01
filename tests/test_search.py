@@ -107,6 +107,8 @@ FIRST = {
     "remove color fringes": "image.restore.lens-correction",
     "make a zine": "document.pdf.mini-zine",
     "fold a pdf into a mini zine": "document.pdf.mini-zine",
+    "prepare a reference image for ai generation": "image.format.reference",
+    "prepare a reference video for motion control": "video.format.reference",
     "coloring page": "image.convert.coloring-page",
     "make a coloring page from a photo": "image.convert.coloring-page",
     "colouring page": "image.convert.coloring-page",

@@ -18,6 +18,7 @@ from PIL import ExifTags, Image, ImageChops, ImageCms, ImageDraw, ImageOps, Imag
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
 from test_coloring_page import ColoringPageTests  # noqa: E402,F401
 from test_screen_print import ScreenPrintTests  # noqa: E402,F401
+from test_reference_image import ReferenceImageTests  # noqa: E402,F401
 from test_surface_maker import SurfaceMakerTests  # noqa: E402,F401
 from test_connect_dots import ConnectDots  # noqa: E402,F401
 from test_string_art import StringArt  # noqa: E402,F401

@@ -71,6 +71,7 @@ selected_for:
 - video.encode.package-stream
 - video.format.convert
 - video.format.to-animation
+- video.format.reference
 - video.frames.assemble
 - video.frames.contact-sheet
 - video.frames.extract

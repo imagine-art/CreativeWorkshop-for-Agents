@@ -1,0 +1,24 @@
+capability: image.format.reference
+version: 1.0.0
+summary: "Check a reference image before uploading it for AI image or video generation, and optionally write a prepared copy."
+inputs:
+  image: {"type": "Image", "primary": true}
+outputs:
+  package: {"type": "Archive", "primary": true, "description": "ZIP containing report.json and, only when action is prepare, the prepared reference file"}
+settings:
+  action: {"type": "string", "enum": ["check", "prepare"], "default": "check", "description": "check writes only a report; prepare also writes a prepared copy into the same ZIP"}
+  preset: {"type": "string", "enum": ["generic", "imagineart-image-to-video", "imagineart-reference", "imagineart-motion-control", "imagineart-api"], "default": "generic", "description": "generic uses compatibility recommendations; ImagineArt presets use the upload formats and file sizes published by ImagineArt, with generic rules for everything not published"}
+  max_file_mb: {"type": "number", "minimum": -1, "maximum": 10000, "default": -1, "description": "maximum file size in MB, where 1 MB is 1,000,000 bytes; -1 uses the preset and 0 disables this limit"}
+  min_side: {"type": "integer", "minimum": -1, "maximum": 8192, "default": -1, "description": "minimum shorter side in displayed pixels; -1 gives a warning below a generic 256 pixels, 0 disables this check"}
+  max_side: {"type": "integer", "minimum": -1, "maximum": 8192, "default": -1, "description": "maximum longer side in displayed pixels; -1 uses the preset (no limit) and 0 disables this limit"}
+  aspect: {"type": "string", "default": "keep", "description": "keep preserves the shape; a comma-separated list such as 1:1,16:9,9:16 accepts those ratios and fits other files to the closest one"}
+  fit: {"type": "string", "enum": ["pad", "crop"], "default": "pad", "description": "pad keeps the whole picture and adds borders; crop cuts the centre"}
+  upscale: {"type": "boolean", "default": false, "description": "allow enlarging a file to meet min_side; enlarging does not restore detail"}
+  transparency: {"type": "string", "enum": ["flatten", "preserve"], "default": "flatten", "description": "flatten lays transparent pixels on background; preserve keeps transparency in PNG or WebP"}
+  background: {"type": "string", "default": "#ffffff", "description": "opaque background and padding colour, written as #rrggbb"}
+  output_format: {"type": "string", "enum": ["auto", "png", "jpeg", "webp"], "default": "auto", "description": "auto keeps a compliant original and otherwise writes PNG, or JPEG for JPEG input; choose another format to force that format"}
+  blur_threshold: {"type": "number", "minimum": 0, "maximum": 1000000, "default": 30, "description": "warn when the variance of the detail filter is below this value; 0 disables the blur check; the tool never sharpens"}
+  animation: {"type": "string", "enum": ["stop", "first-frame"], "default": "stop", "description": "stop refuses animated or multi-page images; first-frame prepares only the first frame or page"}
+  strip_metadata: {"type": "boolean", "default": false, "description": "force a rewritten copy without descriptive metadata such as camera and location data"}
+  on_fail: {"type": "string", "enum": ["report", "stop"], "default": "report", "description": "report writes the findings; stop ends a check with an error when the file has errors"}
+deterministic: true

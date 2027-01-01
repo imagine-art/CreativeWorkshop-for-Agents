@@ -22,6 +22,7 @@ fusable: false
 bindings:
   - image.analyze.compare@1
   - image.analyze.sharpness@1
+  - image.format.reference@1
   - image.color.match@1
   - material.texture.maps@1
   - material.generate.procedural@1
