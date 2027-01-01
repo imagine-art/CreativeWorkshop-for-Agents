@@ -650,6 +650,14 @@ class TrackedChangesTests(AdapterCase):
         self.assertEqual((data["changes"], data["counts"]["unread_letters"]), ([], 6))
         self.assertIn("6 letters of changed text could not be read", self.warnings)
 
+    def test_explains_which_split_paragraphs_are_counted(self):
+        mark = f"<w:pPr><w:rPr><w:ins {CLIENT}/></w:rPr></w:pPr>"
+        for edit, breaks, kinds in (("", 1, []), (added("new"), 0, ["insertion"]), (removed("old"), 0, ["deletion"])):
+            with self.subTest(edit=edit):
+                data = self.changes(self.word(f"<w:p>{mark}{run('same ')}{edit}</w:p>", paragraph(run("end"))))
+                self.assertEqual((data["counts"]["paragraph_breaks"], [c["kind"] for c in data["changes"]]), (breaks, kinds))
+                self.assertIn("also has changed text is not counted", data["about"]["paragraph_breaks"])
+
     def test_show_picks_changes_or_comments(self):
         path = self.word(paragraph(commented(3, added("new"))), comments=comment(3, "Why?"))
         self.assertEqual(self.listed(path, "kind"), [("comment",), ("insertion",)])

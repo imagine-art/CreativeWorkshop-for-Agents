@@ -433,6 +433,8 @@ def extract(pandoc, inp, settings, out_dir, folder):
     counts = {name: sum(e["kind"] == kind for e in entries) for name, kind in (
         ("insertions", "insertion"), ("deletions", "deletion"), ("moves", "moved-to"), ("comments", "comment"))}
     data = {"counts": {**counts, "formatting": formatting, "paragraph_breaks": reader.breaks, "unread_letters": lost},
+            "about": {"paragraph_breaks": "places where a paragraph was only split, joined or left empty. One that also has "
+                                          "changed text is not counted here, because that text is a change of its own"},
             "authors": sorted({e["author"] for e in entries if e["author"]}), "changes": entries}
     changes, report = os.path.join(out_dir, "changes.json"), os.path.join(out_dir, "report.html")
     with open(changes, "w", encoding="utf-8", newline="\n") as f:
