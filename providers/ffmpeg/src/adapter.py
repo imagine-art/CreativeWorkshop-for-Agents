@@ -48,6 +48,7 @@ import fit_size as fitting  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import time_slice as time_slice_mod  # noqa: E402
+import smart_cut  # noqa: E402
 import title_cards  # noqa: E402
 
 PROVIDER = "ffmpeg"
@@ -2948,6 +2949,120 @@ def video_timeline_freeze_frame(inp, s, out_dir):
     return {"video": made}
 
 
+def _smart_cut_picture(source, wanted, codec, stage, copy):
+    """The joined picture and what was copied. A copy that fails its check is replaced by compressing again."""
+    video, why = os.path.join(stage, "video.ts"), None
+    if copy:
+        try:
+            made = smart_cut.join(source, wanted, codec, video)
+            if not made["copied"]:
+                return video, made, "no whole group of frames that can be copied lies between the two times"
+            why = source.check(video, wanted, made)
+            if not why:
+                return video, made, None
+        except RuntimeError as exc:
+            why = f"the pieces could not be joined cleanly ({str(exc).splitlines()[-1][:120]})"
+    try:
+        made = smart_cut.join(source, wanted, codec, video, copy=False)
+        broken = source.check(video, wanted, made)
+    except RuntimeError as exc:
+        broken = f"some frames of this video cannot be read ({str(exc).splitlines()[-1][:120]})"
+    if broken:
+        raise Stop("video.cut-failed", broken, "use video.timeline.trim")
+    return video, made, why
+
+
+def _holds_packets(path):
+    """Whether a file that was copied out of another has anything in it. An empty one may not even open."""
+    try:
+        _run(["-i", path, "-map", "0", "-c", "copy", "-f", "framecrc", path + ".txt"])
+    except RuntimeError:
+        return False
+    with open(path + ".txt", encoding="utf-8") as f:
+        return any(not line.startswith("#") for line in f)
+
+
+def video_timeline_smart_cut(inp, s, out_dir):
+    start, end = _trim_times(inp, s)
+    info = _probe(inp, exclude_cover_art=True)
+    if not info["has_video"]:
+        raise Stop("video.no-picture", "this file has no picture to cut", "choose a video")
+    fmt = os.path.splitext(inp)[1].lower().lstrip(".")
+    fmt = fmt if fmt in ("mkv", "mov") else "mp4"
+    out = os.path.join(out_dir, f"video.{fmt}")
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        source = smart_cut.Source(FFMPEG, inp, info["video_codec"], stage)
+        shown = sorted(p.pts for p in source.packets if p.shown)
+        wanted = [t for t in shown if source.seconds(t) >= start - 0.0005
+                  and (not end or source.seconds(t) < end - 0.0005)]
+        if not wanted:
+            raise Stop("video.no-frames", "no frame is shown between these times", "move start or end")
+        if len(set(wanted)) != len(wanted):
+            raise Stop("video.same-times", "two frames of this video share one time", "use video.timeline.trim")
+        codec, why = info["video_codec"], None
+        if codec not in smart_cut.ANNEXB:
+            why = f"{codec} frames cannot be copied into a cut yet (only H.264 and HEVC)"
+            codec = smart_cut.HEVC if info["hdr"] else smart_cut.H264
+        elif source.interlaced:
+            why = "interlaced pictures cannot be joined cleanly"
+        if source.dolby_profile == 5:
+            raise Stop("video.dolby-vision", "Dolby Vision profile 5 colours would be lost",
+                       "export an HDR10 or ordinary copy first")
+        video, made, failed = _smart_cut_picture(source, wanted, codec, stage, why is None)
+        why = why or failed
+        notes = [f"Every frame was compressed again: {why}."] if why else []
+        if source.dolby_profile:
+            notes.append("The Dolby Vision data is not kept; the picture stays ordinary HDR.")
+        if codec == smart_cut.HEVC and made["copied"] and made["reencoded"]:
+            notes.append("HEVC with joined parts is tagged hev1; some Apple players only open hvc1.")
+
+        first, later = wanted[0], next((t for t in shown if t > wanted[-1]), None)
+        begin, stop = source.seconds(first), source.seconds(later) if later is not None else 0.0
+        tracks = _tracks(inp)
+        sounds = _sounds(tracks)
+        captions = _cut_subtitles(tracks["subtitles"], inp, begin, stop, stage)
+        args, maps = ["-copyts"], ["-map", "0:v:0"]
+        if source.rotation:
+            args += ["-display_rotation:v:0", f"{source.rotation:g}"]
+        args += ["-itsoffset", f"{-made['offset']:.6f}", "-i", video]
+        if sounds:          # packets of sound are copied as they are, so nothing is lost there either
+            audio = os.path.join(stage, "sound.mka")
+            take = ["-ss", f"{first * source.tick:.6f}"]
+            take += ["-to", f"{later * source.tick:.6f}"] if later is not None else []
+            _run(["-copyts", "-i", inp] + [a for t in sounds for a in ("-map", f"0:{t['index']}")]
+                 + ["-c", "copy", *take, audio])
+            if _holds_packets(audio):
+                args += ["-i", audio]     # the output -ss above already counts its times from the first frame
+                maps += ["-map", "1:a"]
+            else:
+                sounds = []
+                notes.append("No sound plays during the part kept, so the result has none.")
+        for n, (path, track) in enumerate(captions):
+            maps += ["-map", f"{args.count('-i')}:0", f"-metadata:s:s:{n}", f"language={track['language'] or 'und'}"]
+            args += ["-i", path]
+        maps += ["-map_metadata", str(args.count("-i")), "-map_chapters", "-1"]
+        args += ["-i", inp] + maps + ["-c", "copy"]
+        if captions:
+            args += ["-c:s", "copy" if fmt == "mkv" else "mov_text"]
+        args += (_flags("a", sounds) if sounds else []) + (_flags("s", [t for _, t in captions]) if captions else [])
+        if fmt != "mkv":
+            args += ["-video_track_timescale", "90000", "-movflags", "+faststart"]
+            if codec == smart_cut.HEVC:
+                args += ["-tag:v", "hev1" if made["copied"] and made["reencoded"] else "hvc1"]
+        try:
+            _run(args + [out])
+        except RuntimeError:
+            if not sounds:
+                raise
+            _run(args + ["-c:a", "aac", "-b:a", "192k", out])
+            notes.append(f"The sound was converted to AAC, because {fmt.upper()} cannot hold its old form.")
+    result = _video_out(out, fmt)
+    result["props"].update(copied_frames=made["copied"], reencoded_frames=made["reencoded"])
+    if notes:
+        result["props"]["warnings"] = notes
+    return {"video": result}
+
+
 def video_timeline_trim(inp, s, out_dir):
     start, end = _trim_times(inp, s)
     out = os.path.join(out_dir, "video.mp4")
@@ -5783,6 +5898,7 @@ HANDLERS = {
     "video.timeline.freeze-frame": ("video", video_timeline_freeze_frame),
     "video.timeline.split-scenes": ("video", video_timeline_split_scenes),
     "video.timeline.split": ("video", video_timeline_split),
+    "video.timeline.smart-cut": ("video", video_timeline_smart_cut),
     "video.timeline.trim": ("video", video_timeline_trim),
     "video.transform.crop": ("video", video_transform_crop),
     "video.transform.flatten-360": ("video", video_transform_flatten_360),
