@@ -23,6 +23,7 @@ selected_for:
 - 3d.mesh.hollow
 - 3d.mesh.repair
 - 3d.mesh.transform
+- 3d.print.orient
 could_add:
 - 3d.mesh.convex-hull
 - 3d.mesh.section

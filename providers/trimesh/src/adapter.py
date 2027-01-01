@@ -15,6 +15,7 @@ import loose_parts  # noqa: E402
 import papercraft  # noqa: E402
 import papersheets  # noqa: E402
 import hollow  # noqa: E402
+import orient  # noqa: E402
 import relief  # noqa: E402
 import slices  # noqa: E402
 import voxelize  # noqa: E402
@@ -630,6 +631,25 @@ def mesh_hollow(inp, s, out_dir):
     made["mesh"]["props"].update(props)
     return made
 
+
+def print_orient(inp, s, out_dir):
+    fmt = str(s.get("format", "stl"))
+    mesh = _load_mesh(inp)
+    now = np.eye(3)["xyz".index(_up(inp, s))]
+    way, before, after = orient.choose(_welded(mesh), now, str(s.get("goal", "supports")), float(s.get("overhang", 45)))
+    top = np.eye(3)[2 if fmt in ("stl", "ply") else 1]
+    mesh.apply_transform(trimesh.geometry.align_vectors(way, top))
+    low, high = mesh.bounds
+    mesh.apply_translation(-np.where(top, low, (low + high) / 2))
+    made = _export_mesh(mesh, out_dir, fmt)
+    report = {"turned_degrees": round(math.degrees(math.acos(np.clip(way @ now, -1, 1))), 1),
+              "before": before, "after": after}
+    notes = os.path.join(out_dir, "report.json")
+    with open(notes, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    return {**made, "report": {"path": notes, "format": "json", "props": report}}
+
+
 HANDLERS = {
     "3d.analyze.inspect": analyze_inspect,
     "3d.analyze.measure": analyze_measure,
@@ -643,6 +663,7 @@ HANDLERS = {
     "3d.mesh.split-parts": mesh_split_parts,
     "3d.mesh.transform": mesh_transform,
     "3d.mesh.voxelize": mesh_voxelize,
+    "3d.print.orient": print_orient,
     "image.convert.relief": image_convert_relief,
 }
 

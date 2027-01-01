@@ -1,0 +1,14 @@
+capability: 3d.print.orient
+version: 1.0.0
+summary: Turn a 3D model so that it prints with the fewest supports, lies as low as it can or stands on its widest base, and seat it on the build plate.
+inputs:
+  mesh: { type: Mesh, primary: true }
+outputs:
+  mesh:   { type: Mesh, primary: true, description: "the same model at the same size, turned, centred and standing on the plate" }
+  report: { type: Data, description: "JSON with the area that needs supports, the room below it, the height and the area on the plate, before and after, in the units of the model" }
+settings:
+  goal: { type: string, enum: [supports, low, base], default: supports, description: "what matters most: supports needs the least support material of all sides that the model can stand on, low has the fewest layers and prints fastest, base has the largest area on the plate and holds best" }
+  overhang: { type: number, minimum: 0, maximum: 89, default: 45, description: "how far a surface may lean out from upright before it needs supports, in degrees; most printers manage 45" }
+  up: { type: string, enum: [auto, x, y, z], default: auto, description: "the direction that is up in the file, for the comparison with before; auto takes z for STL, 3MF and PLY, and y for GLB and OBJ" }
+  format: { type: string, enum: [stl, glb, obj, ply], default: stl, description: "output 3D file format; up is z in STL and PLY, and y in GLB and OBJ" }
+deterministic: true
