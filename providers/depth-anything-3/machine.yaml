@@ -1,0 +1,34 @@
+machine: depth-anything-3
+kind: provider
+implements: provider-protocol@1
+summary: Finds the shape of a scene in one photo with Depth Anything 3, on the CPU. A download of about 415 MB.
+
+upstream:
+  repo: https://github.com/ByteDance-Seed/Depth-Anything-3
+  version: "DA3-BASE"
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # the Base model, as the larger ones may not be used commercially; the same bytes on every machine
+    - path: model/model.onnx
+      url: https://huggingface.co/onnx-community/depth-anything-v3-base/resolve/c56b234c94b459a116d5dc782edf4f2db5889276/onnx/model.onnx
+      sha256: d9e7775d8b0340ce9416cfdb4356651ef72abab75eb1485f0aeefa352d78255c
+    - path: model/model.onnx_data
+      url: https://huggingface.co/onnx-community/depth-anything-v3-base/resolve/c56b234c94b459a116d5dc782edf4f2db5889276/onnx/model.onnx_data
+      sha256: 09de4dcff3fefe48b04fedbf146151f3339e6115416a72bf9b36dee3aafd03bd
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.normals@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

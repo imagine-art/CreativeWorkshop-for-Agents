@@ -16,9 +16,12 @@ activity:
   last_push: '2026-07-27'
   latest_release: depth-anything-3 0.1.1 (PyPI)
   archived: false
-status: triaged
+status: integrated
+selected_for:
+- image.analyze.normals
 could_add:
 - image.analyze.depth
 notes: 'image-ai: Newer, adds metric and multi-view depth; needs its own package (not in transformers);
-  DA3-BASE is Apache - candidate upgrade.'
+  DA3-BASE is Apache - candidate upgrade. The ONNX build of DA3-BASE comes from onnx-community on Hugging Face,
+  is about 415 MB and runs on a CPU.'
 risks: Large weights non-commercial.

@@ -1,0 +1,11 @@
+capability: image.analyze.normals
+version: 1.0.0
+summary: Make a normal map from a photo, the picture that tells a game engine or 3D program which way each surface faces, to relight the photo from another side.
+inputs:
+  image: { type: Image, primary: true, description: "a photo of a room, street, object or person" }
+outputs:
+  normal: { type: Image, primary: true, description: "as large as the photo; blue faces you, red faces right, green faces up" }
+settings:
+  detail: { type: string, enum: [normal, fine], default: normal, description: "fine shows smaller shapes, with a little more noise, and takes longer" }
+  green: { type: string, enum: [up, down], default: up, description: "up is the OpenGL way, down is the DirectX way; the guide lists which program wants which" }
+deterministic: true
