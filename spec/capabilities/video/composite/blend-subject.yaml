@@ -1,0 +1,20 @@
+capability: video.composite.blend-subject
+version: 1.0.0
+summary: Put a cut-out person into a new scene and match its color, grain, edge light and shadow, so they look filmed there.
+inputs:
+  video: { type: Video, primary: true, description: "the person with a transparent background, such as the WebM from video.segment.remove-background" }
+  background: { type: Any, description: "a picture or video of the new place" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 at the size of the background, with the length, frame rate and sound of the person's video" }
+settings:
+  position:        { type: number, minimum: 0, maximum: 1, default: 0.5, description: "where the middle of the person's picture goes, as a share of the width from the left" }
+  scale:           { type: number, minimum: 0.05, maximum: 4, default: 1, description: "height of the person's whole picture, as a share of the height of the background" }
+  ground:          { type: number, minimum: 0, maximum: 1.5, default: 0, description: "where the feet stand, as a share of the height from the top, such as 0.9; 0 keeps the bottom of both pictures together" }
+  match_color:     { type: number, minimum: 0, maximum: 1, default: 0.7, description: "how far brightness, tint and contrast go towards the surroundings" }
+  light_wrap:      { type: number, minimum: 0, maximum: 1, default: 0.3, description: "how much light from the background falls on the edges of the person" }
+  shadow:          { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how dark the shadow on the floor is" }
+  shadow_softness: { type: number, minimum: 0, maximum: 1, default: 0.4, description: "0 is hard sun, 1 is an overcast day" }
+  light_from:      { type: string, enum: [above, left, right, behind], default: above, description: "where the light in the scene comes from; the shadow falls the other way" }
+  match_grain:     { type: number, minimum: 0, maximum: 1, default: 1, description: "how much of the background's missing grain is added to the person" }
+  loop:            { type: boolean, default: false, description: "start a background video again when it is shorter than the person's video" }
+deterministic: true

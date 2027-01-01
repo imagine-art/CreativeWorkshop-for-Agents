@@ -358,6 +358,21 @@ def twin_takes(path, settings, out_dir, second):
         raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
 
 
+def blend_subject(path, settings, out_dir, background):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import blend_subject as subject
+    import photos
+    import surface
+
+    try:
+        return {"video": subject.blend(path, background, settings, out_dir)}
+    except (surface.DecodeError, photos.Unreadable) as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the cut-out and the background, or export them again") from exc
+    except subject.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
+
+
 def long_exposure_photo(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -432,6 +447,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.composite.replace-surface": ("video", replace_surface),
             "video.effects.motion-blur": ("video", add_motion_blur),
             "video.composite.twin-takes": ("video", twin_takes),
+            "video.composite.blend-subject": ("video", blend_subject),
             "video.frames.long-exposure": ("video", long_exposure_photo),
             "video.effects.lens-look": ("video", lens_look),
             "video.generate.blocking": ("plan", preview),
