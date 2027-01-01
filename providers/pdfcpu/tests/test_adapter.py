@@ -664,6 +664,138 @@ class PdfcpuTests(unittest.TestCase):
                 with pikepdf.open(io.BytesIO(archive.read(name))) as pdf:
                     self.assertNotIn("/PageLabels", pdf.Root)
 
+    def split_parts(self, source, span):
+        res = self.invoke("document.pdf.split@1", source, {"span": span})
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+            return [pikepdf.open(io.BytesIO(archive.read(name)))
+                    for name in json.loads(archive.read("manifest.json"))["files"]]
+
+    def test_split_keeps_title_bookmarks_and_links(self):
+        source = self.pdf(4)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            pages = [page.obj for page in pdf.pages]
+            pdf.docinfo["/Title"], pdf.docinfo["/Author"] = "Annual report", "Zoë"
+            pdf.Root.Lang = pikepdf.String("en-GB")
+            pdf.Root.Names = pikepdf.Dictionary(Dests=pikepdf.Dictionary(Names=pikepdf.Array(
+                [pikepdf.String("fourth"), pikepdf.Array([pages[3], pikepdf.Name.Fit])])))
+            view = [pikepdf.Name.XYZ, 0, 500, None]
+            with pdf.open_outline() as outline:
+                one = pikepdf.OutlineItem("One", pikepdf.Array([pages[0], *view]))
+                one.children += [pikepdf.OutlineItem("Two", pikepdf.Array([pages[1], *view])),
+                                 pikepdf.OutlineItem("Three", pikepdf.Array([pages[2], *view]))]
+                outline.root += [one, pikepdf.OutlineItem("Four", pikepdf.String("fourth"))]
+
+            def link(**leads):
+                return pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link,
+                                                            Rect=[10, 10, 50, 50], **leads))
+
+            def go(dest):
+                return pikepdf.Dictionary(S=pikepdf.Name.GoTo, D=dest)
+
+            pages[0].Annots = pikepdf.Array([
+                link(Dest=pikepdf.Array([pages[1], *view])), link(Dest=pikepdf.Array([pages[3], *view])),
+                link(A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String("https://example.com")))])
+            pages[2].Annots = pikepdf.Array([link(A=go(pikepdf.String("fourth")))])
+            pdf.save()
+
+        def shape(items):
+            return [(item.title, shape(item.children)) for item in items]
+
+        first, second = self.split_parts(source, 2)
+        for part, bookmarks in ((first, [("One", [("Two", [])])]), (second, [("Three", []), ("Four", [])])):
+            self.assertEqual((str(part.docinfo.Title), str(part.docinfo.Author), str(part.Root.Lang)),
+                             ("Annual report", "Zoë", "en-GB"))
+            with part.open_outline() as outline:
+                self.assertEqual(shape(outline.root), bookmarks)
+                self.assertEqual(outline.root[-1].destination[0].objgen, part.pages[0 if part is first else 1].objgen)
+        near, web = first.pages[0].Annots       # the link to page 4 left with page 4
+        self.assertEqual((near.Dest[0].objgen, near.Dest[3]), (first.pages[1].objgen, 500))
+        self.assertEqual(str(web.A.URI), "https://example.com")
+        named, = second.pages[0].Annots
+        self.assertEqual(named.A.D[0].objgen, second.pages[1].objgen)
+        for part in self.split_parts(source, 1):
+            self.assertFalse([note for note in part.pages[0].obj.get("/Annots", []) if "/URI" not in note.get("/A", {})])
+
+    def test_split_keeps_headings_that_lead_nowhere(self):
+        source = self.pdf(4)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            def chapter(number):
+                return pikepdf.OutlineItem(f"Chapter {number}", pikepdf.Array([pdf.pages[number - 1].obj, pikepdf.Name.Fit]))
+
+            section, inner = pikepdf.OutlineItem("Section"), pikepdf.OutlineItem("Inner")
+            section.is_closed = True
+            inner.children.append(chapter(4))
+            section.children += [chapter(1), chapter(2), inner]
+            with pdf.open_outline() as outline:
+                outline.root += [section, pikepdf.OutlineItem("Empty"), chapter(4)]
+            pdf.save()
+
+        def shape(items):
+            return [(item.title, item.is_closed, shape(item.children)) if item.children else item.title for item in items]
+
+        for part, expected in zip(self.split_parts(source, 2), (
+                [("Section", True, ["Chapter 1", "Chapter 2"])],
+                [("Section", True, [("Inner", False, ["Chapter 4"])]), "Chapter 4"])):
+            with part.open_outline() as outline:
+                self.assertEqual(shape(outline.root), expected)
+                self.assertIsNone(outline.root[0].destination)
+
+    def test_split_keeps_website_bookmarks_and_the_look_of_all(self):
+        source = self.pdf(4)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            def go(title, number, **look):
+                return pikepdf.OutlineItem(title, pikepdf.Array([pdf.pages[number - 1].obj, pikepdf.Name.Fit]), **look)
+
+            def web(title):
+                return pikepdf.OutlineItem(title, action=pikepdf.Dictionary(
+                    S=pikepdf.Name.URI, URI=pikepdf.String("https://example.com/" + title)))
+
+            bold = pikepdf.models.outlines.OutlineItemFlag.Bold
+            folder = pikepdf.OutlineItem("Folder", color=(1, 0, 0), flags=bold)
+            one, four = go("One", 1, flags=bold), go("Four", 4, color=(0, 0, 1))
+            one.children += [web("near"), go("Three", 3)]
+            folder.children += [one, four]
+            with pdf.open_outline() as outline:
+                outline.root += [folder, web("home")]
+            pdf.save()
+
+        def shape(items):
+            return [(item.title, item.color, int(item.flags), str(item.action.URI) if item.action else None,
+                     shape(item.children)) for item in items]
+
+        home = ("home", None, 0, "https://example.com/home", [])
+        for part, expected in zip(self.split_parts(source, 2), (
+                [("One", None, 2, None, [("near", None, 0, "https://example.com/near", [])])],
+                [("Three", None, 0, None, []), ("Four", (0, 0, 1), 0, None, [])])):
+            with part.open_outline() as outline:
+                self.assertEqual(shape(outline.root), [("Folder", (1, 0, 0), 2, None, expected), home])
+
+    def test_split_forms_can_still_be_filled_in(self):
+        source = self.pdf(4)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            both = pdf.make_indirect(pikepdf.Dictionary(FT=pikepdf.Name.Tx, T=pikepdf.String("name"),
+                                                        V=pikepdf.String("Jane")))
+
+            def box(page, **field):
+                widget = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Widget,
+                                                              Rect=[50, 50, 150, 70], P=page.obj, **field))
+                page.obj.Annots = pikepdf.Array([*page.obj.get("/Annots", []), widget])
+                return widget
+
+            both.Kids = pikepdf.Array([box(pdf.pages[1], Parent=both), box(pdf.pages[3], Parent=both)])
+            city = box(pdf.pages[3], FT=pikepdf.Name.Tx, T=pikepdf.String("city"), V=pikepdf.String("Lahore"))
+            pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array([both, city]), DA=pikepdf.String("/Helv 0 Tf"))
+            pdf.save()
+        for span, expected in ((1, [[], ["name"], [], ["name", "city"]]), (2, [["name"], ["name", "city"]]),
+                               (3, [["name"], ["name", "city"]])):
+            with self.subTest(span=span):
+                for part, names in zip(self.split_parts(source, span), expected):
+                    fields = part.Root.get("/AcroForm", {}).get("/Fields", [])
+                    self.assertEqual([str(field.T) for field in fields], names)
+                    if names:
+                        self.assertEqual(str(fields[0].V), "Jane")
+                        self.assertEqual(len(fields[0].Kids), 1)
+
     def test_merge_includes_only_requested_files(self):
         for extras, count in (("", 1), (SAMPLE_PDF, 2)):
             merged = self.invoke("document.pdf.merge@1", settings={"extra_pdfs": extras})
