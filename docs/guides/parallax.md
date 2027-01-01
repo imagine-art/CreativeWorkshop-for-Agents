@@ -24,6 +24,9 @@ bin/cw run image.effects.parallax portrait.jpg --depth out/portrait.depth.png --
 | `focus` | the depth that stays in place: 0 is the farthest, 1 the nearest |
 | `duration`, `fps`, `size` | length, smoothness and longest side of the video |
 
+In `push-in`, only points nearer than `focus` grow. Points at `focus` keep their size and points farther
+away shrink, so the background seems to move back. Set `focus` to 0 if nothing should shrink.
+
 `sway`, `rise` and `orbit` make one whole turn, so the video can play on repeat without a jump.
 
 You can paint or edit the depth map yourself. Brighter is nearer, and it must have the same shape as the photo.
