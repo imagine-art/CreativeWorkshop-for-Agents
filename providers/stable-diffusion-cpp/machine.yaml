@@ -1,0 +1,59 @@
+machine: stable-diffusion-cpp
+kind: provider
+implements: provider-protocol@1
+summary: Makes pictures from descriptions, changes pictures from instructions and extends them beyond their edges, with FLUX.2 klein 4B in stable-diffusion.cpp, on the graphics chip if it can, else on the CPU. A download of about 5.2 GB.
+
+upstream:
+  repo: https://github.com/leejet/stable-diffusion.cpp
+  version: "master-1352-400a530"
+  license: MIT
+  forms: [cli, library]
+integration: cli
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  binary:            # the whole archive: the program needs the libraries beside it
+    windows-x86_64:
+      url: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1352-400a530/sd-master-400a530-bin-win-vulkan-x64.zip
+      sha256: 8deed846e8ca3d3aff009f64bbde37b23719b9484e8fd091382640bfecce694a
+      executable: sd-cli.zip
+    linux-x86_64:
+      url: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1352-400a530/sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64.zip
+      sha256: d4ea6a1a1e3d98ae55efb136ea62c1e86406547896766fc14dd75cc75e9393dd
+      executable: sd-cli.zip
+    darwin-arm64:
+      url: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1352-400a530/sd-master-400a530-bin-Darwin-macOS-26.7.3-arm64.zip
+      sha256: 102e391f5a3cebfba1c31aa78d00bf3f26a6f5fcb013e5100797234af396a904
+      executable: sd-cli.zip
+    darwin-x86_64:
+      url: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1352-400a530/sd-master-400a530-bin-Darwin-macOS-26.7.3-arm64.zip
+      sha256: 102e391f5a3cebfba1c31aa78d00bf3f26a6f5fcb013e5100797234af396a904
+      executable: sd-cli.zip
+  files:
+    - path: windows-processor.zip       # for Windows without a graphics driver, where the other one cannot start
+      url: https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1352-400a530/sd-master-400a530-bin-win-cpu-x64.zip
+      sha256: 3e33a8c40f7527dcf2a9e0942f44df200529badc1ba7e747c3bc023dcd7e4be0
+    - path: picture.gguf
+      url: https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q4_0.gguf
+      sha256: d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4
+    - path: words.gguf
+      url: https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf
+      sha256: f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a
+    - path: pixels.safetensors
+      url: https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/resolve/a3efc24f613ef42d9428af62fdbd6f5fd8856c4a/full_encoder_small_decoder.safetensors
+      sha256: ea4273f02d1fafbf8e1d1c2cf6018ed8748652eb0bf34f2dd91171f16f15ab62
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.generate.from-text@1
+  - image.generate.edit@1
+  - image.generate.outpaint@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
