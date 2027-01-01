@@ -15,7 +15,7 @@ The ZIP has `mould-bottom.stl` and `mould-top.stl`, both lying with the hollow s
 - `size`: the longest side of the finished casting in millimetres. Give it for a GLB or OBJ, which are seldom in millimetres.
 - `open`: the direction of your file in which the halves come apart. `auto` takes the one that holds the casting least.
 - `wall`: thickness of the mould around the model.
-- `pour`: width of the hole to pour into. 0 leaves out the hole and the air vents.
+- `pour`: width of the hole to pour into. It gets narrower on a thin model, and is left out when there is no room at all. 0 leaves out the hole and the air vents.
 
 **Will it come out?** The tool looks for a place to split the mould where no part of it reaches over the model. When there is none, it says how much of the surface is held. Silicone bends out of such a mould, but plaster or chocolate gets stuck or breaks.
 

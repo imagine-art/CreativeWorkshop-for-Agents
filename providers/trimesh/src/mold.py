@@ -146,7 +146,7 @@ def _channels(cast, level, top, pour):
         if best is None:
             pour *= 0.75
             if pour < 2:
-                raise ValueError("the model is too thin to pour. Make it larger with size, or set pour to 0")
+                return [], 0, 0
     _, hole, height = best
     made, places, left = [_pipe(hole, pour, height, top)], [], 0
     mesh = _mesh(cast)
@@ -242,7 +242,10 @@ def write(solid, s, out):
     if made["held"] > 0.005:
         notes.append(f"The mould reaches over {made['held'] * 100:.1f}% of the surface. A soft casting such as silicone bends out, but a "
                      "hard one such as plaster or chocolate gets stuck or breaks.")
-    if made["hole"] < pour:
+    if pour and not made["hole"]:
+        notes.append(f"At {max(made['cast']):g} mm the model has no room for a hole to pour into, so the mould has none. If it should be "
+                     "larger, give its size in millimetres.")
+    elif made["hole"] < pour:
         notes.append(f"There is no room for a hole of {pour:g} mm, so it is {made['hole']:.1f} mm wide.")
     if made["filled"]:
         notes.append("The model is hollow inside. A mould cannot make that, so the casting will be solid.")

@@ -124,6 +124,9 @@ class MoldTests(unittest.TestCase):
         self.assertAlmostEqual(plain["pour_ml"], ball(25).volume / 1000, places=1)
         narrow = self.mold(trimesh.creation.torus(30, 3))
         self.assertIn("no room for a hole of 8 mm", narrow["warnings"][0])
+        tiny = self.mold(trimesh.creation.box((1, 1, 1)))       # most likely in another unit
+        self.assertIn("At 1 mm", tiny["warnings"][0])
+        self.assertEqual((tiny["pour_ml"], tiny["air_vents"]), (0, 0))
 
     def test_hollow_and_loose_models(self):
         inside = ball(20)
