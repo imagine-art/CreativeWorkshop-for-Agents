@@ -1,9 +1,15 @@
 """Conformance: check provider bindings and recipes against their contracts.
 
-    .venv/bin/python conformance/run.py
+    .venv/bin/python conformance/run.py                                  # every utility and recipe
+    .venv/bin/python conformance/run.py image.filter.blur pillow         # only these utilities or providers
+    .venv/bin/python conformance/run.py --list                           # the checks, without running them
+    .venv/bin/python conformance/run.py --jobs 4                         # four checks at a time
 Runs each bound capability and recipe with default settings on the CC0 fixture for its input type and
 checks: outputs exist, have the declared types, and PNG sizes match what the provider reports.
 """
+import argparse
+import difflib
+from concurrent.futures import ThreadPoolExecutor
 import os
 import struct
 import sys
@@ -152,36 +158,99 @@ def png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-system = compose(os.path.join(ROOT, "assembly", "default.yaml"))
-registry, pipeline = system["registry"], system["pipeline"]
-failures, passed = [], 0
-for block in registry.blocks():
-    for impl in block["implementations"]:
-        label = f"{impl.get('machine', 'recipe')} · {block['id']}"
-        in_type = next(p["type"] for p in block["inputs"].values() if p.get("primary"))
-        try:
-            fixture = CAPABILITY_FIXTURES.get(block["id"], FIXTURES[in_type])
-            extra = {name: FIXTURES[p["type"]] for name, p in block["inputs"].items() if not p.get("primary")}
-            if block["id"] == "video.effects.text-behind-subject":
-                extra.pop("font")  # Exercise the default fonts. The tiny sample font lacks letters in TITLE.
-            extra.update(EXTRA_FIXTURES.get(block["id"], {}))
-            extra = {name: path for name, path in extra.items() if path is not None}
-            result = pipeline.run(block["id"], [fixture], extra)[0]
-            assert list(result["outputs"]) == list(block["outputs"]) or impl["kind"] == "recipe", "outputs differ from the contract"
-            for name, promise in block["outputs"].items():
-                out = result["outputs"].get(name, result["output"])
-                want = promise["type"]
-                if want == "Any":
-                    want = registry.type_for_file(fixture) or "Any"
-                assert out["type"] == want, f"{name} is {out['type']}, contract says {want}"
-                assert os.path.exists(out["path"]), f"{name} file missing"
-                if out["format"] == "png":
-                    size = png_size(out["path"])
-                    assert size == (out["props"]["width"], out["props"]["height"]), f"PNG is {size}, provider reported otherwise"
-            passed += 1
-            print(f"  ✓ {label}")
-        except Exception as exc:
-            failures.append(label)
-            print(f"  ✗ {label}: {getattr(exc, 'error', {}).get('message', exc)}")
-print(f"\n{passed} passed · {len(failures)} failed")
-sys.exit(1 if failures else 0)
+def check(registry, pipeline, block, impl):
+    """(passed, the line to print) for one implementation of one block."""
+    label = f"{impl.get('machine', 'recipe')} · {block['id']}"
+    in_type = next(p["type"] for p in block["inputs"].values() if p.get("primary"))
+    try:
+        fixture = CAPABILITY_FIXTURES.get(block["id"], FIXTURES[in_type])
+        extra = {name: FIXTURES[p["type"]] for name, p in block["inputs"].items() if not p.get("primary")}
+        if block["id"] == "video.effects.text-behind-subject":
+            extra.pop("font")  # Exercise the default fonts. The tiny sample font lacks letters in TITLE.
+        extra.update(EXTRA_FIXTURES.get(block["id"], {}))
+        extra = {name: path for name, path in extra.items() if path is not None}
+        result = pipeline.run(block["id"], [fixture], extra)[0]
+        assert list(result["outputs"]) == list(block["outputs"]) or impl["kind"] == "recipe", "outputs differ from the contract"
+        for name, promise in block["outputs"].items():
+            out = result["outputs"].get(name, result["output"])
+            want = promise["type"]
+            if want == "Any":
+                want = registry.type_for_file(fixture) or "Any"
+            assert out["type"] == want, f"{name} is {out['type']}, contract says {want}"
+            assert os.path.exists(out["path"]), f"{name} file missing"
+            if out["format"] == "png":
+                size = png_size(out["path"])
+                assert size == (out["props"]["width"], out["props"]["height"]), f"PNG is {size}, provider reported otherwise"
+        return True, f"  ✓ {label}"
+    except Exception as exc:
+        return False, f"  ✗ {label}: {getattr(exc, 'error', {}).get('message', exc)}"
+
+
+def provider_of(impl):
+    return impl.get("machine", "recipe")
+
+
+def select(checks, names, parser):
+    """The checks for the named utility ids and providers; every check when no name is given."""
+    if not names:
+        return checks
+    ids = {block["id"] for block, _ in checks}
+    providers = {provider_of(impl) for _, impl in checks}
+    unknown = [name for name in names if name not in ids and name not in providers]
+    if unknown:
+        close = [f"{name} (did you mean {match}?)" if (match := _close(name, ids | providers)) else name
+                 for name in unknown]
+        parser.error(f"no utility or provider called {', '.join(close)}. See --list.")
+    return [(block, impl) for block, impl in checks
+            if block["id"] in names or provider_of(impl) in names]
+
+
+def _close(name, known):
+    matches = difflib.get_close_matches(name, sorted(known), n=1, cutoff=0.6)
+    return matches[0] if matches else None
+
+
+def positive(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="conformance/run.py",
+        description="Check provider bindings and recipes against their contracts. "
+                    "With no names, every check runs, as in CI.")
+    parser.add_argument("names", nargs="*", metavar="name",
+                        help="utility ids such as image.filter.blur, or provider names such as pillow "
+                             "(recipe for the recipes); all of them if none is given")
+    parser.add_argument("--list", action="store_true", help="list the checks that would run, without running them")
+    parser.add_argument("--jobs", type=positive, default=1, help="how many checks to run at the same time")
+    options = parser.parse_args(argv)
+
+    system = compose(os.path.join(ROOT, "assembly", "default.yaml"))
+    registry, pipeline = system["registry"], system["pipeline"]
+    checks = [(block, impl) for block in registry.blocks() for impl in block["implementations"]]
+    checks = select(checks, options.names, parser)
+    if options.list:
+        for block, impl in checks:
+            print(f"  {provider_of(impl)} · {block['id']}")
+        print(f"\n{len(checks)} check" + ("" if len(checks) == 1 else "s"))
+        return 0
+
+    failures, passed = [], 0
+    with ThreadPoolExecutor(options.jobs) as pool:
+        results = pool.map(lambda item: check(registry, pipeline, *item), checks)
+        for (block, impl), (ok, line) in zip(checks, results):
+            print(line, flush=True)
+            if ok:
+                passed += 1
+            else:
+                failures.append(f"{provider_of(impl)} · {block['id']}")
+    print(f"\n{passed} passed · {len(failures)} failed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

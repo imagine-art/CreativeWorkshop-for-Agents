@@ -42,12 +42,14 @@ _EXPLAIN = {"type": "boolean", "default": False, "description": "Also report whi
 TOOLS = [
     {"name": "search", "title": "Search utilities",
      "description": "Find utilities and recipes by words, by input type, by output type, or any mix. "
-                    "With no arguments it lists everything.",
+                    "With no arguments it lists each area (image, video, audio, ...) with its number of "
+                    "blocks, followed by the first 50 results.",
      "inputSchema": _obj({
          "query": {"type": "string", "description": "What you want to do, in plain words (e.g. 'blur', 'vector logo')."},
          "in_type": {"type": "string", "description": "Media type that goes in, e.g. Image."},
          "out_type": {"type": "string", "description": "Media type that comes out, e.g. Vector."},
-         "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 50}}),
+         "limit": {"type": "integer", "minimum": 1, "maximum": 500,
+                   "description": "How many blocks to list. Defaults to 50."}}),
      "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "describe", "title": "Describe a utility",
      "description": "What a block does, its inputs and outputs, every setting with its limits and default, "
@@ -181,10 +183,21 @@ class MCP:
 
     # ------------------------------------------------------------ the five verbs
 
-    def search(self, query="", in_type=None, out_type=None, limit=50):
+    def search(self, query="", in_type=None, out_type=None, limit=None):
         found = self.registry.search(query, self._type(in_type), self._type(out_type))
-        return {"count": len(found), "blocks": [self._summary(b) for b in found[:limit]],
-                "truncated": len(found) > limit}
+        result = {"count": len(found)}
+        if limit is None and not query.strip() and not in_type and not out_type:
+            # Show every area even when the first page contains only a few of them.
+            areas = {}
+            for block in found:
+                area = block["id"].split(".", 1)[0]
+                areas[area] = areas.get(area, 0) + 1
+            result["areas"] = dict(sorted(areas.items()))
+            result["hint"] = "Filter by query, in_type or out_type, or raise limit to see more blocks (up to 500)."
+        limit = 50 if limit is None else limit
+        result["blocks"] = [self._summary(b) for b in found[:limit]]
+        result["truncated"] = len(found) > limit
+        return result
 
     def describe(self, block, explain=False):
         b = self.registry.block(block)
