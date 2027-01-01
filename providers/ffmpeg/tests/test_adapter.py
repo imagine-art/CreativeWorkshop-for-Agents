@@ -361,6 +361,17 @@ class CameraTests(unittest.TestCase):
         self.assertAlmostEqual(path[0][1], 150, delta=1)
 
 
+class ShortFadeTests(unittest.TestCase):
+    def test_short_fade(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tone.wav")
+            subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "sine=440:r=48000:d=0.4", path], check=True)
+            out = adapter.audio_edit_fade(path, {"fade_in": 2, "fade_out": 0}, folder)["audio"]["path"]
+            samples = array.array("h", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "s16le", "-"]))
+            self.assertLess(max(map(abs, samples[:480])), 200)
+            self.assertGreater(max(map(abs, samples[-480:])), 3500)
+
+
 class LongRecording(io.RawIOBase):
     """A 48 kHz stereo 24-bit WAV of any length that takes no room: silence, then the samples in `tail`.
 
