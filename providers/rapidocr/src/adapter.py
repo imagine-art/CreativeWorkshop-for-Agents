@@ -75,13 +75,13 @@ def _not_too_thin(image_input):
     width, height = picture.size
     if max(width, height) <= MOST_STRETCH * min(width, height):
         return image_input
-    if picture.mode in ("RGBA", "LA", "PA", "P") or "transparency" in picture.info:
-        flat = Image.new("RGBA", picture.size, "white")
-        flat.alpha_composite(picture.convert("RGBA"))
-        picture = flat
-    picture = picture.convert("RGB")
+    # Let the recognizer handle transparency as it does for ordinary pictures.
+    if "transparency" in picture.info or "A" in picture.getbands() and picture.getchannel("A").getextrema()[0] < 255:
+        picture = picture.convert("RGBA")
+    else:
+        picture = picture.convert("RGB")
     side = -(-max(width, height) // MOST_STRETCH)
-    canvas = Image.new("RGB", (max(width, side), max(height, side)), tuple(ImageStat.Stat(picture).median))
+    canvas = Image.new(picture.mode, (max(width, side), max(height, side)), tuple(ImageStat.Stat(picture).median))
     canvas.paste(picture, (0, 0))
     return np.asarray(canvas) if isinstance(image_input, np.ndarray) else canvas
 

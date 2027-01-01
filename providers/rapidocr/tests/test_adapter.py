@@ -209,6 +209,16 @@ class TestRapidOcrAdapter(unittest.TestCase):
             adapter._run_ocr(pixels, 0.2)
         self.assertEqual(engine.call_count, 1)
 
+    def test_padding_preserves_light_and_dark_text_on_transparency(self):
+        for ink in ("white", "black"):
+            with self.subTest(ink=ink):
+                strip = Image.new("RGBA", (1000, 50))
+                strip.paste(ink, (20, 5, 35, 40))
+                fitted = adapter._not_too_thin(strip)
+                self.assertEqual(fitted.size, (1000, 63))
+                self.assertEqual(fitted.getpixel((20, 5)), strip.getpixel((20, 5)))
+                self.assertEqual(fitted.getpixel((20, 60))[-1], 0)
+
     def test_ordinary_pictures_reach_the_engine_unchanged(self):
         self.assertEqual(adapter._not_too_thin(self.img), self.img)
         tall = os.path.join(self.tmp.name, "receipt.png")
