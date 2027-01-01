@@ -1,0 +1,10 @@
+capability: video.enhance.interpolate
+version: 1.0.0
+summary: Make a choppy video play smoothly by drawing new pictures between the ones it has, at the same length and with the same sound.
+inputs:
+  video: { type: Video, primary: true, description: "a short clip, up to full HD. When doubling 24 pictures a second, about 20 seconds at 1920x1080, 45 at 1280x720 or 2 and a half minutes at 640x360" }
+outputs:
+  video: { type: Video, primary: true, description: "the same video with more pictures per second; cuts between scenes stay sharp. A video that stores each picture twice keeps those repeats, so it stays choppy" }
+settings:
+  fps: { type: number, minimum: 0, maximum: 120, default: 0, description: "pictures per second of the result, such as 60; 0 gives twice as many as the video has. Drawing them takes minutes, up to about half an hour for the longest clips" }
+deterministic: true

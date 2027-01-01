@@ -14,8 +14,9 @@ activity:
   last_push: '2024-01-02'
   latest_release: '20221029'
   archived: false
-status: triaged
-could_add:
+status: integrated
+selected_for:
 - video.enhance.interpolate
-notes: 'video: Portable RIFE binary including macOS, but no activity since 2024.'
+notes: 'video: Portable RIFE binary including macOS, but no activity since 2024. Only its RIFE v4.6 model
+  files are used, on the processor through Tencent/ncnn; the program needs Vulkan and is not used.'
 risks: Unmaintained

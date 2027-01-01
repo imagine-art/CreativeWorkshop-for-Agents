@@ -1,0 +1,22 @@
+source: github.com/Tencent/ncnn
+name: ncnn
+discovered: '2026-12-30'
+via:
+- issue:1037
+language: C++
+license: BSD-3-Clause
+forms:
+- library
+integration: library
+install: pip install ncnn
+activity:
+  stars: 24342
+  last_push: '2026-12-30'
+  latest_release: '20261020'
+  archived: false
+status: integrated
+selected_for:
+- video.enhance.interpolate
+notes: 'video: Runs small neural networks on the processor, with wheels of 3 to 14 MB for Windows, Linux
+  and macOS. Used with the RIFE v4.6 model from nihui/rife-ncnn-vulkan.'
+risks: The Python package has no layer for the warp of RIFE, so the provider brings its own.

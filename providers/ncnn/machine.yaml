@@ -1,0 +1,42 @@
+machine: ncnn
+kind: provider
+implements: provider-protocol@1
+summary: Tencent's ncnn runs small neural networks on the CPU; here RIFE v4.6 draws the pictures between two frames of a video.
+
+upstream:
+  repo: https://github.com/Tencent/ncnn
+  package: pypi:ncnn
+  version: "1.0.20261020"
+  license: BSD-3-Clause
+  forms: [library]
+  also:
+    - repo: https://github.com/nihui/rife-ncnn-vulkan
+      version: RIFE v4.6 model files
+      license: MIT
+    - repo: https://github.com/hzwer/Practical-RIFE
+      version: RIFE v4.6, the model
+      license: MIT
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # only the model of rife-ncnn-vulkan is used, not its program
+    - path: rife-v4.6/flownet.bin
+      url: https://raw.githubusercontent.com/nihui/rife-ncnn-vulkan/a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7/models/rife-v4.6/flownet.bin
+      sha256: f334ed2260149ce0188a6dcf049844e8b0cdd912e01cbcfb63553157d2508958
+    - path: rife-v4.6/flownet.param
+      url: https://raw.githubusercontent.com/nihui/rife-ncnn-vulkan/a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7/models/rife-v4.6/flownet.param
+      sha256: 724569596bcd1e7b9fa50455c604777ebed99746d2ef40aa86e31b5725f1053c
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - video.enhance.interpolate@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
