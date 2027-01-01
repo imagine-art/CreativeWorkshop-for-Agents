@@ -81,6 +81,28 @@ class Environments(unittest.TestCase):
         self.build()
         self.assertTrue(self.rebuilt(env, mark))
 
+    def move(self, env):
+        shutil.move(str(self.folder / "first"), str(self.folder / "second"))
+        return self.folder / "second" / env.relative_to(self.folder / "first")
+
+    def test_a_moved_environment_is_built_again(self):
+        env = self.build()
+        mark = self.mark(env)
+        moved = self.move(env)                      # its Python still starts, but installed scripts do not
+        self.assertTrue(self.starts(moved))
+        self.assertEqual(self.build("second"), moved)
+        self.assertTrue(self.rebuilt(moved, mark))
+
+    def test_an_older_environment_is_kept_and_its_place_recorded(self):
+        env = self.build()
+        mark = self.mark(env)
+        os.remove(env / ".cw-location")             # built before places were recorded
+        self.build()
+        self.assertTrue((env / mark).exists())
+        moved = self.move(env)
+        self.build("second")
+        self.assertTrue(self.rebuilt(moved, mark))
+
 
 @unittest.skipIf(os.name == "nt", "tests the macOS and Linux launcher")
 @unittest.skipUnless(shutil.which("uv"), "needs uv")
