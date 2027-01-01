@@ -173,7 +173,15 @@ class TestMarkitdownAdapter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "column"):
             self.convert(path, "json")
 
-    def test_header_only_table_exports_no_json_rows(self):
+    def test_web_pages_saved_as_utf16_are_read(self):
+        path = os.path.join(self.tmp.name, "page.html")
+        for encoding in ("utf-16", "utf-16-le"):
+            with self.subTest(encoding):
+                with open(path, "w", encoding=encoding) as f:
+                    f.write("<h1>Title</h1><p>Caf\u00e9</p>")
+                self.assertEqual(adapter._extract_markdown(path), "# Title\n\nCaf\u00e9\n")
+
+
         path = os.path.join(self.tmp.name, "header.csv")
         with open(path, "w", encoding="utf-8") as f:
             f.write("a,b\n")

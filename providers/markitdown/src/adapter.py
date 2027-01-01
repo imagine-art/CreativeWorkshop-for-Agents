@@ -623,8 +623,11 @@ def _extract_markdown(src):
     info = None
     if ext in ("html", "htm"):
         with open(src, "rb") as f:
-            if f.read(2) == b"<\x00":  # UTF-16 without a byte order mark is otherwise read byte by byte
-                info = StreamInfo(charset="utf-16-le")
+            start = f.read(2)
+        if start == b"<\x00":  # UTF-16 without a byte order mark is otherwise read byte by byte
+            info = StreamInfo(charset="utf-16-le")
+        elif start in (b"\xff\xfe", b"\xfe\xff"):       # and with one, its tags can come out as text
+            info = StreamInfo(charset="utf-16")
     res = _converter().convert(src, stream_info=info)
     text = res.text_content or ""
     if ext == "pdf" and any(_direction(letter) in RIGHT for letter in text):
