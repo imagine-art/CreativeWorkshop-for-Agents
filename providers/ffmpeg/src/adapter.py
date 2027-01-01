@@ -1553,6 +1553,12 @@ def video_effects_camera_move(inp, s, out_dir, *, image_input=False):
             raise Stop("video.missing-picture", "No picture could be read from the input", "Choose another picture")
         still = frames == 1
     if still:
+        # FFmpeg applies a phone photo's EXIF orientation while decoding, not probing.
+        with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+            picture = os.path.join(stage, "upright.png")
+            _run([*source, "-map", "0:V:0", "-frames:v", "1", "-update", "1", picture])
+            size = _png_props(picture)
+            info["width"], info["height"] = size["width"], size["height"]
         length = s.get("duration", 3)
     else:
         length = info["duration"]

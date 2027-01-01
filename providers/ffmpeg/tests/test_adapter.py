@@ -5659,6 +5659,24 @@ class CameraMoveTests(unittest.TestCase):
         self.assertAlmostEqual(last["cy"], self.HEIGHT / 2, delta=4)
         self.assertEqual((video["props"]["width"], video["props"]["height"]), (self.WIDTH, self.HEIGHT))
 
+    def test_phone_photo_keeps_its_decoded_shape(self):
+        photo = os.path.join(self.tmp, "phone.jpg")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.still,
+                        "-frames:v", "1", photo], check=True, capture_output=True)
+        with open(photo, "rb") as stream:
+            original = stream.read()
+        for orientation in (1, 6, 8):
+            with self.subTest(orientation=orientation):
+                exif = b"Exif\0\0MM\0*" + struct.pack(">IHHHIHHI", 8, 1, 0x0112, 3, 1, orientation, 0, 0)
+                with open(photo, "wb") as stream:
+                    stream.write(original[:2] + b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + original[2:])
+                width, height = ((self.WIDTH, self.HEIGHT) if orientation == 1
+                                 else (self.HEIGHT, self.WIDTH))
+                video = self.render(photo, port="image", duration=0.2, strength=0, easing="linear")
+                self.assertEqual((video["props"]["width"], video["props"]["height"]), (width, height))
+                square = self.blob(self.frames(video["path"], width, height)[0], width, height)
+                self.assertAlmostEqual(square["w"], square["h"], delta=3)
+
     def test_crash_zoom_out_starts_close_and_ends_wide(self):
         frames = self.frames(self.render(preset="crash-zoom-out", strength=1)["path"])
         first, last = self.blob(frames[0]), self.blob(frames[-1])
