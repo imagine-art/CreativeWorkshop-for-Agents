@@ -34,7 +34,7 @@ On Windows, use `bin\cw.cmd` instead of `bin/cw`.
 - **16-bit pictures**: 16-bit and floating-point pictures are read and saved as 16-bit PNG, including colour and alpha. Other pictures give an 8-bit PNG.
 - **CMYK**: CMYK pictures are converted to RGB before painting.
 
-A picture of one flat colour is painted as one wash, and a very small picture is painted at its own size; both return a warning in `props.warnings`. For an animated or multi-page file, the first picture is painted and a warning says so.
+A picture of one flat colour is painted as one wash, and a very small picture is painted at its own size; both return a warning in `props.warnings`. For an animation or a file with several pages, choose one still frame or page before painting.
 
 To keep the picture responsive on large photos, the main washes are worked out on a copy whose longer side is at most 1200 pixels. The paper grain is added at the full output size, which keeps the original dimensions. This is a filtered rendering of the photo: it does not invent new brush strokes or change the composition.
 

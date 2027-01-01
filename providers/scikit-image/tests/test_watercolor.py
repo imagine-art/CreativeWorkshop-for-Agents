@@ -412,13 +412,20 @@ class WatercolorTests(unittest.TestCase):
             self.assertTrue(any("single flat colour" in n for n in props["warnings"]))
             self.assertLess(np.abs(a.astype(int) - np.asarray(colour)).mean(), 45)
 
-    def test_animation_uses_first_frame_and_warns(self):
+    def test_requires_a_single_frame_or_page(self):
         first = Image.fromarray(scene(140, 130))
         second = Image.new("RGB", first.size, (10, 20, 200))
         path = os.path.join(self.tmp, "anim.gif")
         first.save(path, save_all=True, append_images=[second], duration=100, loop=0)
-        a, props, _ = self.ok(path)
-        self.assertTrue(any("first" in n for n in props["warnings"]))
+        pages = os.path.join(self.tmp, "pages.tiff")
+        first.save(pages, save_all=True, append_images=[second])
+        for multi in (path, pages):
+            with self.subTest(multi=multi):
+                error = self.fails(multi, message="single-frame")["error"]["data"]
+                self.assertEqual(error["code"], "provider.failed")
+                self.assertIn("choose one still frame", error["fix"])
+        first.save(path)
+        a, _, _ = self.ok(path)
         self.assertGreater(int(a[65, 50, 0]), int(a[65, 50, 2]))
 
     def test_16_bit_png_filters_and_interlacing(self):
@@ -523,8 +530,11 @@ class WatercolorTests(unittest.TestCase):
         broken = os.path.join(self.tmp, "broken.png")
         with open(broken, "wb") as f:
             f.write(b"this is not a picture")
-        self.fails(broken, message="cannot read")
-        self.fails(os.path.join(self.tmp, "missing.png"), message="cannot read")
+        for path, reason in ((broken, "unidentifiedimageerror"), (os.path.join(self.tmp, "missing.png"), "filenotfounderror")):
+            with self.subTest(path=path):
+                error = self.fails(path, message=reason)["error"]["data"]
+                self.assertEqual(error["code"], "provider.failed")
+                self.assertIn("valid image", error["fix"])
         with open(src, "rb") as f:
             data = f.read()
         truncated = os.path.join(self.tmp, "truncated.png")
