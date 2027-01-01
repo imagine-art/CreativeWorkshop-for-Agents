@@ -173,6 +173,24 @@ class TestMarkitdownAdapter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "column"):
             self.convert(path, "json")
 
+    def test_percentages_and_leading_zeros_come_out_as_the_sheet_shows_them(self):
+        path = os.path.join(self.tmp.name, "shown.xlsx")
+        wb = openpyxl.Workbook()
+        wb.active.append(["Share", "Code", "Fine", "Plain"])
+        wb.active.append([0.25, 7, 0.125, 7])
+        wb.active["A2"].number_format = "0%"
+        wb.active["B2"].number_format = "00000"
+        wb.active["C2"].number_format = "0.0%"
+        wb.save(path)
+        with open(self.convert(path, "csv"), encoding="utf-8") as f:
+            self.assertIn("25%,00007,12.5%,7", f.read())
+        self.assertIn("| 25% | 00007 | 12.5% | 7 |", adapter._extract_markdown(path))
+        with open(self.convert(path, "json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["rows"][0], {"Share": 0.25, "Code": "00007", "Fine": 0.125, "Plain": 7})
+        sheet = openpyxl.load_workbook(self.convert(path, "xlsx")).active
+        self.assertEqual([c.value for c in sheet[2]], [0.25, "00007", 0.125, 7])
+        self.assertEqual((sheet["A2"].number_format, sheet["C2"].number_format), ("0%", "0.0%"))
+
     def test_header_only_table_exports_no_json_rows(self):
         path = os.path.join(self.tmp.name, "header.csv")
         with open(path, "w", encoding="utf-8") as f:

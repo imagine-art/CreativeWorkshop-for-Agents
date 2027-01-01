@@ -65,6 +65,33 @@ def _converter():
     return _MD
 
 
+class _Percent(float):
+    """A share that the sheet shows as a percentage: a number still, written as it is shown."""
+
+    def __new__(cls, value, decimals):
+        share = super().__new__(cls, value)
+        share.decimals = decimals
+        return share
+
+    def __str__(self):
+        return f"{float(self) * 100:.{self.decimals}f}%"
+
+    __repr__ = __str__          # the CSV writer asks for this one. JSON writes the plain number
+
+
+def _as_formatted(value, number_format):
+    """Keep what only the format of a number says: that it is a percentage, or that its zeros in front belong to it."""
+    if type(value) not in (int, float):
+        return value
+    codes = number_format.split(";")[0]
+    share = re.fullmatch(r"#?,?#?#?0(?:\.(0+))?%", codes)
+    if share:
+        return _Percent(value, len(share[1] or ""))
+    if re.fullmatch(r"0{2,}", codes) and value >= 0 and value == int(value):      # a postcode or an item number
+        return str(int(value)).zfill(len(codes))
+    return value
+
+
 def _shown(value):
     """A cell as text. Excel adds up hours past a day, so 30 hours is 30:00:00 and not "1 day, 6:00:00"."""
     if not isinstance(value, datetime.timedelta):
@@ -109,6 +136,11 @@ def _cell_value(cell):
         try:
             return value.date() if _shows_only_a_date(cell.number_format) else value
         except IndexError:      # the file refers to a format it does not define
+            pass
+    elif type(value) in (int, float):
+        try:
+            return _as_formatted(value, cell.number_format)
+        except IndexError:
             pass
     return value
 
@@ -682,7 +714,11 @@ def invoke(params):
                     cell = ws.cell(i, j)
                     if isinstance(value, str) and len(value) > 32767:
                         raise ValueError(f"Cell {cell.coordinate} exceeds the XLSX limit of 32767 characters")
-                    cell.value = value
+                    if isinstance(value, _Percent):
+                        cell.value = float(value)
+                        cell.number_format = f"0.{'0' * value.decimals}%" if value.decimals else "0%"
+                    else:
+                        cell.value = value
                     if isinstance(value, str):
                         cell.data_type = "s"
             wb.save(out)
