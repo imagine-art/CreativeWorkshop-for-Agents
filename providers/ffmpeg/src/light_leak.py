@@ -135,7 +135,8 @@ def render(inp, s, out_dir, kit):
     out = os.path.join(out_dir, "light-leak.mp4")
     args = kit._even_frame([*kit._picture(inp, info), "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", f"{small[0]}x{small[1]}",
                             "-r", f"{rate:.6f}", "-i", "pipe:0", "-filter_complex", graph, "-map", "[v]",
-                            *kit._video_encode_args("mp4", crf=19), *kit._keep_tracks(inp, picture=False, copy_aac=True),
+                            # Reordering a long first frame can extend the MP4 past the last picture.
+                            *kit._video_encode_args("mp4", crf=19), "-bf", "0", *kit._keep_tracks(inp, picture=False, copy_aac=True),
                             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", out])
     _feed(kit, args, (paint(leaks, n / rate, *small, style, strength, softness) or dark for n in range(math.ceil((length + 1) * rate))))
     result = kit._video_out(out, "mp4")

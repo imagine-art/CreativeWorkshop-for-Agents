@@ -52,6 +52,15 @@ class LightLeakTests(unittest.TestCase):
     def brightest(self, out, size=(160, 90)):
         return max(self.frames(out["path"], size), key=sum)
 
+    def test_a_long_first_frame_does_not_extend_the_video(self):
+        held = os.path.join(self.tmp, "held.mp4")
+        ffmpeg("-f", "lavfi", "-i", "color=red:s=320x180:r=25:d=3",
+               "-f", "lavfi", "-i", "sine=d=3", "-vf", "select='eq(n,0)+gte(t,2)'",
+               "-fps_mode", "vfr", "-c:v", "libx264", held)
+        out = self.leak(held)
+        self.assertAlmostEqual(out["props"]["duration"], 3, delta=0.05)
+        self.assertTrue(out["props"]["has_audio"])
+
     def test_keeps_size_length_frames_and_sound(self):
         out = self.leak()
         self.assertEqual((out["props"]["width"], out["props"]["height"], out["props"]["has_audio"]), (160, 90, True))
