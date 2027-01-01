@@ -32,6 +32,9 @@ def _half_up(value):
 
 def screen_densities(path, settings, out_dir):
     picture = _open({"path": path}, require_single_frame=True)
+    # RGB samples have already been reduced to eight bits, so two colours can share a key.
+    if picture.mode == "RGB" and picture.info.get("depth_loss") and "transparency" in picture.info:
+        raise ValueError("a 16-bit RGB transparency key can hide other colours. Export the original as RGBA first")
     profile = picture.info.get("icc_profile")
     picture = _to_8bit(ImageOps.exif_transpose(picture))
     if picture.mode == "CMYK":

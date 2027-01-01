@@ -5,10 +5,12 @@
 import io
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 import zipfile
 
 from PIL import Image
@@ -94,6 +96,27 @@ class DensityTests(unittest.TestCase):
         frames = [Image.new("RGB", (8, 8), colour) for colour in ("red", "blue")]
         moving = self.picture(frames[0], "a.gif", save_all=True, append_images=frames[1:])
         self.assertIn("single-frame", self.call(moving)["error"]["message"])
+
+    def test_deep_colour_key_does_not_hide_its_neighbour(self):
+        def chunk(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+        key = (51400, 3084, 1285)
+        row = struct.pack(">B9H", 0, *key, key[0] + 1, *key[1:], 0, 0, 0)
+        path = os.path.join(self.folder, "key.png")
+        with open(path, "wb") as out:
+            out.write(b"\x89PNG\r\n\x1a\n")
+            out.write(chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 1, 16, 2, 0, 0, 0)))
+            out.write(chunk(b"tRNS", struct.pack(">3H", *key)))
+            out.write(chunk(b"IDAT", zlib.compress(row)))
+            out.write(chunk(b"IEND", b""))
+        reply = self.call(path)
+        self.assertIn("16-bit RGB", reply.get("error", {}).get("message", ""))
+        ordinary = Image.new("RGB", (3, 1), (200, 12, 5))
+        ordinary.putpixel((1, 0), (201, 12, 5))
+        files, _ = self.export(self.picture(ordinary, transparency=(200, 12, 5)))
+        with Image.open(io.BytesIO(files["ios/picture.imageset/picture@3x.png"])) as result:
+            self.assertEqual([result.getpixel((x, 0))[3] for x in range(3)], [0, 255, 0])
 
 
 if __name__ == "__main__":
