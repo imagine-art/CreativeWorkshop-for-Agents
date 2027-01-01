@@ -30,7 +30,30 @@ class QpdfTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
-    def test_repair_and_flatten(self):
+    def test_comments_come_with_their_replies_and_form_fields_with_their_values(self):
+        path = os.path.join(self.tmp, "notes.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            box = [10, 10, 50, 30]
+            def add(**entries):
+                return pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot, Rect=box, **entries))
+            note = add(Subtype=pikepdf.Name.Text, Contents=pikepdf.String("check this"))
+            reply = add(Subtype=pikepdf.Name.Text, Contents=pikepdf.String("done"), IRT=note)
+            group = pdf.make_indirect(pikepdf.Dictionary(T=pikepdf.String("person"), V=pikepdf.String("Ali")))
+            name = add(Subtype=pikepdf.Name.Widget, T=pikepdf.String("name"), Parent=group)
+            tick = add(Subtype=pikepdf.Name.Widget, T=pikepdf.String("agreed"), V=pikepdf.Name.Yes)
+            page.Annots = pikepdf.Array([reply, note, name, tick])
+            pdf.save(path)
+        rep = self.call({"method": "invoke", "params": {
+            "capability": "document.extract.annotations@1", "settings": {},
+            "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": self.tmp}})[0]
+        with open(rep["result"]["outputs"]["annotations"]["path"], encoding="utf-8") as f:
+            found = json.load(f)["annotations"]
+        self.assertEqual(found[0]["reply_to"], 1)
+        self.assertNotIn("reply_to", found[1])
+        self.assertEqual([(a["title"], a["value"]) for a in found[2:]], [("person.name", "Ali"), ("agreed", "Yes")])
+
+
         rep = self.call({"method": "invoke", "params": {
             "capability": "document.pdf.repair@1", "settings": {"linearize": True},
             "inputs": {"document": {"path": SAMPLE_PDF, "format": "pdf"}}, "output_dir": self.tmp,

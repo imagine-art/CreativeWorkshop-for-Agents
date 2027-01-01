@@ -491,9 +491,31 @@ def letterhead(inp, s, out_dir, letterhead):
         "pages": count, "pages_with_letterhead": stamped, "bytes": os.path.getsize(out)}}}
 
 
+def _field(annot):
+    """The full name of a form field and what it holds. Both may stand on the group that the box belongs to."""
+    names, value, seen = [], None, set()
+    while isinstance(annot, pikepdf.Dictionary) and annot.objgen not in seen:
+        if annot.objgen != (0, 0):
+            seen.add(annot.objgen)
+        if "/T" in annot:
+            names.append(str(annot.T))
+        if value is None:
+            value = annot.get("/V")
+        annot = annot.get("/Parent")
+    if isinstance(value, pikepdf.Name):
+        value = str(value)[1:]
+    elif isinstance(value, pikepdf.String):
+        value = str(value)
+    elif isinstance(value, pikepdf.Array):
+        value = [str(each) for each in value]
+    else:
+        value = None
+    return ".".join(reversed(names)), value
+
+
 def extract_annotations(inp, s, out_dir):
     out = os.path.join(out_dir, "annotations.json")
-    annotations = []
+    annotations, listed, replies = [], {}, []
     with _open(inp) as pdf:
         pages = _selected_pages(s.get("pages", ""), len(pdf.pages))
         page_numbers = {page.obj.objgen: i for i, page in enumerate(pdf.pages, 1)}
@@ -509,6 +531,16 @@ def extract_annotations(inp, s, out_dir):
                     value = annot.get(name)
                     if isinstance(value, pikepdf.String):
                         item[key] = str(value)
+                if annot.get("/Subtype") == pikepdf.Name.Widget:
+                    field, value = _field(annot)
+                    if field:
+                        item["title"] = field
+                    if value is not None:
+                        item["value"] = value
+                if "/IRT" in annot:
+                    replies.append((item, annot.IRT.objgen))
+                if annot.objgen != (0, 0):
+                    listed[annot.objgen] = len(annotations)
                 action = annot.get("/A")
                 if action and str(action.get("/S", "")) == "/URI":
                     item["uri"] = str(action.get("/URI", ""))
@@ -522,6 +554,9 @@ def extract_annotations(inp, s, out_dir):
                     if target:
                         item["destination"] = {"page": target}
                 annotations.append(item)
+    for item, answered in replies:
+        if answered in listed:
+            item["reply_to"] = listed[answered]          # its place in the list, counted from 0
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"annotation_count": len(annotations), "annotations": annotations}, f, ensure_ascii=False, indent=2)
     return {"annotations": {"path": out, "format": "json",
