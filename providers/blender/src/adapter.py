@@ -1,4 +1,5 @@
-"""Blender provider: speaks provider-protocol@1, renders 3D models with the Cycles path tracer, lays their surface out flat and rebuilds it."""
+"""Blender provider: speaks provider-protocol@1, renders 3D models with the Cycles path tracer, lays their surface out flat, rebuilds it and gives
+still figures bones."""
 import io
 import json
 import logging.handlers
@@ -175,6 +176,39 @@ def remesh_model(path, settings, out_dir):
         f.write("\n")
     return {"mesh": {"path": out, "format": kind, "props": {"faces": len(faces) * (1 if kind in ("obj", "ply") else 2), "vertices": len(new), "format": kind}},
             "report": {"path": notes, "format": "json", "props": {"format": "json", **report}}}
+
+
+def rig_model(path, settings, out_dir):
+    _load_blender()
+    import glb
+    import joints
+    import rig      # needs numpy, which comes with Blender
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _check_refs(path)
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        try:
+            model = rig.Rig(path if glb.is_gltf(path) else _as_glb(path, os.path.join(work, "opened.glb")))
+            if len(model.corners) > MOST_FACES:
+                raise Stop("model.too-large", f"{len(model.corners)} triangles are too many for a moving figure",
+                           "make the model lighter with 3d.mesh.decimate first")
+            if not len(model.corners) or not np.ptp(model.points, 0).max() > 0:
+                raise Stop("model.nothing-to-draw", "there are no surfaces in this model, only points, lines or nothing at all", "export it again as a mesh")
+            skeleton = rig.Skeleton(model, settings["turn_around"])
+            staged = {name: os.path.join(work, name) for name in ("model.glb", "bones.png")}
+            rig.draw(model, skeleton).save(staged["bones.png"])
+            model.write(staged["model.glb"], skeleton)
+        except (glb.Unreadable, joints.Unclear) as exc:
+            raise Stop(exc.code, str(exc), exc.fix) from None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError) as exc:
+            raise Stop("model.unreadable", f"this model is damaged: {type(exc).__name__}: {exc}", "download or export it again") from exc
+        outs = {name: os.path.join(out_dir, name) for name in staged}
+        for name, out in outs.items():
+            os.replace(staged[name], out)
+    props = {"bones": len(rig.BONES), **({"warnings": skeleton.warnings} if skeleton.warnings else {})}
+    with Image.open(outs["bones.png"]) as picture:
+        size = {"width": picture.width, "height": picture.height}
+    return {"mesh": {"path": outs["model.glb"], "format": "glb", "props": {**props, "format": "glb"}},
+            "picture": {"path": outs["bones.png"], "format": "png", "props": {**size, "format": "png"}}}
 
 
 def _as_glb(path, copy):
@@ -607,7 +641,7 @@ def _visible(scene, ground, work):
 
 
 HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
-            "3d.uv.unwrap": unwrap_model}
+            "3d.rig.auto-rig": rig_model, "3d.uv.unwrap": unwrap_model}
 
 
 def invoke(params):

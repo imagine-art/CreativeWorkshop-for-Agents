@@ -43,6 +43,7 @@ FIXTURES = {
     "Any": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"),
 }
 CAPABILITY_FIXTURES = {
+    "3d.rig.auto-rig": os.path.join(ROOT, "conformance", "fixtures", "mesh", "statue.glb"),
     "design.template.render": os.path.join(ROOT, "docs", "guides", "fill-a-design", "badge.svg"),
     "video.restore.color-drift": os.path.join(ROOT, "conformance", "fixtures", "video", "color-drift.mkv"),
     "audio.analyze.chords": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),

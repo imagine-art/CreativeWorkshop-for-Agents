@@ -224,10 +224,10 @@ utilities:
   input: Mesh
   output: Mesh
   priority: P2
-  implementation: github.com/vast-ai-research/unirig
+  implementation: github.com/blender/blender
   composed_of: null
-  how: 'UniRig launch scripts: generate_skeleton.sh then generate_skin.sh then merge.sh (VAST-AI/UniRig weights,
-    GPU)'
+  how: 'numpy in Blender: the joints of a standing figure are found in its filled shape, weights from the way through the inside; runs without
+    a GPU. UniRig would add animals and objects, but needs one'
   confidence: medium
 - id: 3d.texture.bake
   summary: Bake textures, AO, lighting or high-to-low-poly normals into image maps.

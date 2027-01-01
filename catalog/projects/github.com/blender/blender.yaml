@@ -22,6 +22,7 @@ selected_for:
 - 3d.render.frames
 - 3d.render.still
 - 3d.render.turntable
+- 3d.rig.auto-rig
 - 3d.texture.bake
 - 3d.uv.unwrap
 could_add:

@@ -1,0 +1,11 @@
+capability: 3d.rig.auto-rig
+version: 1.0.0
+summary: Give a still 3D character a skeleton (auto-rig), so that it can walk, wave and dance. Finds the joints from the shape alone and ties the skin to the bones.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "one standing figure with two arms and two legs as GLB, glTF, OBJ, STL or PLY, with empty hands and the arms away from the body" }
+outputs:
+  mesh:    { type: Mesh, primary: true, description: "the figure as GLB with 21 named bones, in the same pose and with the same look" }
+  picture: { type: Image, description: "the figure from the front and from its left side with the bones drawn in, to check where the joints are" }
+settings:
+  turn_around: { type: boolean, default: false, description: "turn this on if the view that the picture calls front shows the back of the figure" }
+deterministic: true

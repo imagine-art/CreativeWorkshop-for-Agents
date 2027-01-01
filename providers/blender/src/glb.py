@@ -294,7 +294,7 @@ class Model:
     def _list(self, rows, accessor, target=34962, limits=False):
         if limits:
             accessor = {**accessor, "min": rows.min(0).tolist(), "max": rows.max(0).tolist()}
-        size, content, view = rows.dtype.itemsize * rows.shape[1], rows, {"target": target}
+        size, content, view = rows.dtype.itemsize * rows.shape[1], rows, {"target": target} if target else {}
         if target == 34962 and size % 4:        # each element starts at a multiple of four
             content = np.zeros((len(rows), size + -size % 4), np.uint8)
             content[:, :size] = np.ascontiguousarray(rows).view(np.uint8).reshape(len(rows), size)
