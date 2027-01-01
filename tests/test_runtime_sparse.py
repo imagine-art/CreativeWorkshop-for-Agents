@@ -173,6 +173,24 @@ class SparseSourceTests(unittest.TestCase):
         finally:
             session.close()
 
+    def test_a_cancel_ends_a_stalled_call_and_a_quick_one(self):
+        quick = 'print(\'{"jsonrpc": "2.0", "id": 1, "result": {}}\', flush=True)\n'
+        for name, answer in (("stalled", ""), ("quick", quick)):       # a batch of quick calls must end too
+            with self.subTest(name):
+                with open(os.path.join(self.provider_dir, "src", "adapter.py"), "w", encoding="utf-8") as f:
+                    f.write(f"import sys, time\nsys.stdin.readline()\n{answer}time.sleep(10)\n")
+                rt = self.mod.VenvRuntime(self.state_dir)
+                rt.cancel = threading.Event()
+                rt.cancel.set()
+                session = rt.session({"dir": self.provider_dir, "manifest": {"machine": name, "entry": "src/adapter.py"}})
+                try:
+                    with self.assertRaises(RuntimeError) as ctx:
+                        session.call("describe")
+                    self.assertEqual(ctx.exception.error["code"], "runtime.cancelled")
+                finally:
+                    session._stop()
+                    session.close()
+
     def answer_after(self, *stray, reply='{"jsonrpc": "2.0", "id": 1, "result": {"value": 42}}\n'):
         """What the engine makes of a tool that writes other things before its reply."""
         with open(os.path.join(self.provider_dir, "src", "adapter.py"), "w", encoding="utf-8") as f:

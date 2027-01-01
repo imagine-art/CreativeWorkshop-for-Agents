@@ -4,11 +4,13 @@
 """
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
@@ -668,6 +670,25 @@ class OutputFinalization(unittest.TestCase):
         self.assertEqual(response["structuredContent"]["code"], "internal")
         self.assertFalse(os.listdir(os.path.join(self.work, "cw-out")))
 
+    def test_a_cancel_during_the_export_removes_this_calls_outputs(self):
+        image = self.file("image.png", b"image")
+        existing = self.file("photo.first.png", b"existing")
+        cancel = threading.Event()
+
+        class CancelledMCP(self.module.MCP):
+            def _write(self, *args, **kwargs):
+                path = super()._write(*args, **kwargs)
+                cancel.set()
+                return path
+
+        outputs = {"first": {"path": image, "format": "png"}, "second": {"path": image, "format": "png"}}
+        server = CancelledMCP(self.server(outputs).pipeline, None, None, workspace=self.work)
+        run = {"name": "run", "arguments": {"target": "test.block", "files": ["photo.png"], "output_dir": "."}}
+        self.assertIsNone(server.handle(request(1, "tools/call", run), cancel))
+        self.assertEqual(sorted(os.listdir(self.work)), ["image.png", "photo.first.png", "photo.png"])
+        with open(existing, "rb") as f:
+            self.assertEqual(f.read(), b"existing")
+
     def test_cleanup_does_not_remove_a_file_replaced_after_creation(self):
         image = self.file("image.png", b"image")
         replacement = self.file("replacement.png", b"replacement")
@@ -742,6 +763,147 @@ class OutputFinalization(unittest.TestCase):
             self.assertEqual(f.read(), b"existing")
         self.assertEqual(sorted(os.listdir(os.path.join(self.work, "cw-out"))),
                          sorted(["photo.first.png", *(os.path.basename(ref["output"]) for ref in made.values())]))
+
+
+# A tool that starts a program of its own. Both write to `beats` for as long as they run.
+TOOL = """
+import json, os, shutil, subprocess, sys, time
+BEAT = "import sys, time\\nwhile True:\\n    open(sys.argv[1], 'a').write('.')\\n    time.sleep(0.05)"
+for line in sys.stdin:
+    request = json.loads(line)
+    if NAME == "busy":
+        subprocess.Popen([sys.executable, "-c", BEAT, os.path.join(WORK, "beats")])
+        time.sleep(60)
+    made = os.path.join(request["params"]["output_dir"], "made.png")
+    shutil.copy(request["params"]["inputs"]["image"]["path"], made)
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"outputs": {"image": {"path": made}}}}), flush=True)
+"""
+BUSY, QUICK = "image.filter.blur", "image.adjust.invert"
+
+
+class Cancel(unittest.TestCase):
+    """A client cancels a run, or gives up on it, while the server stays connected."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = os.path.realpath(folder.name)
+        shutil.copy(FIXTURE, os.path.join(self.work, "photo.png"))
+        for name, utility in (("busy", BUSY), ("quick", QUICK)):
+            tool = os.path.join(self.work, "providers", name)
+            os.makedirs(tool)
+            with open(os.path.join(tool, "adapter.py"), "w", encoding="utf-8") as f:
+                f.write(f"WORK, NAME = {self.work!r}, {name!r}\n{TOOL}")
+            with open(os.path.join(tool, "machine.yaml"), "w", encoding="utf-8") as f:
+                yaml.safe_dump({"machine": name, "kind": "provider", "implements": "provider-protocol@1",
+                                "version": "1.0.0", "upstream": {"version": "1"}, "entry": "adapter.py",
+                                "bindings": [f"{utility}@1"], "runtime": {"type": "venv", "python": "3.12"}}, f)
+        with open(ASSEMBLY, encoding="utf-8") as f:
+            assembly = yaml.safe_load(f)
+        assembly["paths"] = {"spec_dir": os.path.join(ROOT, "spec"), "recipes_dir": os.path.join(self.work, "recipes"),
+                             "providers_dir": os.path.join(self.work, "providers"),
+                             "state_dir": os.path.join(self.work, "state")}
+        path = os.path.join(self.work, "assembly.yaml")
+        with open(path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(assembly, f)
+        self.server = subprocess.Popen([sys.executable, os.path.join(ROOT, "assembly", "compose.py")],
+                                       env={**os.environ, "CW_ASSEMBLY": path, "CW_WORKSPACE": self.work},
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       text=True, encoding="utf-8")
+        self.addCleanup(self.stop_server)
+        self.replies = queue.Queue()
+        self.reader = threading.Thread(target=lambda: [self.replies.put(json.loads(line)) for line in self.server.stdout])
+        self.reader.start()
+
+    def stop_server(self):
+        self.server.kill()
+        self.server.wait()
+        self.reader.join()
+        for stream in (self.server.stdin, self.server.stdout, self.server.stderr):
+            stream.close()
+
+    def send(self, *messages):
+        self.server.stdin.write("".join(json.dumps(message) + "\n" for message in messages))
+        self.server.stdin.flush()
+
+    def start(self, ident, target):
+        self.send(request(ident, "tools/call", {"name": "run", "arguments": {"target": target, "files": ["photo.png"]}}))
+
+    def cancel(self, ident):
+        self.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": ident}})
+
+    def reply(self):
+        return self.replies.get(timeout=30)
+
+    def read(self, name):
+        path = os.path.join(self.work, name)
+        if not os.path.exists(path):
+            return ""
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def installed(self):
+        envs = os.path.join(self.work, "state", "envs")
+        return sorted(name for name in os.listdir(envs) if os.path.isdir(os.path.join(envs, name)))
+
+    def wait_until_busy(self):
+        end = time.monotonic() + 60
+        while not self.read("beats"):
+            self.assertLess(time.monotonic(), end, "the tool did not start")
+            time.sleep(0.05)
+
+    def finish(self):
+        """Close the connection and return what was still sent."""
+        self.server.stdin.close()
+        self.assertEqual(self.server.wait(30), 0)
+        self.reader.join()
+        return [self.replies.get() for _ in range(self.replies.qsize())]
+
+    def test_a_cancelled_run_stops_the_tool_and_the_next_run_works(self):
+        self.start(1, BUSY)
+        self.wait_until_busy()
+        self.cancel(1)
+        self.start("two", QUICK)
+        done = self.reply()
+        self.assertEqual(done["id"], "two")             # a cancelled request gets no reply
+        self.assertFalse(done["result"]["isError"], done)
+        beats = self.read("beats")
+        time.sleep(0.5)
+        self.assertEqual(self.read("beats"), beats, "the program that the tool started still runs")
+        self.assertEqual(os.listdir(os.path.join(self.work, "cw-out")), ["photo.invert.png"])
+        self.assertEqual(self.finish(), [])
+
+    def test_other_requests_are_answered_while_a_tool_works(self):
+        self.start(1, BUSY)
+        self.wait_until_busy()
+        self.send(request(2, "ping"), request(3, "tools/list"),
+                  request(4, "tools/call", {"name": "search", "arguments": {"query": "blur"}}),
+                  request(5, "tools/call", {"name": "describe", "arguments": {"block": BUSY}}))
+        self.assertEqual([self.reply()["id"] for _ in range(4)], [2, 3, 4, 5])
+        self.cancel(1)
+        self.assertEqual(self.finish(), [])
+
+    def test_a_waiting_run_can_be_cancelled(self):
+        self.start(1, BUSY)
+        self.wait_until_busy()
+        self.start(2, QUICK)
+        self.cancel(2)
+        self.cancel(1)
+        self.assertEqual(self.finish(), [])
+        self.assertEqual(self.installed(), ["busy"])
+        self.assertFalse(os.path.exists(os.path.join(self.work, "cw-out")))
+
+    def test_a_cancel_that_fits_no_running_request_changes_nothing(self):
+        self.start(1, QUICK)
+        self.assertEqual(self.reply()["id"], 1)
+        for ident in (1, "1", 99, None, [1], {}):       # already answered, never sent, not an id
+            self.cancel(ident)
+        self.send({"jsonrpc": "2.0", "method": "notifications/cancelled"})
+        self.start(1, QUICK)                            # the old cancel must not hit a new request with the same id
+        self.send(request(2, "ping"))
+        replies = {reply["id"]: reply for reply in self.finish()}
+        self.assertEqual(sorted(replies), [1, 2])
+        self.assertFalse(replies[1]["result"]["isError"], replies[1])
 
 
 class RealStdio(unittest.TestCase):

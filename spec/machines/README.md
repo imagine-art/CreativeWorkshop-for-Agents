@@ -12,7 +12,7 @@ plain dicts/lists (JSON-compatible). A `media-ref@1` is:
 | `store@1` | `put(path, type, props=None) → ref` · `export(ref, dest) → path` · `workspace() → dir` · `cache_get(key) → outputs or None` · `cache_put(key, outputs)` |
 | `registry@1` | `blocks() → [block]` · `block(id) → block or None` · `media_type(name) → dict` · `type_for_file(path, expected=None) → name` · `resolve(name, current_type) → (id, candidates)` · `search(text, input_type=None, output_type=None) → [block]` |
 | `router@1` | `choose(block, constraints) → [implementation]` (best first; the rest are fallbacks) |
-| `runtime@1` | `ensure(provider) → None` · `session(provider) → session` (`call(method, params) → result`, `close()`) |
+| `runtime@1` | `ensure(provider) → None` · `session(provider) → session` (`call(method, params) → result`, `close()`) · `cancel` (an event or None; when it is set, the running call stops with `runtime.cancelled`) |
 | `executor@1` | `cache_key(step, inputs) → key` · `lookup(step, inputs) → outputs or None` · `execute(step, inputs) → result` · `close()` |
 | `pipeline@1` | `load(target) → recipe` · `compile(recipe) → steps` · `plan(target, files, settings) → plan` · `run(target, files, settings, on_step=None) → [result]` |
 | `interface@1` | `main(argv) → exit code` |

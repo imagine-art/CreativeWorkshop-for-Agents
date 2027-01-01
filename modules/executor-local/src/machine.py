@@ -113,7 +113,11 @@ class Executor:
                     if session:
                         session.close()
             finally:
-                shutil.rmtree(workspace, ignore_errors=True)
+                for _ in range(20 if failures else 1):      # Windows: a killed tool can hold its files a moment longer
+                    shutil.rmtree(workspace, ignore_errors=True)
+                    if not Path(workspace).exists():
+                        break
+                    time.sleep(0.1)
         last = failures[-1]["error"]
         exc = RuntimeError(last.get("message"))
         exc.error = {"code": last.get("code", "step.failed"), "message": last.get("message"),

@@ -13,13 +13,16 @@ import contextlib
 import difflib
 import json
 import os
+import queue
 import shutil
 import sys
+import threading
 import traceback
 
 LATEST = "2025-06-18"
 SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_INLINE_BYTES = 64 * 1024
+JOBS = ("plan", "run", "inspect")          # these read files or run tools, so they take turns
 
 INSTRUCTIONS = (
     "CreativeWorkshop is one toolbox for creative work (images, vectors and more). Ask for what you "
@@ -89,6 +92,7 @@ class MCP:
         self.workspace = os.path.realpath(os.path.expanduser(workspace or os.environ.get("CW_WORKSPACE") or os.getcwd()))
         self.handlers = {"search": self.search, "describe": self.describe, "plan": self.plan,
                          "run": self.run, "inspect": self.inspect}
+        self.unfinished = {}           # request id → the event that cancels it
 
     # ------------------------------------------------------------ interface@1
 
@@ -99,14 +103,46 @@ class MCP:
                 stream.reconfigure(encoding="utf-8", errors="backslashreplace")  # lone surrogates stay JSON escapes
         out = sys.stdout
         sys.stdout = sys.stderr        # stray prints from any machine must never corrupt the protocol
-        for line in sys.stdin:
-            if not line.strip():
-                continue
-            reply = self.handle_line(line)
+        writing, jobs = threading.Lock(), queue.SimpleQueue()
+
+        def send(reply):
             if reply is not None:
-                out.write(json.dumps(reply, ensure_ascii=False, separators=(",", ":")) + "\n")
-                out.flush()
+                with writing:
+                    out.write(json.dumps(reply, ensure_ascii=False, separators=(",", ":")) + "\n")
+                    out.flush()
+
+        # Jobs stay in this thread, where Ctrl+C reaches the running tool. The other one keeps listening.
+        threading.Thread(target=self._listen, args=(jobs, send), daemon=True).start()
+        while (job := jobs.get()) is not None:
+            message, cancel = job
+            self.runtime.cancel = cancel
+            send(self.handle(message, cancel))
+            if self.unfinished.get(message.get("id")) is cancel:
+                del self.unfinished[message["id"]]
         return 0
+
+    def _listen(self, jobs, send):
+        """Answer what is quick, put jobs in line, and pass on a cancel at once."""
+        try:
+            # Its own file object: Python cannot shut down while a thread holds the lock of sys.stdin.
+            with open(sys.stdin.fileno(), encoding="utf-8", errors="backslashreplace", closefd=False) as lines:
+                for line in lines:
+                    if not line.strip():
+                        continue
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        send(self.handle_line(line))
+                        continue
+                    if _is_job(message):
+                        cancel = threading.Event()
+                        if isinstance(message.get("id"), (str, int)):
+                            self.unfinished[message["id"]] = cancel
+                        jobs.put((message, cancel))
+                    else:
+                        send(self.handle(message))
+        finally:
+            jobs.put(None)
 
     # ------------------------------------------------------------ JSON-RPC
 
@@ -117,7 +153,7 @@ class MCP:
             return _rpc_error(None, -32700, "Parse error: the message is not valid JSON")
         return self.handle(message)
 
-    def handle(self, message):
+    def handle(self, message, cancel=None):
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
             if isinstance(message, dict) and ("result" in message or "error" in message):
                 return None            # a response to us; we never send requests
@@ -135,8 +171,14 @@ class MCP:
             elif method == "tools/list":
                 result = {"tools": TOOLS}
             elif method == "tools/call":
-                result = self._call(params)
+                result = self._call(params, cancel)
+                if result is None:     # cancelled: the client does not expect an answer
+                    return None
             elif method.startswith("notifications/"):
+                ident = params.get("requestId")
+                if method == "notifications/cancelled" and isinstance(ident, (str, int)):
+                    if job := self.unfinished.get(ident):
+                        job.set()
                 return None
             else:
                 if notification:
@@ -153,7 +195,7 @@ class MCP:
                 "serverInfo": {"name": "creative-workshop", "title": "CreativeWorkshop", "version": "0.2.0"},
                 "instructions": INSTRUCTIONS}
 
-    def _call(self, params):
+    def _call(self, params, cancel=None):
         name, args = params.get("name"), params.get("arguments", {})
         if not isinstance(name, str) or name not in self.handlers:
             raise _BadParams(f"Unknown tool: {name!r}. Available: {', '.join(self.handlers)}")
@@ -161,12 +203,17 @@ class MCP:
             raise _BadParams("arguments must be an object")
         created = []
         try:
+            _stop_if(cancel)
             _check(args, next(t for t in TOOLS if t["name"] == name)["inputSchema"])
             with contextlib.redirect_stdout(sys.stderr):
                 data = self.handlers[name](**args, _created=created) if name == "run" else self.handlers[name](**args)
-            return _tool_result(data)
+            result = _tool_result(data)
+            _stop_if(cancel)
+            return result
         except Exception as exc:
             remaining = _remove_created(created)
+            if cancel is not None and cancel.is_set():
+                return None
             if isinstance(exc, ToolError):
                 error = exc.error
             elif hasattr(exc, "error"):
@@ -359,6 +406,22 @@ class MCP:
 
 class _BadParams(Exception):
     pass
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _stop_if(cancel):
+    if cancel is not None and cancel.is_set():
+        raise _Cancelled
+
+
+def _is_job(message):
+    if not isinstance(message, dict) or message.get("method") != "tools/call":
+        return False
+    params = message.get("params")
+    return isinstance(params, dict) and params.get("name") in JOBS
 
 
 def _remove_created(created):

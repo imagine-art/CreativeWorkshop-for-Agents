@@ -229,6 +229,8 @@ def _write_source_pth(env, source_dir, subdirs):
 
 
 class VenvRuntime:
+    cancel = None       # an event: when it is set, the running tool is stopped
+
     def __init__(self, state_dir):
         self.envs = os.path.join(state_dir, "envs")
         self.logs = os.path.join(state_dir, "logs")
@@ -395,7 +397,7 @@ class VenvRuntime:
             _kill_tool(process)
             log.close()
             raise
-        return Session(manifest["machine"], process, log, bool(sandboxed), timeout, job, watch, watcher)
+        return Session(manifest["machine"], process, log, bool(sandboxed), timeout, job, watch, watcher, self.cancel)
 
 
 def _kill_tool(process):
@@ -428,13 +430,14 @@ def _watch_parent_death(process):
 
 
 class Session:
-    def __init__(self, name, process, log, sandboxed, timeout, job=None, watch=None, watcher=None):
+    def __init__(self, name, process, log, sandboxed, timeout, job=None, watch=None, watcher=None, cancel=None):
         self.name, self.process, self.log, self.sandboxed = name, process, log, sandboxed
         self._job = job
         self.next_id = 0
         self.timeout = timeout
         self.watch = watch
         self.watcher = watcher
+        self.cancel = cancel
 
     def _stop(self):
         if os.name == "nt":
@@ -477,6 +480,12 @@ class Session:
             self.log.flush()
         return None
 
+    def _stop_on_cancel(self, ended):
+        while not ended.wait(0.1):
+            if self.cancel.is_set():
+                self._stop()
+                return
+
     def call(self, method, params=None):
         self.next_id += 1
         timed_out = False
@@ -489,6 +498,10 @@ class Session:
         if self.timeout:
             timer = threading.Timer(self.timeout, expire)
             timer.start()
+        if self.cancel is not None:
+            ended = threading.Event()
+            canceller = threading.Thread(target=self._stop_on_cancel, args=(ended,))
+            canceller.start()
         try:
             self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.next_id,
                                                  "method": method, "params": params or {}}) + "\n")
@@ -503,6 +516,12 @@ class Session:
             if self.timeout:
                 timer.cancel()
                 timer.join()
+            if self.cancel is not None:
+                ended.set()
+                canceller.join()
+        if self.cancel is not None and self.cancel.is_set():       # also after a reply, so a batch or chain ends here
+            raise _error("runtime.cancelled", f"provider {self.name} was stopped because the run was cancelled",
+                         "run it again")
         if timed_out:
             raise _error("runtime.timeout", f"provider {self.name} exceeded {self.timeout} seconds",
                          "increase CW_PROVIDER_TIMEOUT for longer jobs or set it to 0")

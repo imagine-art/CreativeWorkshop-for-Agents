@@ -119,6 +119,10 @@ Windows:
   export fails, the server removes files created by that call when it can and reports any it could
   not remove in the error. Existing files are left alone. This is not a multi-file transaction:
   process crashes, transport failures and external changes to output files can still leave results.
+- **Cancelled runs.** When the client cancels a `run`, or gives up on it after its own time limit,
+  the server stops the tool and removes files created by that call. `search`, `describe` and `ping`
+  are answered while a tool works; `plan`, `run` and `inspect` wait for their turn. A first-time
+  tool download is finished before the run stops.
 - **Clean protocol.** Only protocol messages go to stdout. Everything else goes to stderr.
 - **Same sandbox as `cw`.** Each tool runs in its own environment. Network blocking for
   `network: none` requires macOS with `sandbox-exec` available.

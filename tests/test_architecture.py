@@ -1121,6 +1121,20 @@ class Cache(unittest.TestCase):
             self.assertEqual(closed, [True])
             self.assertEqual(s["executor"].sessions, {})
 
+    def test_half_made_files_are_removed_when_a_stopped_tool_holds_them_a_moment_longer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s = system_with(state_dir=folder)
+            real, held = shutil.rmtree, [True, True]
+
+            def rmtree(path, **options):
+                if not held or not held.pop():
+                    real(path, **options)
+
+            with mock.patch.object(s["runtime"], "session") as session, mock.patch("shutil.rmtree", rmtree):
+                session.return_value.call.side_effect = RuntimeError("stopped")
+                self.assertEqual(error_code(lambda: s["pipeline"].run("image.adjust.invert", [FIXTURE])), "step.failed")
+                self.assertEqual(os.listdir(os.path.join(folder, "work")), [])
+
     def test_executor_rejects_missing_or_misplaced_outputs_before_caching(self):
         with tempfile.TemporaryDirectory() as folder:
             s = system_with(state_dir=folder)
