@@ -2706,6 +2706,35 @@ def _picture_in_play(source=0):
     return ["-map", f"{source}:V:0?", "-frames:v", "1", "-f", "null", "-"]
 
 
+def _retime_chapters(inp, out, out_dir, moved):
+    """Give `out` the chapters of `inp`, with every time passed through `moved` (seconds to seconds).
+
+    FFmpeg copies chapter times unchanged, which is wrong as soon as the picture moves in time.
+    """
+    with tempfile.TemporaryDirectory(dir=out_dir) as folder:
+        notes = os.path.join(folder, "chapters.ffmeta")
+        _run(["-i", inp, "-f", "ffmetadata", notes])
+        with open(notes, encoding="utf-8", errors="surrogateescape") as f:
+            head, *blocks = f.read().split("\n[CHAPTER]\n")
+        if not blocks:
+            return
+        length = _probe(out)["duration"]
+        kept = []
+        for block in blocks:
+            times = re.match(r"TIMEBASE=(\d+)/(\d+)\nSTART=(-?\d+)\nEND=(-?\d+)\n?", block)
+            unit = int(times[1]) / int(times[2])
+            start, end = (min(length, max(0.0, moved(int(times[n]) * unit))) for n in (3, 4))
+            if end - start >= 0.001:          # a chapter that was cut away entirely is gone
+                kept.append(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(start * 1000)}\nEND={round(end * 1000)}\n"
+                            + block[times.end():].rstrip("\n"))
+        with open(notes, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+            f.write("\n".join([";FFMETADATA1", *kept]) + "\n")
+        timed = os.path.join(folder, os.path.basename(out))
+        _run(["-i", out, "-f", "ffmetadata", "-i", notes, "-map", "0:v", "-map", "0:a?", "-map", "0:s?",
+              "-map_metadata", "0", "-map_chapters", "1", "-c", "copy", "-movflags", "+faststart", timed])
+        os.replace(timed, out)
+
+
 def video_timeline_change_speed(inp, s, out_dir):
     factor = float(s.get("factor", 1.5))
     info = _probe(inp)
@@ -2720,6 +2749,7 @@ def video_timeline_change_speed(inp, s, out_dir):
         args += ["-af", f"{SOUND_FROM_START},{_atempo_chain(factor)}"]
     args += _video_encode_args() + [out]
     _run(args)
+    _retime_chapters(inp, out, out_dir, lambda t: t / factor)
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2752,6 +2782,7 @@ def video_timeline_slow_motion(inp, s, out_dir):
     else:
         args += ["-an"]
     _run([*args, "-r", f"{fps:g}", *_video_encode_args("mp4", crf=20), out])
+    _retime_chapters(inp, out, out_dir, lambda t: t / speed)
     made = _video_out(out, "mp4")
     made["props"].update(fps=round(fps, 3), new_pictures=method in ("smooth", "blend"))
     return {"video": made}
@@ -2832,6 +2863,8 @@ def video_timeline_cut_out(inp, s, out_dir):
               f"[0:v]trim={end},setpts=PTS-STARTPTS[v1];"
               f"[v0][v1]concat=n=2:v=1:a=0[v]")
         _run(["-i", inp, "-filter_complex", fc, "-map", "[v]"] + _video_encode_args() + [out])
+    # A time inside the removed part lands on the join.
+    _retime_chapters(inp, out, out_dir, lambda t: t if t <= start else max(start, t - (end - start)))
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2888,6 +2921,8 @@ def video_timeline_freeze_frame(inp, s, out_dir):
     out = os.path.join(out_dir, "video.mp4")
     _run(["-i", inp, "-filter_complex", ";".join(graph), "-map", "[p]", *(["-map", "[q]"] if sound else ["-an"]),
           "-r", f"{fps:g}", *_video_encode_args("mp4"), out], even_frame=False)
+    # A chapter that starts on the held picture starts with the pause; later ones move by its length.
+    _retime_chapters(inp, out, out_dir, lambda t: t if t <= still / fps + 0.001 else t + (held - 1) / fps)
     made = _video_out(out, "mp4")
     made["props"]["held_at"] = round(still / fps, 3)
     return {"video": made}
@@ -5397,6 +5432,8 @@ def video_timeline_speed_ramp(inp, s, out_dir):
     if keep_audio and info["sample_rate"] and info["sample_rate"] < 32000:
         args = [a if a != "128k" else "48k" for a in args]
     _run(args)
+    _retime_chapters(inp, out, out_dir, lambda t: next(
+        (start + (t - a) / speed for a, b, start, speed in mapped if t < b), out_len))
     return {"video": _video_out(out, "mp4")}
 
 
