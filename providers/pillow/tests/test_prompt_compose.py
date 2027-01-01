@@ -8,6 +8,8 @@ import tempfile
 import unittest
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
+sys.path.insert(0, os.path.dirname(ADAPTER))
+from prompt_compose import compose_prompt  # noqa: E402
 
 
 class PromptComposeTests(unittest.TestCase):
@@ -297,6 +299,110 @@ class PromptComposeTests(unittest.TestCase):
         self.assertIsNone(data)
         self.assertIn("error", reply)
         self.assertIn("empty", reply["error"]["message"].lower())
+
+    def _compose_direct(self, settings, idea_text):
+        idea_path = self._write_idea(idea_text)
+        compose_prompt(idea_path, settings, self.dir)
+        with open(os.path.join(self.dir, "prompt.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_generic_subject_with_final_period_makes_one_sentence(self):
+        _, data, txt = self._invoke({"model": "generic", "action": "pours tea"}, idea_text="A kettle.\n")
+        self.assertEqual(txt, "A kettle, pours tea.")
+        self.assertEqual(data["prompt"], "A kettle, pours tea.")
+
+    def test_generic_subject_without_final_period_makes_one_sentence(self):
+        _, data, txt = self._invoke({"model": "generic", "action": "pours tea"}, idea_text="A kettle")
+        self.assertEqual(txt, "A kettle, pours tea.")
+        self.assertEqual(data["prompt"], "A kettle, pours tea.")
+
+    def test_other_presets_handle_terminal_punctuation(self):
+        self._check_preset_punctuation((
+            "kling-4.0", "kling-3.0-pro", "seedance-2.5", "minimax-hailuo-h3",
+            "magi-2", "google-veo-3.1", "flux-3", "imagineart-2.0", "seedream-5.5",
+        ))
+
+    def test_generic_handles_all_terminal_punctuation(self):
+        self._check_preset_punctuation(("generic",))
+
+    def _check_preset_punctuation(self, models):
+        fields = {
+            "action": "pours tea",
+            "setting": "a quiet kitchen",
+            "camera": "locked-off camera",
+            "style": "35mm film",
+            "lighting": "warm light at 3.5 stops",
+            "audio": "water bubbling on the left",
+            "keep_still": "the wooden table",
+        }
+        for model in models:
+            for shots in (1, 3):
+                base = dict(fields, model=model, shots=shots, reference_count=1)
+                expected = self._compose_direct(base, "A kettle")["prompt"]
+                self.assertIn("A kettle, pours tea", expected)
+                for punctuation in (".", "!", "?", ",", ";", ":", " . ?! ;, : .."):
+                    with self.subTest(model=model, shots=shots, punctuation=punctuation):
+                        ending = punctuation + " \n\t"
+                        settings = {key: value + ending for key, value in fields.items()}
+                        settings.update(model=model, shots=shots, reference_count=1)
+                        actual = self._compose_direct(settings, "A kettle" + ending)["prompt"]
+                        normalized = actual.replace("!", ".").replace("?", ".")
+                        self.assertEqual(normalized, expected)
+                        self.assertNotRegex(actual, r"[.!?,;:]\s*[,;:]|,\.|;;|\.\.|!\.|\?\.")
+                        if "!" not in punctuation and "?" not in punctuation:
+                            self.assertEqual(actual, expected)
+
+                # A subject-only prompt must also end cleanly.
+                for punctuation in (".", ",", ";", ":"):
+                    with self.subTest(model=model, shots=shots, subject_only=punctuation):
+                        settings = {"model": model, "shots": shots}
+                        expected_subject = self._compose_direct(settings, "A kettle")["prompt"]
+                        actual = self._compose_direct(settings, f"A kettle{punctuation}  ")["prompt"]
+                        self.assertEqual(actual, expected_subject)
+
+    def test_final_question_and_exclamation_marks_are_preserved(self):
+        for ending in ("?", "!"):
+            with self.subTest(ending=ending):
+                data = self._compose_direct({"model": "generic", "action": "pours tea" + ending}, "A kettle.")
+                self.assertEqual(data["prompt"], "A kettle, pours tea" + ending)
+        data = self._compose_direct({"model": "generic"}, "Hello CreativeWorkshop!")
+        self.assertEqual(data["prompt"], "Hello CreativeWorkshop!")
+
+    def test_structured_fragments_and_negative_lists_handle_punctuation(self):
+        plain = "Subject: A copper kettle\nSubject: blue handle\nAction: pours tea\nAction: releases steam\nOn a kitchen counter\n"
+        expected = self._compose_direct({"model": "generic"}, plain)["prompt"]
+        self.assertEqual(expected, "A copper kettle; blue handle. On a kitchen counter, pours tea; releases steam.")
+        for punctuation in (".", "!", "?", ",", ";", ":"):
+            with self.subTest(punctuation=punctuation):
+                text = (
+                    f"Subject: A copper kettle{punctuation}\n"
+                    f"Subject: blue handle{punctuation}\n"
+                    f"Action: pours tea{punctuation}\n"
+                    "Action: releases steam\n"
+                    "On a kitchen counter\n"
+                )
+                self.assertEqual(self._compose_direct({"model": "generic"}, text)["prompt"], expected)
+                veo = self._compose_direct(
+                    {"model": "google-veo-3.1", "negative": f"walls{punctuation}, logo{punctuation}"},
+                    "A kettle",
+                )
+                self.assertEqual(veo["negative_prompt"], "walls, logo")
+                self.assertEqual([w for w in veo["warnings"] if "negative_prompt" in w], [])
+                flux = self._compose_direct(
+                    {"model": "flux-3", "negative": f"text{punctuation}, blur{punctuation}"},
+                    "A kettle",
+                )
+                self.assertIn("clean unmarked surfaces", flux["prompt"])
+                self.assertIn("crisp, sharp focus", flux["prompt"])
+
+    def test_punctuation_only_optional_fragments_are_ignored(self):
+        for model in ("generic", "kling-4.0", "kling-3.0-pro", "seedance-2.5", "flux-3"):
+            with self.subTest(model=model):
+                expected = self._compose_direct({"model": model}, "A kettle")["prompt"]
+                settings = {"model": model}
+                for key in ("action", "setting", "camera", "style", "lighting", "audio", "keep_still"):
+                    settings[key] = " . ! ? , ; : "
+                self.assertEqual(self._compose_direct(settings, "A kettle")["prompt"], expected)
 
 
 if __name__ == "__main__":

@@ -361,8 +361,41 @@ def _clean_phrase(value: str) -> str:
     return re.sub(r"\s+", " ", (value or "").strip())
 
 
+def _split_fragment_ending(value: str) -> tuple[str, str]:
+    """Separate trailing punctuation and whitespace from a text fragment."""
+    text = _clean_phrase(value)
+    end = len(text)
+    while end > 0 and (text[end - 1].isspace() or text[end - 1] in ".!?,;:"):
+        end -= 1
+    return text[:end], text[end:]
+
+
+def _fragment(value: str) -> str:
+    """Strip all terminal punctuation so a fragment can precede another one."""
+    return _split_fragment_ending(value)[0]
+
+
+def _final_fragment(value: str) -> str:
+    """Strip terminal punctuation, keeping a final question or exclamation mark."""
+    body, ending = _split_fragment_ending(value)
+    if not body:
+        return ""
+    if ending and all(ch in "!?" for ch in ending):
+        return body + ending
+    expressive = [ch for ch in ending if ch in "!?"]
+    return body + expressive[-1] if expressive else body
+
+
+def _join_fragments(*parts: str, separator: str = ", ") -> str:
+    """Join non-empty fragments with a single separator between them."""
+    cleaned = [part for part in parts if _fragment(part)]
+    if not cleaned:
+        return ""
+    return separator.join([_fragment(part) for part in cleaned[:-1]] + [_final_fragment(cleaned[-1])])
+
+
 def _ensure_sentence(text: str) -> str:
-    text = _clean_phrase(text)
+    text = _final_fragment(text)
     if not text:
         return ""
     if text[-1] not in ".!?":
@@ -385,13 +418,13 @@ def _parse_idea(raw_text: str) -> dict[str, str]:
             if mapped:
                 val = _clean_phrase(match.group(2))
                 if val:
-                    fields[mapped] = f"{fields[mapped]}; {val}" if mapped in fields else val
+                    fields[mapped] = _join_fragments(fields[mapped], val, separator="; ") if mapped in fields else val
                 continue
         free_lines.append(stripped)
     if free_lines:
         joined = _clean_phrase(" ".join(free_lines))
         if "subject" in fields:
-            fields["subject"] = f"{fields['subject']}. {joined}"
+            fields["subject"] = _join_fragments(fields["subject"], joined, separator=". ")
         else:
             fields["subject"] = joined
     return fields
@@ -410,8 +443,8 @@ def _sanitize_veo_negative(raw_negative: str) -> tuple[str, list[str]]:
         re.IGNORECASE,
     )
     for item in items:
-        new_item = instructive_re.sub("", item).strip(" .")
-        if new_item.lower() != item.strip(" .").lower():
+        new_item = _fragment(instructive_re.sub("", item).strip(" ."))
+        if new_item.lower() != _fragment(item.strip(" .")).lower():
             stripped_instructive = True
         if new_item:
             cleaned.append(new_item)
@@ -442,7 +475,7 @@ def _reframe_flux_negative(raw_negative: str) -> tuple[list[str], list[str]]:
         "glasses": "clear bare face with unobstructed eyes",
     }
     for item in items:
-        low = item.lower().strip(" .")
+        low = _fragment(item.lower().strip(" ."))
         matched = None
         for neg_key, pos_val in _FLUX_POSITIVE_REPLACEMENTS:
             if low == neg_key or low == f"no {neg_key}":
@@ -573,7 +606,7 @@ def _build_timed_shots(
 ) -> str:
     """Format numbered timed shot sequence: Shot 1 (0-3s): ..."""
     if shots <= 1:
-        body = ", ".join(p for p in (subject, action, camera) if p)
+        body = _join_fragments(subject, action, camera)
         return _ensure_sentence(body)
     parts: list[str] = []
     step = duration / shots
@@ -581,11 +614,11 @@ def _build_timed_shots(
         t0 = round(idx * step)
         t1 = duration if idx == shots - 1 else round((idx + 1) * step)
         if idx == 0:
-            desc = ", ".join(p for p in (subject, action or "opening beat", camera) if p)
+            desc = _join_fragments(subject, action or "opening beat", camera)
         elif idx == shots - 1:
-            desc = f"closing beat resolving {action or subject}" + (f", {camera}" if camera else "")
+            desc = _join_fragments(f"closing beat resolving {action or subject}", camera)
         else:
-            desc = f"continuation of {action or subject} from a closer angle"
+            desc = f"continuation of {_fragment(action or subject)} from a closer angle"
         parts.append(f"Shot {idx + 1} ({t0}-{t1}s): {_ensure_sentence(desc)}")
     return " ".join(parts)
 
@@ -619,6 +652,12 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
 
     if not subject:
         raise ValueError("Input idea has no subject or scene description.")
+
+    # Optional fragments that contain only punctuation contribute nothing.
+    action, setting, camera, style, lighting, audio, keep_still = (
+        value if _fragment(value) else ""
+        for value in (action, setting, camera, style, lighting, audio, keep_still)
+    )
 
     warnings: list[str] = []
     rules_applied: list[str] = []
@@ -672,7 +711,7 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
     if cid == "kling-4.0":
         rules_applied.append("Kling 4.0 formula: lead with action and physics, single camera move, Sound: line.")
         if action:
-            sections.append(_ensure_sentence(f"{subject}, {action}"))
+            sections.append(_ensure_sentence(_join_fragments(subject, action)))
         else:
             sections.append(_ensure_sentence(subject))
         if setting:
@@ -687,11 +726,11 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
             sections.append(_ensure_sentence(camera))
         else:
             sections.append("Smooth single camera move.")
-        style_light = ", ".join(p for p in (style, lighting) if p)
+        style_light = _join_fragments(style, lighting)
         if style_light:
             sections.append(_ensure_sentence(style_light))
         if keep_still:
-            sections.append(_ensure_sentence(f"{keep_still} stays still"))
+            sections.append(_ensure_sentence(f"{_fragment(keep_still)} stays still"))
         if audio:
             sections.append(_ensure_sentence(f"Sound: {audio}"))
         if negative:
@@ -703,18 +742,18 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
     elif cid == "kling-3.0-pro":
         rules_applied.append("Kling 3.0 Pro formula: action & physics, up to 6 planned shots at 60 FPS / 1080p, native Sound:.")
         if setting or style or lighting:
-            visual_rule = ", ".join(p for p in (style, lighting, setting) if p)
+            visual_rule = _join_fragments(style, lighting, setting)
             sections.append(_ensure_sentence(visual_rule))
         dur_int = recommended_params["duration_seconds"]
         if shots > 1:
             sections.append(_build_timed_shots(subject, action, camera, dur_int, shots))
         else:
-            lead = ", ".join(p for p in (subject, action) if p)
+            lead = _join_fragments(subject, action)
             sections.append(_ensure_sentence(lead))
             if camera:
                 sections.append(_ensure_sentence(camera))
         if keep_still:
-            sections.append(_ensure_sentence(f"{keep_still} stays still"))
+            sections.append(_ensure_sentence(f"{_fragment(keep_still)} stays still"))
         if audio:
             sections.append(_ensure_sentence(f"Sound: {audio}"))
         if negative:
@@ -725,13 +764,13 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
 
     elif cid == "seedance-2.5":
         rules_applied.append("Seedance 2.5 formula: visual rule first, numbered timed shots, Sound: tied to cuts, integer duration.")
-        visual_rule = ", ".join(p for p in (style, lighting, setting) if p)
+        visual_rule = _join_fragments(style, lighting, setting)
         if visual_rule:
             sections.append(_ensure_sentence(f"Visual style: {visual_rule}"))
         dur_int = recommended_params["duration_seconds"]
         sections.append(_build_timed_shots(subject, action, camera, dur_int, shots))
         if keep_still:
-            sections.append(_ensure_sentence(f"{keep_still} stays steady throughout"))
+            sections.append(_ensure_sentence(f"{_fragment(keep_still)} stays steady throughout"))
         if audio:
             sections.append(_ensure_sentence(f"Sound: {audio}"))
         if negative:
@@ -742,7 +781,7 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
 
     elif cid == "minimax-hailuo-h3":
         rules_applied.append("MiniMax Hailuo H3 formula: subject + action, camera move + explicit static elements, stereo Sound: placement, integer duration.")
-        lead = ", ".join(p for p in (subject, action) if p)
+        lead = _join_fragments(subject, action)
         sections.append(_ensure_sentence(lead))
         if setting:
             sections.append(_ensure_sentence(setting))
@@ -750,10 +789,10 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
         if camera:
             cam_static.append(camera)
         if keep_still:
-            cam_static.append(f"{keep_still} stays perfectly still")
+            cam_static.append(f"{_fragment(keep_still)} stays perfectly still")
         if cam_static:
-            sections.append(_ensure_sentence(", ".join(cam_static)))
-        style_light = ", ".join(p for p in (style, lighting) if p)
+            sections.append(_ensure_sentence(_join_fragments(*cam_static)))
+        style_light = _join_fragments(style, lighting)
         if style_light:
             sections.append(_ensure_sentence(style_light))
         if audio:
@@ -774,14 +813,14 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
         lead_parts = ["One continuous take"]
         if camera:
             lead_parts.append(camera)
-        sections.append(_ensure_sentence(", ".join(lead_parts)))
+        sections.append(_ensure_sentence(_join_fragments(*lead_parts)))
         scene_parts = [p for p in (subject, action, setting) if p]
-        sections.append(_ensure_sentence(", ".join(scene_parts)))
-        style_light = ", ".join(p for p in (style, lighting) if p)
+        sections.append(_ensure_sentence(_join_fragments(*scene_parts)))
+        style_light = _join_fragments(style, lighting)
         if style_light:
             sections.append(_ensure_sentence(style_light))
         if keep_still:
-            sections.append(_ensure_sentence(f"{keep_still} remains steady"))
+            sections.append(_ensure_sentence(f"{_fragment(keep_still)} remains steady"))
         if audio:
             sections.append(_ensure_sentence(f"Sound: {audio}"))
         if negative:
@@ -792,13 +831,13 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
 
     elif cid == "google-veo-3.1":
         rules_applied.append("Google Veo 3.1 formula: Subject + Action + Scene/Context + Camera + Visual style & Lighting + Audio + noun-only negative_prompt.")
-        main = ", ".join(p for p in (subject, action) if p)
+        main = _join_fragments(subject, action)
         sections.append(_ensure_sentence(main))
         if setting:
             sections.append(_ensure_sentence(f"Scene: {setting}"))
         if camera:
             sections.append(_ensure_sentence(f"Camera: {camera}"))
-        style_light = ", ".join(p for p in (style, lighting) if p)
+        style_light = _join_fragments(style, lighting)
         if style_light:
             sections.append(_ensure_sentence(style_light))
         if audio:
@@ -817,16 +856,16 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
             positives, flux_warns = _reframe_flux_negative(negative)
             warnings.extend(flux_warns)
             ordered.extend(positives)
-        sections.append(_ensure_sentence(", ".join(ordered)))
+        sections.append(_ensure_sentence(_join_fragments(*ordered)))
 
     elif cid == "imagineart-2.0":
         rules_applied.append("ImagineArt 2.0 natural-language scene structure with optional @ImageN reference tags.")
         lead = f"{ref_prefix}{subject}" if ref_prefix else subject
         parts = [p for p in (lead, action, setting) if p]
-        sections.append(_ensure_sentence(", ".join(parts)))
+        sections.append(_ensure_sentence(_join_fragments(*parts)))
         finish = [p for p in (style, lighting, camera) if p]
         if finish:
-            sections.append(_ensure_sentence(", ".join(finish)))
+            sections.append(_ensure_sentence(_join_fragments(*finish)))
         if negative:
             warnings.append(
                 "ImagineArt 2.0's documented API input takes prompt and aspect_ratio without a separate "
@@ -835,10 +874,10 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
 
     elif cid == "seedream-5.5":
         rules_applied.append("Seedream 5.5 photographic/start-frame structure: medium & lens framing + subject + setting + lighting.")
-        framing = ", ".join(p for p in (style, camera) if p)
+        framing = _join_fragments(style, camera)
         if framing:
             sections.append(_ensure_sentence(framing))
-        body = ", ".join(p for p in (subject, action, setting) if p)
+        body = _join_fragments(subject, action, setting)
         sections.append(_ensure_sentence(body))
         if lighting:
             sections.append(_ensure_sentence(lighting))
@@ -853,9 +892,9 @@ def compose_prompt(idea_path: str, settings: dict[str, Any], output_dir: str) ->
             "Generic model-agnostic fallback structure (no model-specific character or API parameter limits enforced)."
         )
         lead = f"{ref_prefix}{subject}" if ref_prefix else subject
-        body = ", ".join(p for p in (lead, action, setting) if p)
+        body = _join_fragments(lead, action, setting)
         sections.append(_ensure_sentence(body))
-        details = ", ".join(p for p in (camera, style, lighting) if p)
+        details = _join_fragments(camera, style, lighting)
         if details:
             sections.append(_ensure_sentence(details))
         if audio:
