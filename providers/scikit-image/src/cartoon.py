@@ -291,8 +291,9 @@ def _style_colour(rgb, style, vibrance):
         lab[..., 0] = np.clip((lab[..., 0] - 50.0) * 1.06 + 50.0, 0, 100)
     elif style == "retro":
         lab[..., 0] = 8.0 + lab[..., 0] * 0.86
-        lab[..., 1] = lab[..., 1] * 0.80 + 3.0
-        lab[..., 2] = lab[..., 2] * 0.80 + 9.0
+        warmth = min(1.0, 2.0 * vibrance)
+        lab[..., 1] = lab[..., 1] * 0.80 + 3.0 * warmth
+        lab[..., 2] = lab[..., 2] * 0.80 + 9.0 * warmth
 
     def convert(x):
         with warnings.catch_warnings():

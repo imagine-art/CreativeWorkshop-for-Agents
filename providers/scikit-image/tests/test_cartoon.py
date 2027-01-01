@@ -164,6 +164,17 @@ class CartoonTests(unittest.TestCase):
         a = self.ok(self.save(arr), {"ink": "black"})[0]
         self.assertTrue((a[80, 97:103].max(axis=-1) < 60).any())
 
+    def test_zero_vibrance_removes_the_retro_tint(self):
+        picture = np.ones((160, 240, 3), np.float32)
+        picture[30:-30, 30:-30, :2] = 0
+        for style in ("classic", "bold", "portrait", "retro"):
+            with self.subTest(style=style):
+                out, _, _ = cartoon.draw(picture, None, {"style": style, "vibrance": 0})
+                self.assertEqual(np.ptp(out[:, :, :3], axis=2).max(), 0)
+                self.assertLess(out[80, 120, 0], out[0, 0, 0])
+        warm, _, _ = cartoon.draw(picture, None, {"style": "retro", "vibrance": 0.5})
+        self.assertGreater(warm[0, 0, 0], warm[0, 0, 2])
+
     def test_styles_detail_and_vibrance(self):
         rng = np.random.default_rng(8)
         arr = scene(320, 240)
