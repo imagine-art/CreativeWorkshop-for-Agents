@@ -22,7 +22,6 @@ selected_for:
 - image.analyze.caption
 - image.analyze.depth
 - image.analyze.detect-objects
-- image.analyze.embed
 - image.analyze.tags
 - image.segment.everything
 - image.segment.prompt

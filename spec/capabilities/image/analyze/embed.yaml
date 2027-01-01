@@ -1,0 +1,10 @@
+capability: image.analyze.embed
+version: 1.0.0
+summary: Turn a picture into numbers that capture its meaning, to search pictures by words or find similar ones.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  embedding: { type: Data, primary: true, description: "vector is a list of numbers with length 1, so the dot product of two vectors says how alike the pictures are; with a phrase, also the vector of the phrase and its similarity to the picture" }
+settings:
+  phrase: { type: string, default: "", description: "words to compare with the picture, such as a red car at night. English works best. The picture with the highest similarity fits best. Compare scores of the same phrase only, because they are low even for a good match, around 0.1" }
+deterministic: true

@@ -1,0 +1,16 @@
+source: github.com/google-research/big_vision
+name: Big Vision (SigLIP 2)
+discovered: '2026-12-29'
+via:
+- research:image-ai
+language: Python
+license: Apache-2.0
+weights_license: Apache-2.0 (google/siglip2-base-patch16-224)
+forms:
+- library
+integration: library
+status: integrated
+selected_for:
+- image.analyze.embed
+notes: Runs from the half-precision ONNX files of onnx-community/siglip2-base-patch16-224-ONNX (Apache-2.0), so PyTorch is not needed.
+risks: The 8-bit ONNX files are smaller but ranked pictures differently in our test, so use half precision.

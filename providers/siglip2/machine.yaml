@@ -1,0 +1,37 @@
+machine: siglip2
+kind: provider
+implements: provider-protocol@1
+summary: SigLIP 2, a model that places pictures and words in one space, on the CPU. A download of about 790 MB.
+
+upstream:
+  repo: https://github.com/google-research/big_vision
+  version: SigLIP 2 base
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # SigLIP 2 base (224 px) in ONNX form, in half precision, from the onnx-community project
+    - path: siglip2-base/vision.onnx
+      url: https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/vision_model_fp16.onnx
+      sha256: a1959f7bd3993a607e48839f6d01e25b876fe76afda301b028b78eef68aabd95
+    - path: siglip2-base/text.onnx
+      url: https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/text_model_fp16.onnx
+      sha256: 711da56ada0a4aa11c7dd3320df741081a3cae4f0ae1b5e5c6d5b294738d0eb0
+    - path: siglip2-base/tokenizer.json
+      url: https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/tokenizer.json
+      sha256: cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.embed@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
