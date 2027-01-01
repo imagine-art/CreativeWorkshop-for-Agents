@@ -16,6 +16,7 @@ from markitdown import MarkItDown, StreamInfo
 from markitdown._exceptions import ResourceLimitExceeded
 from markitdown.converter_utils._pdf import open_pdf
 from markitdown.converters._markdownify import _CustomMarkdownify
+from markitdown.converters._markdownify import _CustomMarkdownify
 from markitdown.converters._pdf_converter import _extract_form_content_from_words, _merge_partial_numbering_lines
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
@@ -56,6 +57,18 @@ def _escaping_pipes(cell):
 _CustomMarkdownify.escape = _escape_table_text
 _CustomMarkdownify.convert_td = _escaping_pipes(_CustomMarkdownify.convert_td)
 _CustomMarkdownify.convert_th = _escaping_pipes(_CustomMarkdownify.convert_th)
+
+
+def _convert_math(self, el, text, parent_tags):
+    """A formula often holds its LaTeX beside the symbols. Write one of the two, not both run together."""
+    tex = el.find("annotation", attrs={"encoding": "application/x-tex"})
+    if tex is None or not tex.get_text().strip():
+        return text
+    fence = "$$" if el.get("display") == "block" else "$"
+    return f"{fence}{tex.get_text().strip()}{fence}"
+
+
+_CustomMarkdownify.convert_math = _convert_math
 
 
 def _converter():
