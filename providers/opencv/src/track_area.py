@@ -106,8 +106,30 @@ class Follower:
         middle = corners.mean(0)
         mask = np.zeros(picture.shape, np.uint8)
         cv2.fillConvexPoly(mask, np.int32(np.rint(middle + (corners - middle) * (1 + 2 * AROUND))), 255)
-        found = cv2.goodFeaturesToTrack(picture, 200, 0.01, 3, mask=mask)
-        return np.empty((0, 1, 2), np.float32) if found is None else found
+        around = cv2.goodFeaturesToTrack(picture, 200, 0.01, 3, mask=mask)
+        inner = np.zeros(picture.shape, np.uint8)
+        cv2.fillConvexPoly(inner, np.int32(np.rint(corners)), 255)
+        # looked for on their own, so that a busy background cannot leave the thing itself without points
+        own = cv2.goodFeaturesToTrack(picture, 100, 0.01, 3, mask=inner)
+        found = [points for points in (own, around) if points is not None]
+        return np.concatenate(found) if found else np.empty((0, 1, 2), np.float32)
+
+    def _inner(self, points):
+        """Which of these points lie in the box as it was last seen."""
+        corners = np.float32(self._corners(self.move))
+        return np.array([cv2.pointPolygonTest(corners, (float(x), float(y)), False) >= 0
+                         for x, y in points.reshape(-1, 2)], bool)
+
+    @staticmethod
+    def _fit(before, after):
+        """The movement most of these points agree on and which of them do, or None."""
+        if len(before) < FEWEST:
+            return None
+        cv2.setRNGSeed(0)
+        step, agree = cv2.estimateAffinePartial2D(before, after, method=cv2.RANSAC, ransacReprojThreshold=2.0)
+        if step is None or agree.sum() < max(FEWEST, 0.5 * len(before)):
+            return None
+        return step, agree.ravel() > 0
 
     def _straight(self, picture, move):
         """The box and its surroundings as they would look at the place and size they were marked at."""
@@ -134,11 +156,19 @@ class Follower:
         good = (ok.ravel() > 0) & (again.ravel() > 0) & (np.abs(back - self.points).max((1, 2)) < 1)
         if good.sum() < FEWEST:
             return None
-        cv2.setRNGSeed(0)
-        step, agree = cv2.estimateAffinePartial2D(self.points[good], there[good], method=cv2.RANSAC,
-                                                  ransacReprojThreshold=2.0)
-        if step is None or agree.sum() < max(FEWEST, 0.5 * good.sum()):
-            return None
+        before, after = self.points[good], there[good]
+        inner = self._inner(before)
+        # The points on the thing decide. Those around it may be the scenery, which moves differently.
+        fit = self._fit(before[inner], after[inner])
+        if fit is None:
+            fit = self._fit(before, after)
+            if fit is None:
+                return None
+            if inner.sum() >= 3:                   # too few to decide, but they may not disagree
+                moved = cv2.transform(before[inner], fit[0])
+                if np.median(np.linalg.norm(moved - after[inner], axis=2)) > 2:
+                    return None
+        step = fit[0]
         move = np.vstack([step, [0, 0, 1]]) @ self.move
         if not 0.2 < np.hypot(*move[:2, 0]) < 5:
             return None
@@ -148,7 +178,8 @@ class Follower:
         patch = self._straight(picture, move)
         if _likeness(patch, self.patch) < SUDDEN or _likeness(patch, self.marked) < STRAYED:
             return None
-        self.points = there[good][agree.ravel() > 0]
+        moved = cv2.transform(before, step)
+        self.points = after[np.linalg.norm(moved - after, axis=2).ravel() < 2]
         if len(self.points) < 3 * FEWEST:
             self.points = self._points(picture, move)
         self.patch = patch

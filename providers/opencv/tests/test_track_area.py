@@ -214,6 +214,19 @@ class TrackArea(unittest.TestCase):
                 self.assertLess(picture[y + 2:y + PLATE_H - 2, x + 2:x + PLATE_W - 2].max(), 40)
             hidden.release()
 
+    def test_a_plate_moving_across_busy_scenery_is_followed_and_not_the_scenery(self):
+        busy = cv2.cvtColor(_noise(HEIGHT, 400, 7, 1), cv2.COLOR_GRAY2BGR)
+        pictures = []
+        for n in range(30):
+            picture = busy.copy()
+            picture[100:100 + PLATE_H, 80 + 2 * n:80 + 2 * n + PLATE_W] = PLATE
+            pictures.append(picture)
+        found = self.track(film(self.path("busy.mp4"), pictures), box=box_of(80, 100))
+        boxes = [box for area in found["areas"] for box in area["boxes"]]
+        self.assertEqual(len(boxes), 30)
+        for n, (_, x, *_) in enumerate(boxes):
+            self.assertAlmostEqual(x * 400, 80 + 2 * n, delta=2.5)
+
 
 if __name__ == "__main__":
     unittest.main()
