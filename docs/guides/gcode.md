@@ -12,7 +12,8 @@ bin/cw run vector.convert.gcode box.svg --machine laser --power "15,#ff0000=85" 
 - **Lines:** a line is followed along its middle, whatever its width. A filled shape is followed along its edge, and `--fill` adds parallel lines
   inside of it.
 - **What is covered:** lines under a filled shape are left out, as in the picture. `--hide-covered false` draws them.
-- **White** is the paper: a white shape on a coloured one cuts a hole, and is not drawn beside it. White lines are left out.
+- **White** is the paper: a white shape on a coloured one cuts a hole, and is not drawn beside it. White lines are left out,
+  and the result counts them. A dark shape with a white outline is followed where its dark part ends.
 - **Colours:** each colour is one step. `--colors "#000000,#ff0000"` takes only these, in this order. A gradient counts as its average colour.
 - **Text** is drawn as the outline of its letters.
 

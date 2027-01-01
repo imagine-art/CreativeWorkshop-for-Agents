@@ -4,7 +4,7 @@ summary: Turn an SVG into G-code for a pen plotter or a laser cutter, at its rea
 inputs:
   vector: { type: Vector, primary: true, description: "lines are followed along their middle, and filled shapes along their edge" }
 outputs:
-  toolpath: { type: Toolpath, primary: true, description: "G-code in millimetres, with 0, 0 at the lower left" }
+  toolpath: { type: Text, primary: true, description: "G-code in millimetres, with 0, 0 at the lower left" }
 settings:
   machine:      { type: string, enum: [pen, laser], default: pen, description: "a pen is lifted between lines and waits for the next pen at each new colour; a laser is turned off on the way" }
   width:        { type: number, minimum: 0, maximum: 10000, default: 0, description: "width of the page in millimetres; 0 keeps the size written in the SVG" }

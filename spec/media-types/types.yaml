@@ -24,10 +24,6 @@ types:
     home: vector
     interchange: [dxf]
     extensions: [dxf]
-  Toolpath:
-    home: vector          # the moves of a machine, such as a pen plotter or a laser cutter
-    interchange: [gcode]
-    extensions: [gcode, nc]
   Video:
     home: video
     interchange: [mp4, mkv]

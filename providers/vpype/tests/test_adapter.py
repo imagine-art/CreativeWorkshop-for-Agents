@@ -122,6 +122,18 @@ class Drawing(Files):
         self.near(half.drawn(), shapely.box(10, 10, 50, 50).difference(shapely.box(30, 30, 70, 40)).boundary)
         self.near(self.run_on('<rect x="10" y="10" width="10" height="10" fill="#fff"/>').drawn(), shapely.box(10, 40, 20, 50).exterior)
 
+    def test_white_outlines_on_dark_shapes(self):
+        body = '<rect x="10" y="10" width="40" height="40" fill="#000" stroke="{}" stroke-width="4"/><circle cx="80" cy="30" r="10" fill="#ff0000"/>'
+        machine = self.run_on(body.format("#fff"))
+        self.near(machine.drawn("#000000"), shapely.box(12, 12, 48, 48).exterior)      # the outline hides its own half of the edge
+        self.near(machine.drawn("#ff0000"), shapely.Point(80, 30).buffer(10, 64).exterior)
+        self.assertNotIn("notes", self.result["props"])
+        self.near(self.run_on(body.format("#000")).drawn("#000000"), shapely.box(10, 10, 50, 50).exterior)
+        filled = self.run_on(body.format("#fff"), fill="lines", spacing=1).drawn("#000000")
+        self.assertTrue(shapely.box(11.9, 11.9, 48.1, 48.1).covers(filled))
+        self.run_on('<path d="M10 10H90" stroke="#fff"/><path d="M10 20H90" stroke="#000"/>')
+        self.assertEqual(self.result["props"]["notes"], ["1 white line was left out"])
+
     def test_the_page_cuts_off(self):
         self.near(self.run_on('<path d="M-50 30H150" stroke="#000"/>').drawn(), LineString([(0, 30), (100, 30)]))
 

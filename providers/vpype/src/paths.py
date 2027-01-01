@@ -24,6 +24,17 @@ def _hex(color):
     return "#{:02x}{:02x}{:02x}".format(*color)
 
 
+def _colour(shape, area):
+    """The colour to follow a shape in: that of its line, or that of its fill when the line is white and the fill is not."""
+    if shape.stroke and shape.fill and not area.is_empty and shape.fill[1] >= 0.1 and artwork.light(shape.stroke[0]) >= PALE > artwork.light(shape.fill[0]):
+        return shape.fill[0]
+    return shape.color
+
+
+def _edges(area):
+    return [Line(ring.coords, True) for part in artwork.polygons(area) for ring in (part.exterior, *part.interiors)]
+
+
 def _cut(line, area, inside=False):
     """What is left of a line outside of an area, or inside of it."""
     shape = LineString(line.points)
@@ -78,14 +89,18 @@ def read(path, folder, scale_to, fill, spacing, angle, hide):
         shapes = drawing.shapes
         areas = [shape.fill_area(FINE) if shape.fill else Polygon() for shape in shapes]
         areas = [artwork.area_of(area & shape.visible) if shape.visible is not None and not area.is_empty else area for area, shape in zip(areas, shapes)]
-        lines = [[Line(points, closed) for points, closed in shape.lines(FINE) if len(points) > 1] for shape in shapes]
+        colours = [_colour(shape, area) for shape, area in zip(shapes, areas)]
+        for n, shape in enumerate(shapes):                  # only what a white outline leaves of a dark shape is seen
+            if colours[n] != shape.color and shape.stroke[1] >= 0.5 and not shape.element.get("paint-order", "").startswith("stroke"):
+                areas[n] = artwork.area_of(areas[n] - shape.stroke_area(FINE))
+        lines = [_edges(areas[n]) if colours[n] != shape.color else [Line(points, closed) for points, closed in shape.lines(FINE) if len(points) > 1] for n, shape in enumerate(shapes)]
     except ValueError as exc:
         raise Stop("drawing.unreadable", str(exc), "save the drawing again as SVG, with text turned into outlines") from exc
     solid = [n for n, shape in enumerate(shapes) if shape.fill and shape.fill[1] >= 0.5 and not areas[n].is_empty]
     tree = shapely.STRtree([areas[n] for n in solid])
-    ink = [artwork.light(shape.color) < PALE for shape in shapes]
+    ink = [artwork.light(colour) < PALE for colour in colours]
     everything = not any(ink)                       # a white drawing on a dark page
-    layers = {}
+    layers, unseen = {}, 0
     for n, shape in enumerate(shapes):
         reach = shapely.union_all([areas[n], *(LineString(line.points) for line in lines[n])]) if lines[n] else areas[n]
         above = [areas[solid[k]] for k in tree.query(reach) if solid[k] > n] if hide and solid and not reach.is_empty else []
@@ -94,10 +109,12 @@ def read(path, folder, scale_to, fill, spacing, angle, hide):
             shapely.prepare(cover)
         if ink[n] or everything:
             found = [piece for line in lines[n] for piece in (_cut(line, cover) if cover.area else [line])]
-            layers.setdefault(_hex(shape.color), []).extend(found)
+            layers.setdefault(_hex(colours[n]), []).extend(found)
         elif solid and n in solid:
             for m, line in _holes(n, lines[n], areas, tree, solid, ink):
-                layers.setdefault(_hex(shapes[m].color), []).extend(_cut(line, cover) if cover.area else [line])
+                layers.setdefault(_hex(colours[m]), []).extend(_cut(line, cover) if cover.area else [line])
+        elif lines[n]:
+            unseen += 1
         if fill != "none" and shape.fill and shape.fill[1] >= 0.1 and (artwork.light(shape.fill[0]) < PALE or everything):
             area = areas[n].buffer(-spacing / 2)
             area = area.difference(cover) if cover.area else area
@@ -106,7 +123,8 @@ def read(path, folder, scale_to, fill, spacing, angle, hide):
     layers = {color: found for color, found in layers.items() if found}
     if sum(len(line.points) for found in layers.values() for line in found) > MOST_POINTS:
         raise Stop("drawing.too-large", "this drawing has more than two million points", "simplify it first, or use a larger spacing")
-    return layers, tuple(float(side) for side in drawing.page), list(drawing.notes)
+    notes = list(drawing.notes) + ([f"{unseen} white line{'s were' if unseen > 1 else ' was'} left out"] if unseen else [])
+    return layers, tuple(float(side) for side in drawing.page), notes
 
 
 def _complex(points):
