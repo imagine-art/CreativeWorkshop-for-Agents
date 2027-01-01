@@ -313,6 +313,16 @@ class FitSizePlanTests(unittest.TestCase):
         self.assertEqual(fit_size.next_rate(1_000_000, 11_000_000, 10_000_000), 863_636)
 
 
+class FaceFramingTests(unittest.TestCase):
+    def test_face_framing(self):
+        for centre in (0.25, 0.75):
+            path, = camera.plan([[(0, 380, 620), (1.9, 380, 620)]], [(0, 2)], 1000, 300, centre=centre)
+            self.assertTrue(path)
+            for _, x in path:
+                self.assertLessEqual(x, 380)
+                self.assertGreaterEqual(x + 300, 620)
+
+
 class CameraTests(unittest.TestCase):
     """The picture is 1000 wide and the crop 300, so its left edge runs from 0 to 700."""
 

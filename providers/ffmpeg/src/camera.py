@@ -55,10 +55,12 @@ def _shot(faces, start, end, length, frame, centre, camera):
         first, last = max(0.0, right + air - frame), min(far, left - air)      # framings that hold everyone
         misfit += right - left > frame
         if first > last:
-            first = last = target
+            # Give up the extra air before cutting into a face.
+            first, last = max(0.0, right - frame), min(far, left)
+            if first > last:
+                first = last = target
+        target = min(max(target, first), last)
         first, last = max(first, target - COMFORT * frame), min(last, target + COMFORT * frame)
-        if first > last:
-            first = last = min(max(target, last), first)
         want.append(target), low.append(first), high.append(last)
     if misfit > MISFIT * seen:
         return None
