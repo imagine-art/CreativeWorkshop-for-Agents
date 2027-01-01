@@ -1167,6 +1167,14 @@ class Cache(unittest.TestCase):
             step = plan["steps"][0]
             self.assertEqual((step["in_type"], step["out_type"]), (kind, kind))
 
+    def test_source_path_is_kept_only_for_batch_metadata_inputs(self):
+        s = system_with()
+        manifest = os.path.join(ROOT, "conformance", "fixtures", "data", "metadata-write-batch.json")
+        batch_refs = s["pipeline"]._prepare("media.metadata.write-batch", [manifest], None, None)[3]
+        ordinary_refs = s["pipeline"]._prepare("image.filter.blur", [FIXTURE], None, None)[3]
+        self.assertEqual(batch_refs[0]["source_path"], os.path.abspath(manifest))
+        self.assertNotIn("source_path", ordinary_refs[0])
+
     def test_every_run_warns_about_a_picture_that_stays_a_link(self):
         with tempfile.TemporaryDirectory() as folder:
             paths = [os.path.join(folder, name) for name in ("card.svg", "plain.svg")]

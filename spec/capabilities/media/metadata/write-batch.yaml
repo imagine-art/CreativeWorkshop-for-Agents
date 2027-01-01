@@ -1,0 +1,9 @@
+capability: media.metadata.write-batch
+version: 1.0.0
+summary: Write common metadata to files listed in a CSV or JSON manifest, returning successful files and a per-entry report.
+inputs:
+  manifest: { type: Any, primary: true, description: "CSV with a file or path column, or a JSON array of per-file entries. Relative paths resolve from the manifest directory; absolute paths and ../ paths outside it are allowed." }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP of successfully updated files under files/" }
+  report: { type: Data, description: "JSON with each original path, its status, archive member or error reason" }
+deterministic: false

@@ -1,4 +1,5 @@
 import base64
+import csv
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 import wave
 import zlib
+import zipfile
 from pathlib import Path
 
 import av
@@ -32,6 +34,15 @@ class TestPiexifAdapter(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def _invoke_metadata_batch(self, manifest):
+        out_dir = os.path.join(self.tmp.name, "batch-output")
+        os.makedirs(out_dir, exist_ok=True)
+        return adapter.invoke({
+            "capability": "media.metadata.write-batch@1",
+            "inputs": {"manifest": {"path": manifest}},
+            "output_dir": out_dir,
+        })
 
     def test_phone_photos_with_a_second_picture(self):
         """The second picture can say where it was taken too, so stripping must not leave it behind."""
@@ -862,6 +873,7 @@ class TestPiexifAdapter(unittest.TestCase):
             "settings": {"author": "Alice", "copyright": "CC0", "description": "Test shot"},
             "output_dir": out_dir,
         })
+        self.assertEqual(list(rw["outputs"]), ["file"])
         tagged = rw["outputs"]["file"]["path"]
 
         rr = adapter.invoke({
@@ -890,6 +902,268 @@ class TestPiexifAdapter(unittest.TestCase):
         with open(rr2["outputs"]["metadata"]["path"], encoding="utf-8") as f:
             meta2 = json.load(f)
         self.assertNotIn("exif", meta2["tags"])
+
+    def test_batch_preserves_leading_space_in_filename(self):
+        folder = Path(self.tmp.name)
+        original = folder / " photo.jpg"
+        Image.new("RGB", (16, 12), "red").save(original)
+        Image.new("RGB", (16, 12), "blue").save(folder / "photo.jpg")
+        manifest = folder / "metadata.json"
+        manifest.write_text(json.dumps([{"file": original.name, "title": "Red"}]), encoding="utf-8")
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            entry, = json.load(stream)["entries"]
+        self.assertEqual(entry["file"], original.name)
+        self.assertEqual(entry["status"], "success")
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            with Image.open(io.BytesIO(archive.read(entry["output_path"]))) as result, Image.open(original) as src:
+                self.assertEqual(result.tobytes(), src.tobytes())
+                self.assertEqual(result.getexif()[ExifTags.Base.DocumentName], "Red")
+
+    def test_batch_json_writes_distinct_values_and_preserves_existing_metadata(self):
+        manifest_dir = Path(self.tmp.name, "manifest")
+        assets = manifest_dir / "assets"
+        assets.mkdir(parents=True)
+        cover = assets / "cover.jpg"
+        exif = Image.Exif()
+        exif[ExifTags.Base.Artist] = "Existing Artist"
+        exif[ExifTags.Base.Copyright] = "Existing Copyright"
+        Image.new("RGB", (16, 12), "red").save(cover, exif=exif)
+
+        theme = assets / "theme.png"
+        pnginfo = PngImagePlugin.PngInfo()
+        pnginfo.add_text("Author", "Existing Author")
+        pnginfo.add_text("Comment", "Keep this note")
+        Image.new("RGB", (12, 16), "blue").save(theme, pnginfo=pnginfo)
+        manifest = manifest_dir / "metadata.json"
+        manifest.write_text(json.dumps([
+            {"file": "assets/cover.jpg", "title": "Spring Collection", "author": "A. Lee"},
+            {"path": "assets/theme.png", "description": "Theme artwork"},
+        ]), encoding="utf-8")
+
+        result = self._invoke_metadata_batch(str(manifest))
+        outputs = result["outputs"]
+        self.assertEqual(set(outputs), {"archive", "report"})
+        self.assertEqual((outputs["archive"]["format"], outputs["report"]["format"]), ("zip", "json"))
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(report["summary"], {"total": 2, "succeeded": 2, "failed": 0})
+        self.assertEqual([entry["file"] for entry in report["entries"]],
+                         ["assets/cover.jpg", "assets/theme.png"])
+        self.assertTrue(all(entry["status"] == "success" for entry in report["entries"]))
+
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            with Image.open(io.BytesIO(archive.read(report["entries"][0]["output_path"]))) as edited:
+                tags = edited.getexif()
+                self.assertEqual(tags[ExifTags.Base.DocumentName], "Spring Collection")
+                self.assertEqual(tags[ExifTags.Base.Artist], "A. Lee")
+                self.assertEqual(tags[ExifTags.Base.Copyright], "Existing Copyright")
+            with Image.open(io.BytesIO(archive.read(report["entries"][1]["output_path"]))) as edited:
+                self.assertEqual(edited.text["Author"], "Existing Author")
+                self.assertEqual(edited.text["Comment"], "Keep this note")
+                self.assertEqual(edited.text["Description"], "Theme artwork")
+
+    def test_batch_csv_continues_after_missing_and_unsupported_files(self):
+        manifest_dir = Path(self.tmp.name, "csv-manifest")
+        assets = manifest_dir / "assets"
+        assets.mkdir(parents=True)
+        image = assets / "photo.jpg"
+        exif = Image.Exif()
+        exif[ExifTags.Base.DocumentName] = "Keep this title"
+        Image.new("RGB", (16, 12), "green").save(image, exif=exif)
+        (assets / "unsupported.bmp").write_bytes(b"not an image")
+
+        manifest = manifest_dir / "metadata.csv"
+        with open(manifest, "w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["file", "title", "author"])
+            writer.writerow(["assets/missing.jpg", "Missing", "Nobody"])
+            writer.writerow(["assets/unsupported.bmp", "Unsupported", "Nobody"])
+            writer.writerow(["assets/photo.jpg", "", "CSV Author"])
+            writer.writerow(["", "", ""])
+
+        result = self._invoke_metadata_batch(str(manifest))
+        outputs = result["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual([entry["status"] for entry in report["entries"]],
+                         ["error", "error", "success"])
+        self.assertIn("does not exist", report["entries"][0]["error"])
+        self.assertIn("cannot write metadata", report["entries"][1]["error"])
+        self.assertEqual(report["summary"], {"total": 3, "succeeded": 1, "failed": 2})
+        self.assertEqual(outputs["archive"]["props"]["files"], 1)
+
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            with Image.open(io.BytesIO(archive.read(report["entries"][2]["output_path"]))) as edited:
+                self.assertEqual(edited.getexif()[ExifTags.Base.DocumentName], "Keep this title")
+                self.assertEqual(edited.getexif()[ExifTags.Base.Artist], "CSV Author")
+
+    def test_batch_csv_missing_trailing_metadata_value_is_omitted(self):
+        manifest_dir = Path(self.tmp.name, "csv-missing-value")
+        manifest_dir.mkdir()
+        image = manifest_dir / "photo.jpg"
+        exif = Image.Exif()
+        exif[ExifTags.Base.Artist] = "Existing Author"
+        Image.new("RGB", (8, 8), "cyan").save(image, exif=exif)
+        manifest = manifest_dir / "metadata.csv"
+        with open(manifest, "w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["file", "title", "author"])
+            writer.writerow(["photo.jpg", "Updated title"])
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(report["entries"][0]["status"], "success")
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            with Image.open(io.BytesIO(archive.read(report["entries"][0]["output_path"]))) as edited:
+                self.assertEqual(edited.getexif()[ExifTags.Base.DocumentName], "Updated title")
+                self.assertEqual(edited.getexif()[ExifTags.Base.Artist], "Existing Author")
+
+    def _assert_batch_keeps_distinct_space_filenames(self, manifest_format):
+        manifest_dir = Path(self.tmp.name, f"space-filenames-{manifest_format}")
+        manifest_dir.mkdir()
+        blue = manifest_dir / "photo.jpg"
+        red = manifest_dir / " photo.jpg"
+        Image.new("RGB", (32, 32), "blue").save(blue, quality=100, subsampling=0)
+        Image.new("RGB", (32, 32), "red").save(red, quality=100, subsampling=0)
+        entries = [
+            {"file": "photo.jpg", "title": "Blue photo"},
+            {"file": " photo.jpg", "title": "Red photo"},
+        ]
+        manifest = manifest_dir / f"metadata.{manifest_format}"
+        if manifest_format == "json":
+            manifest.write_text(json.dumps(entries), encoding="utf-8")
+        else:
+            with open(manifest, "w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["file", "title"], quoting=csv.QUOTE_ALL)
+                writer.writeheader()
+                writer.writerows(entries)
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(report["summary"], {"total": 2, "succeeded": 2, "failed": 0})
+        self.assertEqual([entry["file"] for entry in report["entries"]], ["photo.jpg", " photo.jpg"])
+        output_paths = [entry["output_path"] for entry in report["entries"]]
+        self.assertEqual(len(set(output_paths)), 2)
+
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            self.assertEqual(set(archive.namelist()), set(output_paths))
+            for entry, expected_title, expected_color in zip(
+                    report["entries"], ("Blue photo", "Red photo"), ("blue", "red")):
+                with Image.open(io.BytesIO(archive.read(entry["output_path"]))) as edited:
+                    self.assertEqual(edited.getexif()[ExifTags.Base.DocumentName], expected_title)
+                    pixel = edited.convert("RGB").getpixel((16, 16))
+                    if expected_color == "blue":
+                        self.assertGreater(pixel[2], 200)
+                        self.assertLess(pixel[0], 50)
+                    else:
+                        self.assertGreater(pixel[0], 200)
+                        self.assertLess(pixel[2], 50)
+
+    def test_batch_json_preserves_leading_space_in_filename(self):
+        self._assert_batch_keeps_distinct_space_filenames("json")
+
+    def test_batch_quoted_csv_preserves_leading_space_in_filename(self):
+        self._assert_batch_keeps_distinct_space_filenames("csv")
+
+    def test_batch_path_resolution_allows_paths_outside_manifest_directory(self):
+        manifest_dir = Path(self.tmp.name, "nested", "manifests")
+        manifest_dir.mkdir(parents=True)
+        outside = Path(self.tmp.name, "outside.jpg")
+        Image.new("RGB", (8, 8), "magenta").save(outside)
+        manifest = manifest_dir / "metadata.json"
+        manifest.write_text(json.dumps([
+            {"file": "../../outside.jpg", "title": "Parent-relative"},
+            {"path": self.jpg, "title": "Absolute"},
+        ]), encoding="utf-8")
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual([entry["file"] for entry in report["entries"]],
+                         ["../../outside.jpg", self.jpg])
+        self.assertTrue(all(entry["status"] == "success" for entry in report["entries"]))
+        self.assertEqual(outputs["archive"]["props"]["files"], 2)
+
+    def test_batch_error_reports_path_when_other_path_field_is_empty(self):
+        manifest_dir = Path(self.tmp.name, "empty-file-path")
+        manifest_dir.mkdir()
+        manifest = manifest_dir / "metadata.json"
+        manifest.write_text(json.dumps([
+            {"file": "", "path": "missing.jpg", "title": "Missing"},
+        ]), encoding="utf-8")
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(report["entries"][0]["file"], "missing.jpg")
+        self.assertEqual(report["entries"][0]["status"], "error")
+        self.assertIn("does not exist", report["entries"][0]["error"])
+        self.assertEqual(set(outputs), {"archive", "report"})
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            self.assertEqual(archive.namelist(), [])
+
+    def test_batch_returns_both_outputs_when_every_entry_fails(self):
+        manifest_dir = Path(self.tmp.name, "all-fail")
+        manifest_dir.mkdir()
+        manifest = manifest_dir / "metadata.json"
+        manifest.write_text(json.dumps([
+            {"file": "missing.jpg", "title": "Missing"},
+            {"file": "unsupported.bmp", "author": "Unsupported"},
+        ]), encoding="utf-8")
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        self.assertEqual(set(outputs), {"archive", "report"})
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(report["summary"], {"total": 2, "succeeded": 0, "failed": 2})
+        self.assertTrue(all(entry["status"] == "error" for entry in report["entries"]))
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            self.assertEqual(archive.namelist(), [])
+
+    def test_batch_reports_invalid_entries_and_keeps_processing(self):
+        manifest_dir = Path(self.tmp.name, "invalid-entries")
+        assets = manifest_dir / "assets"
+        assets.mkdir(parents=True)
+        Image.new("RGB", (8, 8), "yellow").save(assets / "photo.png")
+        manifest = manifest_dir / "metadata.json"
+        manifest.write_text(json.dumps([
+            {"file": "assets/photo.png", "title": 2027},
+            {"path": "assets/photo.png", "author": "Valid author"},
+            {"file": "assets/photo.png", "unknown": "value"},
+            "not an object",
+        ]), encoding="utf-8")
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual([entry["status"] for entry in report["entries"]],
+                         ["error", "success", "error", "error"])
+        self.assertIn("title must be a string", report["entries"][0]["error"])
+        self.assertIn("unsupported fields", report["entries"][2]["error"])
+        self.assertEqual(report["entries"][3]["file"], None)
+        self.assertEqual(report["summary"], {"total": 4, "succeeded": 1, "failed": 3})
+
+    def test_batch_rejects_malformed_manifest_structures(self):
+        manifest_dir = Path(self.tmp.name, "malformed")
+        manifest_dir.mkdir()
+        json_manifest = manifest_dir / "metadata.json"
+        json_manifest.write_text('{"file":"photo.jpg"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "non-empty array"):
+            self._invoke_metadata_batch(str(json_manifest))
+
+        csv_manifest = manifest_dir / "metadata.csv"
+        csv_manifest.write_text("file,title,title\nphoto.jpg,Title,Again\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "headers must be unique"):
+            self._invoke_metadata_batch(str(csv_manifest))
+
+        other_manifest = manifest_dir / "metadata.txt"
+        other_manifest.write_text("not a manifest", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "must be a .csv or .json"):
+            self._invoke_metadata_batch(str(other_manifest))
 
     def test_tiff_write_keeps_existing_text_tags(self):
         src = os.path.join(self.tmp.name, "owned.tif")

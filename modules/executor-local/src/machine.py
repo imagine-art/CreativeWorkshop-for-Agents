@@ -88,9 +88,15 @@ class Executor:
         for impl in [step["impl"]] + step.get("fallbacks", []):
             workspace = self.store.workspace()
             try:
+                provider_inputs = {}
+                for port, ref in inputs.items():
+                    provider_input = {"path": ref["path"], "format": ref["format"]}
+                    if step["block_id"] == "media.metadata.write-batch" and ref.get("source_path"):
+                        provider_input["source_path"] = ref["source_path"]
+                    provider_inputs[port] = provider_input
                 result = self._session(impl).call("invoke", {
                     "capability": f"{step['block_id']}@{step['version'].split('.')[0]}",
-                    "inputs": {port: {"path": ref["path"], "format": ref["format"]} for port, ref in inputs.items()},
+                    "inputs": provider_inputs,
                     "settings": step["settings"],
                     "output_dir": workspace,
                 })

@@ -1,5 +1,6 @@
 """Read image, audio, video and PDF metadata, and edit supported tags."""
 import base64
+import csv
 import heapq
 import json
 import os
@@ -9,6 +10,7 @@ import struct
 import sys
 import tempfile
 import zlib
+import zipfile
 
 import av
 import fitz
@@ -29,6 +31,8 @@ EasyID3.RegisterTXXXKey("description", "Description")
 _IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"}
 _AUDIO_EXTS = {"mp3", "flac", "ogg", "m4a", "mp4", "opus", "wav", "aiff"}
 _VIDEO_EXTS = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "ts"}
+_METADATA_WRITE_FIELDS = ("title", "author", "copyright", "description")
+_METADATA_MANIFEST_FIELDS = {"file", "path", *_METADATA_WRITE_FIELDS}
 
 
 def _json_safe(val):
@@ -851,11 +855,162 @@ def _write_metadata(src, out_dir, s):
     raise ValueError(f"cannot write metadata to .{ext} files")
 
 
+def _read_metadata_manifest(src):
+    ext = os.path.splitext(src)[1].lower()
+    if ext == ".json":
+        try:
+            with open(src, encoding="utf-8-sig") as stream:
+                entries = json.load(stream)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"invalid JSON manifest: {exc}") from exc
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("JSON manifest must be a non-empty array of entries")
+        return entries
+
+    if ext == ".csv":
+        try:
+            with open(src, encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream, strict=True)
+                headings = reader.fieldnames
+                if not headings:
+                    raise ValueError("CSV manifest needs a header row")
+                headings = [heading.strip() if heading else "" for heading in headings]
+                if any(not heading for heading in headings):
+                    raise ValueError("CSV manifest headers cannot be empty")
+                if len(set(headings)) != len(headings):
+                    raise ValueError("CSV manifest headers must be unique")
+                unknown = sorted(set(headings) - _METADATA_MANIFEST_FIELDS)
+                if unknown:
+                    raise ValueError(f"CSV manifest has unsupported columns: {', '.join(unknown)}")
+                if not {"file", "path"} & set(headings):
+                    raise ValueError('CSV manifest needs a "file" or "path" column')
+                reader.fieldnames = headings
+                entries = []
+                for row in reader:
+                    if row is None:
+                        continue
+                    if not any(
+                            any(cell.strip() for cell in value) if isinstance(value, list)
+                            else bool(value and value.strip()) if isinstance(value, str)
+                            else False for value in row.values()):
+                        continue
+                    entries.append({key: value for key, value in row.items() if key is None or value is not None})
+        except csv.Error as exc:
+            raise ValueError(f"invalid CSV manifest: {exc}") from exc
+        if not entries:
+            raise ValueError("CSV manifest needs at least one entry")
+        return entries
+
+    raise ValueError("manifest must be a .csv or .json file")
+
+
+def _metadata_manifest_entry(entry, manifest_dir):
+    if not isinstance(entry, dict):
+        raise ValueError("entry must be an object")
+    if None in entry:
+        raise ValueError("CSV row has more values than its header")
+    unknown = sorted(str(key) for key in entry if key not in _METADATA_MANIFEST_FIELDS)
+    if unknown:
+        raise ValueError(f"entry has unsupported fields: {', '.join(unknown)}")
+
+    paths = [(key, entry[key]) for key in ("file", "path")
+             if key in entry and entry[key] not in (None, "")]
+    if len(paths) != 1:
+        raise ValueError('entry must contain exactly one non-empty "file" or "path"')
+    _, original_path = paths[0]
+    if not isinstance(original_path, str) or not original_path.strip():
+        raise ValueError('"file" or "path" must be a non-empty string')
+    if "\x00" in original_path:
+        raise ValueError("file path cannot contain a null character")
+
+    settings = {}
+    for field in _METADATA_WRITE_FIELDS:
+        if field not in entry:
+            continue
+        value = entry[field]
+        if not isinstance(value, str):
+            raise ValueError(f"{field} must be a string")
+        if "\x00" in value:
+            raise ValueError(f"{field} cannot contain a null character")
+        settings[field] = value
+
+    path = os.path.abspath(os.path.join(manifest_dir, original_path))
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"file does not exist: {original_path}")
+    return original_path, path, settings
+
+
+def _metadata_original_path(entry):
+    if not isinstance(entry, dict):
+        return None
+    return next((entry[key] for key in ("file", "path")
+                 if key in entry and entry[key] not in (None, "")), None)
+
+
+def _write_metadata_batch(src, out_dir, manifest_path=None):
+    entries = _read_metadata_manifest(src)
+    manifest_dir = os.path.dirname(os.path.abspath(manifest_path or src))
+    archive_path = os.path.join(out_dir, "metadata-updated.zip")
+    report_path = os.path.join(out_dir, "metadata-report.json")
+    written = []
+    results = []
+
+    with tempfile.TemporaryDirectory(dir=out_dir, prefix="metadata-batch-") as work:
+        for number, entry in enumerate(entries, 1):
+            original_path = _metadata_original_path(entry)
+            try:
+                original_path, source, settings = _metadata_manifest_entry(entry, manifest_dir)
+                entry_dir = os.path.join(work, str(number))
+                os.mkdir(entry_dir)
+                output, fmt, _ = _write_metadata(source, entry_dir, settings)
+                stem = os.path.splitext(os.path.basename(source))[0] or f"asset-{number}"
+                member = f"files/{number:04d}-{stem}.{fmt}"
+                written.append((member, output))
+                results.append({"index": number, "file": original_path, "status": "success",
+                                "output_path": member})
+            except Exception as exc:
+                message = str(exc).strip() or type(exc).__name__
+                results.append({"index": number, "file": original_path, "status": "error",
+                                "error": message})
+
+        staged_archive = os.path.join(work, "metadata-updated.zip")
+        with zipfile.ZipFile(staged_archive, "w") as archive:
+            for member, output in written:
+                info = zipfile.ZipInfo(member, (2020, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with open(output, "rb") as source, archive.open(info, "w") as target:
+                    shutil.copyfileobj(source, target)
+
+        succeeded = len(written)
+        failed = len(results) - succeeded
+        report = {"archive": os.path.basename(archive_path),
+                  "summary": {"total": len(results), "succeeded": succeeded, "failed": failed},
+                  "entries": results}
+        staged_report = os.path.join(work, "metadata-report.json")
+        with open(staged_report, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(report, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+        os.replace(staged_archive, archive_path)
+        os.replace(staged_report, report_path)
+
+    return {"outputs": {
+        "archive": {"path": archive_path, "format": "zip",
+                    "props": {"files": succeeded, "failed": failed}},
+        "report": {"path": report_path, "format": "json",
+                   "props": {"total": len(results), "succeeded": succeeded, "failed": failed}},
+    }}
+
+
 def invoke(params):
     cap = params["capability"]
+    out_dir = params["output_dir"]
+
+    if cap == "media.metadata.write-batch@1":
+        manifest = params["inputs"]["manifest"]
+        return _write_metadata_batch(manifest["path"], out_dir, manifest.get("source_path"))
+
     src = params["inputs"]["file"]["path"]
     s = params.get("settings") or {}
-    out_dir = params["output_dir"]
 
     if cap == "media.metadata.read@1":
         payload = _read_metadata(src)
@@ -884,7 +1039,7 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'piexif', "upstream_version": '1.1.3', "bindings": ['media.metadata.read@1', 'media.metadata.strip@1', 'media.metadata.write@1']}
+                res = {"provider": 'piexif', "upstream_version": '1.1.3', "bindings": ['media.metadata.read@1', 'media.metadata.strip@1', 'media.metadata.write@1', 'media.metadata.write-batch@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":

@@ -245,7 +245,8 @@ class Pipeline:
     def _prepare(self, target, files, settings, constraints):
         recipe = self.load(target, settings)
         steps, outputs = self._link(recipe, constraints)
-        refs, warnings = self._inputs(recipe, files)
+        preserve_source_path = any(step["block_id"] == "media.metadata.write-batch" for step in steps)
+        refs, warnings = self._inputs(recipe, files, preserve_source_path)
         workspace = (constraints or {}).get("workspace", "")
 
         def locate(path):
@@ -292,7 +293,7 @@ class Pipeline:
                 step["settings"][name] = resolved if name == "extra_files" else ",".join(resolved)
         return recipe, steps, outputs, refs, warnings
 
-    def _inputs(self, recipe, files):
+    def _inputs(self, recipe, files, preserve_source_path=False):
         wanted = recipe["input"] if "input" in recipe else next(iter(recipe["inputs"].values()))
         if not files:
             raise _error("input.missing", f"{recipe['name']} needs an input file ({wanted})",
@@ -308,6 +309,8 @@ class Pipeline:
                 raise _error("wire.type-mismatch", f"{path} is {kind or 'an unknown type'}, but "
                              f"{recipe['name']} takes {wanted}", "pass a file of the right type")
             ref, notes = self._put_whole(path) if wanted == "Vector" else (self.store.put(path, kind or "Any"), [])
+            if preserve_source_path:
+                ref["source_path"] = os.path.abspath(path)
             refs.append(ref)
             warnings.append(notes)
         return refs, warnings

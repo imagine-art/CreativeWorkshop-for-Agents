@@ -56,6 +56,7 @@ CAPABILITY_FIXTURES = {
     "document.generate.labels": os.path.join(ROOT, "conformance", "fixtures", "data", "addresses.csv"),
     "image.background.signature": os.path.join(ROOT, "conformance", "fixtures", "image", "signature.jpg"),
     "design.code.qr-batch": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv"),
+    "media.metadata.write-batch": os.path.join(ROOT, "conformance", "fixtures", "data", "metadata-write-batch.json"),
     "video.composite.twin-takes": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-first.mp4"),
     "video.transform.flatten-360": os.path.join(ROOT, "conformance", "fixtures", "video", "room-360.mp4"),
     "video.restore.lock-background": os.path.join(ROOT, "conformance", "fixtures", "video", "background-wobble.mkv"),

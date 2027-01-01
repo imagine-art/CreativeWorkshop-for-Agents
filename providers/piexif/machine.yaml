@@ -23,8 +23,9 @@ bindings:
   - media.metadata.read@1
   - media.metadata.strip@1
   - media.metadata.write@1
+  - media.metadata.write-batch@1
 
-version: 0.1.11
+version: 0.1.12
 status: experimental
 license: Apache-2.0
 maintainers: []
