@@ -4648,6 +4648,17 @@ class HideAreasTests(unittest.TestCase):
         self.assertEqual(self.hide([], key="other")["error"]["data"]["code"], "video.no-areas-given")
 
 
+class SilenceMetadataTests(unittest.TestCase):
+    def test_silence_metadata(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tagged.wav")
+            for source, expected in (("sine=d=1", 0), ("anullsrc=d=1", 1)):
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", source,
+                                "-metadata", "comment=silence_start: 0", path], check=True)
+                result = adapter.audio_analyze_silence(path, {}, folder)
+                self.assertEqual(result["silences"]["props"]["count"], expected)
+
+
 class ColorLookTests(unittest.TestCase):
     """A reference look is reverse-engineered into a LUT and blueprint, and matched onto other footage."""
 

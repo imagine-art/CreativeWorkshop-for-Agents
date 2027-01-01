@@ -624,6 +624,8 @@ def audio_analyze_silence(inp, s, out_dir):
     silences = []
     cur_start = None
     for line in stderr.splitlines():
+        if not re.match(r"^\s*\[(?:Parsed_)?silencedetect(?:_\d+)? @ [^\]]+\]", line):
+            continue
         ms = re.search(r"silence_start:\s*([0-9.eE+-]+)", line)
         if ms:
             cur_start = float(ms.group(1))
