@@ -322,6 +322,23 @@ class ReplaceSurface(unittest.TestCase):
             with open(previous, "rb") as f:
                 self.assertEqual(f.read(), b"previous")
 
+    def test_a_stopped_encoder_is_named(self):
+        import surface
+        settings = {"corners": " ".join(f"{x},{y}" for x, y in self.truth[0]),
+                    "at": 0, "surroundings": 0.35, "match_light": False, "keep_in_front": False}
+        start = subprocess.Popen
+
+        def stopped(command, **more):
+            if more.get("stdin") != subprocess.PIPE:
+                return start(command, **more)
+            process = start([sys.executable, "-c", ""], **more)
+            process.wait()
+            return process
+
+        with tempfile.TemporaryDirectory() as out, patch.object(subprocess, "Popen", stopped):
+            with self.assertRaisesRegex(RuntimeError, "encoder stopped"):
+                surface.replace(self.silent, self.art, settings, out)
+
     def test_non_square_pixels_keep_their_shape_even_when_rotated(self):
         import surface
         wide = os.path.join(self.dir, "wide.mp4")

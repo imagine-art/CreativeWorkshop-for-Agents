@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import imageio_ffmpeg
 import numpy as np
@@ -166,6 +167,26 @@ class RemoveBackground(unittest.TestCase):
         self.assertEqual(self.cut_out(color="blue")["code"], "input.invalid")
         self.assertEqual(self.cut_out(picture=text)["code"], "input.invalid")
         self.assertEqual(self.cut_out(text)["code"], "input.unreadable")
+
+
+class Encoder(unittest.TestCase):
+    def test_a_stopped_encoder_is_named(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        import matting
+        shown = np.ones((SIZE[1], SIZE[0], 3), np.float32), np.ones((SIZE[1], SIZE[0], 1), np.float32)
+        start = subprocess.Popen
+
+        def stopped(command, **more):
+            if more.get("stdin") != subprocess.PIPE:
+                return start(command, **more)
+            process = start([sys.executable, "-c", ""], **more)
+            process.wait()
+            return process
+
+        with (tempfile.TemporaryDirectory() as out, mock.patch.object(subprocess, "Popen", stopped),
+              mock.patch.object(matting, "people", lambda clip: (pair for pair in [shown] * 3)),
+              self.assertRaisesRegex(RuntimeError, "encoder stopped")):
+            matting.cut_out(FACE, {"color": "", "transparent": "webm"}, out)
 
 
 if __name__ == "__main__":

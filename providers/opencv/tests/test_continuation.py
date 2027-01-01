@@ -2,10 +2,12 @@
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -98,6 +100,20 @@ class JoinContinuation(unittest.TestCase):
         np.testing.assert_array_equal(actual[:18], original)
         self.assertFalse(np.array_equal(actual[18], incoming[5]))
         np.testing.assert_array_equal(actual[24:], incoming[11:])
+
+    def test_a_stopped_encoder_is_named(self):
+        second = write(self.root / "following.mp4", self.source[18:])
+        start = subprocess.Popen
+
+        def stopped(command, **more):
+            if more.get("stdin") != subprocess.PIPE:
+                return start(command, **more)
+            process = start([sys.executable, "-c", ""], **more)
+            process.wait()
+            return process
+
+        with patch.object(subprocess, "Popen", stopped), self.assertRaisesRegex(Refused, "could not be encoded"):
+            self.join(second, sound="none")
 
     def test_pause_and_steady_motion(self):
         head = self.source[18:]

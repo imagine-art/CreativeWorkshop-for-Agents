@@ -281,10 +281,12 @@ def make(path, font, settings, out_dir):
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors)
         try:
             for plan in film.plans():
-                process.stdin.write(film.draw(plan))
+                picture = film.draw(plan)
+                try:
+                    process.stdin.write(picture)
+                except OSError:                     # ffmpeg stopped, and its log says why
+                    break
             process.stdin.close()
-        except BrokenPipeError:
-            pass                                    # ffmpeg stopped, and its log says why
         except BaseException:
             process.kill()
             raise

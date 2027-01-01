@@ -4536,6 +4536,23 @@ class HideAreasTests(unittest.TestCase):
                         self.assertGreater(self.contrast(frame, 0, 0.8, 1, 0.2), 180, n)
                         self.assertGreater(self.contrast(frame, 0.85, 0.4, 0.1, 0.2), 180, n)
 
+    def test_areas_of_a_very_small_video_are_hidden(self):
+        """Windows calls a closed pipe an invalid argument when small masks still wait in the buffer."""
+        small = os.path.join(self.tmp, "small.mp4")
+        subprocess.run([FFMPEG, "-y", "-i", self.video, "-vf", "scale=96:54", small], check=True, capture_output=True)
+        self.assertNotIn("error", self.hide([[[0, 0.3, 0.3, 0.3, 0.3]]], video=small))
+
+    def test_it_says_why_hiding_failed(self):
+        start = subprocess.Popen
+
+        def stopped(command, **more):
+            process = start([sys.executable, "-c", "raise SystemExit('no room on the disk')"], **more)
+            process.wait()
+            return process
+
+        with patch.object(subprocess, "Popen", stopped), self.assertRaisesRegex(RuntimeError, "no room on the disk"):
+            adapter._run_with_pictures([], [bytes(20000)], self.tmp, [], 0, 1)
+
     def test_an_area_stays_hidden_between_two_sightings(self):
         track = [[t, *self.moving(t)] for t in (0, 0.5, 1.0, 1.5, 1.9)]
         for n, frame in enumerate(self.frames([track], {"grow": 0.1})):

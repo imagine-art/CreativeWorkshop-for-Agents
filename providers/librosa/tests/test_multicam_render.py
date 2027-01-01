@@ -7,13 +7,14 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_multicam_clock import source
 from mic_sync import Stop
 from multicam import align_sources, invoke
-from multicam_media import FFMPEG, extract_archive, inspect
+from multicam_media import FFMPEG, extract_archive, inspect, render_picture
 
 
 SETTINGS = {"main_sound": "auto", "switch": "auto", "minimum_shot": 3,
@@ -95,6 +96,20 @@ class RenderTests(unittest.TestCase):
                 for name in ("take/a.mov", "__MACOSX/take/._a.mov", "take/._b.mov", ".DS_Store"):
                     zipped.writestr(name, b"x")
             self.assertEqual(list(extract_archive(root / "mac.zip", root)), ["take/a.mov"])
+
+    def test_it_says_why_the_picture_was_not_written(self):
+        start = subprocess.Popen
+
+        def stopped(command, **more):
+            process = start([sys.executable, "-c", "raise SystemExit('no room on the disk')"], **more)
+            process.wait()
+            return process
+
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(subprocess, "Popen", stopped):
+            for shape in ((160, 120), (48, 32)):        # small pictures wait in a buffer until the pipe is closed
+                with self.subTest(shape), self.assertRaisesRegex(Stop, "no room on the disk"):
+                    render_picture(Path(temporary) / "picture.mp4", {}, [{"frame": 0, "angle": [None, None]}], 0, 5,
+                                   Fraction(10), shape, ("unknown",) * 4)
 
     def test_a_restarted_camera_is_never_the_common_clock(self):
         def clip(name, seconds):

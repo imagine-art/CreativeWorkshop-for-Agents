@@ -198,7 +198,7 @@ def cut_out(path, settings, out_dir, picture=None):
                 with subprocess.Popen(args, stdin=subprocess.PIPE, stderr=log) as writer, closing(finished()) as pictures:
                     for frame in pictures:
                         writer.stdin.write(frame.tobytes())
-            except BrokenPipeError as exc:
+            except OSError as exc:          # a broken pipe, which Windows calls an invalid argument
                 raise RuntimeError("the video encoder stopped before the last frame") from exc
             if writer.returncode:
                 log.seek(0)

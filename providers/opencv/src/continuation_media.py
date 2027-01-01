@@ -200,7 +200,7 @@ def encode(clip, pictures, output):
                 proc.stdin.close()
                 if proc.wait():
                     raise broken("the joined picture could not be encoded")
-            except BrokenPipeError as exc:
+            except OSError as exc:          # a broken pipe, which Windows calls an invalid argument
                 raise broken("the joined picture could not be encoded") from exc
             finally:
                 if proc.poll() is None:

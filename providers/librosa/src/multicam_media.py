@@ -316,13 +316,15 @@ def render_picture(path, sources, cuts, start, count, fps, shape, color):
                              "time_seconds": float(media.stamps[source_frame])})
                     largest_error = max(largest_error, float(error))
                     panels.append(data)
-                encoded.stdin.write(join_panels(panels, panel_width, height) if is_pair else panels[0])
-        except BrokenPipeError:
-            pass
+                picture = join_panels(panels, panel_width, height) if is_pair else panels[0]
+                try:
+                    encoded.stdin.write(picture)
+                except OSError:             # FFmpeg stopped. On Windows this is an invalid argument and not a broken pipe.
+                    break
         finally:
             try:
                 encoded.stdin.close()
-            except BrokenPipeError:
+            except OSError:
                 pass
         if encoded.wait():
             errors.seek(0)

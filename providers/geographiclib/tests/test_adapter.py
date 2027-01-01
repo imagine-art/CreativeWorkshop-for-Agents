@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import imageio_ffmpeg
 import numpy as np
@@ -214,6 +215,21 @@ class Whole(Files):
         self.assertEqual(sorted(os.listdir(self.folder)), ["stops.txt", "travel-map.mp4"])
         with open(self.ask({**SMALL, "width": 481})["path"], "rb") as f:
             self.assertEqual(f.read(), first)
+
+    def test_it_says_why_the_video_was_not_written(self):
+        start = subprocess.Popen
+
+        def stopped(command, **more):
+            if more.get("stdin") != subprocess.PIPE:
+                return start(command, **more)
+            process = start([sys.executable, "-c", "raise SystemExit('no room on the disk')"], **more)
+            process.wait()
+            return process
+
+        with mock.patch.object(subprocess, "Popen", stopped), self.assertRaises(Stop) as caught:
+            film.make(self.list("Lahore\nParis"), None, SMALL, self.folder)
+        self.assertEqual(caught.exception.code, "video.not-written")
+        self.assertIn("no room on the disk", str(caught.exception))
 
 
 if __name__ == "__main__":

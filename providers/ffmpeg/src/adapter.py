@@ -1700,7 +1700,7 @@ def _run_with_pictures(args, pictures, out_dir, coverage, offset, ticks):
             for picture in pictures:
                 try:
                     proc.stdin.write(picture)
-                except BrokenPipeError:   # FFmpeg stopped consuming masks. Check its exit status below.
+                except OSError:   # FFmpeg stopped consuming masks. Check its exit status below.
                     break
         except BaseException:
             proc.kill()
@@ -1708,7 +1708,7 @@ def _run_with_pictures(args, pictures, out_dir, coverage, offset, ticks):
         finally:
             try:
                 proc.stdin.close()
-            except BrokenPipeError:
+            except OSError:       # On Windows a closed pipe is often an invalid argument and not a broken pipe.
                 pass
             finally:
                 code = proc.wait()
