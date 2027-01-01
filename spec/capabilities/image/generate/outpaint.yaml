@@ -1,0 +1,17 @@
+capability: image.generate.outpaint
+version: 1.0.0
+summary: "Extend a picture beyond its edges: show more of the scene around a photo or drawing, to zoom out or to turn a square photo into a wide banner. The picture itself stays as it is, and only the new area is made up."
+inputs:
+  image: { type: Image, primary: true, description: "the picture to extend" }
+outputs:
+  image: { type: Image, primary: true, description: "the larger picture, as a PNG that is marked as edited by AI" }
+settings:
+  left:        { type: integer, minimum: 0, maximum: 200, default: 25, description: "how much to add on the left, as a percentage of the picture's width" }
+  right:       { type: integer, minimum: 0, maximum: 200, default: 25, description: "how much to add on the right, as a percentage of the picture's width" }
+  top:         { type: integer, minimum: 0, maximum: 200, default: 25, description: "how much to add at the top, as a percentage of the picture's height" }
+  bottom:      { type: integer, minimum: 0, maximum: 200, default: 25, description: "how much to add at the bottom, as a percentage of the picture's height" }
+  aspect:      { type: string, default: "", description: "the proportions of the result, such as 16:9 or 1:1; the picture is then extended evenly on two sides to reach them, and the four settings above are not used" }
+  description: { type: string, default: "", maxLength: 4000, description: "what the new area should show, if you want to say; by default it continues the scene" }
+  quality:     { type: string, enum: [quick, fine], default: quick, description: "fine takes about twice as long and gets more details right" }
+  seed:        { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: "another number gives another version of the new area" }
+deterministic: true

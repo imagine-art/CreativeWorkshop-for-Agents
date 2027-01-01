@@ -1,0 +1,13 @@
+capability: image.generate.edit
+version: 1.0.0
+summary: "Edit a picture with words: change a photo or drawing from a plain instruction, such as make it night, turn the car red or remove the cup."
+inputs:
+  image: { type: Image, primary: true, description: "the picture to change" }
+outputs:
+  image: { type: Image, primary: true, description: "the changed picture, as a PNG that is marked as edited by AI" }
+settings:
+  instruction: { type: string, default: "Draw it as a watercolor painting", minLength: 1, maxLength: 4000, description: "what should change, and what should stay, in a sentence or two" }
+  longest: { type: integer, minimum: 256, maximum: 1536, default: 768, description: "the longer side of the result in pixels; the picture is never made larger, and comes out with at most about a million pixels" }
+  quality: { type: string, enum: [quick, fine], default: quick, description: "fine takes about twice as long and gets more details right" }
+  seed:    { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: "another number gives another version of the same change" }
+deterministic: true

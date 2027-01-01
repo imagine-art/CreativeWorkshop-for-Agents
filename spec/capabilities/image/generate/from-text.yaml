@@ -1,0 +1,13 @@
+capability: image.generate.from-text
+version: 1.0.0
+summary: "Text to image: make a picture from a description. An AI image generator for photos, illustrations, paintings and any other image, from a few sentences."
+inputs:
+  text: { type: Text, primary: true, description: "what the picture shows, in full sentences: subject, place, light and style" }
+outputs:
+  image: { type: Image, primary: true, description: "the picture, as a PNG that is marked as made by AI" }
+settings:
+  width:   { type: integer, minimum: 256, maximum: 1536, default: 512, description: "in pixels; a larger picture takes longer" }
+  height:  { type: integer, minimum: 256, maximum: 1536, default: 512, description: "in pixels; a larger picture takes longer" }
+  quality: { type: string, enum: [quick, fine], default: quick, description: "fine takes about twice as long and gets more details right" }
+  seed:    { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: "another number gives another picture of the same description" }
+deterministic: true
