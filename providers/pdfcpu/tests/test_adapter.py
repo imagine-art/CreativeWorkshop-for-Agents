@@ -11,6 +11,7 @@ import unittest
 import zipfile
 
 import pikepdf
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -788,6 +789,25 @@ class PdfcpuTests(unittest.TestCase):
             self.assertEqual(json.loads(archive.read("manifest.json"))["files"], names)
         self.assertEqual(len(names), 1)
         self.assertTrue(names[0].startswith("page_1_"), names)
+
+    def test_extracted_pictures_stay_see_through(self):
+        path = os.path.join(self.tmp, "clear.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(100, 100))
+            mask = pdf.make_stream(bytes([0, 255, 128, 255]), Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                   Width=2, Height=2, BitsPerComponent=8, ColorSpace=pikepdf.Name.DeviceGray)
+            picture = pdf.make_stream(bytes([200, 30, 30] * 4), Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                      Width=2, Height=2, BitsPerComponent=8, ColorSpace=pikepdf.Name.DeviceRGB, SMask=mask)
+            page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=picture))
+            page.Contents = pdf.make_stream(b"q 100 0 0 100 0 0 cm /Im0 Do Q")
+            pdf.save(path)
+        res = self.invoke("document.extract.images@1", path)
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+            name = next(name for name in archive.namelist() if name != "manifest.json")
+            with Image.open(io.BytesIO(archive.read(name))) as image:
+                self.assertEqual(image.mode, "RGBA")
+                self.assertEqual(list(image.getchannel("A").getdata()), [0, 255, 128, 255])
+                self.assertEqual(image.getpixel((1, 0))[:3], (200, 30, 30))
 
     def test_extract_images_outside_document_fails(self):
         res = self.invoke("document.extract.images@1", settings={"pages": "9"})

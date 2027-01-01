@@ -10,6 +10,7 @@ import tempfile
 import zipfile
 
 import pikepdf
+from PIL import Image
 
 PROVIDER = "pdfcpu"
 
@@ -694,6 +695,45 @@ def pdf_split(inp, s, out_dir):
                                   "bytes": os.path.getsize(out)}}}
 
 
+def _pictures(resources, seen):
+    """The pictures that a page draws, also from inside its forms, each with its name."""
+    for name, thing in (resources.get("/XObject", {}) if resources is not None else {}).items():
+        if thing.objgen in seen:
+            continue
+        seen.add(thing.objgen)
+        if thing.get("/Subtype") == pikepdf.Name.Image:
+            yield str(name)[1:], thing
+        elif thing.get("/Subtype") == pikepdf.Name.Form:
+            yield from _pictures(thing.get("/Resources"), seen)
+
+
+def _restore_transparency(source, stage):
+    """pdfcpu writes a picture without its soft mask, so its see-through parts turn up in some solid colour."""
+    with pikepdf.open(source) as pdf:
+        for number, page in enumerate(pdf.pages, 1):
+            for name, picture in _pictures(page.resources, set()):
+                mask = picture.get("/SMask")
+                if mask is None:
+                    continue
+                pattern = re.compile(rf"_{number}_{re.escape(name)}\.(png|jpg|tif)$")
+                found = [file for file in os.listdir(stage) if pattern.search(file)]
+                if len(found) != 1:
+                    continue
+                path = os.path.join(stage, found[0])
+                try:
+                    see_through = pikepdf.PdfImage(mask).as_pil_image().convert("L")
+                    with Image.open(path) as image:
+                        if image.mode not in ("L", "P", "RGB"):      # PNG has no transparent CMYK
+                            continue
+                        whole = image.convert("LA" if image.mode == "L" else "RGBA")
+                    whole.putalpha(see_through.resize(whole.size))
+                except (pikepdf.PdfError, pikepdf.models.image.UnsupportedImageTypeError, OSError, ValueError,
+                        NotImplementedError):
+                    continue        # a mask that cannot be read: the picture is still worth having
+                os.remove(path)
+                whole.save(os.path.splitext(path)[0] + ".png")
+
+
 def extract_images(inp, s, out_dir):
     pages = _pages(s.get("pages"))
     if pages:
@@ -705,6 +745,7 @@ def extract_images(inp, s, out_dir):
             args += ["--pages", pages]
         args += ["--", inp, stage]
         _run(args, out_dir)
+        _restore_transparency(inp, stage)
         out = os.path.join(out_dir, "extracted-images.zip")
         files = _pack_zip(stage, out, inp, {"pages": pages or "all"})
     finally:
