@@ -27,6 +27,7 @@ import animatic  # noqa: E402
 import areas as hiding  # noqa: E402
 import bleep as bleeps  # noqa: E402
 import camera  # noqa: E402
+import metronome as metronome_mod  # noqa: E402
 import color_look  # noqa: E402
 import color_scopes  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
@@ -1023,6 +1024,10 @@ def audio_restore_denoise(inp, s, out_dir):
     late = 2 * (_probe(inp)["sample_rate"] // 80)  # samples: afftdn works in windows and lets the sound out this much later
     af = f"apad=pad_len={late},afftdn=nr={nr}:nf={nf},atrim=start_sample={late},asetpts=PTS-STARTPTS"
     return {"audio": _audio_filter(inp, af, out_dir)}
+
+
+def audio_generate_metronome(inp, s, out_dir):
+    return metronome_mod.metronome(sys.modules[__name__], inp, s, out_dir)
 
 
 def audio_synthesize_tone(spec_path, s, out_dir):
@@ -5652,6 +5657,7 @@ HANDLERS = {
     "audio.format.channels": ("audio", audio_format_channels),
     "audio.format.convert": ("audio", audio_format_convert),
     "audio.format.resample": ("audio", audio_format_resample),
+    "audio.generate.metronome": ("spec", audio_generate_metronome),
     "audio.master.compress": ("audio", audio_master_compress),
     "audio.master.eq": ("audio", audio_master_eq),
     "audio.master.limit": ("audio", audio_master_limit),

@@ -53,6 +53,7 @@ bindings:
   - audio.format.channels@1
   - audio.format.convert@1
   - audio.format.resample@1
+  - audio.generate.metronome@1
   - audio.master.compress@1
   - audio.master.eq@1
   - audio.master.limit@1
