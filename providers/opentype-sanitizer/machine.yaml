@@ -1,0 +1,27 @@
+machine: opentype-sanitizer
+kind: provider
+implements: provider-protocol@1
+summary: The check that Chrome, Edge and Firefox run on every web font before they load it.
+
+upstream:
+  repo: https://github.com/khaledhosny/ots
+  package: pypi:opentype-sanitizer
+  license: BSD-3-Clause
+  version: "9.2.0"
+  forms: [cli, library]
+integration: cli
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+
+bindings:
+  - font.validate.web-safe@1
+
+entry: src/adapter.py
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

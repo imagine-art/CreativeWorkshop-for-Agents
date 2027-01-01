@@ -1,0 +1,9 @@
+capability: font.validate.web-safe
+version: 1.0.0
+summary: Check whether Chrome, Edge and Firefox would load a font as a web font, and say what is wrong if not.
+inputs:
+  font: { type: Font, primary: true, description: "the font file you would put on the website" }
+outputs:
+  report: { type: Data, primary: true, description: "accepted or not, a summary in plain words, and the problems and warnings by font table" }
+settings: {}
+deterministic: true

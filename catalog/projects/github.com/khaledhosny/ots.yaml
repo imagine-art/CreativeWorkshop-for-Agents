@@ -15,7 +15,7 @@ activity:
   last_push: '2026-11-18'
   latest_release: v9.3.0
   archived: false
-status: triaged
-could_add:
+status: integrated
+selected_for:
 - font.validate.web-safe
-notes: 'vector-design-font: Checks fonts the way browsers do; candidate for a later font.validate.web-safe.'
+notes: 'vector-design-font: Checks fonts the way Chrome, Edge and Firefox do.'
