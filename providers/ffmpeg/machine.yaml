@@ -85,6 +85,7 @@ bindings:
   - video.color.match-look@1
   - video.color.spotlight@1
   - video.color.apply-lut@1
+  - video.color.hdr-to-sdr@1
   - video.composite.overlay@1
   - video.composite.green-screen@1
   - video.composite.before-after@1
@@ -140,7 +141,7 @@ bindings:
   - video.transform.scale@1
   - video.transition.crossfade@1
 
-version: 0.12.6
+version: 0.13.0
 status: experimental
 license: Apache-2.0
 maintainers: []

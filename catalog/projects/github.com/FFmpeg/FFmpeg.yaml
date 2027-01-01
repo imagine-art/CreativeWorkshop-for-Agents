@@ -59,6 +59,7 @@ selected_for:
 - video.audio.replace
 - video.color.adjust
 - video.color.apply-lut
+- video.color.hdr-to-sdr
 - video.composite.overlay
 - video.composite.stack
 - video.composite.text-overlay

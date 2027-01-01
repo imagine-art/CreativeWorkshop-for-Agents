@@ -40,6 +40,7 @@ import camera_move  # noqa: E402
 import slideshow  # noqa: E402
 import chart_race  # noqa: E402
 import frame_screen  # noqa: E402
+import hdr_to_sdr  # noqa: E402
 import fit_size  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import subtitle_sync  # noqa: E402
@@ -283,6 +284,40 @@ class FrameScreenPlanTests(unittest.TestCase):
         for bad in ("red", "#123456,#123456,#123456", ""):
             with self.assertRaises(ValueError):
                 frame_screen.colours(bad)
+
+
+class HdrToSdrPlanTests(unittest.TestCase):
+    def test_the_hdr_format_is_named(self):
+        self.assertEqual(hdr_to_sdr.kind("yuv420p10le(tv, bt2020nc/bt2020/smpte2084)"), "hdr10")
+        self.assertEqual(hdr_to_sdr.kind("yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67)"), "hlg")
+        self.assertIsNone(hdr_to_sdr.kind("yuv420p(tv, bt709)"))
+
+    def test_the_peak_comes_from_the_content_first_and_nonsense_is_ignored(self):
+        screen = "Mastering Display Metadata, has_luminance:1 min_luminance=0.000100, max_luminance=4000.000000"
+        self.assertEqual(hdr_to_sdr.peak_nits(screen + "\nContent Light Level Metadata, MaxCLL=600, MaxFALL=200"), 600)
+        self.assertEqual(hdr_to_sdr.peak_nits(screen + "\nMaxCLL=0, MaxFALL=0"), 4000)
+        self.assertIsNone(hdr_to_sdr.peak_nits("Video: h264"))
+
+    def test_only_the_selected_video_supplies_hdr_metadata(self):
+        picture = "  Stream #0:1: Video: hevc"
+        text = ("  Stream #0:0: Video: mjpeg (attached pic)\n    Side data:\n      Content light level metadata: MaxCLL=200\n"
+                + picture + "\n    Metadata:\n      title : MaxCLL=400\n    Side data:\n"
+                "      Mastering display metadata: max_luminance=1200.000000\n"
+                "      DOVI configuration record: version: 1.0, profile: 5, level: 6\n"
+                "  Stream #0:2: Video: hevc\n    Side data:\n      Content light level metadata: MaxCLL=800\n")
+        data = hdr_to_sdr.picture_metadata(text, picture)
+        self.assertEqual(hdr_to_sdr.peak_nits(data), 1200)
+        self.assertTrue(hdr_to_sdr.dolby_vision_only(data))
+
+    def test_only_dolby_vision_profile_5_is_refused(self):
+        self.assertTrue(hdr_to_sdr.dolby_vision_only("DOVI configuration record: version: 1.0, profile: 5, level: 6"))
+        self.assertFalse(hdr_to_sdr.dolby_vision_only("DOVI configuration record: version: 1.0, profile: 8, level: 6"))
+
+    def test_the_filters_follow_the_settings(self):
+        look = hdr_to_sdr.chain("(tv, unknown/unknown/smpte2084)", "soft", 600, 1.2)
+        for part in ("setparams=colorspace=bt2020nc", "tonemap=reinhard:desat=0:peak=6", "eq=saturation=1.2"):
+            self.assertIn(part, look)
+        self.assertNotIn("eq=", hdr_to_sdr.chain("", "natural", 1000, 1))
 
 
 class FitSizePlanTests(unittest.TestCase):
@@ -1881,6 +1916,87 @@ class FFmpegAdapterTests(unittest.TestCase):
                                ({"zooms": [{"at": 30}]}, "video.bad-zooms")):
             res = self.invoke("video.effects.frame-screen@1", "video", video, settings)
             self.assertEqual(res["error"]["data"]["code"], code, res)
+
+    def hdr_clip(self, transfer="smpte2084", light=None):
+        path = os.path.join(self.tmp, f"hdr-{transfer}-{light}.mp4")
+        codec = ["-c:v", "libx265", "-x265-params", f"max-cll={light},100:log-level=error"] if light else []
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=0x909090:size=160x120:rate=15:duration=1,format=yuv420p10le,setparams="
+                        f"color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc",
+                        "-f", "lavfi", "-i", "sine=duration=1"] + codec + [path], check=True, capture_output=True)
+        return path
+
+    def hdr_to_sdr(self, video, settings=None):
+        return self.invoke("video.color.hdr-to-sdr@1", "video", video, settings or {})
+
+    def test_hdr_to_sdr_writes_an_ordinary_video_with_its_sound(self):
+        for transfer, name in (("smpte2084", "hdr10"), ("arib-std-b67", "hlg")):
+            res = self.hdr_to_sdr(self.hdr_clip(transfer))
+            self.assertIn("result", res, res)
+            out = res["result"]["outputs"]["video"]
+            self.assertEqual((out["props"]["source_format"], out["props"]["peak_nits"]), (name, 1000))
+            self.assertEqual((out["props"]["width"], out["props"]["height"]), (160, 120))
+            self.assertTrue(out["props"]["has_audio"])
+            text = subprocess.run([FFMPEG, "-hide_banner", "-i", out["path"]], capture_output=True, text=True).stderr
+            self.assertIn("bt709", text)
+            self.assertNotIn(transfer, text)
+
+    def test_hdr_to_sdr_keeps_two_sound_tracks_and_a_caption(self):
+        caption = os.path.join(self.tmp, "caption.srt")
+        with open(caption, "w", encoding="utf-8") as f:
+            f.write("1\n00:00:00,000 --> 00:00:00,700\nHello\n")
+        source = os.path.join(self.tmp, "tracks.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.hdr_clip(), "-i", caption,
+                        "-map", "0:v", "-map", "0:a", "-map", "0:a", "-map", "1:s",
+                        "-c", "copy", "-c:s", "mov_text", source], check=True, capture_output=True)
+        video = self.hdr_to_sdr(source)["result"]["outputs"]["video"]
+        text = subprocess.run([FFMPEG, "-hide_banner", "-i", video["path"]], capture_output=True, text=True).stderr
+        self.assertEqual(text.count("Audio:"), 2)
+        self.assertIn("Subtitle: mov_text", text)
+
+    def test_hdr_to_sdr_ignores_the_word_video_in_a_title(self):
+        source = os.path.join(self.tmp, "title.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.hdr_clip(), "-c", "copy",
+                        "-metadata", "title=My Video: vacation", source], check=True, capture_output=True)
+        self.assertIn("result", self.hdr_to_sdr(source))
+
+    def test_hdr_to_sdr_ignores_brightness_and_dolby_vision_claims_in_titles(self):
+        video = self.hdr_clip(light=600)
+        for title in ("MaxCLL=200", "DOVI configuration record: profile: 5"):
+            with self.subTest(title):
+                source = os.path.join(self.tmp, "named.mp4")
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-i", video, "-c", "copy",
+                                "-metadata", "title=" + title, source], check=True, capture_output=True)
+                result = self.hdr_to_sdr(source)
+                self.assertIn("result", result)
+                self.assertEqual(result["result"]["outputs"]["video"]["props"]["peak_nits"], 600)
+
+    def test_hdr_to_sdr_reads_the_peak_from_the_file_and_lets_you_set_it(self):
+        video = self.hdr_clip(light=600)
+        self.assertEqual(self.hdr_to_sdr(video)["result"]["outputs"]["video"]["props"]["peak_nits"], 600)
+        res = self.hdr_to_sdr(video, {"peak_nits": 2000})
+        self.assertEqual(res["result"]["outputs"]["video"]["props"]["peak_nits"], 2000)
+
+    def test_hdr_to_sdr_looks_differ(self):
+        video = self.hdr_clip()
+        colours = {self.screen_pixel(self.hdr_to_sdr(video, {"look": look})["result"]["outputs"]["video"]["path"],
+                                     0, (80, 60)) for look in ("natural", "bright", "soft")}
+        self.assertEqual(len(colours), 3, colours)
+
+    def test_hdr_to_sdr_trims_an_odd_side(self):
+        path = os.path.join(self.tmp, "odd.mov")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=gray:size=161x121:rate=15:duration=1,format=yuv444p10le,setparams="
+                        "color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+                        "-c:v", "libx265", "-x265-params", "log-level=error", path], check=True, capture_output=True)
+        res = self.hdr_to_sdr(path)
+        self.assertIn("result", res, res)
+        props = res["result"]["outputs"]["video"]["props"]
+        self.assertEqual((props["width"], props["height"]), (160, 120))
+
+    def test_hdr_to_sdr_refuses_an_ordinary_video(self):
+        res = self.hdr_to_sdr(self.screen_recording())
+        self.assertEqual(res["error"]["data"]["code"], "video.not-hdr", res)
 
     def fit_clip(self, name="fit.mkv", size="640x360", extra=()):
         path = os.path.join(self.tmp, name)
