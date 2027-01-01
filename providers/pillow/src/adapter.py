@@ -1835,7 +1835,7 @@ def animated_color_adjust(inp_path, s, output_dir):
     frames, durations = [], []
     with _reading(inp_path) as im:
         src_fmt = (im.format or "").lower()
-        fmt = "webp" if src_fmt == "webp" else "gif"
+        fmt = src_fmt if src_fmt in ("webp", "png") else "gif"    # an animated PNG has colours a GIF cannot hold
         loop = im.info.get("loop")  # a GIF without a loop count plays once, and 0 would repeat it forever
         for source in _playback_frames(im, 0):
             rgba = _to_8bit(ImageOps.exif_transpose(source)).convert("RGBA")
@@ -1854,6 +1854,9 @@ def animated_color_adjust(inp_path, s, output_dir):
             webp_opts["background"] = (0, 0, 0, 0)
             webp_opts["kmax"] = 1
         frames[0].save(out, format="WEBP", **webp_opts)
+    elif fmt == "png":
+        frames[0].save(out, format="PNG", save_all=True, append_images=frames[1:], duration=durations,
+                       loop=1 if loop is None else loop)
     else:
         options = {"optimize": True}
         if transparent:
