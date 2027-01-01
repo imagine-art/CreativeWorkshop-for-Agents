@@ -1,0 +1,48 @@
+machine: mediapipe
+kind: provider
+implements: provider-protocol@1
+summary: Map faces and read body poses in photos with Google's MediaPipe on the CPU.
+
+upstream:
+  repo: https://github.com/google-ai-edge/mediapipe
+  package: pypi:mediapipe
+  version: "0.10.18"
+  license: Apache-2.0
+  forms: [library]
+  also:
+    - repo: https://github.com/ShiqiYu/libfacedetection
+      version: YuNet 2023mar weights
+      license: MIT
+integration: library
+
+# 0.10.18 on purpose. Later releases (checked: 1.5.0) contain a usage-log address, which "network: none" rules out,
+# need graphics libraries that servers do not have, and have no build for Macs with Intel processors.
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: yunet.onnx                      # as published by the OpenCV model zoo
+      url: https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx
+      sha256: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+    - path: face_landmarker.task
+      url: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+      sha256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+    - path: pose_landmarker.task
+      url: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task
+      sha256: 64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b
+    - path: person_finder.tflite
+      url: https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float32/1/efficientdet_lite2.tflite
+      sha256: ad2abbf2b4e10585e15176fd7b5ef03c28dda959ae26fc142549fdd1814db91d
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.face-landmarks@1
+  - image.analyze.pose@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

@@ -1,0 +1,10 @@
+capability: image.analyze.face-landmarks
+version: 1.0.0
+summary: Map every face in a photo in detail, with 478 points along the eyes, brows, lips and outline, and its expression.
+inputs:
+  image: { type: Image, primary: true, description: "photo with any number of faces" }
+outputs:
+  faces: { type: Data, primary: true, description: "JSON with every face from left to right: its box [x, y, width, height], 478 landmarks [x, y, depth] and its expression, such as jawOpen or mouthSmileLeft, from 0 to 1. Everything is in pixels of the upright picture; a smaller depth is nearer. parts lists which landmarks draw each eye, brow, iris, the lips and the outline. Left and right are the person's own. A face turned too far away to map is left out, and count is 0 when there is none." }
+settings:
+  confidence: { type: number, minimum: 0.1, maximum: 0.99, default: 0.7, description: "how sure to be that something is a face; lower finds more and makes more mistakes" }
+deterministic: true

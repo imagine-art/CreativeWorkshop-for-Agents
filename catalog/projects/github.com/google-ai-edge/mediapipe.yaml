@@ -16,9 +16,8 @@ activity:
   last_push: '2026-12-18'
   latest_release: v1.4.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
-- image.analyze.detect-faces
 - image.analyze.face-landmarks
 - image.analyze.pose
 could_add:

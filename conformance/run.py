@@ -107,6 +107,8 @@ CAPABILITY_FIXTURES = {
     "video.segment.remove-background": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.effects.text-behind-subject": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.transform.reframe-smart": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
+    "image.analyze.face-landmarks": os.path.join(ROOT, "conformance", "fixtures", "image", "astronaut.jpg"),
+    "image.analyze.pose": os.path.join(ROOT, "conformance", "fixtures", "image", "astronaut.jpg"),
     "image.analyze.text": os.path.join(ROOT, "conformance", "fixtures", "image", "text-sample.png"),
     "image.animated.optimize": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
     "image.animated.extract-frames": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),

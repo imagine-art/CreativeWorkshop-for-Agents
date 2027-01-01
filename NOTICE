@@ -50,3 +50,10 @@ OpenCV model zoo the first time it is used, checked by SHA-256 and never stored 
 
 Test face: conformance/fixtures/video/face.mp4 shows a small copy of NASA's portrait of astronaut
 Eileen Collins, a public-domain work of the United States government. NASA does not endorse this project.
+
+Face mapping and body poses (image.analyze.face-landmarks and image.analyze.pose) download Google's Face Landmarker,
+Pose Landmarker and EfficientDet-Lite2 models (Apache-2.0) and YuNet by Shiqi Yu and contributors (MIT) the first
+time one of them is used. All are checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
+
+Test portrait: conformance/fixtures/image/astronaut.jpg is a small copy of NASA's portrait of astronaut
+Eileen Collins, a public-domain work of the United States government. NASA does not endorse this project.
