@@ -173,6 +173,13 @@ class TestMarkitdownAdapter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "column"):
             self.convert(path, "json")
 
+    def test_rtf_is_refused_instead_of_shown_as_code(self):
+        path = os.path.join(self.tmp.name, "letter.rtf")
+        with open(path, "w", encoding="ascii") as f:
+            f.write(r"{\rtf1\ansi Hello\par}")
+        with self.assertRaisesRegex(ValueError, "document.convert.markup"):
+            adapter._extract_markdown(path)
+
     def test_header_only_table_exports_no_json_rows(self):
         path = os.path.join(self.tmp.name, "header.csv")
         with open(path, "w", encoding="utf-8") as f:

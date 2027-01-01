@@ -613,6 +613,9 @@ def _pdf_markdown(path):
 
 def _extract_markdown(src):
     ext = os.path.splitext(src)[1].lower().lstrip(".")
+    if ext == "rtf":        # else its formatting codes come out as the text
+        raise ValueError("RTF cannot be read here: first make it Markdown with "
+                         "bin/cw run document.convert.markup file.rtf --format md")
     if ext == "xlsx":
         return _xlsx_to_markdown(src)
     if ext in ("md", "markdown"):
