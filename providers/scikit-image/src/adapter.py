@@ -541,6 +541,10 @@ def _plate_strip(a, b, c, tolerance):
     return np.where(exact_pair[..., None], center, total / count[..., None])
 
 
+class SingleFrameRequired(ValueError):
+    """A still-image operation would discard other frames, pages or views."""
+
+
 def _several_frames(image):
     """Whether using only the first picture would lose a frame, a page or a view.
 
@@ -685,6 +689,16 @@ def invoke(params):
     if cap not in HANDLERS:
         raise LookupError(cap)
     first = "palette" if cap == "material.generate.procedural" else "image"
+    # Measurements deliberately read the first picture. Clean-plate already checks its three
+    # moments, and procedural material generation takes a palette rather than an image.
+    if cap not in ("image.analyze.compare", "image.analyze.sharpness",
+                   "image.composite.clean-plate", "material.generate.procedural"):
+        # Check every input, including references and artwork, before a handler writes anything.
+        for name, item in params["inputs"].items():
+            with Image.open(item["path"]) as im:
+                if _several_frames(im):
+                    raise SingleFrameRequired(
+                        f"This operation requires a single-frame image for {name!r} to avoid losing pages, frames or views")
     others = {name: item["path"] for name, item in params["inputs"].items() if name != first}
     return {"outputs": HANDLERS[cap](params["inputs"][first]["path"],
                                      params.get("settings") or {}, params["output_dir"], **others)}
@@ -718,6 +732,8 @@ def main():
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"scikit-image does not implement {exc}", "check machine.yaml bindings")
+        except SingleFrameRequired as exc:
+            resp = _error(rid, "provider.failed", str(exc), "choose one still frame, page or view for the indicated input")
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid image")
         sys.stdout.write(json.dumps(resp) + "\n")

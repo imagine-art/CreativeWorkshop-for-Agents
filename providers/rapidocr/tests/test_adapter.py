@@ -33,6 +33,47 @@ class TestRapidOcrAdapter(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_contrast_is_separate_from_recognition_confidence(self):
+        image = Image.new("RGB", (100, 60), "white")
+        draw = ImageDraw.Draw(image)
+        boxes = []
+        for top, shade in ((0, 0), (20, 235), (40, 200)):
+            draw.rectangle((5, top + 4, 60, top + 12), fill=(shade,) * 3)
+            boxes.append([[0, top], [100, top], [100, top + 20], [0, top + 20]])
+        image.save(self.img)
+        params = {"capability": "image.analyze.text@1", "inputs": {"image": {"path": self.img}},
+                  "settings": {}, "output_dir": self.tmp.name}
+        result = [(box, label, 0.99) for box, label in zip(boxes, ("Dark", "Faint", "Grey"))]
+        with mock.patch.object(adapter, "_engine") as engine:
+            engine.return_value.return_value = (result, None)
+            path = adapter.invoke(params)["outputs"]["result"]["path"]
+            with open(path, encoding="utf-8") as stream:
+                data = json.load(stream)
+            self.assertEqual([line["confidence"] for line in data["lines"]], [0.99] * 3)
+            self.assertEqual([line["contrast"] for line in data["lines"]], [21.0, 1.19, 1.67])
+            params["settings"]["format"] = "txt"
+            with open(adapter.invoke(params)["outputs"]["result"]["path"], encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), "Dark\nFaint\nGrey\n")
+
+    def test_contrast_uses_the_polygon_and_visible_pixels(self):
+        image = Image.new("RGBA", (100, 100), "white")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 20, 20), fill="black")
+        draw.rectangle((40, 40, 60, 60), fill=(0, 0, 0, 0))
+        box = [[50, 0], [100, 50], [50, 100], [0, 50]]
+        self.assertEqual(adapter._contrast(image, box), 1.0)
+        draw.rectangle((40, 40, 60, 60), fill="black")
+        self.assertEqual(adapter._contrast(image, box), 21.0)
+        self.assertIsNone(adapter._contrast(image, [[-10, 0], [-1, 0], [-1, 10], [-10, 10]]))
+
+    def test_contrast_ignores_isolated_noise_and_handles_inverted_text(self):
+        image = Image.new("L", (100, 100), 0)
+        box = [[-2, 0], [100, 0], [100, 102], [-2, 102]]
+        image.putpixel((5, 5), 255)
+        self.assertEqual(adapter._contrast(image, box), 1.0)
+        ImageDraw.Draw(image).rectangle((20, 20, 80, 80), fill=255)
+        self.assertEqual(adapter._contrast(image, box), 21.0)
+
     def test_image_ocr_and_searchable_pdf(self):
         out_dir = os.path.join(self.tmp.name, "out")
         os.makedirs(out_dir)
@@ -47,6 +88,7 @@ class TestRapidOcrAdapter(unittest.TestCase):
             data = json.load(f)
         self.assertIn("HELLO", data["text"].upper())
         self.assertGreaterEqual(data["line_count"], 1)
+        self.assertGreater(max(line["contrast"] for line in data["lines"]), 10)
 
         r2 = adapter.invoke({
             "capability": "document.ocr.searchable-pdf@1",
