@@ -10,6 +10,7 @@ import trimesh
 
 MOST_PIECES = 200       # boxes to cut into; more is a wrong unit, not a model to glue together
 WALL = 1.2              # millimetres that stay around a hole
+TOUCH = 1e-3            # millimetres to either side of a cut, to see what is there
 TRIES = 60              # places to try for each peg
 STAMP = (2020, 1, 1, 0, 0, 0)
 ROUND = 48              # corners of a peg
@@ -90,12 +91,15 @@ def _drill(solid, low, size, counts, s):
         turned, mine = _turned(solid, axis), [_turned(hole, axis) for hole in holes]
         for cut in range(1, counts[axis]):
             level = low[axis] + cut * step[axis]
-            whole = turned.slice(level)
+            # Only where both sides meet: a part that merely ends at the cut has nothing to join.
+            whole = turned.slice(level - TOUCH) ^ turned.slice(level + TOUCH)
             for m in range(counts[across[0]]):
                 for n in range(counts[across[1]]):
                     corner = low[across] + np.array([m, n]) * step[across]
                     cell = manifold3d.CrossSection.square(tuple(step[across])).translate(tuple(corner))
                     for face in (whole ^ cell).decompose():
+                        if face.area() < 0.01:          # square millimetres: an edge, not a face
+                            continue
                         places = [] if half < radius else _places(turned, face, level, radius + gap, half + gap, mine)
                         bare += not places
                         for place in places:

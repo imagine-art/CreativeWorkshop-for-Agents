@@ -103,6 +103,21 @@ class SplitToFitTests(unittest.TestCase):
         self.assertEqual(self.split(plate, peg_size=2)[2]["pegs"], 2)
         self.assertNotIn("warnings", self.split(plate, pegs=False)[2])
 
+    def test_parts_that_only_end_at_a_cut_are_no_joint(self):
+        def two(away, thick=25):
+            return trimesh.util.concatenate([trimesh.creation.box((150, 75, thick)),
+                                             trimesh.creation.box((150, 75, thick)).apply_translation((150, away, 0))])
+        for away in (85, 75.05):        # 10 mm apart, and almost edge to edge
+            files, listed, props = self.split(two(away))
+            self.assertEqual((len(files), props["pegs"], listed["cut_faces_without_pegs"]), (2, 0, 0))
+            self.assertNotIn("warnings", props)
+        # Joined by an overlap of 30 mm: pegs go into the part that both sides share.
+        step = trimesh.boolean.union([trimesh.creation.box((152, 75, 25)).apply_translation((1, 0, 0)),
+                                      trimesh.creation.box((152, 75, 25)).apply_translation((149, 45, 0))], engine="manifold")
+        files, listed, props = self.split(step)
+        holes = self.holes(step, files, listed)
+        self.assertEqual((len(holes), props["pegs"], listed["cut_faces_without_pegs"]), (2, 2, 0))
+
     def test_pegs_are_no_higher_than_the_printer(self):
         files, _, props = self.split(trimesh.creation.box((300, 100, 20)), bed_height=20, peg_size=8)
         self.assertEqual(props["pegs"], 2)
