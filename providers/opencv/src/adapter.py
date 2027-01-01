@@ -420,7 +420,30 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
-HANDLERS = {"image.background.signature": ("image", lift_signature),
+def scan_from_photo(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import page_scan
+    import photos
+    import portrait
+    try:
+        return {"image": page_scan.scan(path, settings, out_dir)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "save the photo as an 8-bit or 16-bit PNG, JPEG or TIFF first") from exc
+    except page_scan.NoPage as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "give the corners of the page clockwise from the top left, such as "
+                            "0.1,0.1;0.9,0.12;0.88,0.9;0.08,0.87, or leave corners blank to find them") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "check the settings with: bin/cw describe document.scan.from-photo") from exc
+
+
+HANDLERS = {"document.scan.from-photo": ("image", scan_from_photo),
+            "image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),

@@ -31,6 +31,7 @@ A picture without clear straight lines, such as a portrait, clouds or a round
 logo, is returned as it is, with a note. Nothing is turned on a guess.
 
 - Turn by a known amount with `image.geometry.rotate`.
-- A page photographed from the side also gets narrower towards the back. Mark its
-  four corners with `image.geometry.perspective`.
+- A page photographed from the side also gets narrower towards the back.
+  `document.scan.from-photo` finds its corners and flattens it. Mark the
+  corners of anything else with `image.geometry.perspective`.
 - For a scanned PDF, use `document.scan.cleanup`.

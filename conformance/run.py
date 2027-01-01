@@ -76,6 +76,7 @@ CAPABILITY_FIXTURES = {
     "document.pdf.to-pdfa": os.path.join(ROOT, "conformance", "fixtures", "document", "archive-source.pdf"),
     "animation.sprite.unpack": os.path.join(ROOT, "conformance", "fixtures", "image", "sprites.png"),
     "document.scan.cleanup": os.path.join(ROOT, "conformance", "fixtures", "document", "scan.pdf"),
+    "document.scan.from-photo": os.path.join(ROOT, "conformance", "fixtures", "image", "page-photo.jpg"),
     "document.scan.searchable-copy": os.path.join(ROOT, "conformance", "fixtures", "document", "scan.pdf"),
     "vector.convert.icon-font": os.path.join(ROOT, "conformance", "fixtures", "archive", "icons.zip"),
     "image.layers.to-psd": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.ai"),

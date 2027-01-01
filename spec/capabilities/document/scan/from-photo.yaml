@@ -1,0 +1,12 @@
+capability: document.scan.from-photo
+version: 1.0.0
+summary: Turn a phone photo of a page, receipt or note into a flat, evenly lit scan by finding its corners.
+inputs:
+  image: { type: Image, primary: true, description: "photo of one page lying on a table or held up, best with all four corners showing" }
+outputs:
+  image: { type: Image, primary: true, description: "the page alone as a PNG, pulled flat into a rectangle of its own shape; it reports the corners it used, and comes back whole with a note when no page shows" }
+settings:
+  look: { type: string, enum: [clean, original, gray, black-and-white], default: clean, description: "clean evens out the light and takes shadows off, so blank paper is white and ink and pictures keep their colours; original only flattens the page; gray is clean without colour; black-and-white is ink and paper only, for print and fax" }
+  paper: { type: string, enum: [auto, a4, letter, legal, square], default: auto, description: "the shape of the page; auto works it out from how the page lies in the photo and takes a standard size when it is close to one" }
+  corners: { type: string, default: "", description: "the four corners of the page, for a photo in which it is not found: x1,y1;x2,y2;x3,y3;x4,y4 from the top left clockwise, in pixels or as parts from 0 to 1; blank finds them" }
+deterministic: true
