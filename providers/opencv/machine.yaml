@@ -36,6 +36,7 @@ bindings:
   - image.background.signature@1
   - image.composite.merge-exposures@1
   - image.composite.panorama@1
+  - video.analyze.compare-takes@1
   - image.composite.focus-stack@1
   - video.analyze.global-motion@1
   - video.analyze.track-faces@1

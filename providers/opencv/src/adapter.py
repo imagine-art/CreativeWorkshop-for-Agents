@@ -129,6 +129,24 @@ def global_motion_report(path, settings, out_dir):
     return {"motion": {"path": out, "format": "json", "props": {"measured": data["measured"]}}}
 
 
+def compare_takes(path, settings, out_dir, reference=None):
+    import zipfile
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import surface
+    import takes
+
+    try:
+        return takes.compare(path, settings, out_dir, reference)
+    except zipfile.BadZipFile as exc:
+        raise ProviderError("input.unreadable", "the archive is not a readable ZIP", "put the takes in a ZIP") from exc
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the reference picture") from exc
+    except takes.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "give a ZIP with 2 to 24 readable takes of one shot and check the settings") from exc
+
+
 def preview(path, settings, out_dir):
     # The isolated protocol process does not include the adapter's directory on sys.path.
     if os.path.dirname(__file__) not in sys.path:
@@ -426,6 +444,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
+            "video.analyze.compare-takes": ("takes", compare_takes),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),

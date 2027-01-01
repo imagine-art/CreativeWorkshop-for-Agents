@@ -1,0 +1,21 @@
+capability: video.analyze.compare-takes
+version: 1.0.0
+summary: Rank several takes of the same shot by sharpness, shake, flicker, broken frames, exposure and clipped sound, and show why each one lost.
+inputs:
+  takes: { type: Archive, primary: true, description: "ZIP with 2 to 24 videos of the same shot, each up to 60 seconds" }
+  reference: { type: Image, optional: true, description: "picture the first frame should match, such as the approved start frame" }
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: >
+      JSON named takes.json with the best take or tied takes, then every take in order with its rank, score out of 100,
+      measured values, score per measure and the reasons it lost points. It also lists numbers of odd, repeated and
+      jumping frames counted from zero, rejected takes, files that could not be read, and any measure left out
+      because one of the takes did not have it. Scores only compare the takes in this archive with each other.
+  overview: { type: Image, description: "PNG with one row per ranked take: three frames and a bar for each measure" }
+settings:
+  priorities: { type: string, default: "", description: "measures that count three times, separated by commas: sharpness, steadiness, flicker, glitches, exposure, sound, reference" }
+  reject_if: { type: string, default: "", description: "faults that take a video out of the ranking, separated by commas: glitches, jumps, clipped-sound" }
+  top: { type: integer, minimum: 1, maximum: 24, default: 10, description: "how many takes to show in the overview" }
+deterministic: true
