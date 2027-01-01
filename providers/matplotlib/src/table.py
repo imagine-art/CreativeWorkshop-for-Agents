@@ -7,8 +7,9 @@ import math
 import re
 
 SIGNS = "$€£¥₹₩₽₺₨"
+CODES = ("Rs.", "Rs", "PKR", "INR", "USD", "EUR", "GBP", "AED", "SAR", "CHF")      # money written with letters, in front
 EMPTY = {"", "-", "–", "—", "n/a", "na", "nan", "null", "none", "#n/a"}
-NUMBER = re.compile(rf"^(?P<open>\()?(?P<minus>[-+−])?\s*(?P<before>[{SIGNS}])?\s*(?P<minus2>[-−])?(?P<digits>\d[\d.,'\s\u00a0\u202f]*|[.,]\d+)"
+NUMBER = re.compile(rf"^(?P<open>\()?(?P<minus>[-+−])?\s*(?P<before>[{SIGNS}]|(?:{"|".join(map(re.escape, CODES))})(?![A-Za-z]))?\s*(?P<minus2>[-−])?(?P<digits>\d[\d.,'\s\u00a0\u202f]*|[.,]\d+)"
                     rf"(?P<power>[eE][-+]?\d+)?\s*(?P<after>[%{SIGNS}])?(?P<close>\))?$")
 DATES = ("%Y-%m-%d", "%Y/%m/%d", "%Y-%m", "%b %Y", "%B %Y")
 

@@ -57,7 +57,18 @@ class TableTests(Files):
             with self.subTest(cell), self.assertRaises(ValueError):
                 number(cell)
 
-    def test_decimal_commas_are_recognised(self):
+    def test_money_written_with_letters_in_front(self):
+        for cell, value in {"Rs 1,200": 1200, "Rs.900": 900, "PKR 5": 5, "-Rs 5": -5, "USD 1.5": 1.5}.items():
+            with self.subTest(cell):
+                self.assertEqual(number(cell), value)
+        for cell in ("Rsa 5", "5 apples", "No 5"):
+            with self.subTest(cell), self.assertRaises(ValueError):
+                number(cell)
+        table = self.table('item,cost\nA,Rs 1200\nB,Rs 900\n')
+        self.assertEqual(table.unit, "Rs")
+        self.assertEqual(chart._amount(1200, table.unit), "Rs 1,200")
+
+
         self.assertEqual(self.table("a;b\nx;3,5\ny;1.200,25\n").series["b"], [3.5, 1200.25])
         self.assertEqual(self.table("a;b\nx;1,250\ny;0,125\n").series["b"], [1.25, 0.125])
         self.assertEqual(self.table('a,b\nx,"1,250"\ny,"2,000"\n').series["b"], [1250, 2000])

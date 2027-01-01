@@ -12,7 +12,7 @@ matplotlib.use("svg")
 from matplotlib import dates, font_manager, pyplot as plt, ticker  # noqa: E402
 import numpy as np  # noqa: E402
 
-from table import SIGNS, Stop, Table  # noqa: E402
+from table import CODES, SIGNS, Stop, Table  # noqa: E402
 
 THEMES = {
     "light": {"colours": ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
@@ -38,6 +38,8 @@ def _amount(value, unit="", places=None, short=False):
     minus = "\u2212" if value < 0 and re.search("[1-9]", text) else ""
     if unit[:1] and unit[0] in SIGNS:
         return f"{minus}{unit}{text}{letter}"
+    if unit in CODES:
+        return f"{minus}{unit} {text}{letter}"
     return f"{minus}{text}{letter}{unit if unit in ('', '%', '°') else ' ' + unit}"
 
 
