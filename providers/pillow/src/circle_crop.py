@@ -122,7 +122,12 @@ def shape_mask(cut_w, cut_h, parsed):
     mask = hi.resize((cut_w, cut_h), Image.Resampling.LANCZOS)
     feather = parsed["feather"]
     if feather > 0:
-        mask = mask.filter(ImageFilter.GaussianBlur(radius=min(feather, min(cut_w, cut_h) / 8.0)))
+        # Beyond the crop the mask is clear, even along a straight side.
+        radius = min(feather, min(cut_w, cut_h) / 8.0)
+        pad = int(3 * radius) + 1
+        padded = Image.new("L", (cut_w + 2 * pad, cut_h + 2 * pad))
+        padded.paste(mask, (pad, pad))
+        mask = padded.filter(ImageFilter.GaussianBlur(radius)).crop((pad, pad, pad + cut_w, pad + cut_h))
     return mask
 
 

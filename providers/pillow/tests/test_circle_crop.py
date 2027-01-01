@@ -58,6 +58,13 @@ class CircleCropTests(unittest.TestCase):
         ImageDraw.Draw(image).rectangle((80, 0, 119, 79), fill=(30, 180, 40))
         return image
 
+    def test_feather_reaches_flat_sides_of_a_badge(self):
+        image = Image.new("RGB", (128, 128), "red")
+        soft, _ = self.cut(image, {"shape": "rounded-square", "feather": 8}, "badge.png")
+        for xy in ((0, 64), (127, 64), (64, 0), (64, 127)):
+            self.assertTrue(100 < soft.getpixel(xy)[3] < 175)
+        self.assertEqual(soft.getpixel((64, 64))[3], 255)
+
     def test_circle_keeps_the_middle_and_clears_the_corners(self):
         out, props = self.cut(Image.new("RGB", (80, 60), (30, 90, 180)))
         self.assertEqual(out.mode, "RGBA")
