@@ -1,0 +1,15 @@
+capability: video.composite.progress-bar
+version: 1.0.0
+summary: Draw a progress bar over a video, with one part for each chapter and the name of the chapter being played.
+inputs:
+  video: { type: Video, primary: true }
+  chapters: { type: Text, optional: true, description: "one chapter per line, such as 1:30 The city; without it the bar has one part" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 with the bar drawn into the picture; the sound is kept" }
+settings:
+  position: { type: string, default: bottom, description: "bottom or top" }
+  color: { type: string, default: "#FF0033", description: "colour of the part already played" }
+  track_color: { type: string, default: "#FFFFFF", description: "colour of the part still to come, drawn half see-through" }
+  thickness: { type: number, minimum: 0.004, maximum: 0.05, default: 0.012, description: "height of the bar as a share of the picture height" }
+  show_titles: { type: boolean, default: true, description: "write the name of the chapter being played next to the bar" }
+deterministic: true
