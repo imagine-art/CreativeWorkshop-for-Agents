@@ -467,11 +467,27 @@ class InstantPrintTests(unittest.TestCase):
         done = self.run_tool(photos, film="mini", caption_text="تولدت مبارک|Grüße aus Köln, 東京|A caption that is long "
                              "enough to need two lines on a mini print|ok")
         self.assertIn("document", done, done)
-        spans = self.text(done)
-        texts = spans
-        self.assertIn("Grüße aus Köln", " ".join(texts.split()))
-        self.assertTrue(any("\u0600" <= c <= "\u06ff" for c in texts), texts)
-        self.assertIn("A caption that is long enough", " ".join(texts.split()))
+        if not shutil.which("pdftotext"):
+            self.skipTest("pdftotext is not installed")
+        # Read each caption below its own picture. Whole-page extraction interleaves
+        # wrapped lines on adjacent prints. At 254 dpi each mm is 10 pixels.
+        pictures = pdf_pages(done["document"]["path"])[0]["pictures"]
+        self.assertEqual(len(pictures), 4)
+        band = instant_prints.FILMS["mini"]["bottom"]
+        expected = ("تولدت مبارک", "Grüße aus Köln, 東京",
+                    "A caption that is long enough to need two lines on a mini print", "ok")
+        for column, caption in enumerate(expected):
+            with self.subTest(column=column):
+                x, y, width, height = pictures[column]
+                left, top = int(x * 10), int((y + height) * 10)
+                right, bottom = int((x + width) * 10) + 1, int((y + height + band) * 10) + 1
+                result = subprocess.run(
+                    ["pdftotext", "-layout", "-r", "254", "-x", str(left), "-y", str(top),
+                     "-W", str(right - left), "-H", str(bottom - top), done["document"]["path"], "-"],
+                    check=True, capture_output=True, text=True, encoding="utf-8",
+                )
+                text = result.stdout.replace("\u202b", "").replace("\u202c", "")
+                self.assertEqual(" ".join(text.split()), caption)
         too_long = self.run_tool(photos, film="mini", caption_text="|".join(["word " * 80] * 1))
         self.assertIn("does not fit", too_long["message"])
         self.assertIn("1.png", too_long["message"])

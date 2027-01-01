@@ -8,8 +8,9 @@ Letter, with bleed and cut marks, so you can print the sheet and cut the
 prints out.
 
 Put the photos in a ZIP file. They are printed in the order of their names,
-with numbers in counting order, so `2.jpg` comes before `10.jpg`. One photo on
-its own also works.
+with numbers in counting order, so `2.jpg` comes before `10.jpg`. For one photo,
+put just that photo in the ZIP. The provider can read a single image directly,
+but the command and recipes expect a ZIP.
 
 ```sh
 bin/cw run document.generate.instant-prints photos.zip -o prints/
