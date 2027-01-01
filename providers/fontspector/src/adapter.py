@@ -109,6 +109,13 @@ def validate_qa(inp, s, out_dir):
     # A font fontspector cannot load still passes its family checks, with none filed under the file.
     if not any(os.path.basename(k) == os.path.basename(inp) for k in results):
         _remove(report_path)
+        with open(inp, "rb") as f:
+            header = f.read(12)
+        if header[:4] == b"ttcf":       # font.convert.desktop refuses collections, so do not suggest it
+            raise RuntimeError(
+                f"this file is a collection of {int.from_bytes(header[8:12], 'big')} fonts, so it was not checked; "
+                "export the one you want as a TTF or OTF file with a font editor, then check that file"
+            )
         raise RuntimeError(
             "this font could not be loaded, so it was not checked; use a .ttf or .otf file, "
             "or convert it with font.convert.desktop first"
