@@ -27,6 +27,7 @@ bindings:
   - image.geometry.crop@1
   - image.geometry.flip@1
   - image.geometry.trim@1
+  - image.convert.hidden-picture@1
   - image.convert.jigsaw@1
   - image.geometry.auto-orient@1
   - image.geometry.pad@1

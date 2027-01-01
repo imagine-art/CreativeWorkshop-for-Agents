@@ -1,0 +1,20 @@
+capability: image.convert.hidden-picture
+version: 1.0.0
+title: Hide a 3D picture in a pattern
+summary: Hide a shape, a word or a photo's depth in a colourful repeating pattern, where it stands out in 3D once you look through the picture.
+inputs:
+  image: { type: Image, primary: true, description: "a logo, word or silhouette, or a depth map, where near is white" }
+  pattern: { type: Image, description: "a picture to repeat instead of the drawn pattern; it should be busy, without empty areas" }
+outputs:
+  image: { type: Image, primary: true, description: "the pattern with the hidden picture, a PNG" }
+  answer: { type: Image, description: "a PNG that shows what is hidden, white is nearest" }
+settings:
+  read_as: { type: string, enum: [shape, depth], default: shape, description: "shape raises everything dark or, in a see-through picture, everything that is not see-through; depth uses the brightness of every point" }
+  look: { type: string, enum: [through, cross-eyed], default: through, description: "through is the usual way, with the eyes relaxed as if looking far away" }
+  depth: { type: integer, minimum: 5, maximum: 50, default: 30, description: "how far the picture stands out, in percent; more is harder to see" }
+  strips: { type: integer, minimum: 5, maximum: 20, default: 9, description: "how often the pattern repeats across the picture" }
+  width: { type: integer, minimum: 600, maximum: 4000, default: 1600, description: "width of the result in pixels" }
+  colors: { type: string, enum: [bright, forest, ocean, gray], default: bright, description: "of the drawn pattern" }
+  dots: { type: boolean, default: true, description: "two dots at the top that help to find the right look" }
+  seed: { type: integer, minimum: 0, maximum: 1000000, default: 1, description: "another number draws another pattern" }
+deterministic: true
