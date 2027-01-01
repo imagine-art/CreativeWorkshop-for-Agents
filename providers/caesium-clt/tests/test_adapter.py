@@ -50,6 +50,24 @@ MOVING_PNG = (      # 16x16, the same four frames
 )
 
 
+PAUSING_GIF = (     # 80x60, a moving square held 500, 100, 100, 100 and 700 ms
+    "R0lGODlhUAA8AIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEDAAAh+QQJMgAAACwAAAAAUAA8AAAIuAABCBxIsKDBgwgTKlzIsKHDhx"
+    "AjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkxQDqFzJsqVLlBNdypwJU+LMmyxrRsTJUydEnjh9PgR6U6hDojSNMkQqU+lSpi2dLoQaVWpCqjmt"
+    "IsS6UutWrgG8HgQbVmxBsmbPgk1LEC1bgW7fxmU7N21ds3fF5vW6V2tfq3+lBnY6WGlho4eFJn7LuLHjx5AjS55MubLly5gza97MubPnz6BDBw"
+    "QAIfkECQoAAAAsAAAAAFAAPACBAAAA/wAAAAAAAAAACLgAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMgA6hc"
+    "ybKlS5QTXcqcCVPizJssa0bEyVMnRJ44fT4EelOoQ6I0jTJEKlPpUqYtnS6EGlVqQqo5rSLEulLrVq4BvB4EG1ZsQbJmz4JNSxAtW4Fu38ZlOz"
+    "dtXbN3xeb1uldrX6t/pQZ2OlhpYaOHhSZ+y7ix48eQI0ueTLmy5cuYM2vezLmz58+gKwcEACH5BAkKAAAALAAAAABQADwAgQAAAP8AAAAAAAAA"
+    "AAi5AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKAkGWMmypcuXKSW+nEkzZkSaOFvahJiz586HPXP+dBgU59"
+    "CGRWseXZh05lKmTV0+VRhV6lSEVXVePZiV5VauXQN8NRhW7FiVYc+i7ap2YNm2At/ClduWrlq7Z/GO1fuV71a/VwFPFfyU8FLDRxEPVQy3sePH"
+    "kCNLnky5suXLmDNr3sy5s+fPoEOLDAgAIfkECQoAAAAsAAAAAFAAPACBAAAA/wAAAAAAAAAACLkAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixY"
+    "sYM2rcyLGjx48gQ4ocSbKkyZMoIQZYybKly5cpJb6cSTNmRJo4W9pUmTPnzoc9ff5sGBTnUKJFZx5lmFTpUoVNYT5NGNXlVKpVWV5FmFXrVoNd"
+    "V34FG3ZswbABzBJEq3Yg27YA3raVq5auWbtj8X7Vu5XvVb9TAT8VvJTwUcNDEf9UDLex48eQI0ueTLmy5cuYM2vezLmz58+gQ1cMCAAh+QQJRg"
+    "AAACwAAAAAUAA8AIEAAAD/AAAAAAAAAAAIuQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyg5BljJsqXLlykl"
+    "vpxJM2ZEmjhb2oSYs+fOhz1z/nQYFOfQhkVrHl2YdOZSpk1dPlUYVepUhFV1Xj2YleVWrl0DfDUYVuxYgmXPog2rdmDatgDetpWrlu5Zu2Pxft"
+    "W7le9Vv1MBPxW8lPBRw0MR/1QMt7Hjx5AjS55MubLly5gza97MubPnz6BDJwwIADs="
+)
+
+
 class CaesiumTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -92,6 +110,29 @@ class CaesiumTests(unittest.TestCase):
             "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]["result"]["outputs"]["image"]["path"]
         with open(out, "rb") as f:
             return f.read()
+
+    def test_gif_frames_stay_as_long_as_they_did(self):
+        # the pause on the last frame of an animation was replaced by the time of the frame before it
+        path = os.path.join(self.tmp, "held.gif")
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(PAUSING_GIF))
+        for capability, settings in (("image.compress.lossy@1", {"quality": 60}), ("image.compress.optimize@1", {}),
+                                     ("image.animated.optimize@1", {"quality": 60})):
+            made = self.compress(path, capability, settings)
+            held = [struct.unpack("<H", made[at + 4:at + 6])[0]
+                    for at in range(len(made)) if made[at:at + 3] == b"!\xf9\x04"]
+            self.assertEqual(held, [50, 10, 10, 10, 70], capability)
+
+    def test_an_untimed_frame_does_not_shorten_the_last_pause(self):
+        data = base64.b64decode(PAUSING_GIF)
+        marker = b"!\xf9\x04"
+        second = data.index(marker, data.index(marker) + 8)
+        path = os.path.join(self.tmp, "untimed.gif")
+        with open(path, "wb") as f:
+            f.write(data[:second] + data[second + 8:])  # the second frame has no graphic control extension
+        made = self.compress(path, "image.animated.optimize@1", {"quality": 60})
+        last = made.rindex(marker)
+        self.assertEqual(struct.unpack_from("<H", made, last + 4)[0], 70)
 
     RUNS = (("image.compress.lossy@1", {"quality": 60}), ("image.compress.lossy@1", {"max_size": 3000}),
             ("image.compress.lossy@1", {"quality": 60, "keep_metadata": True}), ("image.compress.optimize@1", {}))

@@ -1,4 +1,4 @@
-"""librosa provider: speaks provider-protocol@1 for musical beat, tempo, pitch and key analysis, for fitting music to a length and for matching two recordings."""
+"""librosa provider: speaks provider-protocol@1 for musical beat, tempo, pitch and key analysis, for fitting music to a length, for loops and for matching two recordings."""
 import json
 import os
 import subprocess
@@ -14,10 +14,18 @@ import numpy as np
 import soundfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import declip  # noqa: E402
+import de_ess  # noqa: E402
+import dynamic_range  # noqa: E402
+import chords  # noqa: E402
 import fit_music  # noqa: E402
+import loop  # noqa: E402
+import match_room  # noqa: E402
 import melody_drums  # noqa: E402
 import mic_sync  # noqa: E402
+import mix_mics  # noqa: E402
 import multicam  # noqa: E402
+import segments  # noqa: E402
 
 PROVIDER = "librosa"
 
@@ -194,9 +202,44 @@ def analyze_key(inp, s, out_dir):
                               "confidence": report["confidence"]}}}
 
 
+def analyze_dynamic_range(inp, s, out_dir):
+    if float(s.get("hop_sec", 1.0)) > float(s.get("window_sec", 3.0)):
+        raise Stop(
+            f"hop_sec ({s.get('hop_sec')}) cannot be larger than window_sec ({s.get('window_sec')})",
+            "set hop_sec to at most window_sec",
+        )
+    y, sr = _read(inp, out_dir)
+    return dynamic_range.analyze(y, sr, s, out_dir)
+
+
+def analyze_chords(inp, s, out_dir):
+    y, sr = _load(inp, out_dir)
+    if not len(y) or float(np.max(np.abs(y))) < 1e-4:
+        raise ValueError("no chords to find: the recording is silent")
+    if len(y) < sr:
+        raise ValueError(f"too short to find chords: {len(y) / sr:.2f} s, it needs at least 1 second of music")
+    if sr != KEY_RATE:
+        y = librosa.resample(y, orig_sr=sr, target_sr=KEY_RATE)
+    return chords.write(y, KEY_RATE, bool(s.get("sevenths", False)), float(s.get("shortest", 0.5)), out_dir)
+
+
 def separate_melody_drums(inp, s, out_dir):
     y, sr = _read(inp, out_dir)
     return melody_drums.write(np.atleast_2d(y), sr, float(s.get("strictness", 1)), str(s.get("format", "wav")), out_dir)
+
+
+def restore_declip(inp, s, out_dir):
+    y, sr = _read(inp, out_dir)
+    return declip.declip(np.atleast_2d(y), sr, s, out_dir)
+
+
+
+def analyze_segments(inp, s, out_dir):
+    y, sr = _load(inp, out_dir)
+    return segments.analyze(y, sr, s, out_dir)
+
+def match_room_sound(inputs, s, out_dir):
+    return match_room.deliver(inputs, s or {}, out_dir, _read)
 
 
 HANDLERS = {
@@ -204,17 +247,26 @@ HANDLERS = {
     "audio.analyze.tempo": analyze_tempo,
     "audio.analyze.pitch": analyze_pitch,
     "audio.analyze.key": analyze_key,
+    "audio.analyze.segments": analyze_segments,
+    "audio.analyze.dynamic-range": analyze_dynamic_range,
+    "audio.analyze.chords": analyze_chords,
     "audio.edit.fit-length": fit_music.fit,
+    "audio.restore.declip": restore_declip,
+    "audio.edit.loop": loop.make,
+    "audio.restore.de-ess": de_ess.soften,
     "audio.separate.melody-drums": separate_melody_drums,
 }
+RECORDINGS_HANDLERS = {"audio.mix.microphones": mix_mics.mix}
 VIDEO_HANDLERS = {"video.audio.sync": mic_sync.sync}
-ARCHIVE_HANDLERS = {"video.timeline.multicam": multicam.invoke}
+ARCHIVE_HANDLERS = {"video.timeline.multicam": multicam.invoke, "audio.mix.match-room": match_room_sound}
 
 
 def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap in ARCHIVE_HANDLERS:
         return {"outputs": ARCHIVE_HANDLERS[cap](params["inputs"], params["settings"], params["output_dir"])}
+    if cap in RECORDINGS_HANDLERS:
+        return {"outputs": RECORDINGS_HANDLERS[cap](params["inputs"]["recordings"]["path"], params["settings"], params["output_dir"])}
     if cap in VIDEO_HANDLERS:
         inputs = params["inputs"]
         return {"outputs": VIDEO_HANDLERS[cap](inputs["video"]["path"], inputs["audio"]["path"],
@@ -227,7 +279,7 @@ def invoke(params):
 
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": librosa.__version__,
-            "bindings": [f"{k}@1" for k in (*HANDLERS, *VIDEO_HANDLERS, *ARCHIVE_HANDLERS)]}
+            "bindings": [f"{k}@1" for k in (*HANDLERS, *RECORDINGS_HANDLERS, *VIDEO_HANDLERS, *ARCHIVE_HANDLERS)]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}
@@ -251,7 +303,7 @@ def main():
                 resp = _error(rid, "protocol.unknown-method", f"unknown method {req.get('method')!r}", "use describe or invoke")
             else:
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
-        except (mic_sync.Stop, fit_music.Stop) as exc:
+        except (mic_sync.Stop, fit_music.Stop, declip.Stop, match_room.Stop) as exc:
             resp = _error(rid, exc.code, str(exc), exc.fix)
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"librosa does not implement {exc}", "check machine.yaml bindings")

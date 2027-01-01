@@ -4,6 +4,7 @@ ThorVG leaves out pictures and letters it cannot find and still reports success,
 """
 import base64
 import binascii
+import gzip
 import json
 import math
 import os
@@ -11,9 +12,11 @@ import urllib.parse
 import posixpath
 import unicodedata
 import zipfile
+import zlib
 
 SCENE, PICTURE, TEXT, VIDEO = 0, 2, 5, 9        # layer types
-DAMAGED = (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, RecursionError, zipfile.BadZipFile)
+DAMAGED = (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, RecursionError, EOFError,
+           zipfile.BadZipFile, gzip.BadGzipFile, zlib.error)
 
 
 class Stop(Exception):
@@ -26,27 +29,43 @@ class Stop(Exception):
 
 def read(path):
     """Return the animation and the bytes of each picture used by its visible layers."""
+    lottie, files = load(path)
     try:
-        if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as package:
-                lottie, pictures = _unpack(package)
-        else:
-            with open(path, encoding="utf-8-sig") as f:
-                lottie, pictures = json.load(f), {}
-        size_and_time = [lottie[key] for key in ("ip", "op", "fr", "w", "h")]
-        if not all(map(math.isfinite, size_and_time)) or lottie["op"] <= lottie["ip"] or min(size_and_time[2:]) <= 0:
-            raise ValueError("it has no size or no length")
         layers = _shown_layers(lottie)
-        embedded = _embed_pictures(lottie, layers, pictures)
+        embedded = _embed_pictures(lottie, layers, files)
         _check_letters(lottie, layers)
     except DAMAGED:
-        raise Stop("animation.unreadable", "this is not a Lottie animation, or it is damaged",
-                   "export it again as Lottie JSON or .lottie") from None
+        raise damaged() from None
     return lottie, embedded
 
 
+def load(path):
+    """Return the animation as it is written, and the files that a .lottie package holds for it, by name."""
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as package:
+                lottie, files = _unpack(package)
+        else:
+            with open(path, "rb") as f:
+                data = f.read()
+            if data.startswith(b"\x1f\x8b"):        # a Telegram sticker is the same JSON, compressed
+                data = gzip.decompress(data)
+            lottie, files = json.loads(data.decode("utf-8-sig")), {}
+        size_and_time = [lottie[key] for key in ("ip", "op", "fr", "w", "h")]
+        if not all(map(math.isfinite, size_and_time)) or lottie["op"] <= lottie["ip"] or min(size_and_time[2:]) <= 0:
+            raise ValueError("it has no size or no length")
+    except DAMAGED:
+        raise damaged() from None
+    return lottie, files
+
+
+def damaged():
+    return Stop("animation.unreadable", "this is not a Lottie animation, or it is damaged",
+                "export it again as Lottie JSON or .lottie")
+
+
 def _unpack(package):
-    """The animation a .lottie file starts with, and its pictures by name. Version 2 shortened the folder names."""
+    """The animation a .lottie file starts with, and its pictures and sounds by name. Version 2 shortened the folder names."""
     manifest = json.loads(package.read("manifest.json"))
     first = manifest.get("activeAnimationId") or manifest.get("initial", {}).get("animation") or manifest["animations"][0]["id"]
     files = {name: posixpath.split(name) for name in package.namelist()}
@@ -54,8 +73,9 @@ def _unpack(package):
                       if folder in ("animations", "a") and file == f"{first}.json"), None)
     if animation is None:
         raise KeyError(first)
-    pictures = {file: package.read(name) for name, (folder, file) in files.items() if folder in ("images", "i") and file}
-    return json.loads(package.read(animation)), pictures
+    media = {file: package.read(name) for name, (folder, file) in files.items()
+             if folder in ("images", "i", "audio", "u") and file}
+    return json.loads(package.read(animation)), media
 
 
 def _shown_layers(lottie):

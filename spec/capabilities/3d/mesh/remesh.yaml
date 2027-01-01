@@ -1,0 +1,14 @@
+capability: 3d.mesh.remesh
+version: 1.0.0
+summary: Rebuild a 3D model with clean, even, four-sided faces (retopology), and join overlapping parts and close holes on the way.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "GLB, glTF, OBJ, STL or PLY, such as a scan, a sculpted or a generated model" }
+outputs:
+  mesh:   { type: Mesh, primary: true, description: "one closed surface in the size and place of the original, without its colours" }
+  report: { type: Data, description: "JSON with the number of faces, the holes that were closed, and how far the new surface is from the old one" }
+settings:
+  faces:  { type: integer, minimum: 100, maximum: 50000, default: 5000, description: "about how many four-sided faces the new model should have" }
+  layout: { type: string, enum: [flow, grid], default: flow, description: "flow lays the faces along the shape, best for editing and animating; grid cuts the shape into a regular grid, which is faster and copes with wilder shapes" }
+  hole:   { type: number, minimum: 0, maximum: 2, default: 0.5, description: "close holes up to this wide, as a share of the longest side of the model; a wider opening stops the work" }
+  format: { type: string, enum: [obj, ply, glb, stl], default: obj, description: "OBJ and PLY keep the four-sided faces; GLB and STL can only hold them cut into two triangles each" }
+deterministic: true

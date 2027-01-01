@@ -1,5 +1,6 @@
 """Pixels of any depth as 0 (black) to 1 (white)."""
 import numpy as np
+from PIL import Image
 from skimage import util
 
 
@@ -17,3 +18,14 @@ def unit(values):
                              "16-bit gray. Save it as an unsigned 16-bit TIFF")
         return values / 65535
     return util.img_as_float(values)
+
+
+def gray16(image):
+    """Read either byte order, keeping transparent pixels clear."""
+    levels = np.asarray(image)
+    gray = Image.fromarray((levels >> 8).astype(np.uint8))
+    # A PNG transparency key names an exact 16-bit sample. Nearby shades can share its high byte.
+    if "transparency" in image.info:
+        opaque = levels != image.info["transparency"]
+        gray.putalpha(Image.fromarray(opaque.astype(np.uint8) * 255))
+    return gray

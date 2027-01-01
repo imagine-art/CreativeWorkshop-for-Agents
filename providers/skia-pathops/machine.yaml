@@ -1,0 +1,57 @@
+machine: skia-pathops
+kind: provider
+implements: provider-protocol@1
+summary: Joins outlines with Skia and paints comic pages with resvg, without a graphics driver. Four fonts (0.5 MB) are downloaded once on first use, checksum-verified.
+
+upstream:
+  repo: https://github.com/fonttools/skia-pathops
+  package: pypi:skia-pathops
+  version: "0.9.2"
+  license: BSD-3-Clause
+  forms: [library]
+  also:
+    - repo: https://github.com/linebender/resvg
+      version: "0.51.0"
+      license: Apache-2.0
+    - repo: https://github.com/harfbuzz/uharfbuzz
+      version: "0.57.0"
+      license: Apache-2.0
+    - repo: https://github.com/googlefonts/comicneue
+      version: Comic Neue, balloon font
+      license: OFL-1.1
+    - repo: https://github.com/googlefonts/bangers
+      version: Bangers, sound effect font
+      license: OFL-1.1
+    - repo: https://github.com/rastikerdar/vazirmatn
+      version: Vazirmatn, Arabic and Urdu font
+      license: OFL-1.1
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # SIL Open Font License 1.1 in each upstream font directory
+    - path: font/ComicNeue-Bold.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/ComicNeue-Bold.ttf
+      sha256: 3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e
+    - path: font/ComicNeue-BoldItalic.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/comicneue/ComicNeue-BoldItalic.ttf
+      sha256: 5c312c2a2fa64eee82f3b87fcfab8f3b12a5e59b043124401d322eb323cfbf16
+    - path: font/Bangers-Regular.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/bangers/Bangers-Regular.ttf
+      sha256: 4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824
+    - path: font/Vazirmatn.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf
+      sha256: 696249a2c74b39ffdef55de4df2809c5b639d3ff80d618d8160a095d2fd49dca
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.comic.page@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

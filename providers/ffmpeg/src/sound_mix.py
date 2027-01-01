@@ -122,6 +122,9 @@ def pacing(ffmpeg, path, duration, rms_db):
     segments = []
     start = None
     for line in text.splitlines():
+        # FFmpeg also prints input tags, which can contain the same words.
+        if not re.match(r"^\s*\[(?:Parsed_)?silencedetect(?:_\d+)? @ [^\]]+\]", line):
+            continue
         opened = re.search(r"silence_start:\s*(-?[\d.]+)", line)
         if opened:
             start = max(0.0, float(opened.group(1)))
@@ -207,7 +210,7 @@ def analyze(ffmpeg, path, info):
 
 
 def read_blueprint(path):
-    with open(path, encoding="utf-8") as stream:
+    with open(path, "rb") as stream:
         data = json.load(stream)
     if not isinstance(data, dict) or data.get("kind") != "sound-blueprint":
         raise ValueError("not a sound blueprint")
