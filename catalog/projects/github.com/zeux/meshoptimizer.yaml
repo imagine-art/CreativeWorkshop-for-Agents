@@ -19,6 +19,7 @@ status: integrated
 selected_for:
 - 3d.format.optimize
 - 3d.format.compress
+- 3d.texture.compress
 could_add:
 - 3d.mesh.decimate
 notes: Optimizes and compresses self-contained 3D models without a Node.js installation.

@@ -1,7 +1,7 @@
 machine: gltfpack
 kind: provider
 implements: provider-protocol@1
-summary: Optimise and compress 3D models with meshoptimizer's gltfpack.
+summary: Optimise and compress 3D models and their textures with meshoptimizer's gltfpack.
 
 upstream:
   repo: https://github.com/zeux/meshoptimizer
@@ -38,8 +38,9 @@ fusable: false
 bindings:
   - 3d.format.optimize@1
   - 3d.format.compress@1
+  - 3d.texture.compress@1
 
-version: 0.1.0
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []
