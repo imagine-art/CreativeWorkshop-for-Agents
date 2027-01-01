@@ -218,13 +218,25 @@ def _page_labels(pdf):
     """How a reader numbers each page (i, ii, 1, 2, A-1): the rule it falls under and its number there. Nothing
     when the PDF has no numbering of its own, or one that cannot be read."""
     try:
-        rules = sorted(((int(start), rule) for start, rule in pikepdf.NumberTree(pdf.Root.PageLabels).items()
-                        if isinstance(rule, pikepdf.Dictionary)), key=lambda found: found[0])
+        rules = {int(start): rule for start, rule in pikepdf.NumberTree(pdf.Root.PageLabels).items()
+                 if isinstance(rule, pikepdf.Dictionary)}
+        if not rules:
+            return None
         labels = []
+        style, number = ("/D", b""), 1
         for index in range(len(pdf.pages)):
-            start, rule = max((found for found in rules if found[0] <= index), key=lambda found: found[0],
-                              default=(index, pikepdf.Dictionary(S=pikepdf.Name.D, St=index + 1)))
-            labels.append((rule, int(rule.get("/St", 1)) + index - start))
+            if index in rules:
+                rule = rules[index]
+                kind, prefix = rule.get("/S"), rule.get("/P", pikepdf.String(""))
+                number = rule.get("/St", 1)
+                if kind is not None and not isinstance(kind, pikepdf.Name):
+                    return None
+                if not isinstance(prefix, pikepdf.String) or not isinstance(number, int) or number < 1:
+                    return None
+                # An indirect prefix belongs to the source PDF. Keep its bytes for the new document.
+                style = (str(kind) if kind is not None else "", bytes(prefix))
+            labels.append((style, number))
+            number += 1
         return labels
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
@@ -233,10 +245,15 @@ def _page_labels(pdf):
 def _number_pages(pdf, labels):
     """Number the pages that are left as they were numbered before, so page 7 is still called 7."""
     tree, before = pikepdf.NumberTree.new(pdf), None
-    for index, (rule, number) in enumerate(labels):
-        style = (str(rule.get("/S", "")), bytes(rule.get("/P", pikepdf.String(""))))
+    for index, (style, number) in enumerate(labels):
         if before != (style, number - 1):
-            tree[index] = pikepdf.Dictionary({**{key: rule[key] for key in ("/S", "/P") if key in rule}, "/St": number})
+            kind, prefix = style
+            rule = pikepdf.Dictionary(St=number)
+            if kind:
+                rule.S = pikepdf.Name(kind)
+            if prefix:
+                rule.P = pikepdf.String(prefix)
+            tree[index] = rule
         before = (style, number)
     pdf.Root.PageLabels = tree.obj
 
@@ -468,6 +485,87 @@ def encrypt(inp, s, out_dir):
     return _doc_out(out, out_dir, {"encrypted": True})
 
 
+class LabelSectionError(ValueError):
+    """Invalid label settings in an otherwise readable PDF."""
+
+
+LABEL_STYLES = {"decimal": "/D", "roman": "/r", "upper-roman": "/R",
+                "letters": "/a", "upper-letters": "/A"}
+
+
+def _label_rules(sections, count):
+    """Convert physical page numbers to zero-based section starts, one entry per run."""
+    if isinstance(sections, str):
+        try:
+            sections = json.loads(sections)
+        except ValueError as exc:
+            raise LabelSectionError('use a JSON list of sections, for example [{"page": 1}]') from exc
+    if not isinstance(sections, list) or not sections:
+        raise LabelSectionError("supply a nonempty list of sections beginning on page 1")
+    rules = []
+    for index, section in enumerate(sections, 1):
+        if not isinstance(section, dict) or section.keys() - {"page", "style", "prefix", "start"}:
+            raise LabelSectionError(f"section {index} accepts only page, style, prefix and start")
+        page = section.get("page")
+        if type(page) is not int or not 1 <= page <= count:
+            raise LabelSectionError(f"section {index} needs a whole page number from 1 to {count}")
+        if not rules and page != 1:
+            raise LabelSectionError("the first section must begin on page 1")
+        if rules and page - 1 <= rules[-1][0]:
+            raise LabelSectionError(f"section {index} must begin after the previous section")
+        style = section.get("style", "decimal")
+        if not isinstance(style, str) or style not in LABEL_STYLES:
+            raise LabelSectionError(f"section {index} style must be one of " + ", ".join(LABEL_STYLES))
+        start = section.get("start", 1)
+        if type(start) is not int or not 1 <= start <= 9999:
+            raise LabelSectionError(f"section {index} needs a whole starting number from 1 to 9999")
+        prefix = section.get("prefix", "")
+        if not isinstance(prefix, str) or any(ord(c) < 32 for c in prefix):
+            raise LabelSectionError(f"section {index} prefix must be a single line of text")
+        rule = pikepdf.Dictionary(S=pikepdf.Name(LABEL_STYLES[style]), St=start)
+        if prefix:
+            rule.P = pikepdf.String(prefix)
+        rules.append((page - 1, rule))
+    return rules
+
+
+def _has_signature(pdf):
+    # A signature value may be a direct dictionary inside a field. Empty signature
+    # fields can still be filled later and should not block labeling.
+    if "/Perms" in pdf.Root:
+        return True
+    for obj in pdf.objects:
+        if not isinstance(obj, pikepdf.Dictionary):
+            continue
+        if "/ByteRange" in obj and "/Contents" in obj:
+            return True
+        if obj.get("/FT") == "/Sig" and obj.get("/V") is not None:
+            return True
+    return False
+
+
+def page_labels(inp, s, out_dir):
+    out = os.path.join(out_dir, "document.pdf")
+    with pikepdf.open(inp) as pdf:
+        count = len(pdf.pages)
+        if not count:
+            raise ValueError("this PDF has no pages to label")
+        if _has_signature(pdf):
+            raise ValueError("changing labels would invalidate a digital signature. Use an unsigned PDF")
+        rules = _label_rules(s.get("sections", [{"page": 1}]), count)
+        tree = pikepdf.NumberTree.new(pdf)
+        for i, (first, rule) in enumerate(rules):
+            end = rules[i + 1][0] if i + 1 < len(rules) else count
+            if rule.S in ("/r", "/R") and rule.St + end - first - 1 > 5000:
+                raise LabelSectionError(f"section {i + 1} exceeds the Roman numeral limit of 5000")
+            tree[first] = rule
+        pdf.Root.PageLabels = tree.obj
+        # Leave encoded image and content streams alone, including their filter chains.
+        pdf.save(out, min_version="1.3", deterministic_id=True, compress_streams=False,
+                 stream_decode_level=pikepdf.StreamDecodeLevel.none)
+    return _doc_out(out, out_dir, {"pages": count, "sections": len(rules)})
+
+
 def page_numbers(inp, s, out_dir):
     fmt = str(s.get("format", "Page %p of %P"))
     pos = str(s.get("position", "bc"))
@@ -537,13 +635,18 @@ def _by_number(name):
     return [int(part) if part.isdecimal() else part for part in re.split(r"([0-9]+)", name)]
 
 
-def _pack_zip(stage_dir, zip_path, manifest=None):
+def _pack_zip(stage_dir, zip_path, inp, manifest=None):
+    # Only replace the store's filename prefix. ZIP entries and the manifest use the same name.
+    stem = os.path.splitext(os.path.basename(inp))[0]
+    stored = re.fullmatch(r"[0-9a-f]{64}", stem)
     names = []
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for fname in sorted(os.listdir(stage_dir), key=_by_number):
             full = os.path.join(stage_dir, fname)
             if not os.path.isfile(full):
                 continue
+            if stored and fname.startswith(stem + "_"):
+                fname = "page" + fname[len(stem):]
             info = zipfile.ZipInfo(fname, date_time=(2020, 1, 1, 0, 0, 0))
             with open(full, "rb") as src:
                 zf.writestr(info, src.read())
@@ -554,17 +657,36 @@ def _pack_zip(stage_dir, zip_path, manifest=None):
     return names
 
 
+def _restore_split_labels(source, stage):
+    """Follow the archive's page order, including a shorter last part and numbering restarts."""
+    with pikepdf.open(source) as original:
+        labels = _page_labels(original)
+    if not labels:
+        return
+    first = 0
+    for name in sorted(os.listdir(stage), key=_by_number):
+        if not name.lower().endswith(".pdf"):
+            continue
+        with pikepdf.open(os.path.join(stage, name), allow_overwriting_input=True) as part:
+            end = first + len(part.pages)
+            _number_pages(part, labels[first:end])
+            part.save(min_version="1.3", deterministic_id=True, compress_streams=False,
+                      stream_decode_level=pikepdf.StreamDecodeLevel.none)
+            first = end
+
+
 def pdf_split(inp, s, out_dir):
     span = int(s.get("span", 1))
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
         _run(["split", "--", inp, stage, str(span)], out_dir)
+        _restore_split_labels(inp, stage)
         out = os.path.join(out_dir, "split-pages.zip")
         dates = _dates(inp)
         for name in os.listdir(stage):
             if name.lower().endswith(".pdf"):
                 _finish_pdf(os.path.join(stage, name), dates)
-        files = _pack_zip(stage, out, {"span": span})
+        files = _pack_zip(stage, out, inp, {"span": span})
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {"archive": {"path": out, "format": "zip",
@@ -584,7 +706,7 @@ def extract_images(inp, s, out_dir):
         args += ["--", inp, stage]
         _run(args, out_dir)
         out = os.path.join(out_dir, "extracted-images.zip")
-        files = _pack_zip(stage, out, {"pages": pages or "all"})
+        files = _pack_zip(stage, out, inp, {"pages": pages or "all"})
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {"archive": {"path": out, "format": "zip",
@@ -648,6 +770,37 @@ def _relabel_merged_bookmarks(pdf, titles):
         raise ValueError("the merged document has more bookmarks than input files")
 
 
+def _keep_attachments(path, sources):
+    """pdfcpu keeps one attachment for each name, so add the different files it left out."""
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        held = {(name, spec.filename, spec.get_file().read_bytes()) for name, spec in pdf.attachments.items()}
+        # A name-tree key can be an opaque identifier, unrelated to the filename.
+        taken = set(pdf.attachments) | {spec.filename for spec in pdf.attachments.values()}
+        missing = False
+        for source in sources:
+            with pikepdf.open(source) as other:
+                for name, spec in other.attachments.items():
+                    original = spec.get_file()
+                    data = original.read_bytes()
+                    if (name, spec.filename, data) in held:
+                        continue
+                    filename = spec.filename or name
+                    stem, extension = os.path.splitext(filename)
+                    free, number = filename, 2
+                    while free in taken:
+                        free, number = f"{stem} ({number}){extension}", number + 1
+                    params = original.obj.get("/Params", {})
+                    pdf.attachments[free] = pikepdf.AttachedFileSpec(
+                        pdf, data, filename=free, description=spec.description, mime_type=original.mime_type,
+                        relationship=spec.relationship, creation_date=str(params.get("/CreationDate", "")),
+                        mod_date=str(params.get("/ModDate", "")))
+                    held.add((name, spec.filename, data))
+                    taken.add(free)
+                    missing = True
+        if missing:
+            pdf.save(path)
+
+
 def pdf_merge(inp, s, out_dir):
     extras = _split_paths(str(s.get("extra_pdfs") or ""))
     sources = [inp] + extras
@@ -664,6 +817,7 @@ def pdf_merge(inp, s, out_dir):
         args.append("--divider")
     args += ["--", out] + sources
     _run(args, out_dir)
+    _keep_attachments(out, sources)
     titles = None
     if s.get("bookmarks", True):
         titles = s.get("_bookmark_titles") or [os.path.splitext(os.path.basename(p))[0] for p in sources]
@@ -751,6 +905,7 @@ HANDLERS = {
     "document.pdf.split": pdf_split,
     "document.pdf.encrypt": encrypt,
     "document.pdf.page-numbers": page_numbers,
+    "document.pdf.page-labels": page_labels,
     "document.pdf.watermark": watermark,
     "document.pdf.read-form": read_form,
 }
@@ -793,6 +948,9 @@ def main():
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"pdfcpu does not implement {exc}", "check machine.yaml bindings")
+        except LabelSectionError as exc:
+            resp = _error(rid, "provider.failed", str(exc),
+                          'check sections, for example [{"page": 1, "style": "roman"}]')
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid PDF")
         sys.stdout.write(json.dumps(resp) + "\n")

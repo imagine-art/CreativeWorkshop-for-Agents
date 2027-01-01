@@ -1,0 +1,48 @@
+capability: video.frames.time-slice
+version: 1.0.0
+summary: Create a slit-scan or time-slice composite photograph from progressive slices sampled across a video's duration.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  image:
+    type: Image
+    primary: true
+settings:
+  slices:
+    type: integer
+    minimum: 2
+    maximum: 240
+    default: 24
+    description: number of time slices sampled evenly across the video
+  direction:
+    type: string
+    enum: [left-to-right, right-to-left, top-to-bottom, bottom-to-top, diagonal]
+    default: left-to-right
+    description: progression direction of the time slices across the composite photograph
+  feather:
+    type: integer
+    minimum: 0
+    maximum: 64
+    default: 0
+    description: blend width in pixels across adjacent slice boundaries for smooth transitions (0 for crisp cuts)
+  max_width:
+    type: integer
+    minimum: 64
+    maximum: 3840
+    default: 1920
+    description: maximum output image width in pixels (preserves aspect ratio)
+  start_fraction:
+    type: number
+    minimum: 0.0
+    maximum: 0.95
+    default: 0.0
+    description: normalized start position within the video duration (0.0 is the beginning)
+  end_fraction:
+    type: number
+    minimum: 0.05
+    maximum: 1.0
+    default: 1.0
+    description: normalized end position within the video duration (1.0 is the end)
+deterministic: true

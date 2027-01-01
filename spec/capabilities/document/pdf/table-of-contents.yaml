@@ -1,0 +1,39 @@
+capability: document.pdf.table-of-contents
+version: 1.0.0
+summary: Prepend formatted, clickable Table of Contents pages with indented headings, dot leaders, and page numbers to a PDF.
+inputs:
+  document:
+    type: Document
+    primary: true
+    description: PDF document (uses outline bookmarks when present, or falls back to page headings)
+outputs:
+  document:
+    type: Document
+    primary: true
+    description: PDF with clickable Table of Contents page(s) inserted at the front
+settings:
+  title:
+    type: string
+    default: Table of Contents
+    description: heading printed at the top of the first Table of Contents page
+  max_depth:
+    type: integer
+    minimum: 1
+    maximum: 6
+    default: 3
+    description: deepest heading level to include in the Table of Contents
+  dot_leaders:
+    type: boolean
+    default: true
+    description: draw dotted leader lines between each entry title and its page number
+  page_offset:
+    type: boolean
+    default: true
+    description: shift displayed page numbers to include the inserted Table of Contents pages
+  font_size:
+    type: number
+    minimum: 8.0
+    maximum: 18.0
+    default: 11.0
+    description: base font size in points for top-level entries
+deterministic: true

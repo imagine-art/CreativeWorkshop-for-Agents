@@ -1,0 +1,14 @@
+capability: image.background.signature
+version: 1.0.0
+summary: Lift a signature, stamp or handwritten note off a photo of paper onto a transparent background, ready to put on a document.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or scan of ink on paper, taken from above" }
+outputs:
+  image: { type: Image, primary: true, description: "PNG of the ink alone on transparency, cropped to it, with the paper and its shadows gone" }
+settings:
+  color:       { type: string, default: keep, description: "keep for the ink's own colour, or black, blue or a colour such as #1f3a93 to paint it one clean colour" }
+  lines:       { type: boolean, default: false, description: "take out straight lines longer than half the photo, such as the rules of lined paper or a form's signing line, keeping the strokes that cross them" }
+  crop:        { type: boolean, default: true, description: "cut the picture to the ink; false keeps the size of the photo, with the ink where it was" }
+  margin:      { type: integer, minimum: 0, maximum: 1000, default: 16, description: "transparent pixels kept around the ink when cropping" }
+  sensitivity: { type: number, minimum: 0.0, maximum: 1.0, default: 0.5, description: "how faint a mark still counts as ink: raise it for light pencil, lower it to leave out smudges" }
+deterministic: true

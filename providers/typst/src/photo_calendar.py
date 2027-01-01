@@ -12,6 +12,13 @@ import typst
 
 PAPERS = {"a4": (210, 297), "a3": (297, 420), "a5": (148, 210), "letter": (215.9, 279.4), "square": (210, 210)}
 MOST_BYTES = 400_000_000
+# A day with its events. If they need more than its box, the calendar stops and names the day. The box itself hides nothing.
+# For a word that is too wide, Typst reports just the width it was offered, so a text as wide as the whole box does not fit.
+DAY = """#let day(date, body) = box(width: 100%, height: 100%, inset: (top: 0.8mm, x: 0.6mm, bottom: 0.3mm), align(center + top, layout(room => {
+  let whole = room.width + 1.2mm
+  if measure(width: whole, body).width >= whole or measure(width: room.width, body).height > room.height { panic("does-not-fit " + date) }
+  body
+})))"""
 # Months, weekdays from Monday on, and the day a week begins with (0 is Monday).
 WORDS = {
     "en": ("January February March April May June July August September October November December", "Mon Tue Wed Thu Fri Sat Sun", 6),
@@ -115,7 +122,7 @@ def write(photos, events, s, out_dir, undated):
         area = (space[0] * 0.55, space[1]) if beside else (space[0], space[1] * 0.56)
         rest = (space[0] - area[0] - margin, space[1]) if beside else (space[0], space[1] - area[1] - margin * 0.6)
         parts = [undated, f"#set page(width: {width:g}mm, height: {height:g}mm, margin: {margin:.2f}mm)",
-                 f'#set text(lang: "{language}", size: {11 * base:.2f}pt, fallback: true)', "#set par(leading: 0.35em)"]
+                 f'#set text(lang: "{language}", size: {11 * base:.2f}pt, fallback: true)', "#set par(leading: 0.35em)", DAY]
 
         def picture(name, size):
             return f"box(width: {size[0]:.2f}mm, height: {size[1]:.2f}mm, clip: true, image({_quoted(name)}, width: 100%, height: 100%, fit: {fit}))"
@@ -144,8 +151,8 @@ def write(photos, events, s, out_dir, undated):
                         continue
                     colour = f"rgb({_quoted(accent)})" if day.weekday() == 6 else "luma(20)"
                     notes = marked.get((day.year, day.month, day.day), [])
-                    lines = "".join(f"#linebreak()#text(size: {6.5 * base:.2f}pt, fill: rgb({_quoted(accent)}), {_quoted(note)})" for note in notes[:3])
-                    cells.append(f"box(width: 100%, height: 100%, clip: true, inset: (top: 0.8mm, x: 0.6mm), align(center + top)[#text(size: {15 * base:.2f}pt, fill: {colour}, {_quoted(day.day)}){lines}])")
+                    lines = "".join(f"#linebreak()#text(size: {6.5 * base:.2f}pt, fill: rgb({_quoted(accent)}), {_quoted(note)})" for note in notes)
+                    cells.append(f'day("{day}")[#text(size: {15 * base:.2f}pt, fill: {colour}, {_quoted(day.day)}){lines}]')
             columns = "(7mm, " + "1fr, " * 7 + ")" if weeks else "(" + "1fr, " * 7 + ")"
             table = (f"block(width: {rest[0]:.2f}mm, height: {rest[1]:.2f}mm)[#text(size: {22 * base:.2f}pt, weight: \"bold\", {_quoted(names[m - 1] + ' ' + str(y))})\n"
                      f"#v(-0.4em)\n#grid(columns: {columns}, rows: ({head * 0.6:.2f}mm, ) + ({row:.2f}mm, ) * {len(grid)}, "
@@ -156,7 +163,14 @@ def write(photos, events, s, out_dir, undated):
         source = os.path.join(folder, "calendar.typ")
         with open(source, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(parts) + "\n" + "\n#pagebreak()\n".join(pages) + "\n")
-        made = typst.compile(source)
+        try:
+            made = typst.compile(source)
+        except typst.TypstError as exc:
+            full = re.search(r"does-not-fit ([\d-]+)", str(exc))
+            if not full:
+                raise
+            raise ValueError(f"the events on {full[1]} do not fit into the space for one day. Use shorter names, "
+                             "or write some in one row, such as Dan and Eve") from None
     with open(out, "wb") as f:
         f.write(made)
     return {"document": {"path": out, "format": "pdf", "props": {

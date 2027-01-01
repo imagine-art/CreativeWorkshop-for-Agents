@@ -1,0 +1,44 @@
+capability: color.palette.dark-mode
+version: 1.0.0
+summary: Convert a colour palette between light mode and dark mode in OKLCH space while preserving hue identity and WCAG readability.
+inputs:
+  palette:
+    type: Palette
+    primary: true
+    description: source colour palette to adapt
+outputs:
+  palette:
+    type: Palette
+    primary: true
+    description: adapted dark-mode or light-mode palette with contrast metadata
+settings:
+  direction:
+    type: string
+    enum:
+    - to-dark
+    - to-light
+    default: to-dark
+    description: whether to adapt a light palette for dark mode or a dark palette for light mode
+  surface_lightness:
+    type: number
+    minimum: 0.05
+    maximum: 0.99
+    default: 0.16
+    description: target OKLCH lightness for the primary background surface (defaults to 0.16 for to-dark; values below 0.5 are mirrored to light surfaces when direction is to-light)
+  min_contrast:
+    type: number
+    minimum: 1.0
+    maximum: 21.0
+    default: 4.5
+    description: minimum WCAG 2.1 contrast ratio for non-surface colours against the theme surface
+  desaturate:
+    type: number
+    minimum: 0.0
+    maximum: 0.6
+    default: 0.15
+    description: fraction by which to soften chromatic accents in dark mode to reduce glare
+  preserve_names:
+    type: boolean
+    default: true
+    description: keep swatch names and share weights from the input palette
+deterministic: true

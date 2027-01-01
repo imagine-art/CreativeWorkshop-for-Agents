@@ -1,0 +1,20 @@
+source: github.com/nvkelso/natural-earth-vector
+name: Natural Earth
+discovered: '2026-12-30'
+via:
+- contributor
+language: GeoJSON
+license: CC0-1.0
+forms:
+- library
+integration: library
+install: download the GeoJSON files
+activity:
+  stars: 2338
+  last_push: '2024-04-22'
+  latest_release: '5.1.2'
+  archived: false
+status: integrated
+selected_for:
+- design.chart.map
+notes: 'design: Public domain shapes, names and codes of the countries of the world and the states of nine large ones.'

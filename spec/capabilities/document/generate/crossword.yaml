@@ -1,0 +1,18 @@
+capability: document.generate.crossword
+version: 1.0.0
+summary: Make a crossword puzzle to print from your own list of words and clues, with the answers at the end. Urdu, Arabic and Hebrew run from right to left.
+inputs:
+  words: { type: Text, primary: true, description: "a word and its clue on each line, such as planet: Earth is one; a line such as # Animals begins another puzzle with that title" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with one puzzle after the other, then the answers" }
+settings:
+  title: { type: string, default: "", description: "for words that stand before the first # line" }
+  hints: { type: string, enum: [none, first-letters, word-list], default: none, description: "for an easier puzzle, print the first letter of each word or a list of the words; a list without any clues always gets the words" }
+  lengths: { type: boolean, default: true, description: "show the number of letters after each clue, such as (4, 9)" }
+  accents: { type: boolean, default: true, description: "false writes É as E and Ü as U, as French crosswords do" }
+  arrangement: { type: integer, minimum: 1, maximum: 9999, default: 1, description: "another number crosses the same words in another way" }
+  size: { type: integer, minimum: 0, maximum: 40, default: 0, description: "most squares on each side; 0 takes what is easy to write in on the paper; more squares are smaller" }
+  language: { type: string, enum: [auto, en, ar, de, es, fa, fr, he, hi, it, nl, pl, pt, tr, ur], default: auto, description: "for the headings Across and Down; tr also writes i as İ. auto finds Arabic, Persian, Hebrew, Urdu and Turkish by their letters and takes English for all others" }
+  answers: { type: boolean, default: true, description: "add the filled puzzles at the end" }
+  paper: { type: string, enum: [a4, a5, letter, 6x9], default: a4, description: "6x9 inches is a common size for printed activity books" }
+deterministic: true
