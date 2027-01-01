@@ -1,4 +1,4 @@
-recipe: video.generate.draw-on
+recipe: video.generate.whiteboard
 version: 1.0.0
 summary: Make a video of an SVG logo, signature or drawing that draws itself line by line on a white background, like a whiteboard video.
 input: Vector

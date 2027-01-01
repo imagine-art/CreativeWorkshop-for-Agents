@@ -3,7 +3,7 @@
 `animation.generate.draw-on` turns an SVG into an animation in which a pen follows every line and the colours then fade in. Use it for a logo reveal, a signature, handwriting or a whiteboard video.
 
 ```sh
-bin/cw run video.generate.draw-on logo.svg -o logo.mp4
+bin/cw run video.generate.whiteboard logo.svg -o logo.mp4
 bin/cw run animation.generate.draw-on logo.svg -o logo.json
 bin/cw run animation.generate.draw-on signature.svg --duration 2 --hold 0 -o signature.json
 bin/cw run animation.generate.draw-on sketch.svg --line-color "#222222" --line-width 5 -o sketch.json
