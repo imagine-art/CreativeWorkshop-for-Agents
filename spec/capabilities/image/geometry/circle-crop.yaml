@@ -1,0 +1,22 @@
+capability: image.geometry.circle-crop
+version: 1.0.0
+summary: Cut a circular, elliptical, or rounded-square portrait or badge out of a picture.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  shape:         { type: string, enum: [circle, ellipse, rounded-square], default: circle, description: "outline of the cut" }
+  diameter:      { type: integer, minimum: 0, maximum: 8192, default: 0, description: "circle or square size in pixels; 0 uses the shorter side" }
+  width:         { type: integer, minimum: 0, maximum: 8192, default: 0, description: "ellipse width in pixels; 0 follows diameter" }
+  height:        { type: integer, minimum: 0, maximum: 8192, default: 0, description: "ellipse height in pixels, defaulting to 72 percent of the diameter" }
+  focus:         { type: string, enum: [centre, point], default: centre, description: "centre uses the middle of the picture; point uses center_x and center_y" }
+  center_x:      { type: number, minimum: 0, maximum: 1, default: 0.5, description: "horizontal focus, from 0 at the left to 1 at the right, when focus is point" }
+  center_y:      { type: number, minimum: 0, maximum: 1, default: 0.5, description: "vertical focus, from 0 at the top to 1 at the bottom, when focus is point" }
+  feather:       { type: number, minimum: 0, maximum: 64, default: 0, description: "soft edge width in pixels" }
+  padding:       { type: integer, minimum: 0, maximum: 256, default: 0, description: "margin around the cut" }
+  background:    { type: string, default: transparent, description: "canvas colour, or transparent for a PNG with a clear surround" }
+  border_width:  { type: integer, minimum: 0, maximum: 64, default: 0, description: "ring thickness in pixels; 0 draws no ring" }
+  border_color:  { type: string, default: "#FFFFFF", description: "ring colour as hex" }
+  corner_radius: { type: integer, minimum: 0, maximum: 512, default: 0, description: "rounded-square corner radius; 0 uses about one fifth of the side" }
+deterministic: true
