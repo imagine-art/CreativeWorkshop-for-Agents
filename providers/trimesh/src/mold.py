@@ -14,6 +14,9 @@ VENT = 2.0              # millimetres, the width of an air vent
 BUBBLE = 0.5            # millimetres that a place has to rise above its surroundings to trap air
 MOST_VENTS = 12
 ROUND = 48
+UPRIGHT = 1e-4          # a wall that leans less counts as upright: 0.03 mm over 300 mm
+PULL = 0.3              # millimetres to pull the halves apart, to feel whether they catch
+CAUGHT = 0.5            # cubic millimetres
 STAMP = (2020, 1, 1, 0, 0, 0)
 
 
@@ -40,7 +43,7 @@ def _split(mesh):
     z, areas, slope = mesh.triangles[:, :, 2], mesh.area_faces, mesh.face_normals[:, 2]
     low, high = z.min(axis=1), z.max(axis=1)
     bottom, top = float(low.min()), float(high.max())
-    up, down, same = slope > 0.01, slope < -0.01, (top - bottom) * 1e-5
+    up, down, same = slope > UPRIGHT, slope < -UPRIGHT, (top - bottom) * 1e-5
     levels, held = np.linspace(bottom, top, LEVELS + 1), []
     for level in levels:
         below = np.clip((level - low) / np.maximum(high - low, 1e-12), 0, 1)
@@ -48,7 +51,7 @@ def _split(mesh):
         under, over = np.where(flat, low < level - same, below), np.where(flat, low > level + same, 1 - below)
         held.append(float((areas * under)[up].sum() + (areas * over)[down].sum()))
     held = np.array(held) / areas.sum()
-    good = np.flatnonzero(held <= held.min() + 1e-3)
+    good = np.flatnonzero(held <= held.min() + 1e-5)
     runs = np.split(good, np.flatnonzero(np.diff(good) > 1) + 1)
     run = max(runs, key=len)
     if len(run) <= 3 and run[0] == 0:           # a flat underside: one half is a plain lid
@@ -139,7 +142,10 @@ def _pour_hole(layers, width):
 
 def _channels(cast, level, top, pour):
     """The hole to pour into and its width, the air vents, and the number of vents that were left out."""
-    summit, best = float(_box(cast)[1][2]), None
+    (_, _, lowest), (_, _, summit) = _box(cast).tolist()
+    best = None
+    # With the split at the very top there is nothing above it, so look just inside the top face.
+    level = min(level, summit - min(2 * BUBBLE, (summit - lowest) / 2))
     layers = [(float(height), cast.slice(float(height)).decompose()) for height in np.linspace(summit, level, 26)[1:-1]]
     while best is None:
         best = _pour_hole(layers, pour)
@@ -200,10 +206,9 @@ def _build(solid, wall, pour):
     if pour and loose > 1:
         raise ValueError(f"the model has {loose} parts that do not touch, and one hole cannot fill them all. Make a mould for each: "
                          "3d.mesh.split-parts takes them apart")
-    # Details far below what a printer can make only slow the search for a good split.
-    rough = cast.simplify(ROUGH)
-    level, held = _split(_mesh(rough))
-    pipes, pour, left = _channels(rough, level, float(high[2] + wall), pour) if pour else ([], 0, 0)
+    level, held = _split(_mesh(cast))           # the real surface: simplified, an upright wall leans a little
+    # Details far below what a printer can make only slow the search for the holes.
+    pipes, pour, left = _channels(cast.simplify(ROUGH), level, float(high[2] + wall), pour) if pour else ([], 0, 0)
     if pipes:
         mould = mould - manifold3d.Manifold.batch_boolean(pipes, manifold3d.OpType.Add)
         joined = cast + manifold3d.Manifold.batch_boolean(pipes, manifold3d.OpType.Add)
@@ -212,6 +217,7 @@ def _build(solid, wall, pour):
     upper, lower = mould.split_by_plane((0, 0, 1), level)
     if any(sum(part.volume() > 0.01 for part in half.decompose()) != 1 for half in (upper, lower)):
         return None
+    caught = max((upper.translate((0, 0, PULL)) ^ cast).volume(), (lower.translate((0, 0, -PULL)) ^ cast).volume()) > CAUGHT
     tall, wide = wall * 0.35, wall * 0.3
 
     def keys(more):
@@ -220,7 +226,7 @@ def _build(solid, wall, pour):
         return manifold3d.Manifold.batch_boolean([cone.translate((*corner, level)) for corner in corners[:3]]
                                                  # One key is smaller, so the halves only go together the right way round.
                                                  + [cone.scale((0.7, 0.7, 1)).translate((*corners[3], level))], manifold3d.OpType.Add)
-    return {"lower": lower + keys(0), "upper": upper - keys(GAP), "held": held, "filled": filled, "vents": max(0, len(pipes) - 1),
+    return {"lower": lower + keys(0), "upper": upper - keys(GAP), "held": held, "caught": caught, "filled": filled, "vents": max(0, len(pipes) - 1),
             "left": left, "hole": pour, "pour": float(cast.volume() + sum(((pipe ^ block) - cast).volume() for pipe in pipes)),
             "mould": [round(float(x), 2) for x in high - low + 2 * wall], "cast": [round(float(x), 2) for x in high - low]}
 
@@ -229,8 +235,7 @@ def write(solid, s, out):
     size, wall, pour, way = float(s.get("size", 0)), float(s.get("wall", 8)), float(s.get("pour", 8)), str(s.get("open", "auto"))
     if size:
         solid = solid.scale((size / float(np.ptp(_box(solid), axis=0).max()),) * 3)
-    rough = solid.simplify(ROUGH)
-    ways = ["xyz".index(way)] if way != "auto" else sorted((2, 1, 0), key=lambda axis: round(_split(_mesh(_turned(rough, axis)))[1], 3))
+    ways = ["xyz".index(way)] if way != "auto" else sorted((2, 1, 0), key=lambda axis: round(_split(_mesh(_turned(solid, axis)))[1], 5))
     for axis in ways:
         made = _build(_turned(solid, axis), wall, pour)
         if made:
@@ -239,8 +244,8 @@ def write(solid, s, out):
         raise ValueError("a mould in two halves would leave loose parts inside this model"
                          + (". Let open choose another direction" if way != "auto" else ", so it cannot be cast this way"))
     notes = []
-    if made["held"] > 0.005:
-        notes.append(f"The mould reaches over {made['held'] * 100:.1f}% of the surface. A soft casting such as silicone bends out, but a "
+    if made["caught"]:
+        notes.append(f"The mould reaches over {max(made['held'] * 100, 0.1):.1f}% of the surface. A soft casting such as silicone bends out, but a "
                      "hard one such as plaster or chocolate gets stuck or breaks.")
     if pour and not made["hole"]:
         notes.append(f"At {max(made['cast']):g} mm the model has no room for a hole to pour into, so the mould has none. If it should be "

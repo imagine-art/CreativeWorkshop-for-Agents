@@ -73,13 +73,16 @@ class MoldTests(unittest.TestCase):
         box, cylinder, cone = trimesh.creation.box, trimesh.creation.cylinder, trimesh.creation.cone
         cup = trimesh.boolean.difference([cylinder(25, 50), cylinder(20, 50).apply_translation((0, 0, 5))], engine="manifold")
         horns = joined(box((60, 20, 10)), cone(6, 30).apply_translation((-20, 0, 0)), cone(6, 20).apply_translation((20, 0, 0)))
-        for name, mesh, vents in (("ball", ball(25), 0), ("box", box((40, 30, 20)), 1), ("cone", cone(20, 40), 0), ("cup", cup, 1),
+        pyramid = trimesh.Trimesh([(20, 20, 30), (-20, 20, 30), (-20, -20, 30), (20, -20, 30), (0, 0, 0)],
+                                  [(0, 1, 2), (0, 2, 3), (1, 0, 4), (2, 1, 4), (3, 2, 4), (0, 3, 4)])      # it splits at its flat top
+        for name, mesh, vents in (("pyramid", pyramid, 1), ("ball", ball(25), 0), ("box", box((40, 30, 20)), 1), ("cone", cone(20, 40), 0), ("cup", cup, 1),
                                   ("ring", trimesh.creation.torus(40, 8), 1), ("horns", horns, 2)):
             with self.subTest(shape=name):
                 props = self.mold(mesh)
                 self.assertEqual((props["surface_held_percent"], props["air_vents"]), (0, vents))
                 self.assertNotIn("warnings", props)
                 self.assertLess(self.caught(), 0.5)
+                self.assertAlmostEqual(self.cast.bounding_box()[5], self.listed["mould_size"][2], places=3)     # open to the outside
                 self.assertAlmostEqual(self.cast.volume() / 1000, props["pour_ml"], delta=0.02)
                 # The whole model is there, and only the hole and the vents are added to it.
                 wanted = solid(mesh).translate(tuple(8 - mesh.bounds[0]))
@@ -98,6 +101,32 @@ class MoldTests(unittest.TestCase):
         self.assertNotEqual(free["opens_along"], "z")
         self.assertEqual(free["surface_held_percent"], 0)
         self.assertLess(self.caught(), 0.5)
+
+    def test_a_shallow_waist_locks_too(self):
+        outline = [(0, -50), (25, -50), (24.6, 0), (25, 50), (0, 50)]
+        made = manifold3d.CrossSection([outline]).revolve(48)
+        for name, waist in (("coarse", made), ("fine", made.refine(6))):
+            with self.subTest(name):
+                data = waist.to_mesh64()
+                mesh = trimesh.Trimesh(np.asarray(data.vert_properties)[:, :3], np.asarray(data.tri_verts, np.int64))
+                free = self.mold(mesh)
+                self.assertNotEqual(free["opens_along"], "z")
+                self.assertNotIn("warnings", free)
+                self.assertLess(self.caught(), 0.5)
+                held = self.mold(mesh, open="z")
+                self.assertGreater(held["surface_held_percent"], 30)
+                self.assertIn("plaster", held["warnings"][0])
+                self.assertGreater(self.caught(), 400)
+
+    def test_a_small_ridge_locks_too(self):
+        box = trimesh.creation.box
+        body = box((60, 60, 40))
+        one = joined(body, box((10, 1, 1)).apply_translation((0, 30.2, 5)))
+        self.assertNotIn("warnings", self.mold(one, open="z"))          # the split goes through the ridge
+        self.assertLess(self.caught(), 0.5)
+        two = joined(one, box((10, 1, 1)).apply_translation((0, -30.2, -9)))
+        self.assertIn("plaster", self.mold(two, open="z")["warnings"][0])
+        self.assertGreater(self.caught(), 0.5)
 
     def test_the_hole_never_ends_in_the_middle_of_a_ring(self):
         sys.path.insert(0, os.path.dirname(ADAPTER))
