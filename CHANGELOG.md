@@ -10,6 +10,7 @@
 - Fading and trimming MP3 and AAC recordings that do not store their length work. Before, a fade-out could silence the last seconds or do nothing, and a trim near the end could be refused.
 - OGG conversion and extraction keep sample rates through 50 kHz. Higher rates such as 96 kHz now convert at 48 kHz.
 - Moving a mono recording to the left or right keeps it as loud as it was. The whole recording became 3 dB quieter before, even for the smallest move.
+- `document.convert.html-to-pdf` writes Polish, Czech, Turkish, Vietnamese, Greek, Russian, Arabic, Urdu, Persian, Hebrew, Chinese, Japanese and Korean. It used to stop at the first letter outside Western European alphabets. Long Chinese, Japanese and Korean paragraphs stay on the page and keep their line breaks, and Arabic letters are joined in preformatted text.
 - Moving surround sound to the left or right keeps every speaker. It became stereo before, and could get so loud that it was cut off flat.
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - Softening sharp s sounds leaves the peaks of 32-bit float recordings above full scale as they are. They were cut off flat before.

@@ -11,7 +11,9 @@ import unittest
 from unittest.mock import patch
 
 from pypdf import PdfReader
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import textobject
+from reportlab.platypus import paragraph
 from xhtml2pdf import reportlab_paragraph
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -21,6 +23,9 @@ HTML = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html")
 
 
 ORIGINAL_FORMAT = textobject.PDFTextObject._formatText
+ORIGINAL_COMPARE = paragraph.sameFrag
+ORIGINAL_SPLIT = reportlab_paragraph.cjkFragSplit
+ORIGINAL_CUT = reportlab_paragraph._split_blParaHard
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
 
@@ -189,6 +194,9 @@ class Xhtml2PdfTests(unittest.TestCase):
 
     def test_import_does_not_change_reportlab(self):
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
+        self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
+        self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
+        self.assertIs(reportlab_paragraph._split_blParaHard, ORIGINAL_CUT)
 
     def test_rejected_glyphs_do_not_leak_into_the_next_file(self):
         src = os.path.join(self.tmp, "text.html")
@@ -197,31 +205,152 @@ class Xhtml2PdfTests(unittest.TestCase):
         with open(out, "wb") as f:
             f.write(b"previous PDF")
         with open(src, "w", encoding="utf-8") as f:
-            f.write(template % "price \u20b9")
+            f.write(template % "\U0001f600")
         with self.assertRaisesRegex(ValueError, "cannot draw"):
             adapter.html_to_pdf(src, {}, self.tmp)
         with open(out, "rb") as f:
             self.assertEqual(f.read(32), b"previous PDF")
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
+        self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
+        self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
+        self.assertIs(reportlab_paragraph._split_blParaHard, ORIGINAL_CUT)
         with open(src, "w", encoding="utf-8") as f:
             f.write(template % "price 25")
         adapter.html_to_pdf(src, {}, self.tmp)
         with open(out, "rb") as f:
             self.assertTrue(f.read(5).startswith(b"%PDF-"))
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
+        self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
+        self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
+        self.assertIs(reportlab_paragraph._split_blParaHard, ORIGINAL_CUT)
 
     def test_characters_the_font_lacks_are_refused(self):
-        res = self.convert("<h1>\u20b9500</h1><p>Caf\u00e9 \u0141</p>")
-        self.assertIn("cannot draw these characters: '\u0141\u20b9'", res["error"]["message"])
+        # Hindi and Thai need their letters put together, which the renderer cannot do.
+        res = self.convert("<h1>\u0928\u092e</h1><p>Caf\u00e9 \u0e01 \u0141</p>")
+        self.assertIn("cannot draw these characters: '\u0928\u092e\u0e01'", res["error"]["message"])
         self.assertIn("result", self.convert("<ul><li>Caf\u00e9 \u00a35 \u20ac9 \u2013 \u201cok\u201d\u2026 \u25a0 a\u202fb\u200b \u2764\ufe0f</li></ul>"))
 
     def test_embedded_font_is_used(self):
         with open(FONT, "rb") as f:
             font = base64.b64encode(f.read()).decode()
-        style = "<style>@font-face{font-family:Own;src:url(data:font/ttf;base64,%s)} p{font-family:Own}</style>" % font
-        self.assertIn("result", self.convert(style + "<p>Creative</p>"))
-        res = self.convert(style + "<p>Caf\u00e9</p>")
-        self.assertIn("cannot draw these characters: '\u00e9'", res["error"]["message"])
+        for name in ("Own", "HelveticaNeue", "TimesFamily", "Symbolic"):       # some begin like a built-in font
+            with self.subTest(name=name):
+                style = "<style>@font-face{font-family:%s;src:url(data:font/ttf;base64,%s)} p{font-family:%s}</style>" % (name, font, name)
+                self.assertIn("result", self.convert(style + "<p>Creative</p>"))
+                # Only the letter that it lacks comes from another font.
+                self.assertEqual(self.fonts(self.convert(style + "<p>Caf\u00e9</p>")), {"Workshop-Sample", "NotoSans-Regular"})
+
+    def fonts(self, res):
+        """The embedded fonts that write the letters of a converted page."""
+        used = set()
+
+        def visit(text, _cm, _tm, font, _size):
+            if text.strip() and font and "+" in font["/BaseFont"]:
+                used.add(font["/BaseFont"].split("+")[1])
+        for page in PdfReader(res["result"]["outputs"]["document"]["path"]).pages:
+            page.extract_text(visitor_text=visit)
+        return used
+
+    def test_writes_many_alphabets(self):
+        for words, font in (
+                ("Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 \u20b9500", "NotoSans-Regular"), ("<b>\u041f\u0440\u0438\u0432\u0435\u0442</b>", "NotoSans-Bold"),
+                ("<i>\u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1</i>", "NotoSans-Italic"), ("<b><i>Ti\u1ebfng Vi\u1ec7t</i></b>", "NotoSans-BoldItalic"),
+                ("\u05e9\u05dc\u05d5\u05dd", "NotoSansHebrew-Regular"), ("\u4f60\u597d\uff0c\u4e16\u754c", "DroidSansFallback"),
+                ("\u3053\u3093\u306b\u3061\u306f", "DroidSansFallback"), ("\uc548\ub155\ud558\uc138\uc694", "NanumGothic")):
+            with self.subTest(words=words):
+                self.assertEqual(self.fonts(self.convert(f"<p>{words}</p>")), {font})
+
+    def test_text_that_worked_keeps_its_fonts(self):
+        self.assertEqual(self.fonts(self.convert("<p>Caf\u00e9 \u20ac9 \u201cok\u201d</p>")), set())
+
+    def test_arabic_and_urdu_letters_are_joined(self):
+        """Joined letters are stored as the shapes for the start, middle and end of a word."""
+        for words in ("\u0645\u0631\u062d\u0628\u0627", "\u067e\u0627\u06a9\u0633\u062a\u0627\u0646"):
+            for page in ("<p dir='rtl'>%s</p>", "<pre>%s</pre>", "<p style='white-space: nowrap'>%s</p>"):
+                with self.subTest(words=words, page=page):
+                    res = self.convert(page % words)
+                    self.assertEqual(self.fonts(res), {"NotoSansArabic-Regular"})
+                    text = PdfReader(res["result"]["outputs"]["document"]["path"]).pages[0].extract_text()
+                    self.assertGreaterEqual(len(re.findall("[\ufb50-\ufdff\ufe70-\ufeff]", text)), 4)
+
+    def test_chinese_and_japanese_stay_on_the_page(self):
+        """They have no spaces, so a long paragraph used to run off the page."""
+        for words in ("\u4eba\u4eba\u751f\u800c\u81ea\u7531\uff0c", "\u3059\u3079\u3066\u306e\u4eba\u9593\u306f\u3001"):
+            for page in ("<p>%s</p>", "<p>ABC %s</p>", "<table><tr><td>%s</td><td>x</td></tr></table>"):
+                with self.subTest(words=words, page=page):
+                    res = self.convert("<style>p, td { font-size: 10pt }</style>" + page % (words * 40))
+                    lines = PdfReader(res["result"]["outputs"]["document"]["path"]).pages[0].extract_text().splitlines()
+                    # Each letter is 10 points wide, and 539 fit between the margins. A comma may hang over the edge.
+                    self.assertLessEqual(max(len(re.sub("[ -~]", "", line)) for line in lines), 54)
+                    self.assertEqual("".join(lines).count(words[0] + words[1]), 40)
+
+    def rows(self, html):
+        """The rows of text on the page, from the top, as (height, left edge, right edge, text)."""
+        res = self.convert("<style>p, pre, td, li { font-size: 10pt }</style>" + html)
+        adapter._load_fallback()       # to know how wide the letters are
+        faces = {}
+        for name in pdfmetrics.getRegisteredFontNames():
+            inner = pdfmetrics.getFont(name).face.name
+            faces[inner.decode() if isinstance(inner, bytes) else inner] = name
+        rows = {}
+
+        def note(text, cm, tm, font, size):
+            text = text.strip("\n")
+            if text.strip():
+                face = faces[font["/BaseFont"].split("+")[-1]]
+                left, y = tm[4] * cm[0] + cm[4], round(tm[5] * cm[3] + cm[5], 1)
+                rows.setdefault(y, []).append((left, left + pdfmetrics.stringWidth(text, face, size), text))
+
+        page = PdfReader(res["result"]["outputs"]["document"]["path"]).pages[0]
+        page.extract_text(visitor_text=note)
+        return [(y, min(r[0] for r in row), max(r[1] for r in row), "".join(r[2] for r in row))
+                for y, row in sorted(rows.items(), reverse=True)]
+
+    def test_line_breaks_stay_in_chinese_japanese_and_korean(self):
+        """The renderer dropped them from text that may end a line between any two letters."""
+        for first, second in (("\u6771\u4eac", "\u5927\u962a"), ("\uc11c\uc6b8", "\ubd80\uc0b0")):
+            for page in ("<p>%s<br/>%s</p>", "<pre>%s\n%s</pre>", "<p style='white-space: pre-line'>%s\n%s</p>",
+                         "<p><b>%s</b><br/><i>%s</i></p>", "<table><tr><td>%s<br/>%s</td></tr></table>"):
+                with self.subTest(first=first, page=page):
+                    rows = self.rows(page % (first, second))
+                    self.assertEqual([row[3] for row in rows], [first, second])
+                    self.assertGreater(rows[0][0] - rows[1][0], 9)
+                    self.assertAlmostEqual(rows[0][1], rows[1][1], 1)
+            one, two = self.rows(f"<p>{first}<br/>{second}</p>"), self.rows(f"<p>{first}<br/><br/>{second}</p>")
+            self.assertGreater(two[0][0] - two[1][0], 1.5 * (one[0][0] - one[1][0]))      # the empty line has a height
+
+    def test_long_text_without_spaces_stays_on_the_page(self):
+        korean, chinese = "\ub300\ud55c\ubbfc\uad6d\ud55c\uae00\ud14c\uc2a4\ud2b8" * 26, "\u4eba\u4eba\u751f\u800c\u81ea\u7531" * 30
+        for words, short in ((korean, "\uc11c\uc6b8"), (chinese, "\u6771\u4eac")):
+            for page, before, after in (("<p>%s</p>", "", ""), ("<p><b>%s</b></p>", "", ""), (f"<p>{short}<br/>%s</p>", short, ""),
+                                        (f"<p>%s<br/>{short}</p>", "", short), (f"<pre>{short}\n%s\n{short}</pre>", short, short)):
+                with self.subTest(short=short, page=page):
+                    rows = self.rows(page % words)
+                    texts = [row[3] for row in rows]
+                    self.assertEqual("".join(texts), before + words + after)
+                    self.assertGreaterEqual(min(row[1] for row in rows), 0)
+                    self.assertLessEqual(max(row[2] for row in rows), 595)
+                    self.assertGreaterEqual(len(rows), 4)
+                    if before:
+                        self.assertEqual(texts[0], before)
+                    if after:
+                        self.assertEqual(texts[-1], after)
+
+    def test_a_long_paragraph_goes_on_to_the_next_page(self):
+        """The renderer put a space at the end of each line there, and then the text no longer fitted."""
+        chinese, korean = "\u4eba\u4eba\u751f\u800c\u81ea\u7531\uff0c", "\ub300\ud55c\ubbfc\uad6d\ud55c\uae00\ud14c\uc2a4\ud2b8"
+        for page, words in (("<p>%s</p>", chinese * 1600), ("<p>%s</p>", korean * 1000), ("<p>\u6771\u4eac<br/><b>\u5927\u962a</b>%s</p>", chinese * 1600),
+                            ("<ul><li>%s</li></ul>", chinese * 1600), ("<p>%s</p>", "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 " * 1600)):
+            with self.subTest(page=page, words=words[:7]):
+                pages = PdfReader(self.convert(page % words)["result"]["outputs"]["document"]["path"]).pages
+                self.assertGreater(len(pages), 1)
+                seen = re.sub(r"\s|\u2022", "", "".join(part.extract_text() for part in pages))
+                self.assertEqual(seen, re.sub(r"<[^>]+>|\s", "", page % words))
+
+    def test_english_words_stay_whole_between_chinese_ones(self):
+        rows = self.rows("<p>" + "\u4eba\u4eba\u751f\u800c<b>Website</b> hosting costs 2027 euro " * 9 + "</p>")
+        self.assertGreater(len(rows), 2)
+        self.assertEqual(sum(len(re.findall(r"Website|hosting|costs|2027|euro", row[3])) for row in rows), 45)
 
     def test_content_that_would_be_missing_stops_the_conversion(self):
         pages = {

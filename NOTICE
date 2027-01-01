@@ -42,6 +42,11 @@ Text on pictures (image.composite.text, image.composite.watermark, design.typese
 utilities) is drawn with Noto Sans by the Noto Project Authors (SIL Open Font License 1.1) when it has letters that
 Pillow's own font lacks. It is checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
 
+The HTML to PDF utility (document.convert.html-to-pdf) writes letters that the fonts built into PDF lack with Noto Sans,
+Noto Sans Arabic and Noto Sans Hebrew by the Noto Project Authors and NanumGothic by NHN Corporation (all SIL Open Font
+License 1.1), and with Droid Sans Fallback from the Android Open Source Project (Apache-2.0). They are checked by
+SHA-256, kept in the local .cw folder, and never stored in this repository. A PDF contains only the letters it uses.
+
 Test speech: conformance/fixtures/audio/speech.flac is an excerpt of President John F. Kennedy's
 inaugural address, January 20, 1961, a work of the United States government in the public domain.
 

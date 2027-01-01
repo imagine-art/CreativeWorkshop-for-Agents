@@ -16,13 +16,16 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 from reportlab import rl_config
+from reportlab.lib.fonts import addMapping
 from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import textobject
+from reportlab.platypus import paragraph
 from reportlab.platypus.flowables import Flowable
-from xhtml2pdf import context, files, parser, pisa, tags, xhtml2pdf_reportlab
+from xhtml2pdf import context, files, parser, pisa, reportlab_paragraph, tags, xhtml2pdf_reportlab
 from xhtml2pdf.config.resources import ResourceAccessPolicy
-from xhtml2pdf.default import DEFAULT_CSS
-from xhtml2pdf.util import getSize
+from xhtml2pdf.default import DEFAULT_CSS, DEFAULT_FONT
+from xhtml2pdf.util import getSize, shape_frag_text
 
 logging.getLogger("xhtml2pdf").setLevel(logging.ERROR)
 # ReportLab writes the current time and a random ID into every PDF unless asked for repeatable output.
@@ -71,6 +74,70 @@ def _checked_canvas(missing):
             return CheckedText(self, x, y, direction=direction)
 
     return CheckedCanvas
+
+
+# Family: its files for regular, bold, italic and bold italic text. The first that has a letter draws it.
+_FALLBACK = {
+    "cw-sans": ("NotoSans-Regular", "NotoSans-Bold", "NotoSans-Italic", "NotoSans-BoldItalic"),
+    "cw-arabic": ("NotoSansArabic-Regular", "NotoSansArabic-Bold") * 2,
+    "cw-hebrew": ("NotoSansHebrew-Regular", "NotoSansHebrew-Bold") * 2,
+    "cw-cjk": ("DroidSansFallbackFull",) * 4,
+    "cw-korean": ("NanumGothic-Regular",) * 4,
+}
+_BUILT_IN = {name for name in DEFAULT_FONT.values() if not name.startswith("Courier")}
+
+
+def _load_fallback():
+    folder = os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files")
+    for family, faces in _FALLBACK.items():
+        for style, face in enumerate(faces):
+            if face not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(face, os.path.join(folder, "font", face + ".ttf")))
+            addMapping(family, style & 1, style >> 1, face)
+
+
+_EAST_ASIAN = re.compile("[\u1100-\u11ff\u2e80-\ua4cf\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\U00020000-\U0003ffff]")
+
+
+def _text_methods(more_fonts):
+    """How the renderer sets text, with what it leaves to the author of the page."""
+    find_fonts, style_of, append = (vars(context.pisaContext)[name] for name in ("getFontNames", "toParagraphStyle", "_appendFrag"))
+
+    def fonts(self, wanted):
+        """The built-in fonts are replaced for the whole text, or a word like Zażółć would mix two of them.
+        The page's own fonts still come first, and so does Courier, which keeps columns of code in line."""
+        return [name for name in find_fonts(self, wanted) if name not in _BUILT_IN] + [*_FALLBACK, "symbol", "zapfdingbats"]
+
+    def style(self, first):
+        """Chinese, Japanese and Korean lines may end between any two letters. Without spaces, a long one ran off the page."""
+        made = style_of(self, first)
+        if any(isinstance(getattr(frag, "text", ""), str) and _EAST_ASIAN.search(getattr(frag, "text", "")) for frag in self.fragList):
+            made.wordWrap = "CJK"
+        return made
+
+    def add(self, frag):
+        """Arabic letters were only joined in text whose spaces may collapse."""
+        if isinstance(getattr(frag, "text", None), str) and frag.whiteSpace in ("pre", "pre-wrap", "pre-line", "nowrap"):
+            frag.text = shape_frag_text(frag.text) or frag.text
+        append(self, frag)
+
+    return {"toParagraphStyle": style, "_appendFrag": add, **({"getFontNames": fonts} if more_fonts else {})}
+
+
+def _split_pages(split):
+    """The renderer puts a space between the lines of a paragraph that goes on to the next page. Lines that end between
+    any two letters have none there, and the longer text no longer fitted the page."""
+    def pieces(made, start, stop):
+        if not getattr(made, "any_letter", False):
+            return split(made, start, stop)
+        return [word for line in made.lines[start:stop] for word in line.words]
+    return pieces
+
+
+def _break_lines(*args):
+    made = paragraph.cjkFragSplit(*args)
+    made.any_letter = True
+    return made
 
 
 def _require_drawn(missing):
@@ -389,34 +456,59 @@ def html_to_pdf(inp, s, out_dir):
     enc = str(s.get("encoding", "utf-8")).strip() or "utf-8"
     html_text = _read_page(inp, enc)
     out = os.path.join(out_dir, "document.pdf")
-    missing, unloaded, undrawn = set(), {}, set()
     with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
         staged = os.path.join(tmp, "document.pdf")
-        with open(staged, "wb") as dst, _RENDER_LOCK:
-            original = xhtml2pdf_reportlab.MarkedCanvas
-            form = _form_tags()
-            plain_form = {name: vars(parser)[name] for name in form}
-            try:
-                xhtml2pdf_reportlab.MarkedCanvas = _checked_canvas(missing)
-                context.getFile = _checked_files(unloaded)
-                parser.pisaTagSVG = _svg_tag(undrawn)
-                vars(parser).update(form)
-                parser.pisaTagOBJECT = parser.pisaTagEMBED = _undrawn_tag(undrawn)
-                policy = ResourceAccessPolicy(allow_remote=False, base_dir=None)
-                status = pisa.CreatePDF(html_text, dest=dst, encoding="utf-8", resource_policy=policy, default_css=CSS)
-            finally:
-                xhtml2pdf_reportlab.MarkedCanvas = original
-                context.getFile = files.getFile
-                vars(parser).update(plain_form)
-                for name in ("pisaTagSVG", "pisaTagOBJECT", "pisaTagEMBED"):
-                    vars(parser).pop(name, None)
-        if status.err:
-            raise RuntimeError(f"HTML to PDF rendering reported {status.err} error(s)")
-        _require_resources(unloaded, undrawn, status.log)
+        # Pages that need no other fonts stay as they are.
+        if missing := _render(html_text, staged):
+            missing = _render(html_text, staged, more_fonts=True)
         _require_drawn(missing)
         os.replace(staged, out)
     return {"document": {"path": out, "format": "pdf",
                          "props": {"format": "pdf", "bytes": os.path.getsize(out)}}}
+
+
+def _render(html_text, staged, more_fonts=False):
+    """Write the PDF and return the characters that its fonts lack."""
+    missing, unloaded, undrawn = set(), {}, set()
+    with open(staged, "wb") as dst, _RENDER_LOCK:
+        original = xhtml2pdf_reportlab.MarkedCanvas
+        form = _form_tags()
+        plain_form = {name: vars(parser)[name] for name in form}
+        if more_fonts:
+            _load_fallback()
+        text = _text_methods(more_fonts)
+        plain_text = {name: vars(context.pisaContext)[name] for name in text}
+        split, compare, cut = reportlab_paragraph.cjkFragSplit, paragraph.sameFrag, reportlab_paragraph._split_blParaHard
+        try:
+            # ReportLab keeps explicit breaks and whole words. The renderer also
+            # compares background colors when deciding which fragments can join.
+            reportlab_paragraph.cjkFragSplit = _break_lines
+            reportlab_paragraph._split_blParaHard = _split_pages(cut)
+            paragraph.sameFrag = reportlab_paragraph._sameFrag
+            for name, method in text.items():
+                setattr(context.pisaContext, name, method)
+            xhtml2pdf_reportlab.MarkedCanvas = _checked_canvas(missing)
+            context.getFile = _checked_files(unloaded)
+            parser.pisaTagSVG = _svg_tag(undrawn)
+            vars(parser).update(form)
+            parser.pisaTagOBJECT = parser.pisaTagEMBED = _undrawn_tag(undrawn)
+            policy = ResourceAccessPolicy(allow_remote=False, base_dir=None)
+            status = pisa.CreatePDF(html_text, dest=dst, encoding="utf-8", resource_policy=policy, default_css=CSS)
+        finally:
+            reportlab_paragraph.cjkFragSplit = split
+            reportlab_paragraph._split_blParaHard = cut
+            paragraph.sameFrag = compare
+            for name, method in plain_text.items():
+                setattr(context.pisaContext, name, method)
+            xhtml2pdf_reportlab.MarkedCanvas = original
+            context.getFile = files.getFile
+            vars(parser).update(plain_form)
+            for name in ("pisaTagSVG", "pisaTagOBJECT", "pisaTagEMBED"):
+                vars(parser).pop(name, None)
+    if status.err:
+        raise RuntimeError(f"HTML to PDF rendering reported {status.err} error(s)")
+    _require_resources(unloaded, undrawn, status.log)
+    return missing
 
 
 def invoke(params):
