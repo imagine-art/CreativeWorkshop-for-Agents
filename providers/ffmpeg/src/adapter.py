@@ -32,6 +32,7 @@ import color_look  # noqa: E402
 import color_scopes  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
 import shot_overlap  # noqa: E402
+import shot_board  # noqa: E402
 import subtitle_readable  # noqa: E402
 import subtitle_sync  # noqa: E402
 import sound_mix  # noqa: E402
@@ -2028,6 +2029,10 @@ def video_frames_contact_sheet(inp, s, out_dir):
     vf = f"setpts=PTS-STARTPTS,fps={total_tiles}/{dur},{_sdr(info)}{_square(info)}scale={tw}:-1:flags=lanczos,tile={cols}x{rows}"
     _run(["-i", inp, "-map", "0:V:0", "-vf", vf, "-frames:v", "1", out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
+
+
+def video_frames_shot_board(inp, s, out_dir):
+    return shot_board.render(inp, s, out_dir, sys.modules[__name__])
 
 
 def video_frames_thumbnail(inp, s, out_dir):
@@ -5756,6 +5761,7 @@ HANDLERS = {
     "video.frames.assemble": ("frames", video_frames_assemble),
     "video.frames.contact-sheet": ("video", video_frames_contact_sheet),
     "video.frames.extract": ("video", video_frames_extract),
+    "video.frames.shot-board": ("video", video_frames_shot_board),
     "video.frames.thumbnail": ("video", video_frames_thumbnail),
     "video.frames.to-sprite-sheet": ("video", video_frames_to_sprite_sheet),
     "video.frames.time-slice": ("video", video_frames_time_slice),
