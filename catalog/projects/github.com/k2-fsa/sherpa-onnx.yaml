@@ -1,0 +1,24 @@
+source: github.com/k2-fsa/sherpa-onnx
+name: sherpa-onnx
+discovered: '2026-12-31'
+via:
+- issue:1320
+language: C++
+license: Apache-2.0
+weights_license: per model (Apache-2.0 for the audio tagging model used)
+forms:
+- library
+- cli
+integration: library
+install: pip install sherpa-onnx
+activity:
+  stars: 17062
+  last_push: '2026-12-31'
+  latest_release: 2.0.4 (PyPI)
+  archived: false
+status: integrated
+selected_for:
+- audio.analyze.classify
+notes: 'audio: Runs speech and sound models on the processor, with wheels for Windows, Linux and macOS. Used
+  with the small Zipformer audio tagging model (27 MB, 527 AudioSet sounds) that was trained in k2-fsa/icefall.'
+risks: Every model has its own licence; check it before adding another one.

@@ -1,0 +1,22 @@
+source: github.com/k2-fsa/icefall
+name: icefall
+discovered: '2026-12-31'
+via:
+- issue:1320
+language: Python
+license: Apache-2.0
+weights_license: Apache-2.0 (small Zipformer audio tagging model, 2024-04-15)
+forms:
+- library
+integration: library
+install: null
+activity:
+  stars: 1556
+  last_push: '2026-12-29'
+  latest_release: v1.1 (2023-07-05)
+  archived: false
+status: integrated
+selected_for:
+- audio.analyze.classify
+notes: 'audio: Training recipes for speech and sound models. Only a finished audio tagging model is used, through
+  k2-fsa/sherpa-onnx; none of its code is installed.'

@@ -1,0 +1,39 @@
+machine: sherpa-onnx
+kind: provider
+implements: provider-protocol@1
+summary: Names the sounds in a recording with a small Zipformer model that knows the 527 sounds of AudioSet, on the CPU. A download of about 60 MB.
+
+upstream:
+  repo: https://github.com/k2-fsa/sherpa-onnx
+  package: pypi:sherpa-onnx
+  version: "2.0.4"
+  license: Apache-2.0
+  forms: [library, cli]
+  also:
+    - repo: https://github.com/k2-fsa/icefall
+      version: small Zipformer audio tagging model, 2024-04-15
+      license: Apache-2.0
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: model/model.int8.onnx
+      url: https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15/resolve/c24f9d0fdf7d0b8c0c4f9733aa0cac51fda10c95/model.int8.onnx
+      sha256: 69304b8a1b96bbe6b7d16c24079f0732c65faf3568a14cb82a8238c709afe76c
+    - path: model/class_labels_indices.csv
+      url: https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15/resolve/c24f9d0fdf7d0b8c0c4f9733aa0cac51fda10c95/class_labels_indices.csv
+      sha256: cdd1049833c4b86127c2773ac0d14a2754b6a6d0d1798002ed5c66e699708429
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.analyze.classify@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

@@ -1,0 +1,4 @@
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4
+imageio-ffmpeg==0.8.2
+numpy==2.5.5

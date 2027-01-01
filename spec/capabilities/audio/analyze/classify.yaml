@@ -1,0 +1,12 @@
+capability: audio.analyze.classify
+version: 1.0.0
+summary: Find out which sounds are in a recording, such as speech, music, a dog bark, a siren, laughter or applause, and when each is heard.
+inputs:
+  audio: { type: Audio, primary: true, description: "a recording from half a second to 4 hours long; an hour takes a few minutes" }
+outputs:
+  sounds: { type: Data, primary: true, description: "the sounds found, strongest first, each with its name, highest score, total seconds and the stretches where it is heard. Times are only good to about 2 seconds; for a video they count from the start of the video. Very short, quiet or unusual sounds can be missed, so a sound that is not listed may still be there. A score from 0 to 1 is how sure the result is, not how loud the sound is. One sound can appear under general and exact names, such as Animal, Dog and Bark. A silent recording gives an empty list" }
+settings:
+  lowest_score: { type: number, minimum: 0.1, maximum: 0.95, default: 0.3, description: "leave out anything less sure than this; 0.2 finds more but is wrong more often, 0.5 keeps only clear sounds" }
+  most_sounds: { type: integer, minimum: 1, maximum: 526, default: 20, description: "the most sounds to list" }
+  only: { type: string, default: "", description: "names of the sounds to look for, separated by commas, such as Dog, Siren, Applause; empty looks for all of them. Capitals do not matter, and an unknown name shows the closest ones that exist" }
+deterministic: true
