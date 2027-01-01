@@ -17,8 +17,10 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- vector.convert.emf
+- vector.convert.eps
 - vector.render.raster
 - vector.svg.normalize
 - vector.text.to-path
 notes: 'vector-design-font: Fast, accurate, dependency-free SVG renderer; usvg flattens SVG and outlines
-  text.'
+  text, so EPS and EMF files can be written from its plain paths.'

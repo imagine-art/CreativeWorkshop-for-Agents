@@ -46,11 +46,13 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - vector.convert.emf@1
+  - vector.convert.eps@1
   - vector.render.raster@1
   - vector.svg.normalize@1
   - vector.text.to-path@1
 
-version: 0.2.3
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []

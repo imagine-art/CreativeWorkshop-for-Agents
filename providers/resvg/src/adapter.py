@@ -1,4 +1,4 @@
-"""resvg provider: speaks provider-protocol@1 for SVG rasterization, path normalization, and text outlining."""
+"""resvg provider: speaks provider-protocol@1 for SVG rasterization, path normalization, text outlining, and EPS and EMF files."""
 import base64
 import codecs
 import contextlib
@@ -18,8 +18,14 @@ import zlib
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-import resvg_py
-from PIL import ExifTags, Image, ImageCms, ImageOps
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tools run isolated: name our own folder
+
+import resvg_py  # noqa: E402
+from PIL import ExifTags, Image, ImageCms, ImageOps  # noqa: E402
+
+import artwork  # noqa: E402
+import emf  # noqa: E402
+import eps  # noqa: E402
 
 PROVIDER = "resvg"
 MAX_PIXELS = 32768 * 32768  # 4 GiB of RGBA
@@ -488,7 +494,43 @@ def text_to_path(inp, s, out_dir):
     return {"vector": {"path": out, "format": "svg", "props": props}}
 
 
+def _convert(inp, s, out_dir, kind, writer_class):
+    plain, out = os.path.join(out_dir, "plain.svg"), os.path.join(out_dir, f"artwork.{kind}")
+    with _readable(inp, out_dir) as drawing:
+        warnings = _outline_text(drawing, plain, [*_resources(inp), "--indent", "none"])
+        warnings += [f"Missing linked SVG image: {link!r}"
+                     for link in _find_missing_linked_images(drawing, Path(inp).parent.resolve())]
+    art = artwork.Artwork(ET.parse(plain).getroot(), int(s.get("picture_dpi", 300)))
+    os.remove(plain)
+    millimetres = 25.4 / 96
+    scale = float(s.get("width", 0)) / (art.size[0] * millimetres) or 1.0
+    width, height = (size * scale for size in art.size)
+    writer = writer_class(width, height)
+    art.paint(writer, scale)
+    with open(out, "wb") as f:
+        f.write(writer.finish())
+    if art.pictures:
+        which = "1 part is" if art.pictures == 1 else f"{art.pictures} parts are"
+        warnings.append(f"{which} a picture of about {art.lowest_dpi:.0f} dots per inch, because {kind.upper()} has no way "
+                        "to draw them as shapes, such as see-through colours, blur or photos")
+    props = {"width_mm": round(width * millimetres, 2), "height_mm": round(height * millimetres, 2),
+             "pictures": art.pictures, "bytes": os.path.getsize(out), "format": kind}
+    if warnings:
+        props["warnings"] = warnings
+    return {"artwork": {"path": out, "format": kind, "props": props}}
+
+
+def to_eps(inp, s, out_dir):
+    return _convert(inp, s, out_dir, "eps", eps.Writer)
+
+
+def to_emf(inp, s, out_dir):
+    return _convert(inp, s, out_dir, "emf", emf.Writer)
+
+
 HANDLERS = {
+    "vector.convert.emf": to_emf,
+    "vector.convert.eps": to_eps,
     "vector.render.raster": render_raster,
     "vector.svg.normalize": svg_normalize,
     "vector.text.to-path": text_to_path,

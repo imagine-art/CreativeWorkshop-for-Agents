@@ -24,6 +24,14 @@ types:
     home: vector
     interchange: [dxf]
     extensions: [dxf]
+  PrintArtwork:
+    home: vector          # finished artwork to place in a page layout or send to a print shop
+    interchange: [eps]
+    extensions: [eps]
+  OfficeArtwork:
+    home: vector          # finished artwork to place in Office and other Windows programs
+    interchange: [emf]
+    extensions: [emf]
   Video:
     home: video
     interchange: [mp4, mkv]

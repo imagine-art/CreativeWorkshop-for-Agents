@@ -13,6 +13,9 @@ import unittest
 
 from PIL import Image, ImageColor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tests run isolated: name our own folder
+from test_artwork import ArtworkTests  # noqa: E402,F401
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 SVG = os.path.join(ROOT, "conformance", "fixtures", "vector", "mark.svg")

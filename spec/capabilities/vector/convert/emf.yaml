@@ -1,0 +1,11 @@
+capability: vector.convert.emf
+version: 1.0.0
+summary: Convert an SVG to EMF for Word, PowerPoint, Excel and other Windows programs, keeping shapes and lines sharp at any size.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  artwork: { type: OfficeArtwork, primary: true, description: "on white paper, because EMF has no transparency. Text becomes shapes, so no fonts are needed" }
+settings:
+  width:       { type: number, minimum: 0, maximum: 10000, default: 0, description: "width of the artwork in millimetres; 0 keeps the size written in the SVG" }
+  picture_dpi: { type: integer, minimum: 72, maximum: 1200, default: 300, description: "sharpness of the parts that EMF cannot hold as shapes, such as see-through colours, blur, gradients and photos. More makes a larger file" }
+deterministic: true
