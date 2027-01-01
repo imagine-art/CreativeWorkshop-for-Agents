@@ -343,6 +343,16 @@ class TrimeshTests(unittest.TestCase):
         for cap in ("3d.format.convert@1", "3d.analyze.inspect@1"):
             self.assertIn("no faces", self.invoke(cap, mesh_path=path)["error"]["message"])
 
+    def test_transform_centres_the_model_after_rotating(self):
+        path=os.path.join(self.tmp,"lopsided.obj")
+        with open(path,"w",encoding="utf-8") as f:
+            f.write("v 0 0 0\nv 4 0 0\nv 0 1 0\nv 0 0 2\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4")
+        out=self.invoke("3d.mesh.transform@1", {"center": True, "rotate_x": 45, "format": "obj"}, path)["result"]["outputs"]["mesh"]["path"]
+        mesh=trimesh.load(out,force="mesh")
+        low, high=mesh.bounds
+        for axis in range(3):
+            self.assertAlmostEqual(low[axis]+high[axis], 0, places=4)
+
     def sphere(self, name="sphere.ply", colors=None):
         mesh = trimesh.creation.icosphere(subdivisions=4)     # 5120 triangles
         if colors is not None:
