@@ -1,0 +1,17 @@
+capability: video.timeline.join-continuation
+version: 1.0.0
+summary: Join a clip and its generated continuation by removing repeated frames, matching color and shortening the pause in motion.
+inputs:
+  video: { type: Video, primary: true, description: "the original clip" }
+  following: { type: Video, description: "the generated continuation" }
+outputs:
+  video: { type: Video, primary: true, description: "both clips joined into one take" }
+  report: { type: Data, description: "JSON with the overlap, edits and measurements at the join" }
+settings:
+  overlap: { type: integer, minimum: -1, maximum: 60, default: -1, description: "frames to remove from the beginning of the continuation, or -1 to detect them" }
+  max_overlap: { type: integer, minimum: 0, maximum: 60, default: 24, description: "most repeated frames to look for" }
+  match_color: { type: number, minimum: 0, maximum: 1, default: 1, description: "strength of the color correction at the join" }
+  settle: { type: number, minimum: 0, maximum: 10, default: 1, description: "seconds over which color correction fades out" }
+  smooth_motion: { type: boolean, default: true, description: "shorten the pause at the beginning of the continuation" }
+  sound: { type: string, enum: [both, first, second, none], default: both, description: "which clips supply their original sound" }
+deterministic: true

@@ -1,0 +1,14 @@
+capability: image.convert.paint-by-numbers
+version: 1.0.0
+summary: Turn a photo or drawing into a paint-by-numbers page, with an outline and a number for every area and a colour key.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or a drawing; transparent parts become white, which counts as a paint" }
+outputs:
+  vector: { type: Vector, primary: true, description: "a page in millimetres that prints sharp at any size" }
+settings:
+  colors: { type: integer, minimum: 2, maximum: 60, default: 20, description: "the most paints to use; colours that look the same become one" }
+  smallest_area: { type: number, minimum: 2, maximum: 50, default: 5, description: "an area is kept if it is this wide in millimetres at its widest place, but at least a 200th of the size; smaller ones join the area beside them. Use more for children" }
+  size: { type: number, minimum: 50, maximum: 2000, default: 200, description: "longer side of the picture in millimetres, without the key" }
+  show: { type: string, enum: [page, finished], default: page, description: "page is the sheet to paint; finished shows how it will look" }
+  key: { type: boolean, default: true, description: "add the list of paints with their numbers and colour codes below the picture" }
+deterministic: true

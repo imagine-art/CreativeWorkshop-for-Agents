@@ -674,6 +674,44 @@ class TestScourAdapter(unittest.TestCase):
         with open(out, encoding="utf-8") as f:
             return f.read()
 
+    def test_optimize_keeps_the_colours_of_a_shape_that_is_used_elsewhere(self):
+        # Black is the colour a shape has anyway, but here it holds off the red that the use hands down.
+        for body, kept in (
+                ('<defs><g id="icon"><rect width="5" height="5" fill="#000"/><circle r="2"/></g></defs><use href="#icon" fill="red"/>',
+                 ('fill="#000"',)),
+                ('<defs><symbol id="icon"><rect width="5" height="5" fill="black" stroke="none"/></symbol></defs>'
+                 '<use href="#icon" fill="red" stroke="blue" stroke-width="2"/>', ('fill="#000"', 'stroke="none"')),
+                ('<defs><path id="icon" d="M0 0h5v5z" style="fill:#000;opacity:1"/></defs><g fill="red" opacity=".5"><use href="#icon"/></g>',
+                 ("#000",)),
+                ('<path id="icon" d="M0 0h5v5z" fill-opacity="1" stroke-linecap="butt"/><use href="#icon" x="3" fill-opacity=".3" stroke-linecap="round"/>',
+                 ('fill-opacity="1"', 'stroke-linecap="butt"'))):
+            with self.subTest(body=body):
+                out = self.optimize(body)
+                for text in kept:
+                    self.assertIn(text, out.split("<use")[0])
+
+    def test_optimize_keeps_the_look_that_a_style_sheet_decides(self):
+        # A style attribute wins over the sheet. Turned into fill="red", it would lose to it.
+        out = self.optimize('<style>rect{fill:blue}</style><rect width="5" height="5" style="fill:red"/>')
+        self.assertIn('style="fill:red"', out)
+        out = self.optimize('<style>#r{opacity:.2}</style><rect id="r" width="5" height="5" style="opacity:1;fill:#f00"/>')
+        self.assertIn("opacity:1", out)
+        # Rules that name a group need the group to be there.
+        out = self.optimize('<style>g{fill:red}</style><g><rect width="5" height="5"/></g>')
+        self.assertIn("<g><rect", out)
+        out = self.optimize('<style>g > circle{fill:orange}</style><g><circle r="3"/></g>')
+        self.assertIn("<g><circle", out)
+        # Black and no outline hold off what the class would give.
+        out = self.optimize('<style>.a{fill:red;stroke:blue}</style><g class="a"><rect width="5" height="5" fill="#000" stroke="none"/></g>')
+        self.assertIn('fill="#000"', out)
+        self.assertIn('stroke="none"', out)
+
+    def test_optimize_still_drops_what_says_nothing_in_a_plain_drawing(self):
+        out = self.optimize('<g><rect width="5" height="5" fill="#000" stroke="none" style="opacity:1"/></g><style> </style>')
+        self.assertEqual(out.count("<rect"), 1)
+        for text in ("fill=", "stroke=", "opacity", "<g>", "style="):
+            self.assertNotIn(text, out)
+
     def test_optimize_keeps_what_a_plain_href_points_to(self):
         stops = '<stop stop-color="red"/><stop offset="1"/>'
         xlink = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
@@ -702,11 +740,11 @@ class TestScourAdapter(unittest.TestCase):
         self.assertIn("https://example.com", self.optimize(text))
         ET.fromstring(self.optimize(text).encode())
 
-    def run_on(self, capability, svg):
+    def run_on(self, capability, svg, settings=None):
         with open(self.svg, "w", encoding="utf-8") as f:
             f.write(svg)
         out = adapter.invoke({"capability": capability, "inputs": {"vector": {"path": self.svg}},
-                              "settings": {}, "output_dir": self.tmp.name})["outputs"]["vector"]["path"]
+                              "settings": settings or {}, "output_dir": self.tmp.name})["outputs"]["vector"]["path"]
         return ET.parse(out).getroot()
 
     def test_optimize_keeps_the_size_of_the_drawing(self):
@@ -727,6 +765,107 @@ class TestScourAdapter(unittest.TestCase):
                     self.assertEqual(tuple((root.get(name) or "").removesuffix("px") or None for name in ("width", "height")), shown)
                     self.assertEqual(root.get("viewBox"), box)
 
+    def test_optimize_keeps_the_shape_of_a_drawing_far_from_zero(self):
+        shape = ((20.5, 30.5), (120.25, 37), (60, 150.75))
+
+        def spots(root):
+            """The corners of the path and the middle of the circle, where they show in the viewBox."""
+            found, box = [], [float(n) for n in root.get("viewBox").split()]
+
+            def walk(elem, matrix):
+                matrix = adapter._compose(matrix, adapter._transform(elem.get("transform")))
+                points = [(float(elem.get("cx")), float(elem.get("cy")))] if elem.tag.endswith("circle") else []
+                if elem.tag.endswith("path"):
+                    points = adapter._path_points(elem.get("d"))[0]
+                a, b, c, d, e, f = matrix
+                found.extend((a * x + c * y + e - box[0], b * x + d * y + f - box[1]) for x, y in points)
+                for child in elem:
+                    walk(child, matrix)
+            walk(root, adapter._IDENTITY)
+            return found
+
+        for name, x, y, box, group in (
+                ("near", 0, 0, "0 0 200 200", ""),
+                ("a little away", 1000, 700, "1000 700 200 200", ""),
+                ("a map", 500000, 4649776, "500000 4649776 200 200", ""),
+                ("left and above", -80000, -90000, "-80000 -90000 200 200", ""),
+                ("a layer", 0, 10360, "0 0 200 200", "translate(0,-10360)"),
+                ("a scaled layer", 500000, 700, "0 0 20 20", "scale(.1) translate(-500000 -700)")):
+            with self.subTest(name):
+                path = "M" + "L".join(f"{x + px} {y + py}" for px, py in shape) + "z"
+                svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="{box}"><g transform="{group}">'
+                       f'<path d="{path}"/><circle cx="{x + 150.5}" cy="{y + 150}" r="9"/></g></svg>')
+                before, after = spots(ET.fromstring(svg)), spots(self.run_on("vector.svg.optimize@1", svg))
+                self.assertEqual(len(before), 4)
+                self.assertEqual(len(before), len(after))
+                size = float(box.split()[2])
+                for old, new in zip(before, after):
+                    self.assertLess(math.dist(old, new), size / 1000)
+
+    def test_optimize_keeps_detail_that_only_one_direction_has(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="{}">{}</svg>'
+        line = '<path fill="none" stroke="red" d="M20000 {0}.66L40000 {0}.32"/>'
+        for box, body, expected in (
+                ("0 0 800 200", '<g transform="matrix(.01 0 0 -10 0 10250)">' + line.format(1015) + "</g>", "1015.66"),     # a pressure chart
+                ("0 5000 60000 40", line.format(5015), "5015.66"),
+                ("0 0 60000 40", line.format(15), "15.66"),
+                ("0 0 200 200", '<svg x="-500000" width="500200" height="200"><path d="M500020.5 9h9v9"/></svg>', "500020.5"),
+                ("0 0 200 200", '<defs><path id="a" d="M500020.5 9h9v9"/></defs><use href="#a" x="-500000"/>', "500020.5")):
+            with self.subTest(box=box):
+                self.assertIn(expected, ET.tostring(self.run_on("vector.svg.optimize@1", svg.format(box, body)), encoding="unicode"))
+
+    def test_optimize_accepts_an_entity_from_a_dtd_outside_the_file(self):
+        root = self.run_on("vector.svg.optimize@1", '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+                           '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><title>A&nbsp;B</title><path d="M1 1h5v5"/></svg>')
+        self.assertEqual(len(root.findall("{http://www.w3.org/2000/svg}path")), 1)
+
+    def test_optimize_spends_no_digits_on_a_drawing_near_zero(self):
+        for box, group in (("0 0 200 200", ""), ("-100 -100 200 200", ""), ("0 0 200 200", "translate(0,-150)"),
+                           ("0 0 200 200", "rotate(30 100 100)"), ("0 0 200 200", "scale(.001)"), ("0 0 90000 90000", ""),
+                           ("0 0 200 200", "scale(0)"), ("0 0 40 40", "translate(0,-60)")):
+            with self.subTest(box=box, group=group):
+                svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}"><g transform="{group}"><path d="M12.34567 1h5"/></g></svg>'
+                self.assertIn("12.35", ET.tostring(self.run_on("vector.svg.optimize@1", svg), encoding="unicode"))
+    def test_crop_counts_only_the_part_of_a_switch_that_shows(self):
+        art = '<rect x="60" y="70" width="30" height="20"/>'
+        all_of_it = '<rect width="200" height="200"/>'
+        placeholder = '<foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/" x="0" y="0" width="1" height="1"/>'
+        for body, expected in (
+                (f"<switch>{placeholder}<g>{art}</g></switch>", "60 70 30 20"),             # as Illustrator saves it
+                (f"<switch><!-- a note -->{placeholder}{art}{all_of_it}</switch>", "60 70 30 20"),
+                (f"<switch>{art}{all_of_it}</switch>", "60 70 30 20"),
+                (f'<switch><rect systemLanguage="de" x="50" y="70" width="9" height="9"/>{art}{all_of_it}</switch>', "50 70 40 20"),
+                (f'<switch><g requiredExtensions="">{all_of_it}</g>{art}{all_of_it}</switch>', "60 70 30 20"),
+                (f"{placeholder}{art}", "60 70 30 20"),
+                (f'<switch><g display="none">{all_of_it}</g>{all_of_it}</switch>{art}', "60 70 30 20"),
+                (f'<foreignObject requiredExtensions="http://www.w3.org/1999/xhtml" x="10" y="70" width="9" height="20"/>{art}', "10 70 80 20"),
+                (f"<g>{art}{all_of_it}</g>", "0 0 200 200")):
+            with self.subTest(body=body):
+                root = self.run_on("vector.svg.crop-to-content@1", f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">{body}</svg>')
+                self.assertEqual([float(n) for n in root.get("viewBox").split()], [float(n) for n in expected.split()])
+
+    def test_crop_keeps_every_part_of_a_switch_that_some_viewer_shows(self):
+        fallback = '<rect x="150" y="150" width="40" height="40"/>'
+        for first in ('<x:g xmlns:x="http://ns.adobe.com/AdobeIllustrator/10.0/"/>', '<p xmlns="http://www.w3.org/1999/xhtml"/>',
+                      "<title>Art</title>", "<metadata/>", "<style/>", "<unknown/>", '<rect width="9" height="9" requiredExtensions=" "/>',
+                      '<rect x="60" y="70" width="9" height="9" requiredFeatures="any"/>',
+                      '<foreignObject x="60" y="70" width="1" height="1" style="overflow:visible"/>',
+                      '<g requiredExtensions="http://www.w3.org/1999/xhtml"/>'):
+            with self.subTest(first=first):
+                root = self.run_on("vector.svg.crop-to-content@1", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+                                   f'<circle cx="65" cy="75" r="5"/><switch>{first}{fallback}</switch></svg>')
+                self.assertEqual([float(n) for n in root.get("viewBox").split()], [60, 70, 130, 120])
+
+    def test_crop_turns_a_switch_around_the_middle_of_what_shows(self):
+        art = '<rect x="60" y="90" width="100" height="20"/>'
+        hidden = '<rect width="1" height="1" requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/>'
+        for body in (f'<switch>{art}<rect width="200" height="9"/></switch>', f"<switch>{hidden}{art}</switch>", hidden + art):
+            with self.subTest(body=body):
+                root = self.run_on("vector.svg.crop-to-content@1", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+                                   f'<g style="transform-box:fill-box;transform-origin:center;transform:rotate(90deg)">{body}</g></svg>')
+                for got, wanted in zip(map(float, root.get("viewBox").split()), (100, 50, 20, 100)):
+                    self.assertAlmostEqual(got, wanted, places=3)
+
     def test_crop_keeps_the_scale_of_the_drawing(self):
         body = '<rect x="20" y="30" width="100" height="50"/>'
         for root, expected in (
@@ -745,6 +884,49 @@ class TestScourAdapter(unittest.TestCase):
                 self.assertEqual(out.get("viewBox"), "20 30 100 50")
                 for name, size in zip(("width", "height"), expected):
                     self.assertAlmostEqual(float(out.get(name)), size, places=3)
+
+    def test_crop_fits_small_and_thin_artwork(self):
+        # The canvas was never smaller than one unit each way, so small artwork sat in a corner of it.
+        for root, body, padding, box, size in (
+                ('viewBox="0 0 1 1"', '<rect x="0.2" y="0.3" width="0.4" height="0.2"/>', 0, "0.2 0.3 0.4 0.2", (0.4, 0.2)),
+                ('viewBox="0 0 1 1"', '<rect x="0.2" y="0.3" width="0.4" height="0.2"/>', 0.05, "0.15 0.25 0.5 0.3", (0.5, 0.3)),
+                # A page in inches with a small mark on it: half an inch is 48 pixels.
+                ('width="8.5in" height="11in" viewBox="0 0 8.5 11"', '<circle cx="4" cy="5" r="0.25"/>', 0,
+                 "3.75 4.75 0.5 0.5", (48, 48)),
+                ('viewBox="0 0 100 100"', '<rect x="20" y="30" width="60" height="0.5"/>', 0, "20 30 60 0.5", (60, 0.5)),
+                ('viewBox="0 0 100 100"', '<path d="M20 30H80" stroke="black" stroke-width="0.2"/>', 0,
+                 "20 29.9 60 0.2", (60, 0.2)),
+                ('viewBox="0 0 11000 100"', '<rect x="20" y="30" width="10000" height="2"/>', 0,
+                 "20 30 10000 2", (10000, 2)),
+                ('viewBox="0 0 100 11000"', '<rect x="20" y="30" width="2" height="10000"/>', 0,
+                 "20 30 2 10000", (2, 10000)),
+                # A map in degrees: the numbers keep the digits that artwork of this size needs.
+                ('viewBox="-180 -90 360 180"', '<path d="M12.345678 45.678901l0.004 0 0 0.003z"/>', 0,
+                 "12.345678 45.678901 0.004 0.003", (0.004, 0.003)),
+                ('viewBox="0 0 2000 2000"', '<rect x="333.33333" y="100.123456" width="700.5" height="300.25"/>', 0,
+                 "333.333 100.123 700.5 300.25", (700.5, 300.25))):
+            with self.subTest(root=root, body=body, padding=padding):
+                out = self.run_on("vector.svg.crop-to-content@1", f'<svg xmlns="http://www.w3.org/2000/svg" {root}>{body}</svg>',
+                                  {"padding": padding})
+                self.assertEqual(out.get("viewBox"), box)
+                for name, wanted in zip(("width", "height"), size):
+                    self.assertAlmostEqual(float(out.get(name)), wanted, places=6)
+
+    def test_crop_gives_artwork_without_a_size_a_canvas_around_it(self):
+        # A canvas with no width or no height shows nothing, so a line with no width gets a little room on both
+        # sides of it, and a single point gets one unit around it.
+        for body, padding, box in (('<path d="M20 30H80"/>', 0, (20, 29.97, 60, 0.06)),
+                                   ('<path d="M20 30V130"/>', 0, (19.95, 30, 0.1, 100)),
+                                   ('<path d="M20 30H80"/>', 2, (18, 28, 64, 4)),
+                                   ('<path d="M20 30z"/>', 0, (19.5, 29.5, 1, 1)),
+                                   ('<path d="M20 30z"/>', 0.25, (19.75, 29.75, 0.5, 0.5))):
+            with self.subTest(body=body, padding=padding):
+                out = self.run_on("vector.svg.crop-to-content@1",
+                                  f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">{body}</svg>', {"padding": padding})
+                made = [float(number) for number in out.get("viewBox").split()]
+                for number, wanted in zip(made, box):
+                    self.assertAlmostEqual(number, wanted, places=6)
+                self.assertTrue(made[2] > 0 and made[3] > 0)
 
     def test_optimize_opens_no_other_file(self):
         photo = os.path.join(self.tmp.name, "photo.png")
@@ -998,6 +1180,9 @@ class TestScourAdapter(unittest.TestCase):
         props = result["outputs"]["properties"]["props"]
         self.assertEqual((props["width"], props["elements"], props["colors"]), ("200", 2, 2))
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_svg_validate import SvgValidateTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()

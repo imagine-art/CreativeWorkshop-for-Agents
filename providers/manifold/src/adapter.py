@@ -10,14 +10,15 @@ from manifold3d import Manifold, OpType
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import artwork  # noqa: E402
+import shadows  # noqa: E402
 import solid  # noqa: E402
 
 PROVIDER = "manifold"
 
 
-def _color(text):
+def _color(text, setting="base_color"):
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", text):
-        raise ValueError(f"base_color {text!r} is not a hex colour such as #1a1a1a")
+        raise ValueError(f"{setting} {text!r} is not a hex colour such as #1a1a1a")
     return artwork.rgb(text)
 
 
@@ -25,7 +26,8 @@ def _hex(color):
     return "#{:02x}{:02x}{:02x}".format(*color)
 
 
-def convert_mesh(inp, s, out_dir):
+def convert_mesh(inputs, s, out_dir):
+    inp = inputs["vector"]["path"]
     fmt, style, base = s.get("format", "glb"), s.get("layers", "raised"), s.get("base", "none")
     areas, tolerance, notes = artwork.read(inp, out_dir, s.get("background", "keep"))
 
@@ -90,15 +92,79 @@ def convert_mesh(inp, s, out_dir):
     return {"mesh": {"path": path, "format": fmt, "props": props}}
 
 
-HANDLERS = {"vector.convert.mesh": convert_mesh}
+def shadow_sculpture(inputs, s, out_dir):
+    fmt, color = s.get("format", "stl"), _color(s.get("color", "#d8d8d8"), "color")
+    names = [name for name in shadows.VIEWS if inputs.get(name)]
+    if len(names) < 2:
+        raise ValueError("one picture is not enough. Give a side picture, a top picture or both")
+    pictures, notes, finest = {}, [], 0.0
+    for name in names:
+        area, tolerance, remarks = shadows.silhouette(inputs[name]["path"], out_dir, s.get("white", "open"))
+        pictures[name] = area
+        finest = max(finest, tolerance / max(np.ptp(np.reshape(area.bounds(), (2, 2)), axis=0)))
+        notes += [f"{name}: {remark}" for remark in remarks]
+
+    changes = {}
+    if len(names) == 3 and s.get("arrange", "auto") == "auto":
+        pictures, changes = shadows.arrange(pictures)
+    pictures, box, stretch = shadows.place(pictures, float(s.get("size", 80)))
+    fine = finest * max(box)
+    body = shadows.shared(pictures, box)
+    if body.is_empty():
+        raise ValueError("these pictures share no solid at all. Choose pictures with fewer gaps")
+    pieces = [piece for piece in body.decompose() if piece.volume() > fine ** 3]
+    found = len(pieces)
+    if s.get("spare_pieces", "remove") == "remove" and found > 1:
+        pieces = shadows.needed(pieces, names, fine)
+    body = Manifold.batch_boolean(pieces, OpType.Add)
+    casts = {name: shadows.cast(body, name) for name in names}
+    kept = {name: shadows.share(pictures[name], casts[name]) for name in names}
+
+    base = s.get("base", "auto")
+    based = base == "plate" or base == "auto" and len(pieces) > 1
+    if based:
+        body = shadows.plate(body, box, float(s.get("base_depth", 2)))
+    loose = len(body.decompose())
+
+    for name, change in changes.items():
+        notes.append(f"The {name} picture was {change}, because the three pictures keep more of their shapes that way"
+                     + (". Its shadow reads correctly from the opposite side" if change == "mirrored" else ""))
+    if not 0.8 <= stretch <= 1.25:
+        notes.append(f"The top picture was stretched to {stretch:.2f} times its own proportions to fit the other two")
+    for name, percent in kept.items():
+        if percent < 98:
+            notes.append(f"The {name} shadow shows {percent}% of its picture. The other pictures leave no material for "
+                         "the rest, which is red in the shadows file")
+    if loose > 1:
+        notes.append(f"The object is in {loose} separate pieces"
+                     + (", so some would hang in the air. Join the shapes in the pictures" if based
+                        else ". Set base to plate to hold them together"))
+
+    if fmt == "glb":                        # up is y in GLB files and z in the others
+        body = body.transform([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0]])
+    path = solid.write(out_dir, fmt, [("sculpture", color, solid.triangles(body))])
+    proof = os.path.join(out_dir, "shadows.svg")
+    shadows.sheet(proof, pictures, casts, box, fine)
+    width, depth, height = (round(float(v), 3) for v in box)
+    props = {"width_mm": width, "depth_mm": depth, "height_mm": height, "shadow_match_percent": kept,
+             "arrangement": {name: changes.get(name, "as drawn") for name in names},
+             "pieces": loose, "spare_pieces_removed": found - len(pieces), "base": based,
+             "volume_cm3": round(body.volume() / 1000, 3), "faces": body.num_tri(), "format": fmt,
+             "bytes": os.path.getsize(path)}
+    if notes:
+        props["warnings"] = notes
+    return {"mesh": {"path": path, "format": fmt, "props": props},
+            "shadows": {"path": proof, "format": "svg", "props": {"shadow_match_percent": kept}}}
+
+
+HANDLERS = {"vector.convert.mesh": convert_mesh, "vector.convert.shadow-sculpture": shadow_sculpture}
 
 
 def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise LookupError(cap)
-    return {"outputs": HANDLERS[cap](params["inputs"]["vector"]["path"],
-                                     params.get("settings") or {}, params["output_dir"])}
+    return {"outputs": HANDLERS[cap](params["inputs"], params.get("settings") or {}, params["output_dir"])}
 
 
 def describe(_params):

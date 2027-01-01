@@ -3,7 +3,6 @@
 This file is the whole adapter. It knows ColorAide and the protocol; it knows nothing about
 the rest of CreativeWorkshop.
 """
-import codecs
 import json
 import math
 import os
@@ -14,42 +13,22 @@ import xml.etree.ElementTree as ET
 
 import coloraide
 from coloraide import Color
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dark_mode  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import palettes  # noqa: E402
+from palettes import parse_color  # noqa: E402
+_color = parse_color
+_read_text = palettes.read_text
 
 PROVIDER = "coloraide"
 
 
 # ---------------------------------------------------------------- helpers
 
-def _read_text(path):
-    """The text of a file. PowerShell and Notepad also save UTF-16, and older programs Windows-1252."""
-    with open(path, "rb") as f:
-        data = f.read()
-    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return data.decode("utf-16")
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return data.decode("cp1252", "replace")
-
-
 def _read_json(path):
-    return json.loads(_read_text(path))
-
-
-def _color(text):
-    """A colour as people paste it: with spaces around it, or a hex code without its #."""
-    text = text.strip()
-    bare = re.fullmatch(r"(?:[0-9a-fA-F]{3,4}){1,2}", text)
-    return Color("#" + text if bare else text)
-
-
-def _read_gpl(path):
-    """The palette file of GIMP, Inkscape and Krita: red, green, blue and an optional name on each line."""
-    lines = _read_text(path).splitlines()
-    if not lines or not lines[0].startswith("GIMP Palette"):
-        return None
-    rows = [re.match(r"\s*(\d+)\s+(\d+)\s+(\d+)(?:\s+(.*\S))?", line) for line in lines[1:]]
-    return [{"rgb": [int(row[n]) for n in (1, 2, 3)], **({"name": row[4]} if row[4] else {})} for row in rows if row]
+    return json.loads(palettes.read_text(path))
 
 
 def _write_json(output_dir, name, payload, props):
@@ -105,11 +84,11 @@ def _channel(value, maximum):
 
 def _swatch_color(item):
     if isinstance(item, str):
-        return _color(item), None
+        return parse_color(item), None
     if not isinstance(item, dict):
         raise ValueError("palette colours must be strings or objects with hex or rgb")
     if isinstance(item.get("hex"), str):
-        color = _color(item["hex"])
+        color = parse_color(item["hex"])
     elif isinstance(item.get("rgb"), list) and len(item["rgb"]) == 3:
         color = Color("srgb", [_channel(v, 255.0) for v in item["rgb"]])
     else:
@@ -120,13 +99,20 @@ def _swatch_color(item):
 
 
 def _load_palette(path):
-    items = _read_gpl(path)
+    return _palette_with_notes(path)[1]
+
+
+def _palette_with_notes(path):
+    """The kind of file, its colours as (colour, what the file tells about it), and what could not be read."""
+    kind, items, skipped = palettes.read(path)
     if items is None:
         payload = _read_json(path)
         items = payload.get("colors") if isinstance(payload, dict) else None
+    if skipped and not items:
+        raise ValueError(f"no colour of this palette can be read: {', '.join(skipped[:5])}")
     if not isinstance(items, list) or not items:
-        raise ValueError("palette must contain a non-empty 'colors' list")
-    return [_swatch_color(item) for item in items]
+        raise ValueError("palette must contain a non-empty 'colors' list" if kind == "palette" else f"this {kind.upper()} file has no colours")
+    return kind, [_swatch_color(item) for item in items], skipped
 
 
 def _write_palette(output_dir, swatches, extra_props=None):
@@ -327,7 +313,7 @@ def _pattern_layout(style, seed, size, cells):
 def convert_values(params):
     s = params["settings"]
     text = _color_string(_read_json(params["inputs"]["color"]["path"]))
-    source = _color(text)
+    source = parse_color(text)
     target = source.convert(s["space"])
     names = Color.CS_MAP[s["space"]].channels
     values = dict(zip(names, target.coords(nans=False)))
@@ -355,7 +341,7 @@ def accessibility_contrast(params):
     foreground, background = payload.get("foreground"), payload.get("background")
     if not isinstance(foreground, str) or not isinstance(background, str):
         raise ValueError("contrast JSON needs string 'foreground' and 'background' fields")
-    front, back = _color(foreground), _color(background)
+    front, back = parse_color(foreground), parse_color(background)
     if back.alpha(nans=False) < 1:
         raise ValueError("the background is see-through, so its contrast depends on what is behind it. "
                          "Give the solid colour that people see")
@@ -403,7 +389,7 @@ def _readable(color, back, wanted):
 def accessibility_fix_contrast(params):
     s = params["settings"]
     entries = _load_palette(params["inputs"]["palette"]["path"])
-    back, wanted = _color(s["background"]), CONTRAST_LEVELS[s["level"]]
+    back, wanted = parse_color(s["background"]), CONTRAST_LEVELS[s["level"]]
     if back.alpha(nans=False) < 1:
         raise ValueError("the background is see-through, so its contrast depends on what is behind it. "
                          "Give the solid colour that people see")
@@ -448,12 +434,35 @@ def accessibility_simulate_cvd(params):
     return {"outputs": {"palette": out}}
 
 
+def _tints_and_shades(base, space, count):
+    """The shades and tints of a colour, from dark to light.
+
+    In HSL the saturation of white is nothing divided by nothing, and ColorAide gets a half out of the rounding. Its
+    tints drifted towards that half, so a grey turned pink and a pale colour turned strong. Mixing a colour with white
+    leaves its HSL saturation as it is, so a tint keeps the saturation of its colour here.
+    """
+    colors = base.harmony("mono", space=space, count=count)
+    if space == "hsl":
+        own = base.convert("hsl")
+        light, strength = own.get("lightness", nans=False), own.get("saturation", nans=False)
+        for color in colors:
+            if color.get("lightness", nans=False) > light:
+                color.set("saturation", strength)
+    if base.is_achromatic():
+        # A grey has only greys beside it, also where the three channels of one would round apart.
+        colors = [Color("srgb", [sum(color.convert("srgb").coords(nans=False)) / 3] * 3, color.alpha())
+                  for color in colors]
+    return colors
+
+
 def palette_harmony(params):
     s = params["settings"]
     text = _color_string(_read_json(params["inputs"]["color"]["path"]))
-    base = _color(text)
-    options = {"count": s["count"]} if s["harmony"] == "mono" else {}
-    colors = base.harmony(s["harmony"], space=s["space"], **options)
+    base = parse_color(text)
+    if s["harmony"] == "mono":
+        colors = _tints_and_shades(base, s["space"], s["count"])
+    else:
+        colors = base.harmony(s["harmony"], space=s["space"])
     swatches = [_swatch(color) for color in colors]
     out = _write_palette(params["output_dir"], swatches, {"harmony": s["harmony"]})
     return {"outputs": {"palette": out}}
@@ -530,6 +539,50 @@ def palette_export_tokens(params):
         tokens[f"{prefix}-{i}"] = token
     out = _write_json(params["output_dir"], "palette.tokens", tokens, {"count": len(tokens)})
     return {"outputs": {"tokens": out}}
+
+
+def _own_numbers(item):
+    """CMYK, Lab or grey of a colour in a JSON palette, unless someone changed the hex code after they were written."""
+    for key, count in palettes.OWN.items():
+        values = item.get(key) if count > 1 else [item.get(key)]
+        if isinstance(values, list) and len(values) == count and all(type(v) in (int, float) and -128 <= v <= 128 for v in values):
+            known = {key: values if count > 1 else values[0]}
+            if palettes.entry_of(**known)["hex"] == str(item.get("hex")).strip().lower():
+                return known
+    return {}
+
+
+def palette_convert_format(params):
+    source, settings = params["inputs"]["palette"]["path"], params["settings"]
+    kind, loaded, skipped = _palette_with_notes(source)
+    entries, colors = [], []
+    for color, item in loaded:
+        item = item or {}
+        own = _own_numbers(item)
+        text = {key: item[key] for key in ("name", "group") if isinstance(item.get(key), str)}
+        entry = palettes.entry_of(color, **text, kind=item.get("kind") if item.get("kind") in ("global", "spot") else None)
+        entries.append({**entry, **own, **({"share": item["share"]} if "share" in item else {})})
+        colors.append(palettes.own_color(own) if own else color)
+    to = settings["format"]
+    if to == "palette":
+        content = (json.dumps({"colors": entries, "count": len(entries)}, indent=2) + "\n").encode()
+    elif to == "gpl":
+        stem = os.path.splitext(os.path.basename(source))[0]
+        if re.fullmatch(r"[0-9a-f]{64}", stem):     # the store's copy: its name is a code, not the user's
+            stem = ""
+        content = palettes.write_gpl(entries, stem)
+    elif to == "css":
+        content = palettes.write_css(entries, settings["prefix"])
+    else:
+        content = {"ase": palettes.write_ase, "aco": palettes.write_aco}[to](entries, colors)
+    path = os.path.join(params["output_dir"], f"palette.{to}")
+    with open(path, "wb") as f:
+        f.write(content)
+    report = {"from": kind, "to": to, "count": len(entries), "groups": len({e["group"] for e in entries if "group" in e}),
+              "not_kept": palettes.losses(entries, colors, to), "not_read": skipped}
+    return {"outputs": {
+        "palette": {"path": path, "format": to, "props": {"count": len(entries), "colors": [e["hex"] for e in entries]}},
+        "report": _write_json(params["output_dir"], "report", report, {"count": len(entries)})}}
 
 
 def _outline(shape):
@@ -620,16 +673,119 @@ def generate_pattern(params):
     return {"outputs": {"vector": {"path": path, "format": "svg", "props": props}}}
 
 
+def _grade(ratio):
+    return next((name for name, wanted in (("strict", 7.0), ("text", 4.5), ("large-text", 3.0)) if ratio >= wanted), "none")
+
+
+def accessibility_contrast_grid(params):
+    """Every colour as text on every other one, as a table to look at and as data."""
+    names, colors = [], []
+    for color, item in _load_palette(params["inputs"]["palette"]["path"]):
+        solid = Color.layer([color, "white"]) if color.alpha(nans=False) < 1 else color
+        code = _hex(_rgb8(_to_srgb(solid)))
+        if code not in colors:              # the same colour twice would only repeat a row
+            colors.append(code)
+            names.append(str((item or {}).get("name") or "").strip())
+    for code in ("#ffffff", "#000000") if params["settings"].get("add_black_and_white", True) else ():
+        if code not in colors:
+            colors.append(code)
+            names.append({"#ffffff": "White", "#000000": "Black"}[code])
+    if not 2 <= len(colors) <= 40:
+        raise ValueError(f"a grid needs 2 to 40 different colours, and this palette has {len(colors)}")
+    values = [Color(code) for code in colors]
+    pairs, cell, side, top = [], 96, 190, 96
+    width, height = side + cell * len(colors), top + cell * len(colors) + 58
+    svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width=str(width), height=str(height),
+                     viewBox=f"0 0 {width} {height}", attrib={"font-family": "DejaVu Sans, Segoe UI, Arial, sans-serif"})
+    ET.SubElement(svg, "title").text = f"Contrast of {len(colors)} colours"
+    ET.SubElement(svg, "rect", width="100%", height="100%", fill="#ffffff")
+
+    def write(x, y, text, size=13, **more):
+        more = {key.replace("_", "-"): value for key, value in more.items()}
+        ET.SubElement(svg, "text", x=str(x), y=str(y), attrib={"font-size": str(size), "fill": "#222222", **more}).text = text
+
+    def short(text):
+        return text if len(text) <= 20 else text[:19] + "\u2026"
+
+    write(16, 34, "Background \u2192", 13)
+    write(16, 54, "Text \u2193", 13)
+    for i, (code, name) in enumerate(zip(colors, names)):
+        x, y = side + i * cell, top + i * cell
+        ET.SubElement(svg, "rect", x=str(x + 4), y="16", width=str(cell - 8), height="44", rx="6", fill=code,
+                      stroke="#000000", attrib={"stroke-opacity": "0.15"})
+        write(x + cell / 2, 80, code.upper(), 12, text_anchor="middle")
+        ET.SubElement(svg, "rect", x="16", y=str(y + 26), width="36", height="44", rx="6", fill=code,
+                      stroke="#000000", attrib={"stroke-opacity": "0.15"})
+        write(62, y + 46, short(name) or code.upper(), 13)
+        if name:
+            write(62, y + 63, code.upper(), 12)
+    for row, front in enumerate(values):
+        for column, back in enumerate(values):
+            x, y = side + column * cell, top + row * cell
+            if row == column:
+                ET.SubElement(svg, "rect", x=str(x + 4), y=str(y + 4), width=str(cell - 8), height=str(cell - 8), rx="8",
+                              fill="none", stroke="#cccccc")
+                continue
+            ratio = front.contrast(back)
+            grade, shown = _grade(ratio), math.floor(ratio * 100 + 1e-9) / 100      # 4.499 must not read as 4.5
+            pairs.append({"text": colors[row], "background": colors[column], "ratio": shown, "use": grade})
+            tile = ET.SubElement(svg, "g", id=f"pair-{row + 1}-{column + 1}")
+            ET.SubElement(tile, "rect", x=str(x + 4), y=str(y + 4), width=str(cell - 8), height=str(cell - 8), rx="8",
+                          fill=colors[column], stroke="#000000", attrib={"stroke-opacity": "0.15"})
+            ET.SubElement(tile, "text", x=str(x + cell / 2), y=str(y + 46), fill=colors[row],
+                          attrib={"font-size": "26", "font-weight": "bold", "text-anchor": "middle"}).text = "Aa"
+            # The verdict has to be readable on every tile, so it does not use the colours it judges.
+            ET.SubElement(tile, "rect", x=str(x + 12), y=str(y + 60), width=str(cell - 24), height="22", rx="11", fill="#ffffff")
+            mark = {"strict": "AAA", "text": "AA", "large-text": "large", "none": "no"}[grade]
+            ET.SubElement(tile, "text", x=str(x + cell / 2), y=str(y + 75), fill="#222222",
+                          attrib={"font-size": "12", "text-anchor": "middle"}).text = f"{shown:g} {mark}"
+    write(16, height - 34, "AAA for all text. AA for ordinary text.", 12)
+    write(16, height - 16, "Large for 24 px headings, icons and borders. No for decoration.", 11)
+    path = os.path.join(params["output_dir"], "contrast-grid.svg")
+    ET.indent(svg)
+    ET.ElementTree(svg).write(path, encoding="utf-8")
+    best = {}
+    for pair in pairs:
+        if pair["ratio"] > best.get(pair["background"], {"ratio": 0})["ratio"]:
+            best[pair["background"]] = pair
+    report = {"colors": [{"hex": code, **({"name": name} if name else {})} for code, name in zip(colors, names)],
+              "pairs": pairs, "best_text": [{"background": code, "text": best[code]["text"], "ratio": best[code]["ratio"]}
+                                            for code in colors]}
+    readable = sum(pair["ratio"] >= 4.5 for pair in pairs)
+    return {"outputs": {"vector": {"path": path, "format": "svg", "props": {"width": width, "height": height, "colors": len(colors)}},
+                        "report": _write_json(params["output_dir"], "contrast-grid", report,
+                                              {"pairs": len(pairs), "readable_pairs": readable})}}
+
+
+
+def palette_dark_mode(params):
+    settings = params.get("settings") or {}
+    entries = _load_palette(params["inputs"]["palette"]["path"])
+    swatches, surface_hex = dark_mode.convert_palette(
+        entries,
+        direction=str(settings.get("direction", "to-dark")),
+        surface_lightness=float(settings.get("surface_lightness", 0.16)),
+        min_contrast=float(settings.get("min_contrast", 4.5)),
+        desaturate=float(settings.get("desaturate", 0.15)),
+        preserve_names=bool(settings.get("preserve_names", True)),
+    )
+    return {"outputs": {"palette": _write_palette(
+        params["output_dir"], swatches, {"direction": str(settings.get("direction", "to-dark")), "surface": surface_hex}
+    )}}
+
 CAPABILITIES = {
     "color.generate.pattern": generate_pattern,
     "color.convert.values": convert_values,
     "color.accessibility.contrast": accessibility_contrast,
+    "color.accessibility.contrast-grid": accessibility_contrast_grid,
     "color.accessibility.fix-contrast": accessibility_fix_contrast,
     "color.accessibility.simulate-cvd": accessibility_simulate_cvd,
     "color.palette.harmony": palette_harmony,
     "color.palette.scale": palette_scale,
     "color.palette.swatches": palette_swatches,
     "color.palette.export-tokens": palette_export_tokens,
+    "color.palette.dark-mode": palette_dark_mode,
+    "color.palette.convert-format": palette_convert_format,
 }
 
 

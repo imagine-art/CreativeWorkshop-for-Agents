@@ -1,0 +1,11 @@
+capability: image.enhance.low-light
+version: 1.0.0
+summary: Brighten a dark photo or night photo. Dark parts brighten, bright parts do not burn out, and noise stays low.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  strength: { type: number, minimum: 0, maximum: 2, default: 1, description: "1 suits most dark photos; more also lifts the shadows of a photo with a bright sky or window, less keeps the mood of a night" }
+  clean:    { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how much of the noise that brightening would show is taken out; 0 keeps every grain" }
+deterministic: true

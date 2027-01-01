@@ -1,22 +1,28 @@
-"""Blender provider: speaks provider-protocol@1 and renders 3D models with the Cycles path tracer."""
+"""Blender provider: speaks provider-protocol@1, renders 3D models with the Cycles path tracer, lays their surface out flat and rebuilds it."""
 import io
 import json
 import logging.handlers
 import math
 import os
+import struct
 import sys
 import tempfile
+import urllib.parse
 import zipfile
 
 # Blender writes its progress to standard output, where only replies belong.
 REPLIES = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
 os.dup2(2, 1)
 
-from PIL import Image, ImageColor  # noqa: E402
+from PIL import Image, ImageColor, ImageOps  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 
 PROVIDER, VERSION = "blender", "5.3.1"
 SAMPLES = {"still": 32, "frame": 8}      # rays for each pixel; with denoising, more is hardly visible
 MOST_PIXELS = 4096 * 4096
+MOST_FACES = 1_000_000
+MOST_TRIANGLES = 5_000_000
 # Degrees around the model from its front, and above the ground.
 VIEWS = {"three-quarter": (35, 20), "front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (270, 0), "top": (0, 90), "bottom": (0, -90)}
 DAMAGED = "some corners of this model have no place"
@@ -75,6 +81,130 @@ def render_frames(path, settings, out_dir):
         out = os.path.join(out_dir, "frames.zip")
         os.replace(staged, out)
     return {"frames": {"path": out, "format": "zip", "props": {"frames": count, "width": size[0], "height": size[1]}}}
+
+
+def unwrap_model(path, settings, out_dir, painting=None):
+    size = settings["size"]
+    _load_blender()
+    painting = _read_painting(painting) if painting else None
+    import glb
+    import unwrap       # needs Blender
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        try:
+            model = glb.Model(path if glb.is_gltf(path) else _as_glb(path, os.path.join(work, "opened.glb")))
+            faces = sum(len(part.corners) for part in model.parts)
+            if faces > MOST_FACES:
+                raise Stop("model.too-large", f"{faces} triangles are too many to lay out", "make the model lighter with 3d.mesh.decimate first")
+            shape = unwrap.Shape(model.parts) if faces else None
+            if shape is None or not len(shape.corners) or not np.ptp(shape.points, 0).max() > 0:
+                raise Stop("model.nothing-to-draw", "there are no surfaces in this model, only points, lines or nothing at all", "export it again as a mesh")
+            thing, flat, pieces, gap = unwrap.lay_out(shape, settings["pieces"], size, settings["gap"])
+            if flat is None:
+                raise Stop("model.too-many-pieces", "this model falls into too many pieces for a picture of this size", "choose a larger size or fewer pieces")
+            colour, clear = unwrap.redraw(shape, thing, model, size, max(1, gap // 2))
+        except glb.Unreadable as exc:
+            raise Stop(exc.code, str(exc), exc.fix) from None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError) as exc:
+            raise Stop("model.unreadable", f"this model is damaged: {type(exc).__name__}: {exc}", "download or export it again") from exc
+        picture = unwrap.draw_checker(size) if settings["look"] == "checker" else Image.fromarray(colour)
+        if painting:
+            if clear is None and painting.mode == "RGBA":       # where nothing is painted, the old colours show
+                painting = Image.alpha_composite(picture.convert("RGBA").resize(painting.size), painting).convert("RGB")
+            picture = painting
+        if clear is not None and picture.mode == "RGB":
+            picture.putalpha(Image.fromarray(clear).resize(picture.size))
+        staged = {name: os.path.join(work, name) for name in ("picture.png", "layout.png", "model.glb")}
+        picture.save(staged["picture.png"])
+        unwrap.draw_layout(flat, size).save(staged["layout.png"])
+        with open(staged["picture.png"], "rb") as f:
+            places = shape.every(flat) * (1, -1) + (0, 1)       # glTF counts from the top
+            model.write(staged["model.glb"], np.split(places, np.cumsum([len(part.corners) for part in model.parts])[:-1]), f.read())
+        outs = {name: os.path.join(out_dir, name) for name in staged}
+        for name, out in outs.items():
+            os.replace(staged[name], out)
+    square = {"width": size, "height": size, "format": "png"}
+    return {"mesh": {"path": outs["model.glb"], "format": "glb",
+                     "props": {"faces": faces, "pieces": pieces, "gap": gap, "used": round(float(unwrap.used(flat)), 3), "format": "glb"}},
+            "picture": {"path": outs["picture.png"], "format": "png", "props": {**square, "width": picture.width, "height": picture.height}},
+            "layout": {"path": outs["layout.png"], "format": "png", "props": square}}
+
+
+def remesh_model(path, settings, out_dir):
+    _load_blender()
+    import remesh       # needs Blender
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _open(path, "auto")
+    _corners()          # stops if there is no surface
+    points, triangles, start = [], [], 0
+    for thing, places in _surfaces():
+        thing.data.calc_loop_triangles()
+        corners = _read(thing.data.loop_triangles, "vertices", np.int32, 3)
+        points.append(places)
+        triangles.append(corners + start)
+        start += len(places)
+    points, triangles = np.concatenate(points), np.concatenate(triangles)
+    if len(triangles) > MOST_TRIANGLES:
+        raise Stop("model.too-large", f"{len(triangles)} triangles are too many to rebuild", "make the model lighter with 3d.mesh.decimate first")
+    used = points[np.unique(triangles)]
+    middle, longest = (used.min(0) + used.max(0)) / 2, float(np.ptp(used, 0).max())      # work at the same size for any model
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    try:
+        new, faces, holes, gaps = remesh.rebuild((points - middle) / longest, triangles, settings["faces"], settings["layout"], settings["hole"])
+    except remesh.WideOpen as exc:
+        raise Stop("model.wide-open", f"this model has an opening {exc.width:.2f} times as wide as the model is long, so it has no clear inside",
+                   "if it should be closed there, raise hole above that number; otherwise give the surface a thickness first") from None
+    except remesh.Flat:
+        raise Stop("model.flat", "this model is a sheet that holds no space, so it has no solid to rebuild",
+                   "give the surface a thickness first, for example in a 3D program") from None
+    except remesh.Failed:
+        raise Stop("model.too-wild", "no clean surface could be laid over this shape", "use layout grid, or ask for more faces") from None
+    new = new * longest + middle
+    kind = settings["format"]
+    if kind in ("obj", "glb"):          # y is up in these, z in the others and in Blender
+        new = new[:, [0, 2, 1]] * (1, 1, -1)
+    ways = np.concatenate([faces[:, [n, (n + 1) % 4]] for n in range(4)])
+    sides = np.linalg.norm(new[ways[:, 0]] - new[ways[:, 1]], axis=1)
+    report = {"faces": len(faces), "corners": len(new), "holes_closed": len(holes), "widest_hole": round(max(holes, default=0) * longest, 6),
+              "average_side": float(f"{sides.mean():.4g}"), "average_gap": float(f"{gaps[0] * longest:.4g}"),
+              "largest_gap": float(f"{gaps[1] * longest:.4g}"), "largest_gap_share": round(gaps[1], 5)}
+    out, notes = os.path.join(out_dir, f"model.{kind}"), os.path.join(out_dir, "report.json")
+    remesh.write(out, kind, new, faces)
+    with open(notes, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(report, f, indent=2)
+        f.write("\n")
+    return {"mesh": {"path": out, "format": kind, "props": {"faces": len(faces) * (1 if kind in ("obj", "ply") else 2), "vertices": len(new), "format": kind}},
+            "report": {"path": notes, "format": "json", "props": {"format": "json", **report}}}
+
+
+def _as_glb(path, copy):
+    """Open any other kind of model and save it as GLB, with a light grey where it has no colour."""
+    _open(path, "auto")
+    _dress((0.8, 0.8, 0.8, 1))
+    _check_pictures()
+    _corners()          # stops if there is no surface
+    bpy.ops.export_scene.gltf(filepath=copy, export_format="GLB", use_mesh_edges=True, export_animations=False)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    return copy
+
+
+def _read_painting(path):
+    try:
+        with Image.open(path) as opened:
+            picture = ImageOps.exif_transpose(opened)
+            if picture.mode.startswith("I"):        # 16 bits of grey
+                picture = Image.fromarray((np.asarray(picture).clip(0, 65535) / 257).round().astype(np.uint8))
+            if picture.mode == "F":
+                raise ValueError("it holds decimal numbers instead of colours")
+            picture = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
+    except Image.DecompressionBombError:
+        raise Stop("picture.too-large", "the painted picture is too large", "make it smaller; the size of the layout is enough") from None
+    except (OSError, SyntaxError, ValueError) as exc:
+        raise Stop("picture.unreadable", f"the painted picture could not be read: {exc}", "save it as PNG or JPEG") from None
+    if picture.width != picture.height:
+        raise Stop("picture.not-square", f"the painted picture is {picture.width} by {picture.height}, but the layout is square",
+                   "paint on the picture that this utility makes and keep its shape")
+    return picture
 
 
 def _background(value):
@@ -151,8 +281,76 @@ def _load_blender():
                    "on a bare Linux server, install the system library it names") from None
 
 
+def _within(base, ref):
+    """Whether a file a model names stays inside the model's own folder."""
+    ref = urllib.parse.unquote(ref).replace("\\", "/")
+    if ref.startswith("data:"):
+        return True     # the data is carried in the model itself
+    if "://" in ref or ref.startswith("/") or (len(ref) > 1 and ref[1] == ":"):
+        return False    # a URL, a POSIX absolute path, or a Windows drive or UNC path
+    base = os.path.realpath(base)
+    target = os.path.realpath(os.path.join(base, ref))
+    return target == base or target.startswith(base + os.sep)
+
+
+def _glb_json(path):
+    with open(path, "rb") as f:
+        if f.read(4) != b"glTF":
+            return {}
+        f.read(8)       # version and total length
+        length, kind = struct.unpack("<II", f.read(8))
+        return json.loads(f.read(length)) if kind == 0x4E4F534A else {}      # the first chunk, 'JSON'
+
+
+def _gltf_refs(doc):
+    return [item["uri"] for part in ("images", "buffers") for item in doc.get(part, []) or []
+            if isinstance(item, dict) and item.get("uri")]
+
+
+def _obj_refs(path):
+    """An OBJ names its colours in a .mtl, and the .mtl names its pictures."""
+    base, refs, libraries = os.path.dirname(path), [], []
+    with open(path, "rb") as f:
+        for raw in f:
+            words = raw.split(b"#")[0].split()
+            if words and words[0] == b"mtllib":
+                name = raw.split(None, 1)[1].strip().strip(b'"').decode("utf-8", "replace")
+                refs.append(name)
+                libraries.append(name)
+    for name in libraries:
+        library = os.path.join(base, name)
+        if os.path.isfile(library):
+            with open(library, "rb") as f:
+                for raw in f:
+                    words = raw.split(b"#")[0].split()
+                    if words and (words[0].lower().startswith(b"map_") or words[0].lower() in (b"bump", b"refl", b"disp", b"decal")):
+                        refs.append(words[-1].strip(b'"').decode("utf-8", "replace"))
+    return refs
+
+
+def _check_refs(path):
+    """A model can name a picture or a buffer by an absolute path or one with '..', which would pull a file from
+    outside its own folder into the picture. The engine hands over the model alone, so refuse anything outside it."""
+    kind = os.path.splitext(path)[1].lower()
+    if kind == ".gltf":
+        with open(path, "rb") as f:
+            refs = _gltf_refs(json.load(f))
+    elif kind == ".glb":
+        refs = _gltf_refs(_glb_json(path))
+    elif kind == ".obj":
+        refs = _obj_refs(path)
+    else:
+        return
+    base = os.path.dirname(path)
+    outside = sorted({ref for ref in refs if not _within(base, ref)})
+    if outside:
+        raise Stop("model.outside-files", f"this model points to files outside its own folder: {', '.join(outside)}",
+                   "export it as glb, which carries its pictures inside")
+
+
 def _open(path, up):
     kind = os.path.splitext(path)[1].lower()
+    _check_refs(path)
     if up == "auto":
         up = "z" if kind in Z_UP else "y"
     axes = {"up_axis": "Y", "forward_axis": "NEGATIVE_Z"} if up == "y" else {"up_axis": "Z", "forward_axis": "Y"}
@@ -251,14 +449,14 @@ def _check_pictures():
                    "export it as glb with its pictures inside")
 
 
-def _dress():
+def _dress(clay=(0.35, 0.35, 0.35, 1)):
     """Give a model without materials the colours stored on its corners, which nothing shows otherwise, or a clay grey."""
     for thing in bpy.context.scene.objects:
         if thing.type != "MESH" or any(thing.data.materials):
             continue
         material = bpy.data.materials.new("clay")
         skin = material.node_tree.nodes["Principled BSDF"].inputs
-        skin["Base Color"].default_value, skin["Roughness"].default_value = (0.35, 0.35, 0.35, 1), 0.6
+        skin["Base Color"].default_value, skin["Roughness"].default_value = clay, 0.6
         if thing.data.color_attributes:
             colour = material.node_tree.nodes.new("ShaderNodeVertexColor")
             colour.layer_name = thing.data.color_attributes[0].name
@@ -408,14 +606,17 @@ def _visible(scene, ground, work):
         ground.hide_render, cycles.samples, cycles.use_denoising = before
 
 
-HANDLERS = {"3d.render.frames": render_frames, "3d.render.still": render_still}
+HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
+            "3d.uv.unwrap": unwrap_model}
 
 
 def invoke(params):
     capability = params["capability"].split("@")[0]
     if capability not in HANDLERS:
         raise Stop("provider.unsupported", f"Blender does not implement {capability}", "check machine.yaml bindings")
-    return {"outputs": HANDLERS[capability](params["inputs"]["mesh"]["path"], params["settings"], params["output_dir"])}
+    inputs = params["inputs"]
+    more = {"painting": inputs["painting"]["path"]} if inputs.get("painting") else {}
+    return {"outputs": HANDLERS[capability](inputs["mesh"]["path"], params["settings"], params["output_dir"], **more)}
 
 
 def describe(_params):

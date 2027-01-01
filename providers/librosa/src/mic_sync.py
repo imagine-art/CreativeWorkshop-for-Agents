@@ -212,7 +212,9 @@ def locate(short, long):
     if len(sure) < max(min(2, len(checks)), 0.25 * len(checks), 1):
         raise Stop("audio.sync-no-match", "no place was found where both microphones clearly heard the same thing",
                    "check that the files are from the same take, or use a longer part where people talk or play")
-    if len(tried) > 1 and sum(c[2] for c in tried[1][3]) > \
+    # Two rough guesses, such as a voice and its echo, can lead to the same place; only another place is a rival.
+    rivals = [t for t in tried[1:] if max(abs(t[1] - start + (t[2] - speed) * at) for at in (0, begin[-1])) > 0.03]
+    if rivals and sum(c[2] for c in rivals[0][3]) > \
             (MOST_RIVAL if len(checks) > 1 else MOST_ALONE) * sum(c[2] for c in checks):
         raise Stop("audio.sync-repeats", "the sound repeats itself, so it fits in more than one place",
                    "use a longer take, or one that includes something that happens only once")

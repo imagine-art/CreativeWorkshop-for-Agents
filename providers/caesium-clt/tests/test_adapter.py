@@ -13,6 +13,7 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 IMG = os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png")
+PHOTO = os.path.join(ROOT, "conformance", "fixtures", "image", "panorama-left.jpg")
 GIF = os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif")
 ROTATED_JPEG = (
     "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDAAgGBgcGBQgHBwcJCQgK"
@@ -46,6 +47,24 @@ MOVING_PNG = (      # 16x16, the same four frames
     "AAAAAAAAAAABAAUAAB7/sSUAAAApZmRBVAAAAAR4nGNkYPj/n4ECwESJ5lEDIICJgULANGoAw2gYMFAeBgBWbwIeENphhAAAABpmY1RMAAAABQAA"
     "ABAAAAAQAAAAAAAAAAAAAQAFAADzNcNfAAAAKmZkQVQAAAAGeJxj/P///38GCgATJZpHDYAAJgYKAdOoAQyjYcBAeRgAAGvKBBzATaYHAAAAAElF"
     "TkSuQmCC"
+)
+
+
+PAUSING_GIF = (     # 80x60, a moving square held 500, 100, 100, 100 and 700 ms
+    "R0lGODlhUAA8AIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEDAAAh+QQJMgAAACwAAAAAUAA8AAAIuAABCBxIsKDBgwgTKlzIsKHDhx"
+    "AjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkxQDqFzJsqVLlBNdypwJU+LMmyxrRsTJUydEnjh9PgR6U6hDojSNMkQqU+lSpi2dLoQaVWpCqjmt"
+    "IsS6UutWrgG8HgQbVmxBsmbPgk1LEC1bgW7fxmU7N21ds3fF5vW6V2tfq3+lBnY6WGlho4eFJn7LuLHjx5AjS55MubLly5gza97MubPnz6BDBw"
+    "QAIfkECQoAAAAsAAAAAFAAPACBAAAA/wAAAAAAAAAACLgAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixYsYM2rcyLGjx48gQ4ocSbKkyZMgA6hc"
+    "ybKlS5QTXcqcCVPizJssa0bEyVMnRJ44fT4EelOoQ6I0jTJEKlPpUqYtnS6EGlVqQqo5rSLEulLrVq4BvB4EG1ZsQbJmz4JNSxAtW4Fu38ZlOz"
+    "dtXbN3xeb1uldrX6t/pQZ2OlhpYaOHhSZ+y7ix48eQI0ueTLmy5cuYM2vezLmz58+gKwcEACH5BAkKAAAALAAAAABQADwAgQAAAP8AAAAAAAAA"
+    "AAi5AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKAkGWMmypcuXKSW+nEkzZkSaOFvahJiz586HPXP+dBgU59"
+    "CGRWseXZh05lKmTV0+VRhV6lSEVXVePZiV5VauXQN8NRhW7FiVYc+i7ap2YNm2At/ClduWrlq7Z/GO1fuV71a/VwFPFfyU8FLDRxEPVQy3sePH"
+    "kCNLnky5suXLmDNr3sy5s+fPoEOLDAgAIfkECQoAAAAsAAAAAFAAPACBAAAA/wAAAAAAAAAACLkAAQgcSLCgwYMIEypcyLChw4cQI0qcSLGixY"
+    "sYM2rcyLGjx48gQ4ocSbKkyZMoIQZYybKly5cpJb6cSTNmRJo4W9pUmTPnzoc9ff5sGBTnUKJFZx5lmFTpUoVNYT5NGNXlVKpVWV5FmFXrVoNd"
+    "V34FG3ZswbABzBJEq3Yg27YA3raVq5auWbtj8X7Vu5XvVb9TAT8VvJTwUcNDEf9UDLex48eQI0ueTLmy5cuYM2vezLmz58+gQ1cMCAAh+QQJRg"
+    "AAACwAAAAAUAA8AIEAAAD/AAAAAAAAAAAIuQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyg5BljJsqXLlykl"
+    "vpxJM2ZEmjhb2oSYs+fOhz1z/nQYFOfQhkVrHl2YdOZSpk1dPlUYVepUhFV1Xj2YleVWrl0DfDUYVuxYgmXPog2rdmDatgDetpWrlu5Zu2Pxft"
+    "W7le9Vv1MBPxW8lPBRw0MR/1QMt7Hjx5AjS55MubLly5gza97MubPnz6BDJwwIADs="
 )
 
 
@@ -91,6 +110,29 @@ class CaesiumTests(unittest.TestCase):
             "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]["result"]["outputs"]["image"]["path"]
         with open(out, "rb") as f:
             return f.read()
+
+    def test_gif_frames_stay_as_long_as_they_did(self):
+        # the pause on the last frame of an animation was replaced by the time of the frame before it
+        path = os.path.join(self.tmp, "held.gif")
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(PAUSING_GIF))
+        for capability, settings in (("image.compress.lossy@1", {"quality": 60}), ("image.compress.optimize@1", {}),
+                                     ("image.animated.optimize@1", {"quality": 60})):
+            made = self.compress(path, capability, settings)
+            held = [struct.unpack("<H", made[at + 4:at + 6])[0]
+                    for at in range(len(made)) if made[at:at + 3] == b"!\xf9\x04"]
+            self.assertEqual(held, [50, 10, 10, 10, 70], capability)
+
+    def test_an_untimed_frame_does_not_shorten_the_last_pause(self):
+        data = base64.b64decode(PAUSING_GIF)
+        marker = b"!\xf9\x04"
+        second = data.index(marker, data.index(marker) + 8)
+        path = os.path.join(self.tmp, "untimed.gif")
+        with open(path, "wb") as f:
+            f.write(data[:second] + data[second + 8:])  # the second frame has no graphic control extension
+        made = self.compress(path, "image.animated.optimize@1", {"quality": 60})
+        last = made.rindex(marker)
+        self.assertEqual(struct.unpack_from("<H", made, last + 4)[0], 70)
 
     RUNS = (("image.compress.lossy@1", {"quality": 60}), ("image.compress.lossy@1", {"max_size": 3000}),
             ("image.compress.lossy@1", {"quality": 60, "keep_metadata": True}), ("image.compress.optimize@1", {}))
@@ -197,16 +239,18 @@ class CaesiumTests(unittest.TestCase):
         src = os.path.join(self.tmp, "portrait.jpg")
         with open(src, "wb") as f:
             f.write(base64.b64decode(ROTATED_JPEG))
-        for cap in ("image.compress.lossy@1", "image.compress.optimize@1"):
+        for cap, settings in (("image.compress.lossy@1", {}), ("image.compress.optimize@1", {}),
+                              ("image.animated.optimize@1", {}), ("image.animated.optimize@1", {"lossless": True}),
+                              ("image.animated.optimize@1", {"max_size_kb": 100})):
             out = self.call({"method": "invoke", "params": {
-                "capability": cap, "inputs": {"image": {"path": src, "format": "jpeg"}},
+                "capability": cap, "settings": settings, "inputs": {"image": {"path": src, "format": "jpeg"}},
                 "output_dir": tempfile.mkdtemp(dir=self.tmp),
             }})[0]["result"]["outputs"]["image"]
             with open(out["path"], "rb") as f:
                 data = f.read()
             # Orientation entry (tag 0x0112, SHORT, count 1, value 6) in either byte order.
             self.assertTrue(b"\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06" in data
-                            or b"\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00" in data, cap)
+                            or b"\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00" in data, (cap, settings))
 
 
     def save(self, name, data):
@@ -256,13 +300,113 @@ class CaesiumTests(unittest.TestCase):
         def chunk(name, data):
             return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
         rows = b"".join(b"\0" + b"".join(struct.pack(">H", x * 256) for x in range(256)) for _ in range(64))
-        parts = [b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 64, 16, 0, 0, 0, 0)),
-                 chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")]
-        plain = b"".join(parts)
+        loose = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 64, 16, 0, 0, 0, 0))
+                 + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+        # Fewer colours would make this one larger, so it is packed tighter with every value as it was.
+        plain = self.compress(self.save("loose.png", loose), "image.compress.lossy@1", {})
+        self.assertLess(len(plain), len(loose))
+        self.assertEqual(plain[8:33], loose[8:33])                  # still 16 bits deep
         self.assertEqual(self.compress(self.save("plain.png", plain), "image.compress.lossy@1", {}), plain)
         # The original must not come back when that would pass on a private note.
-        noted = self.save("noted.png", chunk(b"tEXt", b"Comment\0home address").join(parts))
-        self.assertNotIn(b"home address", self.compress(noted, "image.compress.lossy@1", {}))
+        noted = self.save("noted.png", plain[:33] + chunk(b"tEXt", b"Comment\0home address") + plain[33:])
+        for capability in ("image.compress.lossy@1", "image.compress.optimize@1"):
+            with self.subTest(capability=capability):
+                self.assertEqual(self.compress(noted, capability, {}), plain)
+                self.assertEqual(len(self.compress(noted, capability, {"keep_metadata": True})), os.path.getsize(noted))
+
+    def test_metadata_between_jpeg_scans_is_removed_on_a_size_fallback(self):
+        # Exercise the segment parser without depending on how the encoder partitions scans.
+        scan = b"\xff\xda\x00\x08\x01\x01\x00\x00\x00\x00\x21\xff\x00\x42"
+        clean = b"\xff\xd8" + scan * 2 + b"\xff\xd9"
+        for marker in (b"\xff\xfe", b"\xff\xe1"):
+            with self.subTest(marker=marker):
+                source = b"\xff\xd8" + scan + marker + b"\x00\x09private" + scan + b"\xff\xd9"
+                self.assertFalse(adapter._nothing_private(source))
+                self.assertEqual(adapter._bare(source, clean), clean)
+
+    def test_a_jpeg_saved_at_a_low_quality_does_not_grow(self):
+        low = self.compress(PHOTO, "image.compress.lossy@1", {"quality": 5})
+        path = self.save("low.jpg", low)
+        for settings in ({}, {"quality": 95}, {"max_size": len(low) + 5000}, {"keep_metadata": True}):
+            with self.subTest(settings=settings):
+                self.assertLessEqual(len(self.compress(path, "image.compress.lossy@1", settings)), len(low))
+        # A damaged table that only the tighter packing refuses does not stop the picture from coming out.
+        at = low.index(b"\xff\xc4", low.index(b"\xff\xda")) + 21
+        odd = low[:at] + b"\xff" + low[at + 1:]
+        self.assertEqual(self.compress(self.save("odd.jpg", odd), "image.compress.lossy@1", {"quality": 95}), odd)
+        # A comment and a second file after the picture are notes: they stay only when asked for.
+        noted = low[:2] + b"\xff\xfe\0\x0ehome address" + low[2:] + b"street"
+        path = self.save("noted.jpg", noted)
+        for capability in ("image.compress.lossy@1", "image.compress.optimize@1"):
+            with self.subTest(capability=capability):
+                data = self.compress(path, capability, {"quality": 95})
+                self.assertLessEqual(len(data), len(low))
+                self.assertEqual((data[:3], data[-2:], data.count(b"home address")), (b"\xff\xd8\xff", b"\xff\xd9", 0))
+                self.assertEqual(self.compress(path, capability, {"quality": 95, "keep_metadata": True}), noted)
+
+    def test_a_webp_with_notes_does_not_grow(self):
+        def chunk(name, data):
+            return name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) % 2)
+        with open(adapter._run_compress(IMG, ["-q", "5", "--format", "webp"], self.tmp)["image"]["path"], "rb") as f:
+            picture = f.read()[12:]
+        size = b"".join(((side & 0x3FFF) - 1).to_bytes(3, "little") for side in struct.unpack_from("<HH", picture, 14))
+        # Two tags: the picture is turned (0x0112 is 6), and who made it (0x0131).
+        exif = (b"MM\0*\0\0\0\x08\0\x02\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\x01\x31\0\x02\0\0\0\x0d\0\0\0\x26"
+                b"\0\0\0\0home address\0")
+        body = (b"WEBP" + chunk(b"VP8X", b"\x0c\0\0\0" + size) + picture + chunk(b"EXIF", exif)
+                + chunk(b"XMP ", b"<x:xmpmeta>home address</x:xmpmeta>"))
+        noted = b"RIFF" + struct.pack("<I", len(body)) + body
+        bare = adapter._bare(noted, b"")
+        self.assertEqual((bare[:4], struct.unpack_from("<I", bare, 4)[0], bare[8:12]), (b"RIFF", len(bare) - 8, b"WEBP"))
+        self.assertEqual([name for name, _ in adapter._chunks(bare)], [b"VP8X", b"VP8 "])
+        path = self.save("noted.webp", noted)
+        for capability in ("image.compress.lossy@1", "image.compress.optimize@1"):
+            with self.subTest(capability=capability):
+                data = self.compress(path, capability, {"quality": 90})
+                self.assertLess(len(data), len(noted))
+                self.assertNotIn(b"home address", data)
+                self.assertEqual(struct.unpack_from("<I", data, 4)[0], len(data) - 8)
+                (first, header), (second, shown), (third, kept) = adapter._chunks(data)
+                self.assertEqual((first, second, third), (b"VP8X", b"VP8 ", b"EXIF"))
+                self.assertEqual((header[8], header[12:18]), (0x08, size))
+                self.assertEqual(shown, picture)                    # not a dot of it was encoded again
+                self.assertIn(b"\x12\x01\x03\0\x01\0\0\0\x06\0", kept)  # still turned the same way
+                self.assertEqual(self.compress(path, capability, {"quality": 90, "keep_metadata": True}), noted)
+
+    def test_a_gif_that_is_already_small_does_not_grow(self):
+        once = self.compress(GIF, "image.compress.optimize@1", {})
+        small = once.replace(b"!\xfe\x07gif.ski\0", b"")           # without the name the encoder signs with
+        self.assertLess(len(small), len(once))
+        noted = small[:-1] + b"!\xfe\x04home\0" + small[-1:]
+        for capability in ("image.compress.optimize@1", "image.animated.optimize@1"):
+            with self.subTest(capability=capability):
+                self.assertEqual(self.compress(self.save("small.gif", small), capability, {"lossless": True}), small)
+                self.assertEqual(self.compress(self.save("noted.gif", noted), capability, {"lossless": True}), small)
+        self.assertEqual(self.compress(self.save("noted.gif", noted), "image.compress.optimize@1",
+                                       {"keep_metadata": True}), noted)
+
+    def test_only_the_notes_the_result_kept_go_back_into_the_original(self):
+        turned = base64.b64decode(ROTATED_JPEG)
+        source = turned[:20] + b"\xff\xfe\0\x0ehome address" + turned[20:] + b"a second picture"
+        result = self.compress(self.save("turned.jpg", source), "image.compress.optimize@1", {})
+        bare = adapter._bare(source, result)
+        self.assertEqual(bare[:20], turned[:20])                    # the JFIF header stays first
+        names = [name for name, _ in adapter._parts(bare)]
+        self.assertEqual((names.count(b"note"), names[2], names[-1]), (1, b"note", b"picture"))
+        self.assertEqual((bare.count(b"home address"), bare.count(b"a second picture")), (0, 0))
+        self.assertTrue(b"\x01\x12\0\x03\0\0\0\x01\0\x06" in bare or b"\x12\x01\x03\0\x01\0\0\0\x06\0" in bare)
+        self.assertEqual(dict(adapter._parts(bare))[b"picture"], dict(adapter._parts(turned))[b"picture"])
+        self.assertFalse(adapter._nothing_private(turned))          # it says which way up the photo goes
+        self.assertTrue(adapter._nothing_private(turned[:20] + turned[56:]))
+        self.assertFalse(adapter._nothing_private(turned[:20] + turned[56:] + b"a second picture"))
+        # A file that cannot be read this way is never taken for one that is safe to hand back.
+        # Restart marks and doubled 0xff bytes inside the picture are not where it ends.
+        fake = b"\xff\xd8\xff\xda\0\x02ab\xff\xd0\x7f\x7fcd\xff\0e\xff\xd9"
+        self.assertEqual(adapter._parts(fake + b"more")[1:], [(b"picture", fake[2:]), (b"note", b"more")])
+        for damaged in (turned[:300], turned[:20] + b"\0" + turned[21:], b"GIF89a" + bytes(7) + b"?",
+                        b"RIFF\x04\0\0\0WEBPVP8 \xff\0\0\0"):
+            self.assertEqual((adapter._parts(damaged), adapter._nothing_private(damaged), adapter._bare(damaged, result)),
+                             ([], False, b""))
 
     def test_animated_optimize_respects_max_size_kb_budget(self):
         # Generous budget should return the lossless result directly.

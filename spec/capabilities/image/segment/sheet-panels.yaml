@@ -1,0 +1,14 @@
+capability: image.segment.sheet-panels
+version: 1.0.0
+summary: Extract aligned panels from a sheet by finding its visible gutters, including uneven spacing.
+inputs:
+  image: { type: Image, primary: true, description: "single sheet with a solid-colour or transparent outer border and gutters" }
+outputs:
+  archive: { type: Archive, primary: true, description: "PNG panels and a JSON manifest with their source rectangles" }
+settings:
+  rows: { type: integer, minimum: 0, maximum: 32, default: 0, description: "expected row count, or zero to detect it" }
+  columns: { type: integer, minimum: 0, maximum: 32, default: 0, description: "expected column count, or zero to detect it" }
+  tolerance: { type: integer, minimum: 0, maximum: 64, default: 8, description: "maximum channel difference from the gutter colour" }
+  minimum_gutter: { type: integer, minimum: 1, maximum: 128, default: 3, description: "minimum gutter width in pixels" }
+  order: { type: string, enum: [left-to-right, right-to-left], default: left-to-right, description: "column reading order within each row" }
+deterministic: true

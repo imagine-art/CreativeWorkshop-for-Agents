@@ -1,0 +1,39 @@
+capability: image.filter.dither
+version: 1.0.0
+summary: Apply classic error-diffusion or ordered Bayer dithering to an image using monochrome, e-ink, retro, or custom hex palettes.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  method:
+    type: string
+    enum: [floyd-steinberg, atkinson, sierra-lite, bayer-4x4, bayer-8x8]
+    default: atkinson
+    description: dithering algorithm (error-diffusion or ordered Bayer matrix)
+  palette:
+    type: string
+    enum: [monochrome, grayscale-4, gameboy, eink-3, eink-7, cga, riso-red-blue, custom]
+    default: monochrome
+    description: built-in target colour palette, or custom to use the colors setting
+  colors:
+    type: string
+    default: "#111111,#f5f1e6"
+    description: comma-separated hex colours (2 to 32) used when palette is custom
+  serpentine:
+    type: boolean
+    default: true
+    description: alternate scanline direction on error-diffusion methods to reduce directional streaks
+  strength:
+    type: number
+    minimum: 0.0
+    maximum: 1.5
+    default: 1.0
+    description: error diffusion or Bayer spread intensity (0 performs pure nearest-colour quantization)
+  scale:
+    type: integer
+    minimum: 1
+    maximum: 8
+    default: 1
+    description: pixel block scale factor (>1 downsamples before dithering and nearest-upscales for crisp chunky dots)
+deterministic: true

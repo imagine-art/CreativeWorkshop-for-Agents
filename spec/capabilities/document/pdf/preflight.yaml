@@ -1,0 +1,21 @@
+capability: document.pdf.preflight
+version: 1.0.0
+summary: Check a PDF before printing and report unembedded fonts, low image resolution, mixed page sizes and bleed or trim problems as JSON.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  report: { type: Data, primary: true }
+settings:
+  min_dpi:
+    type: integer
+    minimum: 1
+    maximum: 9600
+    default: 300
+    description: Flag pictures below this resolution on either axis at the size they appear on the page.
+  min_bleed_mm:
+    type: number
+    minimum: 0
+    maximum: 100
+    default: 0
+    description: Required bleed on every edge in millimetres. Above zero, require explicit trim and bleed boxes. Zero still checks box geometry.
+deterministic: true

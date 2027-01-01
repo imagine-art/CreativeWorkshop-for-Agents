@@ -23,11 +23,11 @@ class PandocTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def call(self, *requests):
+    def call(self, *requests, adapter=ADAPTER):
         bin_dir = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")
         env = {**os.environ, "CW_BIN_DIR": bin_dir}
         lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, **r}) + "\n" for i, r in enumerate(requests))
-        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True, text=True,
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", adapter], input=lines, capture_output=True, text=True,
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
@@ -44,6 +44,30 @@ class PandocTests(unittest.TestCase):
             "inputs": {"document": {"path": SAMPLE_MD, "format": "md"}}, "output_dir": self.tmp,
         }})[0]["result"]["outputs"]["document"]
         self.assertGreater(os.path.getsize(docx["path"]), 1000)
+
+    def test_works_from_a_folder_with_letters_outside_english(self):
+        # On Windows the home folder carries the person's name, and CreativeWorkshop is installed inside it.
+        for name in ("Jos\u00e9", "\u0645\u062d\u0645\u062f \u0639\u0644\u06cc"):
+            home = os.path.join(self.tmp, name)
+            shutil.copytree(os.path.dirname(ADAPTER), os.path.join(home, "src"))
+            source = shutil.copy(SAMPLE_MD, os.path.join(home, name + ".md"))
+            for fmt in ("html", "docx"):
+                with self.subTest(folder=name, format=fmt):
+                    def convert(path, folder, adapter):
+                        os.makedirs(folder, exist_ok=True)
+                        reply = self.call({"method": "invoke", "params": {
+                            "capability": "document.convert.markup@1", "settings": {"format": fmt},
+                            "inputs": {"document": {"path": path, "format": "md"}}, "output_dir": folder,
+                        }}, adapter=adapter)[0]
+                        self.assertNotIn("error", reply)
+                        path = reply["result"]["outputs"]["document"]["path"]
+                        if fmt == "docx":
+                            with zipfile.ZipFile(path) as package:
+                                return package.read("word/document.xml")
+                        with open(path, "rb") as f:
+                            return f.read()
+                    self.assertEqual(convert(source, os.path.join(home, "out"), os.path.join(home, "src", "adapter.py")),
+                                     convert(SAMPLE_MD, os.path.join(self.tmp, "out"), ADAPTER))
 
     def test_html_uses_the_title_of_the_document(self):
         for front, title in (("---\ntitle: Annual report\n---\n\n", "Annual report"), ("", "Document")):
@@ -378,6 +402,61 @@ class PandocTests(unittest.TestCase):
                     with open(path, "w", encoding=encoding) as f:
                         f.write(body)
                     self.assertIn(text, self.text(path, "html"))
+
+    def table(self, text, encoding="utf-8", fmt="html"):
+        """The rows of the table that a CSV becomes."""
+        path = os.path.join(self.tmp, "table.csv")
+        with open(path, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        page = self.text(path, "html") if fmt == "html" else ""
+        if fmt == "docx":
+            with zipfile.ZipFile(self.convert(path, fmt)["result"]["outputs"]["document"]["path"]) as package:
+                page = package.read("word/document.xml").decode()
+        cells = r"<w:tc>(.*?)</w:tc>" if fmt == "docx" else r"<t[hd][^>]*>(.*?)</t[hd]>"
+        rows = re.findall(r"<w:tr>.*?</w:tr>" if fmt == "docx" else r"<tr>.*?</tr>", page, re.DOTALL)
+        return [[re.sub(r"<[^>]+>", "", cell) for cell in re.findall(cells, row, re.DOTALL)] for row in rows]
+
+    def test_csv_columns_whatever_separates_them(self):
+        rows = [["Name", "Price", "City"], ["Anna", "1,50", "K\u00f6ln"], ["Ben", "2,75", "Bonn"]]
+        for separator, encoding in ((";", "utf-8"), (";", "utf-8-sig"), (";", "cp1252"), ("\t", "utf-8"), ("\t", "utf-16")):
+            for end in ("\n", "\r\n", "\r"):
+                with self.subTest(separator=separator, encoding=encoding, end=end):
+                    self.assertEqual(self.table("".join(separator.join(row) + end for row in rows), encoding), rows)
+        self.assertEqual(self.table("Name;Price;City\nAnna;1,50;K\u00f6ln\nBen;2,75;Bonn\n", fmt="docx"), rows)
+        self.assertEqual(self.table("sep=|\nName|Price\nAnna|1,50\n"), [["Name", "Price"], ["Anna", "1,50"]])
+
+    def test_quoted_separators_do_not_choose_the_wrong_columns(self):
+        for separator, inside in ((",", ";"), ("\t", ";"), (";", ",")):
+            with self.subTest(separator=separator, inside=inside):
+                text = f'Name{separator}"Size{inside} cm"\nAnna{separator}"1{inside} 2"\n'
+                self.assertEqual(self.table(text), [["Name", f"Size{inside} cm"], ["Anna", f"1{inside} 2"]])
+        self.assertEqual(self.table('Name,"Size\tcm"\nAnna,"1\t2"\n'), [["Name", "Size cm"], ["Anna", "1 2"]])
+
+    def test_csv_ambiguous_columns_and_uneven_rows(self):
+        for text, rows in (
+            ("id,authors; editors,title\n1,Smith; Jones,Book\n", [["id", "authors; editors", "title"], ["1", "Smith; Jones", "Book"]]),
+            ('Name,"Size; cm"\nAnna,"1; 2",extra\n', [["Name", "Size; cm", ""], ["Anna", "1; 2", "extra"]]),
+            ('Name;"Size, cm"\nAnna;"1, 2"\nTotal\n', [["Name", "Size, cm"], ["Anna", "1, 2"], ["Total", ""]]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.table(text), rows)
+
+    def test_csv_separators_inside_the_text_stay(self):
+        for text, rows in (
+            ("Name,Note\nAnna,tea; milk\nBen,none\n", [["Name", "Note"], ["Anna", "tea; milk"], ["Ben", "none"]]),
+            ("Note\ntea; milk\n", [["Note"], ["tea; milk"]]),
+            ("Tea; milk\nyes\n", [["Tea; milk"], ["yes"]]),
+            ("tea; milk,Price\nyes; no,1\nno\n", [["tea; milk", "Price"], ["yes; no", "1"], ["no", ""]]),
+            ('Name;Note\nAnna;"a;b ""c"""\n', [["Name", "Note"], ["Anna", 'a;b "c"']]),
+            ('Name, Note\nAnna, "a, b"\n', [["Name", "Note"], ["Anna", "a, b"]]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.table(text), rows)
+
+    def test_csv_rows_of_other_lengths_lose_nothing(self):
+        self.assertEqual(self.table("Name;Price\nAnna;1,50;late\nTotal\n"),
+                         [["Name", "Price", ""], ["Anna", "1,50", "late"], ["Total", "", ""]])
+        self.assertEqual(self.table("a,b\n\n1,2,3\n"), [["a", "b", ""], ["1", "2", "3"]])
 
 
 if __name__ == "__main__":

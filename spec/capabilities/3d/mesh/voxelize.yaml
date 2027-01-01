@@ -1,0 +1,34 @@
+capability: 3d.mesh.voxelize
+version: 1.0.0
+summary: Convert a 3D mesh into a blocky voxelized 3D model at a chosen grid resolution or voxel pitch.
+inputs:
+  mesh: { type: Mesh, primary: true }
+outputs:
+  mesh: { type: Mesh, primary: true }
+settings:
+  resolution:
+    type: integer
+    minimum: 4
+    maximum: 96
+    default: 24
+    description: about how many voxels span the model's longest axis (ignored when pitch > 0)
+  pitch:
+    type: number
+    minimum: 0.0
+    maximum: 1000.0
+    default: 0.0
+    description: explicit voxel cube edge length in model units (0 derives pitch from resolution)
+  fill_interior:
+    type: boolean
+    default: false
+    description: fill the space enclosed by the surface with voxels, for a solid model
+  hollow:
+    type: boolean
+    default: false
+    description: keep only a shell of about one voxel and empty the inside, also after fill_interior
+  format:
+    type: string
+    enum: [glb, stl, obj, ply]
+    default: glb
+    description: output 3D mesh file format
+deterministic: true

@@ -1,0 +1,48 @@
+capability: font.inspect.glyph-sheet
+version: 1.0.0
+summary: Generate a self-contained SVG glyph contact sheet rendering encoded font glyphs alongside their Unicode codepoints and glyph names.
+inputs:
+  font:
+    type: Font
+    primary: true
+outputs:
+  vector:
+    type: Vector
+    primary: true
+settings:
+  columns:
+    type: integer
+    minimum: 4
+    maximum: 32
+    default: 16
+    description: number of glyph cells per row
+  cell_size:
+    type: integer
+    minimum: 40
+    maximum: 160
+    default: 72
+    description: width and height of each glyph cell in SVG pixels
+  unicodes:
+    type: string
+    default: ""
+    description: optional comma-separated Unicode ranges or codepoints to filter (e.g. U+0020-007E, U+00A0-00FF); empty includes all encoded glyphs
+  max_glyphs:
+    type: integer
+    minimum: 1
+    maximum: 2048
+    default: 256
+    description: maximum number of encoded glyphs to render on the sheet
+  theme:
+    type: string
+    enum: [light, dark]
+    default: light
+    description: visual colour theme for the contact sheet
+  show_names:
+    type: boolean
+    default: true
+    description: display the glyph name along the bottom of each cell
+  show_metrics:
+    type: boolean
+    default: false
+    description: draw subtle baseline, ascender, and descender guide lines inside each cell
+deterministic: true

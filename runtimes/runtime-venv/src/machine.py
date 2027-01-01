@@ -381,30 +381,72 @@ class VenvRuntime:
             proc_env["CW_FILES_DIR"] = files_dir
         log = open(os.path.join(self.logs, f"{manifest['machine']}.log"), "a", encoding="utf-8")
         try:
-            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                       text=True, encoding="utf-8", errors="replace", cwd=provider["dir"],
-                                       env=proc_env, start_new_session=os.name != "nt")
-        except OSError:
+            process, job = _spawn_process(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                text=True, encoding="utf-8", errors="replace", cwd=provider["dir"],
+                env=proc_env, start_new_session=os.name != "nt",
+            )
+        except BaseException:
             log.close()
             raise
-        return Session(manifest["machine"], process, log, bool(sandboxed), timeout)
+        try:
+            watch, watcher = _watch_parent_death(process)
+        except OSError:
+            _kill_tool(process)
+            log.close()
+            raise
+        return Session(manifest["machine"], process, log, bool(sandboxed), timeout, job, watch, watcher)
+
+
+def _kill_tool(process):
+    if os.name == "nt":
+        process.kill()
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _watch_parent_death(process):
+    """Keep a pipe whose close tells a watcher that cw is gone, including after SIGKILL."""
+    if os.name == "nt":
+        return None, None
+    death_r, death_w = os.pipe()
+    watcher = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watch_parent.py")
+    try:
+        watcher_proc = subprocess.Popen(
+            [sys.executable, watcher, str(process.pid), str(death_r)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            pass_fds=(death_r,), start_new_session=True)
+    except OSError:
+        os.close(death_r)
+        os.close(death_w)
+        raise
+    os.close(death_r)
+    return death_w, watcher_proc
 
 
 class Session:
-    def __init__(self, name, process, log, sandboxed, timeout):
+    def __init__(self, name, process, log, sandboxed, timeout, job=None, watch=None, watcher=None):
         self.name, self.process, self.log, self.sandboxed = name, process, log, sandboxed
+        self._job = job
         self.next_id = 0
         self.timeout = timeout
+        self.watch = watch
+        self.watcher = watcher
 
     def _stop(self):
         if os.name == "nt":
-            try:
-                tool = os.path.join(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
-                subprocess.run([tool, "/PID", str(self.process.pid), "/T", "/F"], timeout=5,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except (KeyError, OSError, subprocess.TimeoutExpired):
-                pass
-            self.process.kill()
+            stopped = self._job is not None and self._job.terminate()
+            if not stopped:
+                try:
+                    tool = os.path.join(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
+                    subprocess.run([tool, "/PID", str(self.process.pid), "/T", "/F"], timeout=5,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except (KeyError, OSError, subprocess.TimeoutExpired):
+                    pass
+                self.process.kill()
         else:
             try:
                 os.killpg(self.process.pid, signal.SIGKILL)
@@ -474,22 +516,234 @@ class Session:
         return response["result"]
 
     def close(self):
-        if self.process.poll() is None:
-            try:
-                self.process.stdin.close()
-            except OSError:
-                pass
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self._stop()
-        for stream in (self.process.stdin, self.process.stdout):
-            try:
+        try:
+            if self.process.poll() is None:
+                try:
+                    self.process.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    self.process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self._stop()
+        finally:
+            if self._job is not None:
+                self._job.close()
+            for stream in (self.process.stdin, self.process.stdout):
+                try:
+                    if stream and not stream.closed:
+                        stream.close()
+                except OSError:
+                    pass
+            self.log.close()
+            if self.watch is not None:
+                try:
+                    os.close(self.watch)
+                except OSError:
+                    pass
+                self.watch = None
+            if self.watcher is not None:
+                try:
+                    self.watcher.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.watcher.kill()
+                    self.watcher.wait()
+                self.watcher = None
+
+
+_WIN_CREATE_SUSPENDED = 0x00000004
+_WIN_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_WIN_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_WIN_TH32CS_SNAPTHREAD = 0x00000004
+_WIN_THREAD_SUSPEND_RESUME = 0x0002
+_WIN_API = None
+_WIN_API_LOCK = threading.Lock()
+
+
+def _win_api():
+    """Bind the Win32 Job Object and thread-resume APIs lazily with explicit signatures."""
+    global _WIN_API
+    if _WIN_API is not None:
+        return _WIN_API
+    with _WIN_API_LOCK:
+        if _WIN_API is not None:
+            return _WIN_API
+        import ctypes
+        from ctypes import wintypes as wt
+
+        class _BasicLimitInfo(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wt.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wt.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wt.DWORD),
+                ("SchedulingClass", wt.DWORD),
+            ]
+
+        class _IoCounters(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_uint64) for name in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount",
+            )]
+
+        class _ExtendedLimitInfo(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BasicLimitInfo),
+                ("IoInfo", _IoCounters),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        class _ThreadEntry32(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wt.DWORD),
+                ("cntUsage", wt.DWORD),
+                ("th32ThreadID", wt.DWORD),
+                ("th32OwnerProcessID", wt.DWORD),
+                ("tpBasePri", wt.LONG),
+                ("tpDeltaPri", wt.LONG),
+                ("dwFlags", wt.DWORD),
+            ]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.argtypes = [wt.LPVOID, wt.LPCWSTR]
+        k32.CreateJobObjectW.restype = wt.HANDLE
+        k32.SetInformationJobObject.argtypes = [wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD]
+        k32.SetInformationJobObject.restype = wt.BOOL
+        k32.AssignProcessToJobObject.argtypes = [wt.HANDLE, wt.HANDLE]
+        k32.AssignProcessToJobObject.restype = wt.BOOL
+        k32.TerminateJobObject.argtypes = [wt.HANDLE, wt.UINT]
+        k32.TerminateJobObject.restype = wt.BOOL
+        k32.CloseHandle.argtypes = [wt.HANDLE]
+        k32.CloseHandle.restype = wt.BOOL
+        k32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+        k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+        k32.Thread32First.argtypes = [wt.HANDLE, ctypes.POINTER(_ThreadEntry32)]
+        k32.Thread32First.restype = wt.BOOL
+        k32.Thread32Next.argtypes = [wt.HANDLE, ctypes.POINTER(_ThreadEntry32)]
+        k32.Thread32Next.restype = wt.BOOL
+        k32.OpenThread.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+        k32.OpenThread.restype = wt.HANDLE
+        k32.ResumeThread.argtypes = [wt.HANDLE]
+        k32.ResumeThread.restype = wt.DWORD
+
+        _WIN_API = (k32, ctypes, _ExtendedLimitInfo, _ThreadEntry32, wt.HANDLE(-1).value)
+        return _WIN_API
+
+
+class _WinJob:
+    """Windows Job Object with KILL_ON_JOB_CLOSE so a force-stopped cw cannot leave tools running."""
+    def __init__(self, handle, k32):
+        self._handle = handle
+        self._k32 = k32
+        self._lock = threading.Lock()
+
+    def assign(self, process):
+        with self._lock:
+            if not self._handle:
+                return False
+            proc_handle = getattr(process, "_handle", None)
+            if not isinstance(proc_handle, int) or isinstance(proc_handle, bool) or not proc_handle:
+                return False
+            return bool(self._k32.AssignProcessToJobObject(self._handle, proc_handle))
+
+    def terminate(self, exit_code=1):
+        with self._lock:
+            if not self._handle:
+                return False
+            return bool(self._k32.TerminateJobObject(self._handle, exit_code))
+
+    def close(self):
+        with self._lock:
+            handle, self._handle = self._handle, None
+        if handle:
+            self._k32.CloseHandle(handle)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def _create_win_job():
+    k32, ctypes, ext_info_cls, _, _ = _win_api()
+    handle = k32.CreateJobObjectW(None, None)
+    if not handle:
+        return None
+    info = ext_info_cls()
+    info.BasicLimitInformation.LimitFlags = _WIN_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not k32.SetInformationJobObject(
+        handle, _WIN_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
+    ):
+        k32.CloseHandle(handle)
+        return None
+    return _WinJob(handle, k32)
+
+
+def _resume_win_process(pid):
+    k32, ctypes, _, thread_entry_cls, invalid_handle = _win_api()
+    snap = k32.CreateToolhelp32Snapshot(_WIN_TH32CS_SNAPTHREAD, 0)
+    if not snap or snap == invalid_handle:
+        return False
+    resumed = False
+    try:
+        entry = thread_entry_cls(dwSize=ctypes.sizeof(thread_entry_cls))
+        ok = k32.Thread32First(snap, ctypes.byref(entry))
+        while ok:
+            if entry.th32OwnerProcessID == pid:
+                thread = k32.OpenThread(_WIN_THREAD_SUSPEND_RESUME, False, entry.th32ThreadID)
+                if thread:
+                    try:
+                        if k32.ResumeThread(thread) != 0xFFFFFFFF:
+                            resumed = True
+                    finally:
+                        k32.CloseHandle(thread)
+            ok = k32.Thread32Next(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return resumed
+
+
+def _spawn_process(command, **kwargs):
+    """Start a provider process, placing it in a Windows KILL_ON_JOB_CLOSE job before it executes."""
+    if os.name != "nt":
+        return subprocess.Popen(command, **kwargs), None
+    job = _create_win_job()
+    if job is None:
+        return subprocess.Popen(command, **kwargs), None
+    flags = kwargs.pop("creationflags", 0)
+    try:
+        process = subprocess.Popen(command, creationflags=flags | _WIN_CREATE_SUSPENDED, **kwargs)
+    except BaseException:
+        job.close()
+        raise
+    try:
+        if not job.assign(process):
+            job.close()
+            job = None
+        if not _resume_win_process(process.pid):
+            raise OSError(f"could not resume provider process {process.pid}")
+    except BaseException:
+        if job is not None:
+            job.terminate()
+            job.close()
+        with contextlib.suppress(OSError):
+            process.kill()
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            process.wait(timeout=5)
+        for stream in (process.stdin, process.stdout):
+            with contextlib.suppress(OSError):
                 if stream and not stream.closed:
                     stream.close()
-            except OSError:
-                pass
-        self.log.close()
+        raise
+    return process, job
 
 
 def _base_proc_env(env):

@@ -31,7 +31,24 @@ def remove_background(path, settings, out_dir, picture=None):
                             "use a hex colour such as #00B140, a readable picture, and a video of up to 5 minutes") from exc
 
 
-HANDLERS = {"video.segment.remove-background": ("video", remove_background)}
+def behind_subject(path, settings, out_dir, font=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import av
+    import matting
+    import titled_video
+    try:
+        return titled_video.run(path, settings, out_dir, font)
+    except matting.MissingModel as exc:
+        raise ProviderError("provider.missing-model", str(exc), "run: bin/cw add robust-video-matting") from exc
+    except (matting.DecodeError, av.error.FFmpegError, OSError) as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the font or export the video again") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "check the title, colour and chosen interval") from exc
+
+
+HANDLERS = {"video.segment.remove-background": ("video", remove_background),
+            "video.effects.text-behind-subject": ("video", behind_subject)}
 
 
 def describe(_params):

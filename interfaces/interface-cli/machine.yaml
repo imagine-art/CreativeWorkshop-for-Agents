@@ -5,7 +5,7 @@ summary: The `cw` command - search, describe, plan, run, inspect.
 entry: src/machine.py
 requires: [pipeline@1, registry@1, runtime@1]
 requirements: [pyyaml]
-version: 0.1.0
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

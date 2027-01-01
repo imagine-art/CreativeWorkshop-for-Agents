@@ -1,0 +1,42 @@
+capability: video.timeline.export-edit
+version: 1.0.0
+summary: Open a cut list and its original media as an editable timeline in a video editor, such as Premiere or DaVinci Resolve.
+inputs:
+  cut_list:
+    type: Data
+    primary: true
+    description: A version 1 cut list, multicamera report, clip suggestions, or edit blueprint.
+  media_archive:
+    type: Archive
+    optional: true
+    description: ZIP with the original source media for copy mode.
+  media_map:
+    type: Data
+    optional: true
+    description: JSON mapping report source names to local paths or ZIP entries. Required for reports that do not identify their source files.
+outputs:
+  project:
+    type: HostBundle
+    primary: true
+    description: ZIP with an editable timeline, import instructions, and an export report. Copy mode also includes the original source media.
+settings:
+  for:
+    type: string
+    enum: [resolve, premiere]
+    default: resolve
+    description: The editor that will import the timeline.
+  media:
+    type: string
+    enum: [auto, link, copy]
+    default: auto
+    description: Link existing local files by absolute path, or copy the full originals for sharing. Auto copies when a media ZIP is given and links otherwise.
+  frame_rate:
+    type: string
+    default: auto
+    description: Auto uses the rate in the cut list, or the rate the sources share. Or give a rate from 1 to 120, such as 24000/1001.
+  timecode_start:
+    type: string
+    default: "00:00:00:00"
+    description: Start timecode in HH:MM:SS:FF form. Use HH:MM:SS;FF for drop-frame at 30000/1001 or 60000/1001.
+# Local paths in JSON can change without changing the input hash.
+deterministic: false

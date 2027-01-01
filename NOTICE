@@ -34,6 +34,10 @@ converted by the kokoro-onnx project (MIT), the first time it is used. Both are 
 in this repository. It finds the sounds of words with espeak-ng, which is licensed GPL-3.0-or-later and runs only in
 that provider's own process.
 
+The title utility (video.effects.text-behind-subject) draws text with Noto Sans and Noto Sans Devanagari by the
+Noto Project Authors and Vazirmatn by the Vazirmatn Project Authors (all SIL Open Font License 1.1). They are
+checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
+
 Test speech: conformance/fixtures/audio/speech.flac is an excerpt of President John F. Kennedy's
 inaugural address, January 20, 1961, a work of the United States government in the public domain.
 

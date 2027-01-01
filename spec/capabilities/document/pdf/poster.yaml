@@ -1,0 +1,17 @@
+capability: document.pdf.poster
+version: 1.0.0
+summary: Enlarge a page over several sheets of ordinary paper, with overlap and marks, to glue together into a poster.
+inputs:
+  document: { type: Document, primary: true, description: "a poster, plan or sewing pattern of any size" }
+outputs:
+  document: { type: Document, primary: true, description: "one page per sheet, row by row, to print at 100 percent" }
+settings:
+  page: { type: integer, minimum: 1, default: 1, description: "the page to enlarge" }
+  paper: { type: string, enum: [a4, a3, letter, legal, tabloid], default: a4 }
+  columns: { type: integer, minimum: 1, maximum: 20, default: 2, description: "sheets next to each other; the poster becomes as large as they allow" }
+  width: { type: number, minimum: 0, maximum: 10000, default: 0, description: "width of the finished poster in millimetres, instead of columns; the width of the page itself keeps its real size, as a sewing pattern needs" }
+  overlap: { type: number, minimum: 0, maximum: 60, default: 10, description: "how much of the next sheet each one repeats, for the glue, in millimetres" }
+  margin: { type: number, minimum: 0, maximum: 40, default: 8, description: "edge the printer cannot reach, in millimetres" }
+  marks: { type: boolean, default: true, description: "show in the margin where the next sheet begins, and name the sheets A1, B1 and so on" }
+  orientation: { type: string, enum: [auto, portrait, landscape], default: auto, description: "auto wastes the least paper" }
+deterministic: true

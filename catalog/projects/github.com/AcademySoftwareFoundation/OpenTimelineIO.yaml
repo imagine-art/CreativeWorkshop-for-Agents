@@ -11,10 +11,10 @@ integration: library
 install: pip install opentimelineio
 activity:
   stars: 2170
-  last_push: '2026-12-15'
+  last_push: '2026-12-18'
   latest_release: v0.18.1 (tag)
   archived: false
-status: triaged
-could_add:
-- video.timeline.render-edit
-notes: 'video: Edit interchange (EDL, FCP XML, AAF), not a renderer; could add timeline import/export.'
+status: integrated
+selected_for:
+- video.timeline.export-edit
+notes: 'Video edit interchange for native OTIO timelines and source media bundles.'

@@ -219,6 +219,32 @@ class PdfplumberTests(unittest.TestCase):
             with self.subTest(typed=typed):
                 self.assertEqual(self.seen([shown, "ریدم"], ["1250", "x"]), [[typed, "مدیر"], ["1250", "x"]])
 
+    def test_uses_the_notes_about_letters_that_a_font_puts_together(self):
+        grid = "50 100 m 50 160 l S 150 100 m 150 160 l S 250 100 m 250 160 l S 50 100 m 250 100 l S 50 130 m 250 130 l S 50 160 m 250 160 l S"
+        # Noto Nastaliq draws a letter from dots and a body. The font names neither, but a note tells the letter.
+        shapes = " ".join(f"/Span<</ActualText<FEFF{ord(letter):04X}>>>BDC <41> Tj 0 {rise} Td <42> Tj EMC 5.4 0 Td"
+                          for letter, rise in (("ی", 0), ("ل", 0), ("ع", 1)))
+        text = f"BT /F1 9 Tf 60 140 Td {shapes} ET BT /F1 9 Tf 160 140 Td <43> Tj ET BT /F1 9 Tf 60 110 Td <43> Tj ET"
+        names = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n1 begincodespacerange <00> <ff> endcodespacerange\n"
+                 "3 beginbfchar\n<41> <0000>\n<42> <0000>\n<43> <0035>\nendbfchar\nendcmap end end")
+        self.assertEqual(self.rows(self.write_pdf(f"{grid} {text}".encode(), letters=names.encode())),
+                         [[["علی", "5"], ["5", ""]]])
+
+    def test_a_note_about_letters_in_two_cells_does_not_join_them(self):
+        grid = "50 100 m 50 160 l S 150 100 m 150 160 l S 250 100 m 250 160 l S 50 100 m 250 100 l S 50 130 m 250 130 l S 50 160 m 250 160 l S"
+        text = "BT /F1 9 Tf /Span<</ActualText<FEFF0628>>>BDC 60 140 Td <41> Tj 100 0 Td <42> Tj EMC ET"
+        names = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n1 begincodespacerange <00> <ff> endcodespacerange\n"
+                 "2 beginbfchar\n<41> <0627>\n<42> <062c>\nendbfchar\nendcmap end end")
+        self.assertEqual(self.rows(self.write_pdf(f"{grid} {text}".encode(), letters=names.encode())), [[["ا", "ج"], ["", ""]]])
+
+        # Two ordinary glyphs can be closer than their height on opposite sides of the rule at x=150.
+        for note in ("0628", "0627062C"):
+            nearby = f"BT /F1 9 Tf /Span<</ActualText<FEFF{note}>>>BDC 143 140 Td <41> Tj 9 0 Td <42> Tj EMC ET"
+            self.assertEqual(self.rows(self.write_pdf(f"{grid} {nearby}".encode(), letters=names.encode())), [[["ا", "ج"], ["", ""]]])
+
+    def test_english_words_in_brackets_stay_together(self):
+        self.assertEqual(self.seen(["Word (2019) ریدم", "5"]), [["مدیر Word (2019)", "5"]])
+
     def test_reads_the_shapes_of_arabic_letters_as_letters(self):
         self.assertEqual(self.seen(["ﻢﻗر", "ﻻ"], ["ﯽﻠﻋ\nمﺎﻧ", "ﬁ"]), [["رقم", "لا"], ["علی\nنام", "fi"]])
 

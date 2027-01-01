@@ -33,16 +33,19 @@ permissions:
 
 jobs:
   checks:
-    name: checks (${{ matrix.os }})
-    # Allow the Ubuntu and Windows provider suites enough time to finish.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || matrix.os == 'ubuntu-latest' && 30 || 20 }}
+    # The tool tests have a machine of their own: together with the other checks they do not finish in time.
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    # Allow every suite enough time to finish. The macOS machines are the slowest.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || matrix.os == 'windows-latest' && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
+        part: [checks, tool tests]
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"     # so that a log that ends early shows how far it came
     defaults:
       run:
         shell: bash
@@ -64,7 +67,7 @@ jobs:
           echo "CW_PY=$PY" >> "$GITHUB_ENV"
 
       - name: Smoke-test native Windows launchers (PowerShell)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'checks'
         shell: pwsh
         run: |
           $search = & .\bin\cw.cmd search
@@ -80,6 +83,19 @@ jobs:
             exit 1
           }
 
+      - name: Set up as a new Windows user, who has no uv yet
+        if: runner.os == 'Windows' && matrix.part == 'checks'
+        shell: pwsh
+        run: |
+          $fresh = "$env:RUNNER_TEMP\fresh"
+          git clone -q . $fresh
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'uv.exe')) }) -join ';'
+          & "$fresh\bin\cw-sync.cmd" update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$fresh\bin\cw.cmd" search resize
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$fresh\.cw\bin\uv.exe")) { Write-Error 'uv was not fetched into the folder'; exit 1 }
+
       - name: Prepare every tool, each in its own environment
         run: |
           for dir in providers/*/; do
@@ -90,23 +106,19 @@ jobs:
           done
 
       - name: Validate (rules, no coupling, no tool names, one implementation, credits)
+        if: matrix.part == 'checks'
         run: '"$CW_PY" tools/validate.py'
 
       - name: Architecture tests
+        if: matrix.part == 'checks'
         run: '"$CW_PY" -m unittest discover -s tests'
 
       - name: Conformance (every utility honours its contract)
+        if: matrix.part == 'checks'
         run: '"$CW_PY" conformance/run.py'
 
       - name: Tool tests, each in its own environment
-        run: |
-          for dir in providers/*/; do
-            name=$(basename "$dir")
-            if [ -f "$dir/tests/test_adapter.py" ]; then
-              echo "::group::$name"
-              PPY=".cw/envs/$name/bin/python"
-              [ -f ".cw/envs/$name/Scripts/python.exe" ] && PPY=".cw/envs/$name/Scripts/python.exe"
-              "$PPY" -I -X utf8 "$dir/tests/test_adapter.py"
-              echo "::endgroup::"
-            fi
-          done
+        if: matrix.part == 'tool tests'
+        env:
+          JOBS: ${{ runner.os == 'macOS' && 2 || 4 }}     # the macOS machines are smaller
+        run: '"$CW_PY" conformance/tool_tests.py --jobs "$JOBS"'

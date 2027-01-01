@@ -14,6 +14,8 @@ from xml.dom import minidom
 
 import cssselect2
 import tinycss2
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import svg_validate  # noqa: E402
 from scour import scour as scour_mod
 
 _SVG_NS = "http://www.w3.org/2000/svg"
@@ -576,6 +578,23 @@ _NON_RENDERED = {"defs", "symbol", "clippath", "mask", "pattern", "marker", "lin
                  "radialgradient", "filter"}
 _CROP_SHAPES = {"path", "line", "polyline", "polygon", "rect", "circle", "ellipse"}
 _MAX_USES = 50_000
+_KNOWN_EXTENSIONS = {"http://www.w3.org/1999/xhtml", "http://www.w3.org/1998/Math/MathML"}
+_SURE_TO_SHOW = _CROP_SHAPES | {"g", "a", "svg", "switch", "use", "image", "text"}
+
+
+def _shown_children(elem):
+    """The children that can show. Of a <switch> that is the first one that the viewer supports, and viewers differ:
+    the ones after it count too, unless it is a plain shape or group that every viewer shows."""
+    space, _, tag = str(elem.tag).rpartition("}")
+    for child in elem:
+        # Browsers know no extensions. Illustrator puts a small placeholder that needs one in front of the artwork.
+        needs = child.get("requiredExtensions")
+        if needs is not None and not (needs.split() and set(needs.split()) <= _KNOWN_EXTENSIONS):
+            continue
+        yield child
+        if (tag == "switch" and needs is None and child.get("systemLanguage") is None and child.get("requiredFeatures") is None
+                and child.tag in {f"{space}}}{name}" if space else name for name in _SURE_TO_SHOW}):
+            return
 
 
 def _view_box(elem):
@@ -955,7 +974,7 @@ def _walk(root, media, fixed, hide, freeze):
         if tag == "symbol" or tag == "svg" and elem is not root:
             start, fit, view, _ = viewport(elem, use, style, view)
             matrix = _compose(matrix, _compose(start, fit))
-        for child in elem if target is None else [target]:
+        for child in _shown_children(elem) if target is None else [target]:
             name = child.tag.split("}")[-1].lower()
             if own(child).get("display") == "none" or name in _NON_RENDERED and target is None:
                 continue
@@ -1152,7 +1171,7 @@ def _walk(root, media, fixed, hide, freeze):
             if tag in _CROP_SHAPES and (not hide or shown and seen):
                 yield from markers(outline, matrix, style, drawing, clip)
 
-            for child in elem if tag != "foreignobject" else ():
+            for child in _shown_children(elem) if tag != "foreignobject" else ():
                 yield from walk(child, matrix, style, drawing, active, view, clip, shown)
             if tag == "use":
                 link = (elem.get("href") or elem.get("{http://www.w3.org/1999/xlink}href") or "").strip()
@@ -1642,9 +1661,16 @@ def _crop_svg(svg_text, padding):
     if x0 <= x1:
         min_x, max_x = x0 - padding, x1 + padding
         min_y, max_y = y0 - padding, y1 + padding
-        w = max(1.0, max_x - min_x)
-        h = max(1.0, max_y - min_y)
-        root.attrib["viewBox"] = " ".join(f"{n:g}" if abs(float(f"{n:g}") - n) < 0.001 else f"{n:.12g}" for n in (min_x, min_y, w, h))
+        w, h = max_x - min_x, max_y - min_y
+        # A canvas needs a size both ways. Artwork without one, such as a line with no width, gets a thousandth of its
+        # longer side, shared between both sides of it, and a single point gets one unit. Small artwork stays small.
+        least = max(w, h) / 1000 or 1.0
+        if w <= 0:
+            min_x, w = min_x - (least - w) / 2, least
+        if h <= 0:
+            min_y, h = min_y - (least - h) / 2, least
+        fine = min(0.001, max(w, h) / 100000)  # short numbers where they are near enough for artwork of this size
+        root.attrib["viewBox"] = " ".join(f"{n:g}" if abs(float(f"{n:g}") - n) < fine else f"{n:.12g}" for n in (min_x, min_y, w, h))
         root.attrib["width"] = f"{w * across:g}"
         root.attrib["height"] = f"{h * down:g}"
     return ET.tostring(root, encoding="unicode", xml_declaration=False), root.attrib.get("viewBox", "")
@@ -1670,9 +1696,44 @@ def _properties(svg_text):
             "elements": elements, "colors": len(colors), "source_format": "svg"}
 
 
+def _far_digits(root):
+    """How many more digits the numbers need because what the drawing shows is far from zero, as on a map.
+
+    Four digits are plenty for 0 to 200, but turn 100020 into 100000. The distance is measured in the units of every
+    group, since Inkscape and others move far away drawings into view with a transform."""
+    most = 0.0
+    todo = [(root, _IDENTITY, _view_box(root) or [0.0, 0.0, *_canvas(root)])]
+    while todo:
+        elem, matrix, box = todo.pop()
+        moved = next((elem.get(name) for name in ("transform", "gradientTransform", "patternTransform") if elem.get(name)), None)
+        if moved:
+            matrix = _compose(matrix, _transform(moved))
+        if str(elem.tag).endswith(("}use", "}svg")) and elem is not root:
+            matrix = _compose(matrix, (1.0, 0.0, 0.0, 1.0, _length(elem.get("x") or "") or 0.0, _length(elem.get("y") or "") or 0.0))
+        if elem is not root and _view_box(elem):
+            matrix, box = _IDENTITY, _view_box(elem)
+        a, b, c, d, e, f = matrix
+        area = a * d - b * c
+        if area and math.isfinite(area):
+            corners = [(x - e, y - f) for x in (box[0], box[0] + box[2]) for y in (box[1], box[1] + box[3])]
+            xs = [(d * x - c * y) / area for x, y in corners]
+            ys = [(a * y - b * x) / area for x, y in corners]
+            for side in (xs, ys):               # each for itself: a chart can be 86400 seconds wide and 10 high
+                size, far = max(side) - min(side), max(map(abs, side)) * 0.999      # the very edge is mostly a round number
+                if size and math.isfinite(size + far):
+                    most = max(most, math.floor(math.log10(far)) - math.log10(size))
+        todo.extend((child, matrix, box) for child in elem)
+    # The last digit may then be worth up to twice as much of the drawing as in one that starts at zero.
+    return max(0, math.ceil(most - math.log10(2)))
+
+
 def _optimize_svg(svg_text, options):
     """Scour only follows xlink:href. It drops what a plain href points to as unused, so spell the links its way meanwhile."""
     doc = minidom.parseString(svg_text)
+    try:
+        options.digits += _far_digits(ET.fromstring(svg_text))
+    except ET.ParseError:
+        pass                            # an entity from a DTD outside the file, which minidom and Scour leave out
     elems = doc.getElementsByTagName("*")
     named = {elem.getAttribute("id") for elem in elems}
     links = [elem for elem in elems if elem.hasAttribute("href") and elem.namespaceURI in (_SVG_NS, None)]
@@ -1707,7 +1768,22 @@ def _optimize_svg(svg_text, options):
                 for name in re.findall(r"[\w-]+", elem.getAttribute(attr)))
     if used & named:
         options.shorten_ids = False
-    optimized = scour_mod.scourString(svg_text, options=options)
+    # Scour drops fill="#000" and the like, because a shape has them anyway, unless a group around the shape sets
+    # another value. A colour can also reach a shape from the place where it is used, or from a style sheet.
+    # There the plain value is what holds that colour off, so it has to stay.
+    sheet = any(elem.localName == "style" and "".join(child.nodeValue or "" for child in elem.childNodes).strip()
+                for elem in elems)
+    if sheet:
+        options.style_to_xml = False        # as an attribute, a colour loses to the sheet that the style attribute beat
+        options.group_collapse = False      # rules such as "g > path" count on the groups
+    drop_defaults = scour_mod.removeDefaultAttributeValues
+    if sheet or any(elem.localName == "use" for elem in elems):
+        scour_mod.removeDefaultAttributeValues = lambda node, options, tainted=None: drop_defaults(
+            node, options, set(scour_mod.default_properties) if tainted is None else tainted)
+    try:
+        optimized = scour_mod.scourString(svg_text, options=options)
+    finally:
+        scour_mod.removeDefaultAttributeValues = drop_defaults
     if restore:
         optimized = optimized.replace(" xlink:href=", " href=").replace(f' xmlns:xlink="{_XLINK_NS}"', "", 1)
     return optimized
@@ -1784,6 +1860,19 @@ def invoke(params):
             f.write(out_svg)
         return {"outputs": {"vector": {"path": out, "format": "svg", "props": {"viewBox": vb}}}}
 
+    if cap == "vector.svg.validate@1":
+        report = svg_validate.validate_svg(
+            svg_text,
+            strict=bool(s.get("strict", False)),
+            check_security=bool(s.get("check_security", True)),
+            max_issues=int(s.get("max_issues", 100)),
+        )
+        out = os.path.join(out_dir, "validation.json")
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(report, f, indent=2)
+            f.write("\n")
+        return {"outputs": {"report": {"path": out, "format": "json", "props": {"valid": report["valid"], "errors": report["error_count"], "warnings": report["warning_count"]}}}}
+
     raise ValueError(f"unsupported capability: {cap}")
 
 
@@ -1796,7 +1885,7 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1']}
+                res = {"provider": 'scour', "upstream_version": '0.38.2', "bindings": ['vector.svg.optimize@1', 'vector.svg.recolor@1', 'vector.svg.crop-to-content@1', 'vector.analyze.properties@1', 'vector.svg.validate@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":

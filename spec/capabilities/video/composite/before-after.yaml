@@ -1,0 +1,19 @@
+capability: video.composite.before-after
+version: 1.0.0
+summary: Compare two versions of a video with a moving line, before on one side and after on the other.
+inputs:
+  video: { type: Video, primary: true, description: "the version before the change" }
+  after: { type: Video, description: "the version after the change; it is fitted to the same frame" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 as long as the shorter of the two" }
+settings:
+  movement: { type: string, enum: [back-and-forth, once, middle], default: back-and-forth, description: "how the line moves; middle keeps it still in the centre" }
+  direction: { type: string, enum: [sideways, down], default: sideways, description: "sideways compares left and right, down compares top and bottom" }
+  sweep: { type: number, minimum: 0.2, maximum: 30, default: 2, description: "seconds the line needs to cross the picture" }
+  hold: { type: number, minimum: 0, maximum: 30, default: 0.7, description: "seconds each version is shown whole before the line moves" }
+  before_label: { type: string, default: Before, description: "words on the first version; empty for none" }
+  after_label: { type: string, default: After, description: "words on the second version; empty for none" }
+  line_color: { type: string, default: "#ffffff", description: "hex colour of the line and its handle" }
+  sound: { type: string, enum: [before, after, none], default: after, description: "which version is heard" }
+  largest_side: { type: integer, minimum: 128, maximum: 4096, default: 1920, description: "the longer side of the result in pixels at most; it is never enlarged beyond the bigger version" }
+deterministic: true

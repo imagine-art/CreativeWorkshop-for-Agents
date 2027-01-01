@@ -1,0 +1,33 @@
+{
+  "language": "en",
+  "language_name": "English",
+  "language_confidence": 0.967,
+  "duration": 11.0,
+  "text": "And so, my fellow A***icans, ask not what your country can do for you, ask what you can do for your country.",
+  "segments": [
+    {"start": 0.29, "end": 10.34, "text": "And so, my fellow A***icans, ask not what your country can do for you, ask what you can do for your country.", "words": [
+      {"text": "And", "start": 0.29, "end": 0.52},
+      {"text": "so,", "start": 0.52, "end": 0.86},
+      {"text": "my", "start": 1.08, "end": 1.2},
+      {"text": "fellow", "start": 1.2, "end": 1.54},
+      {"text": "A***icans,", "start": 1.54, "end": 2.27},
+      {"text": "ask", "start": 3.298, "end": 3.774},
+      {"text": "not", "start": 4.002, "end": 4.382},
+      {"text": "what", "start": 5.41, "end": 5.56},
+      {"text": "your", "start": 5.56, "end": 5.8},
+      {"text": "country", "start": 5.8, "end": 6.24},
+      {"text": "can", "start": 6.24, "end": 6.62},
+      {"text": "do", "start": 6.62, "end": 6.82},
+      {"text": "for", "start": 6.82, "end": 7.06},
+      {"text": "you,", "start": 7.06, "end": 7.646},
+      {"text": "ask", "start": 8.194, "end": 8.52},
+      {"text": "what", "start": 8.52, "end": 8.8},
+      {"text": "you", "start": 8.8, "end": 9.04},
+      {"text": "can", "start": 9.04, "end": 9.34},
+      {"text": "do", "start": 9.34, "end": 9.56},
+      {"text": "for", "start": 9.56, "end": 9.78},
+      {"text": "your", "start": 9.78, "end": 9.96},
+      {"text": "country.", "start": 9.96, "end": 10.34}
+    ]}
+  ]
+}

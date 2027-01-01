@@ -1,7 +1,9 @@
 """Pandoc provider: speaks provider-protocol@1 via the single prebuilt Pandoc binary (GPL process boundary)."""
 import base64
 import codecs
+import csv
 import html
+import io
 import json
 import mimetypes
 import os
@@ -74,6 +76,42 @@ def _as_utf8(inp, folder):
     copy = os.path.join(folder, "source" + os.path.splitext(inp)[1].lower())
     with open(copy, "w", encoding="utf-8", newline="") as f:
         f.write(text)
+    return copy
+
+
+def _csv_rows(text):
+    """The rows of a table. Excel separates columns with semicolons where the comma is the decimal mark, or with tabs."""
+    def read(separator):
+        lines = csv.reader(io.StringIO(text, newline=""), delimiter=separator, skipinitialspace=True)
+        return [row for row in lines if row]
+
+    named = re.match(r"sep=([^\r\n])[\r\n]+", text, re.IGNORECASE)      # a note to Excel, not a row
+    if named:
+        text = text[named.end():]
+        return read(named[1])
+    def score(rows):
+        # A separator inside quoted fields can also yield a rectangular table.
+        # Prefer the parse that consumed the quotes, even for uneven rows.
+        quotes = sum(cell.count('"') for row in rows for cell in row)
+        regular = all(len(row) == len(rows[0]) for row in rows)
+        return -quotes, regular, len(rows[0])
+
+    # Prefer commas on a tie. A heading alone is not evidence of a separator.
+    tables = (rows for rows in map(read, ",;\t") if rows and len(rows[0]) > 1 and any(len(row) > 1 for row in rows[1:]))
+    return max(tables, key=score, default=None) or read(",")
+
+
+def _with_commas(source, folder):
+    """Pandoc only separates columns at commas, and drops the cells of a row that is longer than the first."""
+    csv.field_size_limit(2 ** 31 - 1)       # a cell can hold a whole article
+    with open(source, encoding="utf-8-sig", newline="") as f:
+        rows = _csv_rows(f.read())
+    if not rows:
+        return source
+    rows[0] += [""] * (max(map(len, rows)) - len(rows[0]))
+    copy = os.path.join(folder, "table.csv")
+    with open(copy, "w", encoding="utf-8", newline="") as f:
+        csv.writer(f, lineterminator="\n", quoting=csv.QUOTE_ALL).writerows(rows)
     return copy
 
 
@@ -230,12 +268,18 @@ def convert_markup(inp, s, out_dir):
         staged = os.path.join(tmp, f"document.{fmt}")
         log = os.path.join(tmp, "messages.json")
         source = _as_utf8(os.path.abspath(inp), tmp)
+        if source.lower().endswith(".csv"):
+            source = _with_commas(source, tmp)
         args = [_bin(), "--sandbox", "--log", log, source, "-t", to_fmt, "-o", staged]
         if source.lower().endswith(MARKDOWN):
             args[args.index(source)] = _with_empty_lines(source, tmp)
             if fmt != "tex":        # else C:\new and all else that looks like LaTeX is taken for it, and dropped
                 args += ["-f", "markdown-raw_tex"]
-            args += ["--lua-filter=" + os.path.join(os.path.dirname(os.path.abspath(__file__)), name) for name in ("markdown.lua", "direction.lua")]
+            # Pandoc cannot open a filter whose Windows path has letters outside the system's code page.
+            # It runs inside this folder, so a copy here is found by its name alone.
+            for name in ("markdown.lua", "direction.lua"):
+                shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), os.path.join(tmp, name))
+                args.append(f"--lua-filter={name}")
         unpack = fmt in ("html", "md", "rst", "tex") and source.lower().endswith(PACKED)
         if unpack:
             # Only replace paths generated for this conversion, never literal paths in the author's text.
