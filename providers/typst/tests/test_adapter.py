@@ -924,6 +924,37 @@ class FillDesignTests(unittest.TestCase):
             with self.subTest(name, place=place):
                 self.near(files[name + ".png"].getpixel(place), colour, 30)
 
+    def test_transparent_gray_matches_the_exact_sample_before_rounding(self):
+        import fill_design
+
+        for clear in (0, 1, 257, 32768, 65535):
+            with self.subTest(clear=clear):
+                pixels = [clear, max(0, clear - 1), min(65535, clear + 1), 16384]
+                scan = Image.new("I;16", (4, 1))
+                scan.putdata(pixels)
+                data = io.BytesIO()
+                scan.save(data, "PNG", transparency=clear)
+                with Image.open(data) as picture:
+                    encoded = fill_design._data_link(picture).split(",", 1)[1]
+                with Image.open(io.BytesIO(base64.b64decode(encoded))) as result:
+                    self.assertEqual(list(result.convert("RGBA").getchannel("A").tobytes()),
+                                     [0 if value == clear else 255 for value in pixels])
+
+    def test_deep_gray_photos_keep_their_shades(self):
+        whole = Image.new("I", (40, 40), 128 * 257)
+        big_endian = Image.frombytes("I;16B", (40, 40), bytes([128, 128]) * 1600)
+        photos = {name + ".tif": self.saved(picture, "TIFF") for name, picture in (
+            ("whole", whole), ("decimal", Image.new("F", (40, 40), 0.5)), ("scan", big_endian))}
+        design = '<image href="{p}" width="100" height="100"/>'
+        files, _ = self.fill(design, "p\nwhole\ndecimal\nscan", photos)
+        for name in ("whole", "decimal", "scan"):
+            with self.subTest(name):
+                self.near(files[name + ".png"].getpixel((50, 50)), (128, 128, 128), 3)
+        for mode, value in (("I", 70000), ("F", 200.0), ("F", float("nan"))):
+            with self.subTest(mode=mode, value=value):
+                message = self.fill(design, "p\nm", {"m.tif": self.saved(Image.new(mode, (40, 40), value), "TIFF")})
+                self.assertIn("for black", message)
+
     def test_sizes(self):
         text = '<rect width="1000" height="500" fill="red"/><text x="-99">{n}</text>'
         for head, size, page in (('width="100mm" height="50mm" viewBox="0 0 1000 500"', (378, 189), (283.46, 141.73)),
