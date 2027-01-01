@@ -46,6 +46,15 @@ def _json_safe(val):
     return str(val)
 
 
+def _turned_sideways(media, video):
+    """Whether players turn the picture a quarter, which only a decoded frame tells."""
+    try:
+        frame = next(media.decode(video), None)
+    except av.FFmpegError:
+        return False        # the size as stored is still worth reporting
+    return frame is not None and frame.rotation % 180 == 90
+
+
 def _container_properties(src):
     # Read local stream headers only. A cover image is not a video track.
     # Keep protocol restrictions on the container. Passing them to codecs too
@@ -62,6 +71,8 @@ def _container_properties(src):
             props.update(width=video.width, height=video.height, video_codec=video.codec_context.codec.canonical_name)
             if video.average_rate:
                 props["fps"] = float(video.average_rate)
+            if _turned_sideways(media, video):       # a phone held upright stores its picture lying down
+                props.update(width=video.height, height=video.width)
         if audio is not None:
             props.update(sample_rate=audio.sample_rate, audio_codec=audio.codec_context.codec.canonical_name)
         return props
