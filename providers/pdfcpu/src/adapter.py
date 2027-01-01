@@ -657,22 +657,188 @@ def _pack_zip(stage_dir, zip_path, inp, manifest=None):
     return names
 
 
-def _restore_split_labels(source, stage):
-    """Follow the archive's page order, including a shorter last part and numbering restarts."""
+def _plain(value):
+    """Whether this is a value of its own, with nothing in it that belongs to the source PDF."""
+    if isinstance(value, (pikepdf.Dictionary, pikepdf.Array)):
+        return not value.is_indirect and all(map(_plain, value.values() if isinstance(value, pikepdf.Dictionary) else value))
+    return not isinstance(value, pikepdf.Stream)
+
+
+def _spot(places, holder, numbers):
+    """Where a bookmark or a link leads: the page, counted from 0, and the view of it. Nothing when it leads
+    somewhere else, such as to a website."""
+    number = numbers.get(_landing(places, holder))
+    if number is None:
+        return None
+    place = holder.get("/Dest")
+    if place is None:
+        place = holder.A.D
+    if isinstance(place, pikepdf.Name):
+        place = places[str(place)]
+    elif isinstance(place, pikepdf.String):
+        place = places[bytes(place)]
+    if isinstance(place, pikepdf.Dictionary):
+        place = place.D
+    view = list(place)[1:]
+    return number, view if view and all(map(_plain, view)) else [pikepdf.Name.Fit]
+
+
+def _website(bookmark):
+    action = bookmark.get("/A")
+    if "/Dest" in bookmark or not isinstance(action, pikepdf.Dictionary) or action.get("/S") != "/URI":
+        return None
+    address = action.get("/URI")
+    return bytes(address) if isinstance(address, pikepdf.String) else None
+
+
+def _part_bookmarks(part, first, items):
+    """The bookmarks of the pages in this part. One that leads to another part goes, and the ones below move up.
+    A heading that leads nowhere stays as long as there is something below it. One that opens a website belongs to no
+    page, so it stays in every part that has the bookmark above it."""
+    kept = []
+    for title, closed, look, leads, website, spot, below in items:
+        below = _part_bookmarks(part, first, below)
+        if spot and first <= spot[0] < first + len(part.pages):
+            goal = {"destination": pikepdf.Array([part.pages[spot[0] - first].obj, *spot[1]])}
+        elif website is not None:
+            goal = {"action": pikepdf.Dictionary(S=pikepdf.Name.URI, URI=pikepdf.String(website))}
+        elif below and not leads:
+            goal = {}
+        else:
+            kept.extend(item for item in below if item.action is None)
+            continue
+        item = pikepdf.OutlineItem(title, **goal, **look)
+        item.is_closed = closed
+        item.children.extend(below)
+        kept.append(item)
+    return kept
+
+
+def _part_links(part, first, links):
+    """pdfcpu leaves the links between pages leading nowhere. Lead them to their page again, or take them out when
+    that page is in another part."""
+    for index, page in enumerate(part.pages):
+        spots = links.get(first + index)
+        notes = page.obj.get("/Annots")
+        if not spots or not isinstance(notes, pikepdf.Array) or len(notes) != spots["count"]:
+            continue
+        kept = []
+        for place, note in enumerate(notes):
+            spot = spots.get(place)
+            if spot:
+                if not first <= spot[0] < first + len(part.pages):
+                    continue
+                dest = pikepdf.Array([part.pages[spot[0] - first].obj, *spot[1]])
+                if "/A" in note:
+                    note.A = pikepdf.Dictionary(S=pikepdf.Name.GoTo, D=dest)
+                    if "/Dest" in note:
+                        del note["/Dest"]
+                else:
+                    note.Dest = dest
+            kept.append(note)
+        if kept:
+            page.obj.Annots = pikepdf.Array(kept)
+        else:
+            del page.obj["/Annots"]
+
+
+def _shown_fields(fields, shown, depth=0):
+    """The form fields with a box on these pages. A field can have boxes on the pages of several parts."""
+    kept = []
+    for field in fields:
+        boxes = field.get("/Kids")
+        if isinstance(boxes, pikepdf.Array) and depth < 32:
+            field.Kids = pikepdf.Array(_shown_fields([box for box in boxes if isinstance(box, pikepdf.Dictionary)],
+                                                     shown, depth + 1))
+            if len(field.Kids):
+                kept.append(field)
+        elif field.objgen in shown:
+            kept.append(field)
+    return kept
+
+
+def _part_form(part, form):
+    """pdfcpu keeps the form of a part only when a field is on its first page. Without it the boxes are still drawn,
+    but nobody can fill them in."""
+    shown, fields = set(), {}
+    for page in part.pages:
+        for note in page.obj.get("/Annots", []):
+            if isinstance(note, pikepdf.Dictionary) and note.get("/Subtype") == "/Widget" and note.is_indirect:
+                shown.add(note.objgen)
+                field, depth = note, 0
+                while isinstance(field.get("/Parent"), pikepdf.Dictionary) and depth < 32:
+                    field, depth = field.Parent, depth + 1
+                fields[field.objgen] = field
+    if not shown:
+        return
+    if "/AcroForm" not in part.Root:
+        part.Root.AcroForm = part.copy_foreign(form)
+    part.Root.AcroForm.Fields = pikepdf.Array(_shown_fields(fields.values(), shown))
+
+
+def _complete_split_parts(source, stage):
+    """pdfcpu builds every part around its pages only. Give each part what the source says about those pages and about
+    the whole document: the title and author, the language, the form, the bookmarks, the links between pages and the
+    page labels.
+    Files attached to the whole PDF are not copied into every part. Parts follow the archive's page order, including a
+    shorter last part and numbering restarts."""
     with pikepdf.open(source) as original:
         labels = _page_labels(original)
-    if not labels:
-        return
-    first = 0
-    for name in sorted(os.listdir(stage), key=_by_number):
-        if not name.lower().endswith(".pdf"):
-            continue
-        with pikepdf.open(os.path.join(stage, name), allow_overwriting_input=True) as part:
-            end = first + len(part.pages)
-            _number_pages(part, labels[first:end])
-            part.save(min_version="1.3", deterministic_id=True, compress_streams=False,
-                      stream_decode_level=pikepdf.StreamDecodeLevel.none)
-            first = end
+        about = {key: bytes(value) for key, value in original.docinfo.items() if isinstance(value, pikepdf.String)}
+        language = original.Root.get("/Lang")
+        form = original.Root.get("/AcroForm")
+        if isinstance(form, pikepdf.Dictionary):        # how its fields look, without the fields
+            form = original.make_indirect(pikepdf.Dictionary(
+                {key: form[key] for key in ("/DA", "/DR", "/NeedAppearances", "/Q") if key in form}))
+        places = _places(original)
+        numbers = {}
+        for index, page in enumerate(original.pages):
+            numbers.setdefault(page.objgen, index)
+
+        def outline(items):
+            return [(item.title, item.is_closed, {"color": item.color, "flags": item.flags},
+                     "/Dest" in item.obj or "/A" in item.obj, _website(item.obj), _spot(places, item.obj, numbers),
+                     outline(item.children)) for item in items]
+
+        bookmarks = []
+        if "/Outlines" in original.Root:
+            try:
+                with original.open_outline() as tree:
+                    bookmarks = outline(tree.root)
+            except (pikepdf.OutlineStructureError, TypeError, ValueError):
+                pass        # bookmarks that cannot be followed cannot be shared out
+        links = {}
+        for index, page in enumerate(original.pages):
+            notes = page.obj.get("/Annots")
+            if isinstance(notes, pikepdf.Array):
+                spots = {place: spot for place, note in enumerate(notes)
+                         if isinstance(note, pikepdf.Dictionary) and note.get("/Subtype") == "/Link"
+                         and (spot := _spot(places, note, numbers))}
+                if spots:
+                    links[index] = {"count": len(notes), **spots}
+
+        first = 0
+        for name in sorted(os.listdir(stage), key=_by_number):
+            if not name.lower().endswith(".pdf"):
+                continue
+            with pikepdf.open(os.path.join(stage, name), allow_overwriting_input=True) as part:
+                end = first + len(part.pages)
+                for key, value in about.items():
+                    part.docinfo[key] = pikepdf.String(value)
+                if isinstance(language, pikepdf.String):
+                    part.Root.Lang = pikepdf.String(bytes(language))
+                if isinstance(form, pikepdf.Dictionary):
+                    _part_form(part, form)
+                _part_links(part, first, links)
+                kept = _part_bookmarks(part, first, bookmarks)
+                if kept:
+                    with part.open_outline() as tree:
+                        tree.root[:] = kept
+                if labels:
+                    _number_pages(part, labels[first:end])
+                part.save(min_version="1.3", deterministic_id=True, compress_streams=False,
+                          stream_decode_level=pikepdf.StreamDecodeLevel.none)
+                first = end
 
 
 def pdf_split(inp, s, out_dir):
@@ -680,7 +846,7 @@ def pdf_split(inp, s, out_dir):
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
         _run(["split", "--", inp, stage, str(span)], out_dir)
-        _restore_split_labels(inp, stage)
+        _complete_split_parts(inp, stage)
         out = os.path.join(out_dir, "split-pages.zip")
         dates = _dates(inp)
         for name in os.listdir(stage):
