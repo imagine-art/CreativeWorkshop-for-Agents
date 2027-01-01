@@ -3,7 +3,7 @@ version: 1.0.0
 summary: Time a script or song lyrics to its recording, making captions that keep your exact words, names and spelling, with the moment each word is said.
 inputs:
   audio:  { type: Audio, primary: true }
-  script: { type: Text, description: "the words that are spoken or sung, as plain text; notes in [square brackets] are left out" }
+  script: { type: Text, description: "the words that are spoken or sung, as plain text; a full stop or a line break ends a sentence; notes in [square brackets] are left out" }
 outputs:
   subtitle: { type: Subtitle, primary: true }
 settings:

@@ -19,6 +19,7 @@ LETTERS = 3                      # a sentence of so few letters has to be heard 
 SHORT = 3                        # up to this many words, between good matches, may be heard as something else ("1961")
 NOTE = re.compile(r"\[[^\[\]\n]*\]")     # [Chorus], [music]: for the reader, not spoken
 SENTENCE = re.compile(r"[.?!…。？！۔؟।][\"'”’»)\]」』]*$")
+FULL_STOP = re.compile(r"[。？！｡][\"'”’»)\]」』）】]*$")      # Chinese and Japanese put no space after these
 
 
 def _unspaced(char):
@@ -106,12 +107,13 @@ def line_up(ours, theirs):
 
 
 def _sentences(lines):
-    """(first, last + 1) of every sentence, counted in words over the whole script. A line ends one too."""
+    """(first, last + 1) of every sentence, counted in words over the whole script.
+    The end of a line ends one too, and so does a Chinese or Japanese full stop without a space after it."""
     out, start, now = [], 0, 0
     for line in lines:
         for i, word in enumerate(line):
             now += 1
-            if i == len(line) - 1 or (SENTENCE.search(word) and line[i + 1][:1].isspace()):
+            if i == len(line) - 1 or FULL_STOP.search(word) or SENTENCE.search(word) and line[i + 1][:1].isspace():
                 out.append((start, now))
                 start = now
     return out

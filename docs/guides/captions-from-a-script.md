@@ -29,6 +29,11 @@ The script is a plain text file. Notes in square brackets, such as `[Chorus]` or
 Then burn the captions into a video with `video.subtitle.burn-in`, add them as a track
 with `video.subtitle.add-track`, or turn them into SRT with `video.subtitle.convert`.
 
+**Where a sentence ends.** At a full stop, question mark or exclamation mark, and at every
+line break. Chinese and Japanese need no space after the stop. In a script without such
+marks, such as lyrics or Thai, put each sentence on a line of its own, so that one that was
+not said can be left out without its neighbours.
+
 **When the recording and the script differ.** Numbers and names may be heard in another
 spelling; the script wins. A sentence that was not heard is left out and named in a
 warning. A short line that sounds different, such as "1961", needs well-heard lines around

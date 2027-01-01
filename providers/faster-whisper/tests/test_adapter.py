@@ -461,6 +461,17 @@ class LiningUp(unittest.TestCase):
         self.assertAlmostEqual(self.start(placed, "天"), 1.0)
         self.assertEqual(missing, [])
 
+    def test_sentences_without_spaces_between_them_are_told_apart(self):
+        first, second, third = "今天天气很好。", "我们一起去公园。", "晚上回家吃饭。"
+        heard = [(first, 0, 2, .9), (third, 3, 5, .9)]
+        for between in ("", "\n"):
+            placed, missing = self.place(between.join((first, second, third)), heard)
+            self.assertEqual(missing, [second])
+            self.assertEqual("".join(w[0] for line in placed for w in line), first + third)
+            self.assertAlmostEqual(self.start(placed, "晚"), 3.0)
+        quoted = script.read("他说「你好吗？」然后走了。")
+        self.assertEqual(len(script._sentences(quoted)), 2)
+
     def test_urdu_and_hindi_words_stay_whole(self):
         for text in ("یہ میری کتاب ہے۔", "यह मेरी किताब है।", "สวัสดี"):
             self.assertEqual("".join(script.read(text)[0]), text)
