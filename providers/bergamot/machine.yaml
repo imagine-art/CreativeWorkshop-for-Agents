@@ -1,0 +1,356 @@
+machine: bergamot
+kind: provider
+implements: provider-protocol@1
+summary: Translates on this computer with the engine and the models of Firefox. The models for 17 languages (830 MB) are downloaded once on first use, checksum-verified.
+
+upstream:
+  repo: https://github.com/browsermt/bergamot-translator
+  version: "0.4.9"
+  license: MPL-2.0
+  forms: [library]
+  also:
+    - repo: https://github.com/mozilla/translations
+      version: models of December 2026
+      license: MPL-2.0
+    - repo: https://github.com/njzjz/nodejs-wheel
+      version: "24.19.0"
+      license: MIT
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # one model for each direction, to and from English
+    - path: engine/bergamot-translator-worker.js
+      url: https://cdn.jsdelivr.net/npm/@browsermt/bergamot-translator@0.4.9/worker/bergamot-translator-worker.js
+      sha256: 748b2418418a2ffc6e70721aeb10098d8e6fb589ea156b91f4ae8bc3490d8f7a
+    - path: engine/bergamot-translator-worker.wasm
+      url: https://cdn.jsdelivr.net/npm/@browsermt/bergamot-translator@0.4.9/worker/bergamot-translator-worker.wasm
+      sha256: 95a2b58dd6773bf1b3f345d71f9149928b9f75f4ec9c9064c0b3e42c298671b2
+    - path: en-ar/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ar/retrain_base-memory_G3CmhwG_TZext3cys-udHg/exported/lex.50.50.enar.s2t.bin.gz
+      sha256: b7466406d7f5e0c493bc65dc7de221aa3e6cd7f95c6fc7dd1e73759520c937ac
+    - path: en-ar/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ar/retrain_base-memory_G3CmhwG_TZext3cys-udHg/exported/model.enar.intgemm.alphas.bin.gz
+      sha256: 88e85e33403cda6b1a529f32dc30c0977a4234285d6f8340e0d630da21b176e5
+    - path: en-ar/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ar/retrain_base-memory_G3CmhwG_TZext3cys-udHg/exported/vocab.enar.spm.gz
+      sha256: 3a4b9e81c0f73ef8ed02c254b3ae99d64f8265afa54a6b838a0870bb4f9d0369
+    - path: ar-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ar-en/retrain_base-memory_X9fDxFreTOCslPKzb1CXTg/exported/lex.50.50.aren.s2t.bin.gz
+      sha256: 59335a02934f19f5e9bf171de9db8b73b5e95a69dce03a7d2fe6e9e43e3f849e
+    - path: ar-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ar-en/retrain_base-memory_X9fDxFreTOCslPKzb1CXTg/exported/model.aren.intgemm.alphas.bin.gz
+      sha256: 31e032a402a8463a1e19c8e355529f73c0732926b22b1eadc8bade39ecc23a80
+    - path: ar-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ar-en/retrain_base-memory_X9fDxFreTOCslPKzb1CXTg/exported/vocab.aren.spm.gz
+      sha256: c379c52857c2f0886ae52a255ac770e5992524782ee20bb0966deca079e9595f
+    - path: en-bn/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-bn/h1-2025_TYlSskC_Sk6lBlfWRetXmg/exported/lex.50.50.enbn.s2t.bin.gz
+      sha256: 912cd83ad6b07d9df92b073f1bcbd49303c2b2ddba0b4d29d85b66b6f0b67f95
+    - path: en-bn/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-bn/h1-2025_TYlSskC_Sk6lBlfWRetXmg/exported/model.enbn.intgemm.alphas.bin.gz
+      sha256: df17fb759afe3172d4ea0ded8abbe5b74d945a8acb0cac99e8fd55f92f926d8b
+    - path: en-bn/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-bn/h1-2025_TYlSskC_Sk6lBlfWRetXmg/exported/vocab.enbn.spm.gz
+      sha256: 96e8b61918f5307f368937ff59f4cfea0bb7eb816e34f81bea6ac09399ee4b30
+    - path: bn-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/bn-en/h1-2025_XcpBlhA1SyOJCH2UzoIMyQ/exported/lex.50.50.bnen.s2t.bin.gz
+      sha256: 8c4bf16a8a83f6c21a25f39eb1b1f935cb60e21a5afaa83b1e0fcd40e0180a82
+    - path: bn-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/bn-en/h1-2025_XcpBlhA1SyOJCH2UzoIMyQ/exported/model.bnen.intgemm.alphas.bin.gz
+      sha256: 1a2e5bfd8d75c8cddd6a802f9e2a2a82b626ec88fbcb5575e242a306bc1ebe9b
+    - path: bn-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/bn-en/h1-2025_XcpBlhA1SyOJCH2UzoIMyQ/exported/vocab.bnen.spm.gz
+      sha256: 11660de65a60243f944dc7a099beaeab8f061d8526aed15c476416a6dd906793
+    - path: en-de/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/lex.50.50.ende.s2t.bin.gz
+      sha256: 0370d79cda6fed5dfa8f9b2a0009459bd2766893825bb5b8b5114169d18da6c4
+    - path: en-de/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/model.ende.intgemm.alphas.bin.gz
+      sha256: e3a74458faba3ab2752ed8355c5e3979f13395279c8fc1bd3f54a3c2316e4975
+    - path: en-de/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported/vocab.ende.spm.gz
+      sha256: 3b2ddbfac73f994f151a8994447d6b3d41ab0d3435da56f79c233f34d03e45c2
+    - path: de-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/lex.50.50.deen.s2t.bin.gz
+      sha256: 231e9caf62e0e867775d5f4c1f4cfae21e37c70d9bf2bd628fa468aeeb2ba869
+    - path: de-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/model.deen.intgemm.alphas.bin.gz
+      sha256: 38b245bcfc23f6d61fd98a187436ea1320a38f41896df411b103df3e83f51681
+    - path: de-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/vocab.deen.spm.gz
+      sha256: 88dcd7fdbf20dc60837ce837244d0d55b20f7079f2cbd2ba8e63530632028310
+    - path: en-es/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/lex.50.50.enes.s2t.bin.gz
+      sha256: 37a067966f28ff0ba430fddb7412bc5b07afa2cd2fd5a46d9ad74045a1a06380
+    - path: en-es/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/model.enes.intgemm.alphas.bin.gz
+      sha256: fe4025fde24a4d5f80533cfb7acd53d0eb7f194dfc2d8f427f0d4563cfb6ac06
+    - path: en-es/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/vocab.enes.spm.gz
+      sha256: ae2760c04bc6eb5362b16e5c2f145c376bb04bac421c33ba3c0766805e6f03b3
+    - path: es-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/lex.50.50.esen.s2t.bin.gz
+      sha256: 3d7856bfa3b12804bdc80f12fd828fd9062c462113ab73fbf87c5c3b68420813
+    - path: es-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/model.esen.intgemm.alphas.bin.gz
+      sha256: 54247f1e057180bca1d404dfd5c12836f65bc96cef7af98e59e55acb8bd093b1
+    - path: es-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/vocab.esen.spm.gz
+      sha256: 1658b529b8858cf2e1e8cef2c4e2d69654d77b5f714ac52205864b336dfeb3ee
+    - path: en-fr/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-fr/retrain_hr_NLIxDbE1TBGyOTI-zwZagw/exported/lex.50.50.enfr.s2t.bin.gz
+      sha256: 055987f0b585b61c4914fb4469e2392fda0b25d3f7784275974f920e7b631997
+    - path: en-fr/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-fr/retrain_hr_NLIxDbE1TBGyOTI-zwZagw/exported/model.enfr.intgemm.alphas.bin.gz
+      sha256: 22cdaf3dc9a1da6e5818b5576737182467f3cd97e6fd6f94e4273eb7b56d1e3f
+    - path: en-fr/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-fr/retrain_hr_NLIxDbE1TBGyOTI-zwZagw/exported/vocab.enfr.spm.gz
+      sha256: 5dcadaad8191fb4eb7677bce07098a20221dec95976a4db796f3a17cc82b4541
+    - path: fr-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/lex.50.50.fren.s2t.bin.gz
+      sha256: 395aa7767220e1bcfc085f2b2787ff98005d0075e55451f1e0832885e3d9642a
+    - path: fr-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/model.fren.intgemm.alphas.bin.gz
+      sha256: 06b1eeedd3944260d00a393d12ec7192490c5b7c930b97212faf4d5f5c90a2ee
+    - path: fr-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/vocab.fren.spm.gz
+      sha256: 8d15b219ffd32327b4cabf0d94a05a4fecb8923a4f386badbcbe5e86ede453a7
+    - path: en-hi/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-hi/h1-2025_KoJuCNf_Q42R2Bz6j2jlOQ/exported/lex.50.50.enhi.s2t.bin.gz
+      sha256: ce5f1dd9d4fb343cb6e0da91e4603e50b673b91ea22b50b959a0dc199d4e9dd9
+    - path: en-hi/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-hi/h1-2025_KoJuCNf_Q42R2Bz6j2jlOQ/exported/model.enhi.intgemm.alphas.bin.gz
+      sha256: 751032330fe04b9dd4e1245c4dcf8f58dd6836daa7ed3f3b93be52eb1fca9ba4
+    - path: en-hi/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-hi/h1-2025_KoJuCNf_Q42R2Bz6j2jlOQ/exported/vocab.enhi.spm.gz
+      sha256: bb3bf8252b14fa57100beb371824cf51a7281e833a3becec135721fe679ce076
+    - path: hi-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/hi-en/h1-2025_IcUQD-GbSJWB6WV08oDoEw/exported/lex.50.50.hien.s2t.bin.gz
+      sha256: 9647fd7a38db4bafa549f73bf34cabd5a415cd34f3acd7212fced93f163dbd49
+    - path: hi-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/hi-en/h1-2025_IcUQD-GbSJWB6WV08oDoEw/exported/model.hien.intgemm.alphas.bin.gz
+      sha256: d30d257188bec64fceeb37483a6be8c54f1246583ad4e4f99dda174b630afeb3
+    - path: hi-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/hi-en/h1-2025_IcUQD-GbSJWB6WV08oDoEw/exported/vocab.hien.spm.gz
+      sha256: 7554161ff543abf09200b4feec83328259b0acb0e58003d834ad43bac47f6124
+    - path: en-id/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-id/spring-2024_bbjDBFoDTNGSUo2if3ET_A/exported/lex.50.50.enid.s2t.bin.gz
+      sha256: 41853979c81022487542eceed4994078bd144c63fff84a421616f3cc8f3162c1
+    - path: en-id/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-id/spring-2024_bbjDBFoDTNGSUo2if3ET_A/exported/model.enid.intgemm.alphas.bin.gz
+      sha256: 08bf854041ee20e955c013f17d86ae562b29388304151071e176b579e78fb0be
+    - path: en-id/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-id/spring-2024_bbjDBFoDTNGSUo2if3ET_A/exported/vocab.enid.spm.gz
+      sha256: 49af04de6f0e3c21afcb274e7a6931c8f9efae38932e2671b692bf1b6f6d279b
+    - path: id-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/id-en/spring-2024_Yl0wXq-iQE6G9PpA3AQfcg/exported/lex.50.50.iden.s2t.bin.gz
+      sha256: 029091e65df311e17c7e5a199505372dc3892937046b918ac18695aede08e344
+    - path: id-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/id-en/spring-2024_Yl0wXq-iQE6G9PpA3AQfcg/exported/model.iden.intgemm.alphas.bin.gz
+      sha256: 625c237e7d1cdc12b0d9e2e666c0d3b674e13d50461268467aaa0b78c2cc5d93
+    - path: id-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/id-en/spring-2024_Yl0wXq-iQE6G9PpA3AQfcg/exported/vocab.iden.spm.gz
+      sha256: 74daf618f0c78d508fda867f30983e9e5679a4e21c4cd42f5dcd5e501448f48e
+    - path: en-it/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-it/retrain_hr_fix_names_GPSr_u8PSmC9fOx1ZDCHoA/exported/lex.50.50.enit.s2t.bin.gz
+      sha256: cd7ef06c0b872c15286a9796f105eb62693f14665490546ac70ce1c6c8f16d47
+    - path: en-it/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-it/retrain_hr_fix_names_GPSr_u8PSmC9fOx1ZDCHoA/exported/model.enit.intgemm.alphas.bin.gz
+      sha256: cfff470e9f29e27132723589a8bc985648f92773410e5f6fc43293d9e19f97f1
+    - path: en-it/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-it/retrain_hr_fix_names_GPSr_u8PSmC9fOx1ZDCHoA/exported/vocab.enit.spm.gz
+      sha256: 8f99a6f493bf7e1a03fbba19928d7dc7bf9a1b7938238467f3e80a58c0d50485
+    - path: it-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/it-en/retrain_hr_d1nPDwVeSD6t-HdtWA4xNg/exported/lex.50.50.iten.s2t.bin.gz
+      sha256: 504877085b31edfa3d31a1918a9a42c20fcbf85ff018caf46c54641db5538e62
+    - path: it-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/it-en/retrain_hr_d1nPDwVeSD6t-HdtWA4xNg/exported/model.iten.intgemm.alphas.bin.gz
+      sha256: 0bc7221c2730723ac4477e8aa1d1d5bd0b9c3450cb8d006a6f86fe5da9129c27
+    - path: it-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/it-en/retrain_hr_d1nPDwVeSD6t-HdtWA4xNg/exported/vocab.iten.spm.gz
+      sha256: df05fae498f519a828eb388cd08ec1b7205a8bcaf2405a5feb9f5e30c49a0977
+    - path: en-ja/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/lex.50.50.enja.s2t.bin.gz
+      sha256: 7966382f7a9ba15993c67721526921d8901caa0f8add56eff04e4bb327d57c11
+    - path: en-ja/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/model.enja.intgemm.alphas.bin.gz
+      sha256: 99fc8fc120189930beadacb2eef4b049d0794ac6132d1266340e457c95730368
+    - path: en-ja/vocab-from.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/srcvocab.enja.spm.gz
+      sha256: 12d8ffc83fc0bb61494d95701f6a298bbad5c999a043d4a48a1c1bd61e092167
+    - path: en-ja/vocab-to.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported/trgvocab.enja.spm.gz
+      sha256: be7fec234b5fc94616276ee6cca69f3a8cbfa6762fdf278dfc6b11eaf669cc48
+    - path: ja-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ja-en/cjk_retrain_base-memory_NLRJLD_pQFyrvgKtbie2nA/exported/lex.50.50.jaen.s2t.bin.gz
+      sha256: 438152f5ccd982edb43e88ef51305e3ae7c7b66ee5c20a8fa425e9f1822f9b9b
+    - path: ja-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ja-en/cjk_retrain_base-memory_NLRJLD_pQFyrvgKtbie2nA/exported/model.jaen.intgemm.alphas.bin.gz
+      sha256: ae56ffbb5556d8e4240b2f208a7c7a2449a4b627ac9d673981ed29eaadaab79d
+    - path: ja-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ja-en/cjk_retrain_base-memory_NLRJLD_pQFyrvgKtbie2nA/exported/vocab.jaen.spm.gz
+      sha256: 12d693f5055525d5cc1e133c8c1b8ed787c77b9bb797400d9a14382ac69c1236
+    - path: en-ko/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ko/cjk_retrain_base-memory_GP50C3MpQ9apCWZOW-f3PA/exported/lex.50.50.enko.s2t.bin.gz
+      sha256: 062ceb1b1173f81c5ece40fb45affb5b7cbd8eaaf295e5744647d0e94b04beef
+    - path: en-ko/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ko/cjk_retrain_base-memory_GP50C3MpQ9apCWZOW-f3PA/exported/model.enko.intgemm.alphas.bin.gz
+      sha256: 91ebb959edc11b6ff63d28b5e237106047673e5be2dfec99169352fd98f0f1be
+    - path: en-ko/vocab-from.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ko/cjk_retrain_base-memory_GP50C3MpQ9apCWZOW-f3PA/exported/srcvocab.enko.spm.gz
+      sha256: 2227e5841e4376a3de47010a22f77762d9259c7459959744f2505721b93134a3
+    - path: en-ko/vocab-to.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ko/cjk_retrain_base-memory_GP50C3MpQ9apCWZOW-f3PA/exported/trgvocab.enko.spm.gz
+      sha256: 676f821c4e0bab2f6b5af0e38fffdb7c053ad74ffa5a3e822e55fd2370af4008
+    - path: ko-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ko-en/cjk_retrain_base-memory_QgYNtG3BTzKBFSV1wl06Pg/exported/lex.50.50.koen.s2t.bin.gz
+      sha256: 92d595d9e7cab334cf4560c4f66d0439bc4b9aeb644852f4eb280ccaf9aed587
+    - path: ko-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ko-en/cjk_retrain_base-memory_QgYNtG3BTzKBFSV1wl06Pg/exported/model.koen.intgemm.alphas.bin.gz
+      sha256: 1fa9af76c6a954fce14243d698c02edea38b74b1f3d149ca6a4d7f8f88ba1b92
+    - path: ko-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ko-en/cjk_retrain_base-memory_QgYNtG3BTzKBFSV1wl06Pg/exported/vocab.koen.spm.gz
+      sha256: 3b17fba7f58bde82f4ebd7ea0f51fa96fc22c8c5c20a4e905e0498f6da0ca46c
+    - path: en-pt/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-pt/retrain_hr_fix_names_Vnb0RUXTTd67hR-oLHM3eg/exported/lex.50.50.enpt.s2t.bin.gz
+      sha256: 265cff4ca31d3fc95628181de98cf668868b44903d69680284dc456aa4191545
+    - path: en-pt/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-pt/retrain_hr_fix_names_Vnb0RUXTTd67hR-oLHM3eg/exported/model.enpt.intgemm.alphas.bin.gz
+      sha256: afb5ae08a2e40b622cd191584cca1df00721fea43de85cec74191fc180370f08
+    - path: en-pt/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-pt/retrain_hr_fix_names_Vnb0RUXTTd67hR-oLHM3eg/exported/vocab.enpt.spm.gz
+      sha256: c2fbaf26f10563c77fa95cca465ad3666f61dd08bfaef5bb170abd582901f389
+    - path: pt-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/pt-en/retrain_hr_drxrs5bGSsOWvfK9lyZISw/exported/lex.50.50.pten.s2t.bin.gz
+      sha256: b31185389533a97177cbf68ea756b78bfbaa24d31a865d72c6ed203fa414b2f6
+    - path: pt-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/pt-en/retrain_hr_drxrs5bGSsOWvfK9lyZISw/exported/model.pten.intgemm.alphas.bin.gz
+      sha256: f2d2bb46d452cef561d35504bd198fa6c6ffc47187ee987406a2ac05d9c3935f
+    - path: pt-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/pt-en/retrain_hr_drxrs5bGSsOWvfK9lyZISw/exported/vocab.pten.spm.gz
+      sha256: 28c9eb4fb13f8eb661f6bb098560a1bf368d25ff890275028ea9d4f3f97b0416
+    - path: en-ru/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ru/retrain_base-memory_KJ23-iDVTcymG1ZldWY17w/exported/lex.50.50.enru.s2t.bin.gz
+      sha256: 9c111984d8207f8dc6b9dd5c17ab4d18042f7c0e34105a09a35909538facc958
+    - path: en-ru/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ru/retrain_base-memory_KJ23-iDVTcymG1ZldWY17w/exported/model.enru.intgemm.alphas.bin.gz
+      sha256: e766bc83434f4a9ff4110abe5450043a62cd402c6a7a8bca5e3e4d83b408dcb4
+    - path: en-ru/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ru/retrain_base-memory_KJ23-iDVTcymG1ZldWY17w/exported/vocab.enru.spm.gz
+      sha256: 9aa498dce5d27c02ac998c646c51a7475a421500ecdbbd1dff9ff3e77e64b21c
+    - path: ru-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ru-en/spring-2024_QrcdYgbwS7e7xbhtOSdoNQ/exported/lex.50.50.ruen.s2t.bin.gz
+      sha256: 6524f5c898f1fef52992bd2565a6d4acfafb6a4e8dcd6aef237bd888239418a0
+    - path: ru-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ru-en/spring-2024_QrcdYgbwS7e7xbhtOSdoNQ/exported/model.ruen.intgemm.alphas.bin.gz
+      sha256: 4a8a7b9b07c9e06a167ec5bf2542528817321516db4edf614fda45011fa8e5d1
+    - path: ru-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ru-en/spring-2024_QrcdYgbwS7e7xbhtOSdoNQ/exported/vocab.ruen.spm.gz
+      sha256: cd70b828e99e4d0c79d48cd56d8579d656c87c1db20bf88883da3085dcbfef75
+    - path: en-tr/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/lex.50.50.entr.s2t.bin.gz
+      sha256: cf74d4edec0b51affd30a43e6bd2c2274bf4ce7fd54c24fd293db2c5c4bf043d
+    - path: en-tr/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/model.entr.intgemm.alphas.bin.gz
+      sha256: 52d10136b1a4804879989aa9ee146e83ced75aa0ce2d371b4e582473ed6b9020
+    - path: en-tr/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/vocab.entr.spm.gz
+      sha256: 01e55973e65a34c5efbdce3968857d4e53998b4bef131c5125a19f8e44d8f87c
+    - path: tr-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/tr-en/statmt_xxxxxxxxRxSxxxxxxxxxxA/exported/lex.50.50.tren.s2t.bin.gz
+      sha256: e06304247fc4dfd55fcab21bfc9656a28f81fcf8efb2ccb0a5796b296bfeac1b
+    - path: tr-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/tr-en/statmt_xxxxxxxxRxSxxxxxxxxxxA/exported/model.tren.intgemm.alphas.bin.gz
+      sha256: 0939c2d12325a2f80a92d3c3ddaf718510837d03ee59303aa963b179368ec68a
+    - path: tr-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/tr-en/statmt_xxxxxxxxRxSxxxxxxxxxxA/exported/vocab.tren.spm.gz
+      sha256: dfa22c3d15a6bdfb7765edc9e42c77daff8597a9ebe088fe886094ff0baeaef1
+    - path: en-uk/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-uk/docmt-vocab_a2OVwdI-Sg-SBZ_0Joqb0w/exported/lex.50.50.enuk.s2t.bin.gz
+      sha256: 0c368488f43c5165c341b5112a02e42a1fabcc7bd0103d56262da025a9b3196f
+    - path: en-uk/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-uk/docmt-vocab_a2OVwdI-Sg-SBZ_0Joqb0w/exported/model.enuk.intgemm.alphas.bin.gz
+      sha256: a832a434ce97764c285dd9f7c193d0c283b80a61bf93fbafdcb8a6bd02273e12
+    - path: en-uk/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-uk/docmt-vocab_a2OVwdI-Sg-SBZ_0Joqb0w/exported/vocab.enuk.spm.gz
+      sha256: 3e8e291d2c09f9ef98bace26e8092269807bbdad69f367d9a11b5c7c2cc009bb
+    - path: uk-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/uk-en/spring-2024_WEPBsc-zQWSDn34b5KFscw/exported/lex.50.50.uken.s2t.bin.gz
+      sha256: 86af22d2c43268f87fc5b5ba32485d25defceba5ed38195b27e6c25c44c07ab9
+    - path: uk-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/uk-en/spring-2024_WEPBsc-zQWSDn34b5KFscw/exported/model.uken.intgemm.alphas.bin.gz
+      sha256: 7cbdd1d664b22e757320ba47f79c7f658d3a581383e1f73868fce83b3fcad3d1
+    - path: uk-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/uk-en/spring-2024_WEPBsc-zQWSDn34b5KFscw/exported/vocab.uken.spm.gz
+      sha256: 7dbbba94effd24a118ade251686c0cea991217c29123362b36f56ea5f2de6362
+    - path: en-ur/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ur/indictrans2_SUOSu0mESlOMc6IkS5_3sQ/exported/lex.50.50.enur.s2t.bin.gz
+      sha256: 5b41a291b3e8bf5ea216a99c2e47d583427b16f6a3d173fdc1a4ff4b6f46efc8
+    - path: en-ur/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ur/indictrans2_SUOSu0mESlOMc6IkS5_3sQ/exported/model.enur.intgemm.alphas.bin.gz
+      sha256: 6cfe125daa21fcb9b3b602152fd4961ef47e609a9272ef14b788c1be2bd4435d
+    - path: en-ur/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-ur/indictrans2_SUOSu0mESlOMc6IkS5_3sQ/exported/vocab.enur.spm.gz
+      sha256: 7d3a5e2f33c1e6959beadb7e31427046d13f588a7becbcb51f54bc1ea31862a1
+    - path: ur-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ur-en/indictrans2-bt_UkKC_Ph4SVqxtSbkfmVM2g/exported/lex.50.50.uren.s2t.bin.gz
+      sha256: 77c4db97cbeb355e17048e9bb2fa58fc9da51d426b63c764d28eee28a2aae10c
+    - path: ur-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ur-en/indictrans2-bt_UkKC_Ph4SVqxtSbkfmVM2g/exported/model.uren.intgemm.alphas.bin.gz
+      sha256: dfde841519ac46727898d96db8653d1815144febb89e6ba507d421090939e026
+    - path: ur-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/ur-en/indictrans2-bt_UkKC_Ph4SVqxtSbkfmVM2g/exported/vocab.uren.spm.gz
+      sha256: a032fc0676566befe0cd7b1f4d56a52c13a716fd5ebad5f41b49c5e4c3796bc4
+    - path: en-vi/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported/lex.50.50.envi.s2t.bin.gz
+      sha256: 12e8809c89d33dd1052c1619733d84fb7be9f49e5e72102e71fcf9f13c47737a
+    - path: en-vi/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported/model.envi.intgemm.alphas.bin.gz
+      sha256: 0c0c339e218ca55ee577e4f0f800ba5bd0ad57f76ac940978e95663cf36bbe4a
+    - path: en-vi/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported/vocab.envi.spm.gz
+      sha256: 497f3de63d59fd9f89bafc5e215e5cc8a308981f49a94de813c8fd0490885e25
+    - path: vi-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/vi-en/spring-2024_Nc0SHbrgQaiFt4_FmKBXOA/exported/lex.50.50.vien.s2t.bin.gz
+      sha256: 46a1a63af1fc0828e34ee23a2b2bc3daecf8ea30681a1b21dcb2461c61d1076f
+    - path: vi-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/vi-en/spring-2024_Nc0SHbrgQaiFt4_FmKBXOA/exported/model.vien.intgemm.alphas.bin.gz
+      sha256: 30239a051e58cbc0f8e256b46b9234a2a59b714bb09c091897f92786942e9861
+    - path: vi-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/vi-en/spring-2024_Nc0SHbrgQaiFt4_FmKBXOA/exported/vocab.vien.spm.gz
+      sha256: cb532c07aeeb22e22f1319b0cff91659e7e8a8bbfd67b18f1eb513d277368474
+    - path: en-zh/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/lex.50.50.enzh.s2t.bin.gz
+      sha256: 806f75821c0b838f4a8f4afe5bab3db8289cb7e5187753ba04c3bceadd75687a
+    - path: en-zh/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/model.enzh.intgemm.alphas.bin.gz
+      sha256: 7f255403b3bb2502f08ac4d5ca397a8a5a13f899d2f2e987a4934e089d241d16
+    - path: en-zh/vocab-from.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/srcvocab.enzh.spm.gz
+      sha256: 7846e3c236388390f4e5d321f8413d67f34c1bab5f066165eeb673bfd07607cc
+    - path: en-zh/vocab-to.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported/trgvocab.enzh.spm.gz
+      sha256: 4d641ce165b1f8478ee2ffb5149d2d46fab3779dc8fa1e9b97f9af1d2206c091
+    - path: zh-en/shortlist.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_retrain_base-memory_cNY_yaJCStGwnTeXgW8A5w/exported/lex.50.50.zhen.s2t.bin.gz
+      sha256: 216b4f87e61c89741114fa36b3cf01fb1e3a32cf0eb97bf1cb2f992951e8691b
+    - path: zh-en/model.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_retrain_base-memory_cNY_yaJCStGwnTeXgW8A5w/exported/model.zhen.intgemm.alphas.bin.gz
+      sha256: c430e24baad44b8e4f725458e2454aec8a760faefbd0a4592c80f114b051f692
+    - path: zh-en/vocab.gz
+      url: https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_retrain_base-memory_cNY_yaJCStGwnTeXgW8A5w/exported/vocab.zhen.spm.gz
+      sha256: 244ac04cd4e2126852fc6f697b2aa1e04acad4492c5ec8b37453974f33f88183
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - video.subtitle.translate@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

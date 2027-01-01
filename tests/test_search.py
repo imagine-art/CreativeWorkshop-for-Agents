@@ -126,7 +126,7 @@ NEAR_THE_TOP = {
     "print address labels": "document.generate.labels",
     "name badges from a list": "document.generate.labels",
 }
-NOT_BUILT = ("translate a pdf", "convert docx to pdf")
+NOT_BUILT = ("summarize a pdf", "convert docx to pdf")
 
 
 class Search(unittest.TestCase):
