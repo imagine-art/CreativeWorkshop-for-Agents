@@ -1,17 +1,20 @@
 """Provider tests for PyMuPDF redaction adapter."""
 import base64
+import csv
 import hashlib
 import io
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import zipfile
+import zlib
 
 import fitz
 from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageStat
@@ -3187,6 +3190,150 @@ class BlankPageTests(AdapterTestCase):
         words = self.text()
         self.assertEqual(self.cleaned(words, None, None, None, None, words, None, keep_pairs=True), [3, 4, 7])
         self.assertIn("every page is empty", self.cleaned(None, None))
+
+class BrickMosaicTests(AdapterTestCase):
+    def build(self, image, name="picture.png", **settings):
+        path = os.path.join(self.tmp, name)
+        if image is not None:
+            image.save(path)
+        reply = self.call({"method": "invoke", "params": {"capability": "image.convert.brick-mosaic@1", "settings": settings,
+                           "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+        return reply["result"]["outputs"] if "result" in reply else reply["error"]["message"]
+
+    def flag(self):
+        image = Image.new("RGB", (320, 160), "#c91a09")
+        image.paste("#0055bf", (160, 0, 320, 160))
+        image.paste("#f4f4f4", (0, 80, 160, 160))
+        return image
+
+    def bought(self, out):
+        with open(out["pieces"]["path"], encoding="utf-8", newline="") as f:
+            return [(row["color"], row["piece"], int(row["count"])) for row in csv.DictReader(f)]
+
+    def test_the_list_buys_exactly_the_studs_of_the_picture(self):
+        out = self.build(self.flag(), plates_across=2)
+        props = out["document"]["props"]
+        self.assertEqual((props["studs"], props["size_cm"], props["base_plates"], props["colors"]), ([32, 16], [25.6, 12.8], 2, 3))
+        self.assertEqual(self.bought(out), [("Blue", "2x4", 32), ("White", "2x4", 16), ("Red", "2x4", 16)])
+        self.assertEqual((props["pieces"], out["pieces"]["props"]["rows"]), (64, 3))
+        single = self.build(self.flag(), plates_across=2, sizes="single")
+        self.assertEqual(self.bought(single), [("Blue", "1x1", 256), ("White", "1x1", 128), ("Red", "1x1", 128)])
+
+    def test_every_base_plate_has_a_page_with_its_pieces(self):
+        out = self.build(self.flag(), plates_across=2)
+        with fitz.open(out["document"]["path"]) as doc:
+            self.assertEqual((len(doc), out["document"]["props"]["pages"]), (4, 4))
+            self.assertIn("32 x 16 studs, 25.6 x 12.8 cm", doc[0].get_text())
+            for text in ("Reddish", "Tan"):
+                self.assertNotIn(text, doc[1].get_text())
+            self.assertIn("Blue", doc[1].get_text())
+            left, right = doc[2], doc[3]
+            self.assertIn("row 1, number 2 from the left", right.get_text())
+            self.assertIn("32 of 2x4", right.get_text())
+            large = [item for item in left.get_drawings() if item.get("fill") and item["rect"].width > 50]
+            self.assertEqual(len(large), 32)
+            top = [item for item in large if item["rect"].y1 < left.rect.width / 2]
+            self.assertEqual({tuple(round(value * 255) for value in item["fill"]) for item in top}, {(201, 26, 9)})
+
+    def test_the_preview_shows_the_picture_and_the_same_picture_gives_the_same_files(self):
+        out, again = self.build(self.flag(), plates_across=2), self.build(self.flag(), plates_across=2)
+        for name in ("document", "preview", "pieces"):
+            with open(out[name]["path"], "rb") as one, open(again[name]["path"], "rb") as two:
+                self.assertEqual(one.read(), two.read())
+        with Image.open(out["preview"]["path"]) as preview:
+            self.assertEqual(preview.size, (out["preview"]["props"]["width"], out["preview"]["props"]["height"]))
+            cell = preview.width // 32
+            colors = [preview.getpixel((x * cell + cell // 2, y * cell + cell // 2)) for x, y in ((4, 4), (28, 4), (4, 12))]
+        self.assertEqual(colors, [(201, 26, 9), (0, 85, 191), (244, 244, 244)])
+
+    def test_pieces_cover_every_stud_once_and_stay_on_their_base_plate(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        self.addCleanup(sys.path.remove, os.path.dirname(ADAPTER))
+        import brick_mosaic
+        grid = [[(row * 7 + column * column) // 9 % 3 for column in range(48)] for row in range(32)]
+        for single in (False, True):
+            seen = {}
+            for row, column, high, wide, color in brick_mosaic.pieces(grid, single):
+                self.assertEqual((row // 16, column // 16), ((row + high - 1) // 16, (column + wide - 1) // 16))
+                self.assertIn(tuple(sorted((high, wide))), brick_mosaic.SHAPES)
+                for r in range(row, row + high):
+                    for c in range(column, column + wide):
+                        self.assertNotIn((r, c), seen)
+                        self.assertEqual(grid[r][c], color)
+                        seen[r, c] = color
+            self.assertEqual(len(seen), 48 * 32)
+
+    def test_palettes_and_the_number_of_colors(self):
+        ramp = Image.new("RGB", (320, 160))
+        ramp.putdata([(x * 255 // 319, y * 255 // 159, 128) for y in range(160) for x in range(320)])
+        self.assertGreater(self.build(ramp, plates_across=2)["document"]["props"]["colors"], 5)
+        for dither in (False, True):
+            self.assertLessEqual(self.build(ramp, plates_across=2, most_colors=5, dither=dither)["document"]["props"]["colors"], 5)
+        grays = {name for name, _, _ in self.bought(self.build(ramp, plates_across=2, palette="grays", dither=True))}
+        self.assertLessEqual(grays, {"White", "Black", "Light bluish gray", "Dark bluish gray"})
+
+    def test_dithering_mixes_two_colors(self):
+        gray = Image.new("RGB", (160, 160), "#cacaca")
+        self.assertEqual(len(self.bought(self.build(gray, plates_across=1, sizes="single"))), 1)
+        mixed = {name: count for name, _, count in self.bought(self.build(gray, plates_across=1, palette="grays", sizes="single", dither=True))}
+        self.assertEqual(set(mixed), {"White", "Light bluish gray"})
+        self.assertGreater(min(mixed.values()), 80)
+
+    def test_dithering_keeps_neutral_bricks_available_in_the_full_palette(self):
+        picture = Image.new("RGB", (160, 160), "#cccccc")
+        mixed = self.bought(self.build(picture, dither=True, sizes="single"))
+        counts = {name: count for name, _, count in mixed}
+        self.assertIn("Light bluish gray", counts)
+        self.assertGreater(counts["Light bluish gray"], sum(counts.values()) // 4)
+
+    def test_a_deep_colour_key_cannot_hide_an_opaque_plate(self):
+        def chunk(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+        for bits, key in ((8, (200, 12, 5)), (16, (51400, 3084, 1285))):
+            pixel = struct.Struct(">3B" if bits == 8 else ">3H")
+            row = pixel.pack(*key) * 32 + pixel.pack(key[0] + 1, *key[1:]) * 32 + pixel.pack(0, 0, 0) * 32
+            with open(os.path.join(self.tmp, "logo.png"), "wb") as out:
+                out.write(b"\x89PNG\r\n\x1a\n")
+                out.write(chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 32, bits, 2, 0, 0, 0)))
+                out.write(chunk(b"tRNS", struct.pack(">3H", *key)))
+                out.write(chunk(b"IDAT", zlib.compress((b"\0" + row) * 32)))
+                out.write(chunk(b"IEND", b""))
+            plan = self.build(None, "logo.png", sizes="single")
+            if bits == 8:
+                self.assertIn(("Red", "1x1", 256), self.bought(plan))
+            else:
+                self.assertIn("16-bit RGB", plan)
+
+    def test_rotated_raw_tiff_has_the_same_plan_as_the_upright_picture(self):
+        picture = Image.new("L", (90, 54), 200)
+        picture.paste(0, (0, 0, 30, 54))
+        picture.save(os.path.join(self.tmp, "turned.tif"), compression="raw", tiffinfo={274: 6})
+        expected = self.build(picture.transpose(Image.Transpose.ROTATE_270), plates_across=1)
+        actual = self.build(None, "turned.tif", plates_across=1)
+        self.assertEqual(actual["document"]["props"]["studs"], [16, 32])
+        for name in ("document", "preview", "pieces"):
+            with open(expected[name]["path"], "rb") as one, open(actual[name]["path"], "rb") as two:
+                self.assertEqual(one.read(), two.read())
+
+    def test_transparent_turned_and_16_bit_pictures(self):
+        clear = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+        self.assertEqual(self.bought(self.build(clear, plates_across=1))[0][0], "White")
+        self.assertEqual(self.bought(self.build(clear, plates_across=1, background="#c91a09"))[0][0], "Red")
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        Image.new("RGB", (320, 160), "#0055bf").save(os.path.join(self.tmp, "turned.png"), exif=exif)
+        self.assertEqual(self.build(None, "turned.png", plates_across=1)["document"]["props"]["studs"], [16, 32])
+        deep = Image.new("I;16", (160, 160), 41000)
+        self.assertEqual(self.bought(self.build(deep, plates_across=1))[0][0], "Light bluish gray")
+
+    def test_pictures_that_cannot_be_built(self):
+        self.assertIn("base plates high", self.build(Image.new("RGB", (10, 400)), plates_across=1))
+        self.assertIn("hex colour", self.build(self.flag(), background="red"))
+        frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]
+        frames[0].save(os.path.join(self.tmp, "moving.gif"), save_all=True, append_images=frames[1:])
+        self.assertIn("several frames", self.build(None, "moving.gif"))
+
 
 class CrossStitchTests(AdapterTestCase):
     def stitch(self, image, name="picture.png", **settings):

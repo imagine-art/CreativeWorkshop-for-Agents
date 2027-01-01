@@ -1,0 +1,18 @@
+capability: image.convert.brick-mosaic
+version: 1.0.0
+summary: Turn a photo or picture into a wall mosaic of toy building bricks, with a building plan for every base plate and a list of the pieces to buy.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with the finished look, the pieces to buy and one page for each base plate" }
+  preview: { type: Image, description: "a PNG of the finished mosaic" }
+  pieces: { type: Data, description: "a CSV with the number of pieces for each colour and size" }
+settings:
+  plates_across: { type: integer, minimum: 1, maximum: 12, default: 3, description: "base plates from left to right; each has 16 x 16 studs and is 12.8 cm wide. The picture is cut around its middle to fill whole plates" }
+  palette: { type: string, enum: [full, basic, grays], default: full, description: "full has 33 colours, basic the 12 that are easiest to find, grays black, white and two grays" }
+  most_colors: { type: integer, minimum: 2, maximum: 33, default: 16, description: "use at most this many colours, which makes the pieces easier to buy" }
+  sizes: { type: string, enum: [mixed, single], default: mixed, description: "mixed joins studs of one colour into pieces up to 2 x 4, single uses only 1 x 1 pieces" }
+  dither: { type: boolean, default: false, description: "mix studs of two colours where the right one is missing; smoother faces from far away, but many more pieces" }
+  background: { type: string, default: "#ffffff", description: "hex colour behind a see-through picture" }
+  paper: { type: string, enum: [a4, letter], default: a4 }
+deterministic: true
