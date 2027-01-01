@@ -241,6 +241,16 @@ class CalendarTests(unittest.TestCase):
         for language in ("de", "tr", "pl"):
             self.assertEqual(self.calendar(year=2028, months=2, language=language, paper="square")[1]["pages"], 2)
 
+    def test_every_month_is_one_page_on_every_paper(self):
+        import photo_calendar
+        for paper in photo_calendar.PAPERS:
+            for orientation in ("portrait", "landscape"):
+                with self.subTest(paper=paper, orientation=orientation):
+                    path, props = self.calendar(year=2027, months=2, paper=paper, orientation=orientation)
+                    with open(path, "rb") as f:
+                        self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", f.read())), 2)
+                    self.assertEqual(props["pages"], 2)
+
     def test_days_stand_under_the_right_weekday(self):
         import photo_calendar
         written = []

@@ -111,7 +111,8 @@ def write(photos, events, s, out_dir, undated):
     accent = str(s.get("accent", "#b3261e"))
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
         raise ValueError("accent must be a colour such as #b3261e")
-    margin, base = min(width, height) * 0.05, min(width, height) / 210
+    # Typst gets the margin with two decimals. Measure with the same number, or a Letter page is 0.01 mm too full and spills over.
+    margin, base = round(min(width, height) * 0.05, 2), min(width, height) / 210
     beside = width > height * 1.2           # on wide paper the days stand next to the photo
     out = os.path.join(out_dir, "calendar.pdf")
     with tempfile.TemporaryDirectory(dir=out_dir) as folder:
