@@ -14,7 +14,7 @@ settings:
   gap:     { type: number, minimum: 0, maximum: 200, default: 2, description: "space between two parts in millimetres" }
   margin:  { type: number, minimum: 0, maximum: 500, default: 5, description: "space to the edge of the sheet in millimetres" }
   turning: { type: string, enum: [none, half, quarter, free], default: quarter, description: "how parts may turn: half keeps the grain of wood or fabric, free takes steps of 10 degrees" }
-  parts:   { type: string, enum: [auto, groups, whole], default: auto, description: "auto finds the parts, groups takes each group of the SVG as one, whole lays out the drawing as one piece" }
+  parts:   { type: string, enum: [auto, groups, whole], default: auto, description: "auto finds the parts, groups takes each group of the SVG as one, whole lays out the drawing as one piece. In every mode a plain rectangle that fills the page counts as background and is left out" }
   effort:  { type: string, enum: [fast, normal, best], default: normal, description: "best looks about five times as long as normal for a tighter layout" }
   edge:    { type: boolean, default: true, description: "draw the edge of each sheet in the SVG with all sheets" }
 deterministic: true
