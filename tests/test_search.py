@@ -98,6 +98,8 @@ FIRST = {
     "title behind a person": "video.effects.text-behind-subject",
     "straighten a crooked photo": "image.geometry.straighten",
     "brighten faces": "image.adjust.brighten-faces",
+    "keywords for a photo": "image.analyze.tags",
+    "tag photos": "image.analyze.tags",
     "fix a blurry photo": "image.restore.deblur",
     "unblur a photo": "image.restore.deblur",
     "open a cut list in Premiere": "video.timeline.export-edit",

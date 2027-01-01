@@ -49,6 +49,7 @@ image.analyze.ask: Ask a question about an image
 image.analyze.codes: Read QR codes and barcodes
 image.analyze.duplicates: Find duplicate photos
 image.analyze.font-identify: Identify a font in an image
+image.analyze.tags: Find keywords for a photo
 image.color.match: Match colours between photos
 image.composite.border: Add an image border
 image.composite.clean-plate: Make a clean background plate from three photos

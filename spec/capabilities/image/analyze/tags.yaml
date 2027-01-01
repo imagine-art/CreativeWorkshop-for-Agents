@@ -1,0 +1,13 @@
+capability: image.analyze.tags
+version: 1.0.0
+summary: Say what is in a photo with keywords, such as dog, beach or birthday cake, for searching and sorting pictures.
+inputs:
+  image: { type: Image, primary: true, description: "one photo or picture" }
+outputs:
+  tags: { type: Data, primary: true, description: "keywords with a score from 0 to 1, the surest first; count is 0 when nothing fits" }
+settings:
+  words: { type: string, default: "", maxLength: 20000, description: "your own words to choose from, in English and separated by commas or lines, such as: red bicycle, blue bicycle, helmet; leave out for a built-in list of about 700 everyday words" }
+  sure: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "lowest score that counts; higher gives fewer and surer keywords" }
+  most: { type: integer, minimum: 1, maximum: 200, default: 20, description: "largest number of keywords" }
+  broader: { type: boolean, default: true, description: "also give the broader words of a keyword in the built-in list, such as animal for dog" }
+deterministic: true

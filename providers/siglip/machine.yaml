@@ -1,0 +1,37 @@
+machine: siglip
+kind: provider
+implements: provider-protocol@1
+summary: Says what is in a photo with SigLIP, Google's model that compares pictures with words, on the CPU. A download of about 215 MB.
+
+upstream:
+  repo: https://github.com/google-research/big_vision
+  version: "siglip-base-patch16-224"
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # SigLIP base, converted to 8-bit; the same bytes on every machine
+    - path: model/picture.onnx
+      url: https://huggingface.co/Xenova/siglip-base-patch16-224/resolve/4649052661e53c7000355844105f8a1792088239/onnx/vision_model_quantized.onnx
+      sha256: ef14a954f3d57e1806666432bd9785004c1dc27100aa260eee0cb0f10a5de058
+    - path: model/words.onnx
+      url: https://huggingface.co/Xenova/siglip-base-patch16-224/resolve/4649052661e53c7000355844105f8a1792088239/onnx/text_model_quantized.onnx
+      sha256: ad0329b1f35acc66d8953ff2559ce358da8eb0a7011794cf951523d63a4dbce2
+    - path: model/tokenizer.json
+      url: https://huggingface.co/Xenova/siglip-base-patch16-224/resolve/4649052661e53c7000355844105f8a1792088239/tokenizer.json
+      sha256: 4a17c975210be5ab4c36b47d8dae4eefb866dbfb1e676e394aad85dc30a3ae08
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.tags@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

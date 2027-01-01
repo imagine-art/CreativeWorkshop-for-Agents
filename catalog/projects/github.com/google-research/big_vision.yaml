@@ -1,0 +1,20 @@
+source: github.com/google-research/big_vision
+name: big_vision
+discovered: '2027-01-01'
+via:
+- research:image
+language: Jupyter Notebook
+license: Apache-2.0
+weights_license: Apache-2.0 (SigLIP)
+forms:
+- library
+integration: library
+install: ONNX build of google/siglip-base-patch16-224 with onnxruntime
+activity:
+  stars: 3593
+  last_push: '2026-12-03'
+  archived: false
+status: triaged
+could_add:
+- image.analyze.tags
+notes: 'Home of SigLIP, which compares pictures with words. The 8-bit ONNX build comes from Xenova/siglip-base-patch16-224 on Hugging Face, is about 215 MB and runs on a CPU.'

@@ -1,0 +1,97 @@
+# The built-in words. A line is "broader words: word; word". Finding a word also gives its broader words.
+# "-" stands for no broader word.
+# "word = what the model is asked" is for words with more than one meaning.
+# "@ 1.5" at the end raises the value of a word that the model is shy about; a minus lowers it.
+# After a change, run: python make_words.py
+
+person, people: couple @ 2.5; family; crowd; group of people @ 2.5
+people: person = a person @ 6.5; portrait
+-: hands; face; eyes; feet; long hair; smile
+
+animal, pet: dog; cat @ 1.5; rabbit; hamster; parrot
+animal, farm animal: horse; cow; sheep @ -2.5; goat; pig; chicken; duck; goose; donkey; camel
+animal, wildlife: elephant; lion; tiger; leopard; bear = a wild bear, the animal; wolf; fox; deer; monkey; giraffe; zebra; rhinoceros; hippopotamus; kangaroo; koala; panda; squirrel; hedgehog; raccoon; bat = a bat, the animal; mouse = a mouse, the animal
+animal, bird, wildlife: eagle; owl; seagull; pigeon; peacock; flamingo; penguin; swan = a white swan on water; sparrow = a sparrow, the small brown bird; crow; hummingbird
+animal, sea animal: fish; shark; whale; dolphin; seal = a seal, the sea animal; turtle; octopus; jellyfish; crab; starfish; coral reef
+animal, reptile: snake; lizard; crocodile
+animal: frog; snail; bird; animals in a herd; spider
+animal, insect: butterfly; bee; ladybug; dragonfly; ant = an ant, the insect; beetle; fly = a fly, the insect
+
+nature, landscape: mountains @ 1.5; hills; valley; canyon; cliff; desert; sand dunes; field @ 4; meadow; countryside; volcano; cave; rocks @ 1.5; glacier = a glacier of ice
+nature, water: sea @ 2.5; beach; coast; lake; river; waterfall; pond; waves; island; swamp
+nature: forest; flower = flowers @ 2; mushroom
+nature, forest: jungle; path through a forest
+nature, plant: tree @ 4; palm tree; grass @ 3; leaves; moss; bush; cactus; fern; ivy = ivy, the climbing plant; bamboo
+nature, plant, flower: rose; tulip; sunflower; daisy = daisy flowers; orchid; lavender; cherry blossom; bouquet of flowers; poppy
+plant: houseplant; garden; vineyard; crops = crops growing in a field
+nature, sky: clouds; blue sky; sunset; sunrise; rainbow; stars; milky way; moon; northern lights; lightning
+weather: rain; snow @ 1; fog; storm; ice
+season: autumn leaves; winter landscape; spring blossom
+
+city, architecture: skyline; skyscraper; street; alley; town square; apartment building; office building; tower @ -1; monument; neon sign; city at night; graffiti
+architecture, building: house; cottage; castle; palace; church; cathedral; mosque; temple; lighthouse; windmill; barn; ruins; pyramid; stadium; factory; greenhouse; hut; stairs; arch; dome
+-: door; window; balcony; roof; brick wall; fence; gate; chimney
+indoors, room: living room @ -1.5; bedroom; kitchen @ -1; bathroom; dining room; office; classroom; hallway; garage; nursery = a baby room with a cot @ -1.5; laundry room
+public place: restaurant = a restaurant; cafe; bar = a bar where drinks are served; supermarket; shop; market; library; hospital = a hospital ward; gym; theatre; cinema; church interior; airport terminal; train station; hotel lobby; laboratory; workshop; warehouse; swimming pool
+outdoors: park; playground; car park; petrol station; harbour; airport @ -2; construction site; zoo = animals in a zoo enclosure; farm; golf course; amusement park; street market
+
+vehicle: car @ 3; van; truck @ 1; bus @ -1.5; tram = a tram on rails in a city street; train; motorcycle; scooter; bicycle; tractor; ambulance; fire engine; caravan; excavator
+vehicle, aircraft: airplane; helicopter; hot air balloon; drone; rocket = a space rocket
+vehicle, boat: sailing boat; ship; cruise ship; ferry @ -1.5; rowing boat @ -1.5; yacht
+traffic: road @ 2; motorway; traffic light @ -2; traffic jam = a traffic jam with many cars; road sign; stop sign @ -3; tunnel; railway tracks; pedestrian crossing = people crossing the street at a crosswalk; parking meter @ -1.5
+
+furniture: chair @ 1; sofa; table @ 2.5; desk @ -2; bed; bookshelf; wardrobe; bench; stool; armchair; cabinet
+-: lamp; candle; mirror @ -1.5; clock; vase; pillow; blanket; carpet; curtains; picture frame; umbrella; basket; bucket = a plastic bucket; broom; toothbrush; towel; soap; toilet; bathtub; shower; sink @ -1; fireplace; iron = a clothes iron; fan = an electric fan; key; scissors = a pair of scissors; box = a cardboard box @ 3
+kitchenware: cup; mug; glass = a drinking glass; wine glass; bottle @ 1.5; plate @ 2; bowl @ 1; fork @ 1; knife; spoon; pan = a frying pan; kettle; teapot
+appliance: oven @ -2; stove @ -2; fridge @ -2; microwave; toaster = a kitchen toaster with bread; washing machine; dishwasher; coffee machine
+electronics: laptop @ 1.5; computer; computer monitor; keyboard = a computer keyboard; computer mouse; mobile phone @ 3; tablet computer; television; remote control; camera; headphones; loudspeaker; microphone; printer; video game controller; robot; circuit board; cables
+tool: hammer; screwdriver; drill; saw; spanner; ladder; paintbrush; tape measure
+office supplies, paper: notebook; envelope; calendar; business card; sticky notes
+office supplies: pen; pencil; stapler
+toy: teddy bear @ -1.5; doll; building blocks; toy car; balloon; kite; puzzle; board game; playing cards; dice
+money: coins; banknotes; credit card; wallet
+
+food, fruit: apple; banana @ 3; orange = an orange, the fruit; lemon; strawberry; grapes; watermelon; pineapple; mango; kiwi fruit; cherries; blueberries; peach; pear; avocado; coconut
+food, vegetable: tomato; carrot; broccoli @ 1; potato; onion; cucumber; corn; pepper = a bell pepper; lettuce; pumpkin; aubergine = a purple aubergine, the vegetable; garlic; cabbage
+food, baking: bread; cake; biscuits; croissant @ -1.5; doughnut @ -1; pie = a baked pie; pancakes; waffle; pastry
+food, meal: pizza; hamburger; sandwich @ -1; hot dog @ -1.5; chips = french fries; pasta; noodles; rice; sushi; soup; salad; steak; fried egg; curry @ -1.5; tacos @ -1.5; dumplings; barbecue @ -1.5; breakfast; seafood; roast chicken
+food, dessert: ice cream; chocolate; sweets = candy
+food: cheese; eggs; nuts; honey; spices; herbs; meat
+drink: coffee; tea; water glass; juice; milk; beer; red wine; white wine; cocktail; smoothie
+
+clothing: dress; suit @ -2.5; shirt; T-shirt; jacket; coat; jeans; skirt; shorts; sweater; uniform; swimsuit; wedding dress; apron; pyjamas @ -1.5
+clothing, accessory: hat; cap = a baseball cap; helmet; scarf; gloves; tie; belt; sunglasses; glasses
+clothing, shoes: trainers = sneakers; boots; high heels; sandals
+accessory, jewellery: ring = a ring on a finger; necklace; earrings; bracelet; wristwatch
+beauty: make-up; lipstick; nail polish; perfume bottle
+
+sport: football = soccer; American football; basketball; tennis; baseball; volleyball; golf; cricket = the sport of cricket; ice hockey; boxing; martial arts; gymnastics; athletics track; bowling; table tennis; badminton = a badminton racket and shuttlecock; yoga; frisbee = a person playing with a frisbee @ -2
+sport, water sport: swimming; surfing; diving; rowing; sailing; fishing
+sport, winter sport: skiing; snowboarding = a person on a snowboard; ice skating
+sport, outdoor activity: running; cycling; hiking; climbing; skateboarding; horse riding
+-: cooking; eating @ -2.5; drinking = a person drinking from a glass; reading; writing; working at a computer = a person working at a computer @ 1.5; sleeping @ -2.5; shopping; dancing; singing; playing music @ -1.5; painting = a person painting; gardening; cleaning; walking the dog = a person walking a dog on a leash; taking a photo; hugging = two people hugging; shaking hands; meeting; studying; driving
+event: wedding; birthday party; concert; festival; fireworks; parade; protest; conference; graduation ceremony; party; exhibition; race = a race with many runners or cars
+holiday: Christmas; Christmas tree; Halloween; Easter; gift; carnival
+
+music, musical instrument: guitar; electric guitar; piano; violin; drums; trumpet; flute; saxophone; accordion; harp
+art: oil painting; drawing; sculpture; mural; pottery; embroidery; mosaic; origami; statue
+science: microscope; test tubes; telescope; medical equipment; pills; x-ray image
+-: machine; crane = a construction crane; pipes; smoke; fire @ 1.5; scaffolding; shipping containers; oil rig; power lines
+
+graphic: illustration; cartoon; logo; icon; diagram; chart; map drawing; infographic; 3D render; pixel art; poster; comic; screenshot; website; scanned document; handwriting; text; barcode; QR code; floor plan; pattern
+-: black and white photo; close-up = a close-up photo; macro photo; aerial view; panorama; underwater photo; long exposure @ -1.5; blurred background; vintage photo; night; flat lay; bokeh lights; reflection; abstract; minimalist; symmetry; wood texture; metal texture; fabric texture; marble texture
+animal, pet, dog: puppy
+animal, pet, cat: kitten = a small kitten
+animal, pet, fish: goldfish
+animal, wildlife, bear: polar bear
+vehicle, car: taxi = a yellow taxi cab; sports car; vintage car; police car
+vehicle, train: subway train = a subway train in an underground station
+food, baking, cake: birthday cake; cupcake
+people, person: chef = a cook in a chef hat; firefighter = a firefighter in uniform; musician; dancer; athlete; cyclist; man = a photo of a man @ 4; woman = a photo of a woman @ 5; child
+people, person, child: baby @ -1
+flag: national flag
+-: cross = a religious cross; heart shape; suitcase; face mask; puddle; book @ 1.5; newspaper; magazine; map; receipt; fountain; playing video games = people playing video games with controllers
+accessory: backpack; handbag
+energy: solar panels; wind turbine
+architecture: bridge @ -2
+street: fire hydrant = a red or yellow fire hydrant
