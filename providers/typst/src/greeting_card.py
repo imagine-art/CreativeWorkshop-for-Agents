@@ -3,15 +3,17 @@
 The sheet is folded twice, first across the middle with the print outside, then in half the other way, so the card
 is a quarter of the sheet. Folding turns the top half upside down, so the two inside panels are printed upside down.
 """
+import io
 import json
 import os
 import re
 import shutil
+import struct
 import tempfile
 import unicodedata
 
 import typst
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 import labels
 
@@ -165,6 +167,38 @@ def _longest(lines):
     return sorted(found, key=len, reverse=True)[:40]
 
 
+def _print_profile():
+    """The sRGB profile every printed card uses. Its date is fixed, so the same card always makes the same PDF."""
+    profile = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    profile[24:36] = struct.pack(">6H", 2020, 1, 1, 0, 0, 0)
+    return bytes(profile)
+
+
+def _to_srgb(picture, clear, profile, name, warnings):
+    """The photo in sRGB, with its transparency kept. A photo without a profile is taken to be sRGB already."""
+    plain = picture.convert("RGBA" if clear else "RGB")
+    if not profile:
+        return plain
+    if picture.mode in ("CMYK", "LAB", "L"):
+        source = picture
+    elif picture.mode == "LA":
+        source = picture.getchannel("L")
+    elif picture.mode == "1":
+        source = picture.convert("L")
+    else:
+        source = plain.convert("RGB") if clear else plain
+    try:
+        converted = ImageCms.profileToProfile(source, io.BytesIO(profile), ImageCms.createProfile("sRGB"),
+                                              outputMode="RGB")
+    except (ImageCms.PyCMSError, OSError, ValueError):
+        warnings.append(f"the {name} photo has a colour profile that cannot be read or does not match the photo; "
+                        "its colours are printed as if they were sRGB. Convert the photo to sRGB first to keep its colours")
+        return plain
+    if clear:
+        converted.putalpha(plain.getchannel("A"))
+    return converted
+
+
 def _photo(path, name, folder, room_mm, cover, warnings):
     """A photo turned upright as its camera meant, saved where typst reads it, at most 300 dpi for its space."""
     Image.MAX_IMAGE_PIXELS = MOST_PIXELS
@@ -176,17 +210,24 @@ def _photo(path, name, folder, room_mm, cover, warnings):
                          "Make it smaller first") from None
     except (OSError, SyntaxError, ValueError):
         raise ValueError(f"the {name} photo cannot be read as a picture. Use a JPEG, PNG or WebP") from None
-    if getattr(picture, "n_frames", 1) > 1:
+    frames = getattr(picture, "n_frames", 1)
+    if frames > 1 and picture.format in ("MPO", "TIFF"):
+        # Camera JPEGs can carry a second view, and a TIFF can hold several still pages. Neither is an animation.
+        warnings.append(f"the {name} photo holds {frames} still images ({picture.format}); the card uses the first, "
+                        "primary image. To print another one, save that image as a separate PNG or JPEG first")
+    elif frames > 1:
         raise ValueError(f"the {name} photo is an animation with {picture.n_frames} frames, and a card prints one. "
                          "Save the frame you want as a PNG or JPEG first")
-    picture = ImageOps.exif_transpose(picture)
+    profile = picture.info.get("icc_profile")
+    with picture:
+        picture = ImageOps.exif_transpose(picture)
     if picture.mode in ("I;16", "I;16B", "I;16L", "I"):
         # 16-bit greys are 0 to 65535; Pillow would cut them off at 255 instead of scaling them
         picture = picture.point(lambda value: value / 256).convert("L")
     elif picture.mode == "F":
         picture = picture.convert("L")
     clear = picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info
-    picture = picture.convert("RGBA" if clear else "RGB")
+    picture = _to_srgb(picture, clear, profile, name, warnings)
     if clear and picture.getchannel("A").getextrema() == (255, 255):
         picture, clear = picture.convert("RGB"), False
     if picture.width < 2 or picture.height < 2:
@@ -204,10 +245,11 @@ def _photo(path, name, folder, room_mm, cover, warnings):
         warnings.append(f"the {name} photo prints at {dpi:.0f} dpi and may look soft; "
                         f"a photo {round(picture.width * dpi_need)} pixels wide or more prints sharp")
     file = f"{name}.png" if clear else f"{name}.jpg"
+    printed = _print_profile()
     if clear:
-        picture.save(os.path.join(folder, file), optimize=True)
+        picture.save(os.path.join(folder, file), optimize=True, icc_profile=printed)
     else:
-        picture.save(os.path.join(folder, file), quality=92, subsampling=0)
+        picture.save(os.path.join(folder, file), quality=92, subsampling=0, icc_profile=printed)
     return file, round(dpi)
 
 

@@ -63,10 +63,30 @@ stops the card instead of printing an empty box; give a font that has it with
 `--font`.
 
 Photos are turned upright the way the camera saved them, and kept at up to
-300 dpi for their space. A transparent part shows the paper. A 16-bit or CMYK
-photo prints in its own colours. A photo below 150 dpi still prints, and
-`props.warnings` says how many pixels it needs to print sharp. An animated
-GIF or WebP stops the card; save the frame you want first.
+300 dpi for their space. A transparent part shows the paper. A 16-bit grey
+photo is scaled to the full range of greys, and a CMYK photo is converted to
+RGB. A photo below 150 dpi still prints, and `props.warnings` says how many
+pixels it needs to print sharp.
+
+A camera JPEG with more than one still view (MPO), or a TIFF with several
+still pages, is not an animation. The card prints the first image, which is
+the primary photo, and `props.warnings` says so. To print another image from
+that file, save the image you want as a separate PNG or JPEG first. An animated
+GIF, WebP or PNG (APNG) stops the card; save the frame you want first.
+
+## Colours for printing
+
+The intended print colour space is **sRGB**. Every photo on the card (front,
+inside left and back) is converted to sRGB from its embedded ICC colour
+profile, including wide-gamut RGB, grey and CMYK profiles. A photo without a
+profile is treated as sRGB. A profile that cannot be read, or does not match
+the photo, adds a note to `props.warnings`, and the photo is treated as sRGB.
+
+Each photo is stored as a JPEG, or as a PNG when it has transparent parts, with
+an sRGB ICC profile embedded. The printed PDF embeds that profile in the JPEG
+photos and marks every photo as sRGB, and the words are sRGB too. When you
+print, or send the PDF to a print shop, say that the file is sRGB and let the
+printer convert it to its own colours. The card does not make a CMYK PDF.
 
 ## How it differs from nearby tools
 

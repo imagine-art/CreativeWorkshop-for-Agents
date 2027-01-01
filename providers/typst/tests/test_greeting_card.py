@@ -2,14 +2,16 @@
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 import typst
-from PIL import Image, ImageDraw
+from PIL import Image, ImageCms, ImageDraw
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 sys.path.insert(0, os.path.dirname(ADAPTER))
@@ -51,6 +53,35 @@ def fold(face, u, v, sheet, binding):
     s = u + (half_x if face == "inside_right" else 0)
     x, folded_y = width - s, half_y + v
     return x, height - folded_y         # undo fold 1
+
+
+def pdf_objects(path):
+    """The objects of a printed PDF, by number, each as its dictionary and its decoded stream (or None)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    found = {}
+    for m in re.finditer(rb"(?m)^(\d+) 0 obj\n", data):
+        start = m.end()
+        end = data.find(b"endobj", start)
+        stream = data.find(b"\nstream\n", start, end)
+        if stream < 0:
+            found[int(m.group(1))] = (data[start:end], None)
+            continue
+        head = data[start:stream]
+        length = int(re.search(rb"/Length (\d+)", head).group(1))
+        body = data[stream + 8:stream + 8 + length]
+        if b"/FlateDecode" in head:
+            body = zlib.decompress(body)
+        found[int(m.group(1))] = (head, body)
+    return found
+
+
+def swapped_profile():
+    """A valid profile whose colours differ from sRGB: its red and green primaries are exchanged."""
+    profile = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    red, green = profile.index(b"rXYZ"), profile.index(b"gXYZ")
+    profile[red:red + 4], profile[green:green + 4] = profile[green:green + 4], profile[red:red + 4]
+    return bytes(profile)
 
 
 class GreetingCardTests(unittest.TestCase):
@@ -312,6 +343,154 @@ class GreetingCardTests(unittest.TestCase):
                 self.assertIn(words, error["message"])
         with self.assertRaisesRegex(ValueError, "needs a photo for its front"):
             greeting_card.write({}, {}, self.tmp)
+
+    def assert_srgb(self, profile):
+        self.assertTrue(profile, "the sRGB ICC profile is missing")
+        parsed = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        self.assertEqual(profile[16:20], b"RGB ")
+        self.assertIn("sRGB", ImageCms.getProfileDescription(parsed))
+
+    def test_a_still_photo_with_several_views_prints_the_primary_one(self):
+        primary = quarters(300, 400)
+        second = Image.new("RGB", (300, 400), (0, 0, 0))
+        for fmt, filename in (("MPO", "camera.jpg"), ("MPO", "stereo.mpo"), ("TIFF", "pages.tiff")):
+            with self.subTest(filename=filename):
+                photo = self.save(primary.copy(), filename, format=fmt, save_all=True, append_images=[second.copy()])
+                with Image.open(photo) as opened:
+                    self.assertEqual((opened.format, opened.n_frames), (fmt, 2))
+                warnings = []
+                file, _ = greeting_card._photo(photo, "front", self.tmp, (5, 7), True, warnings)
+                self.assertEqual(file, "front.jpg")
+                with Image.open(os.path.join(self.tmp, file)) as kept:
+                    self.assertEqual(getattr(kept, "n_frames", 1), 1)
+                    self.assertTrue(near(kept.convert("RGB").getpixel((kept.width // 4, kept.height // 4)), RED))
+                    self.assert_srgb(kept.info.get("icc_profile"))
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("2 still images", warnings[0])
+                self.assertIn("primary image", warnings[0])
+
+    def test_every_panel_prints_the_primary_view_upright(self):
+        stored = quarters(400, 300).transpose(Image.Transpose.ROTATE_90)
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        photo = self.save(stored, "camera.jpg", format="MPO", save_all=True, quality=95, exif=exif.tobytes(),
+                          append_images=[Image.new("RGB", stored.size, (0, 0, 0))])
+        photos = {"front": photo, "inside_left": photo, "back": photo}
+        done = self.card(photos)
+        self.assertIn("path", done, done)
+        notes = [w for w in done["props"]["warnings"] if "still images" in w]
+        self.assertEqual(len(notes), 3)
+        for name in ("front", "inside-left", "back"):
+            self.assertTrue(any(w.startswith(f"the {name} photo holds 2 still images") for w in notes), notes)
+        image = self.sheet(photos, margin_mm=0, guides=False)
+        w, h = image.size
+        for (a, b), colour in zip(((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)),
+                                  (RED, GREEN, BLUE, YELLOW)):
+            pixel = image.getpixel((int(w / 2 + a * w / 2), int(h / 2 + b * h / 2)))
+            self.assertTrue(near(pixel, colour), (a, b, pixel))
+        single = self.save(quarters(300, 400), "single.jpg")
+        self.assertFalse(any("still images" in w for w in self.card({"front": single})["props"]["warnings"]))
+
+    def test_real_animations_are_still_refused_and_single_frames_print(self):
+        first, second = Image.new("RGB", (60, 80), RED), Image.new("RGB", (60, 80), BLUE)
+        for fmt, ext in (("GIF", "gif"), ("WEBP", "webp"), ("PNG", "png")):
+            with self.subTest(format=fmt):
+                moving = self.save(first, f"moving.{ext}", format=fmt, save_all=True, append_images=[second],
+                                   duration=100, loop=0)
+                with self.assertRaisesRegex(ValueError, "the front photo is an animation with 2 frames"):
+                    greeting_card._photo(moving, "front", self.tmp, (90, 120), True, [])
+                for panel in ("front", "inside_left", "back"):
+                    photos = {"front": self.front}
+                    photos[panel] = moving
+                    error = self.card(photos)
+                    self.assertEqual(error["data"]["code"], "provider.failed")
+                    self.assertIn(f"the {panel.replace('_', '-')} photo is an animation with 2 frames", error["message"])
+                    self.assertIn("Save the frame you want as a PNG or JPEG first", error["message"])
+                still = self.save(first, f"still.{ext}", format=fmt)
+                done = self.card({"front": still})
+                self.assertIn("path", done, done)
+                self.assertFalse(any("still images" in w for w in done["props"]["warnings"]))
+
+    def test_printed_photos_carry_the_srgb_profile(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        tagged = self.save(quarters(300, 400), "tagged.jpg", icc_profile=srgb)
+        untagged = self.save(quarters(400, 300), "untagged.jpg")
+        stereo = self.save(quarters(320, 400), "stereo.jpg", format="MPO", save_all=True, icc_profile=srgb,
+                           append_images=[Image.new("RGB", (300, 400), BLUE)])
+        for panel in ("front", "inside-left", "back"):
+            for photo in (tagged, untagged, stereo):
+                with self.subTest(panel=panel, photo=os.path.basename(photo)):
+                    file, _ = greeting_card._photo(photo, panel, self.tmp, (90, 120), True, [])
+                    self.assertEqual(file, f"{panel}.jpg")
+                    with Image.open(os.path.join(self.tmp, file)) as kept:
+                        self.assert_srgb(kept.info.get("icc_profile"))
+                        self.assertTrue(near(kept.getpixel((10, 10)), RED))
+
+        done = self.card({"front": tagged, "inside_left": untagged, "back": stereo})
+        objects = pdf_objects(done["path"])
+        images = [(head, body) for head, body in objects.values() if b"/Subtype/Image" in head]
+        self.assertEqual(len(images), 3)
+        for head, body in images:
+            self.assertIn(b"/DCTDecode", head)
+            with Image.open(io.BytesIO(body)) as printed:
+                self.assert_srgb(printed.info.get("icc_profile"))
+            self.check_pdf_space(objects, head)
+        expected = self.card()["props"]
+        self.assertEqual(sorted(done["props"]), sorted(expected))
+
+    def check_pdf_space(self, objects, head):
+        space = re.search(rb"/ColorSpace *(\d+) 0 R", head)
+        self.assertIsNotNone(space, head)
+        icc = re.search(rb"/ICCBased *(\d+) 0 R", objects[int(space.group(1))][0])
+        self.assertIsNotNone(icc)
+        self.assert_srgb(objects[int(icc.group(1))][1])
+
+    def test_other_colour_profiles_are_converted_to_srgb_and_keep_transparency(self):
+        profile = swapped_profile()
+        colour = (180, 60, 40)
+        opaque = self.save(Image.new("RGB", (300, 400), colour), "wide.jpg", quality=95, icc_profile=profile)
+        clear_picture = Image.new("RGBA", (300, 400), colour + (102,))
+        clear_picture.putpixel((0, 0), (0, 0, 0, 0))
+        clear = self.save(clear_picture, "wide.png", icc_profile=profile)
+        palette = Image.new("P", (300, 400), 0)
+        palette.putpalette(list(colour) + [0, 0, 0] + [0] * 762)
+        palette.putpixel((0, 0), 1)
+        paletted = self.save(palette, "wide-palette.png", icc_profile=profile, transparency=1)
+
+        expected = ImageCms.profileToProfile(Image.new("RGB", (1, 1), colour), io.BytesIO(profile),
+                                             ImageCms.createProfile("sRGB"), outputMode="RGB").getpixel((0, 0))
+        self.assertFalse(near(expected, colour, 30))
+        for photo, wanted in ((opaque, "front.jpg"), (clear, "front.png"), (paletted, "front.png")):
+            with self.subTest(photo=os.path.basename(photo)):
+                file, _ = greeting_card._photo(photo, "front", self.tmp, (5, 7), True, [])
+                self.assertEqual(file, wanted)
+                with Image.open(os.path.join(self.tmp, file)) as kept:
+                    self.assert_srgb(kept.info.get("icc_profile"))
+                    pixel = kept.convert("RGBA").getpixel((kept.width // 2, kept.height // 2))
+                    self.assertTrue(near(pixel, expected, 8), (pixel, expected))
+                    self.assertEqual(pixel[3], 102 if photo == clear else 255)
+
+        objects = pdf_objects(self.card({"front": clear})["path"])
+        images = [head for head, body in objects.values()
+                  if b"/Subtype/Image" in head and b"/DeviceGray" not in head]
+        self.assertEqual(len(images), 1)
+        self.check_pdf_space(objects, images[0])
+
+    def test_damaged_or_mismatched_colour_profiles_warn_and_still_print(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        cases = (self.save(Image.new("RGB", (300, 400), RED), "damaged.jpg", icc_profile=b"not a profile"),
+                 self.save(Image.new("L", (300, 400), 100), "mismatch.png", icc_profile=srgb))
+        for photo in cases:
+            with self.subTest(photo=os.path.basename(photo)):
+                warnings = []
+                file, _ = greeting_card._photo(photo, "front", self.tmp, (5, 7), True, warnings)
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertIn("colour profile", warnings[0])
+                with Image.open(os.path.join(self.tmp, file)) as kept:
+                    self.assert_srgb(kept.info.get("icc_profile"))
+                    pixel = kept.convert("RGB").getpixel((5, 5))
+                    self.assertTrue(near(pixel, RED if photo == cases[0] else (100, 100, 100), 8), pixel)
+                self.assertIn("path", self.card({"front": photo}))
 
     def test_nothing_is_left_behind_but_the_card(self):
         done = self.card({"front": self.front, "inside_left": self.inside}, message="Hello")
