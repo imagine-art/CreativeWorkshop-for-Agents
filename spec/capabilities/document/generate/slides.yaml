@@ -1,0 +1,17 @@
+capability: document.generate.slides
+version: 1.0.0
+summary: Make a PowerPoint presentation (PPTX slide deck) from Markdown. Writes slides that stay editable, with points, tables, code, pictures, speaker notes and real charts, in a clean theme or your own template.
+inputs:
+  text: { type: Document, primary: true, description: "a Markdown file; # and ## or a line with --- start a slide, and ```chart column with lines of CSV makes a chart" }
+  pictures: { type: Archive, optional: true, description: "ZIP of the pictures that the slides name, as in ![A shop](shop.jpg)" }
+  template: { type: Document, optional: true, description: "a PPTX whose look to take, such as the one of your company; its own slides are left out" }
+outputs:
+  document: { type: Document, primary: true, description: "the presentation as PPTX" }
+settings:
+  theme: { type: string, enum: [light, dark], default: light, description: "not used with a template" }
+  accent: { type: string, default: "#257de0", description: "hex colour of sections, small headings, table headings and the first series of charts; not used with a template" }
+  font: { type: string, default: "Arial", description: "name of a font that the computers showing the slides have; not used with a template" }
+  shape: { type: string, enum: [wide, classic], default: wide, description: "wide is 16:9 and classic is 4:3; not used with a template" }
+  numbers: { type: boolean, default: true, description: "number the slides, except the first" }
+  footer: { type: string, default: "", description: "small words at the bottom of each slide, except the first" }
+deterministic: true
