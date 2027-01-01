@@ -102,8 +102,15 @@ class KeepGoing(unittest.TestCase):
         self.assertTrue(all(f["code"] and f["message"] for f in data["failed"]))
 
     def test_mcp_is_an_error_when_nothing_works(self):
-        reply = self.mcp(["second.png", "gone.png"], keep_going=True)
-        self.assertTrue(reply["isError"])
+        for files in (["gone.png", "lost.png"], ["lost.png", "gone.png"]):
+            with self.subTest(files=files):
+                reply = self.mcp(files, keep_going=True)
+                self.assertTrue(reply["isError"])
+                data = reply["structuredContent"]
+                self.assertEqual([os.path.basename(f["input"]) for f in data["failed"]], files)
+                self.assertEqual(data["code"], data["failed"][0]["code"])
+                for name in files:                       # a client that reads only the text sees each one
+                    self.assertIn(name, reply["content"][0]["text"])
 
     def test_mcp_writes_nothing_on_failure_without_it(self):
         reply = self.mcp(["first.png", "second.png"])

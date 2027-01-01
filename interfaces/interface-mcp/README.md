@@ -121,7 +121,8 @@ Windows:
   process crashes, transport failures and external changes to output files can still leave results.
 - **Partial batches.** By default the first file that fails stops a `run` and nothing is written.
   With `keep_going: true`, `results` holds the files that worked and `failed` lists each other file
-  with its error. If no file works, the call is an error.
+  with its error. If no file works, the call is an error with the
+  first file's code, and `failed` still lists every file in order.
 - **Clean protocol.** Only protocol messages go to stdout. Everything else goes to stderr.
 - **Same sandbox as `cw`.** Each tool runs in its own environment. Network blocking for
   `network: none` requires macOS with `sandbox-exec` available.

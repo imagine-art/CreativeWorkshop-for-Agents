@@ -236,7 +236,9 @@ class MCP:
                                     **({"on_error": on_error} if keep_going else {}))
         if failed and not results:      # nothing was made, so this is an error like any other
             first = failed[0]
-            raise ToolError(first["code"], first["message"], first.get("fix", ""), first.get("where", ""))
+            error = ToolError(first["code"], first["message"], first.get("fix", ""), first.get("where", ""))
+            error.error["failed"] = failed      # every file, so a client does not retry to find the next one
+            raise error
         outputs = []
         for result in results:
             several, made = len(result["outputs"]) > 1, {}
@@ -401,7 +403,8 @@ def _primary(ports):
 def _tool_result(data, is_error=False):
     if is_error:
         text = f"{data['code']}: {data['message']}" + (f"\nwhere: {data['where']}" if data.get("where") else "") \
-            + (f"\nfix: {data['fix']}" if data.get("fix") else "")
+            + (f"\nfix: {data['fix']}" if data.get("fix") else "") \
+            + "".join(f"\nfailed: {f['input']}: {f['code']}: {f['message']}" for f in data.get("failed", []))
     else:
         text = json.dumps(data, indent=2, ensure_ascii=False, default=str)
     return {"content": [{"type": "text", "text": text}], "structuredContent": json.loads(json.dumps(data, default=str)),

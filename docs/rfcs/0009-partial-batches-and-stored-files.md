@@ -26,7 +26,7 @@ What callers receive with `keep_going`:
 |---|---|---|
 | Every file works | exit 0, as without the option | `results`, no `failed` |
 | Some files fail | results saved, each error printed, then a line naming the failed files, exit 1 | a successful call with `results` and `failed` |
-| Every file fails | errors printed, nothing saved, exit 1 | a tool error carrying the first file's error |
+| Every file fails | errors printed, nothing saved, exit 1 | a tool error with the first file's code, and `failed` listing every file in order |
 
 Each entry of `failed` is `{"input": <path>, "code", "message", "where", "fix"}`. A caller has to read
 `failed` to know that a successful call was partial.
@@ -56,3 +56,12 @@ additions. The CLI and MCP machines now require `store@1`, and a replacement sto
 - Carry on by default: scripts that rely on the first failure stopping the run would change behaviour.
 - Return an error for a partial batch over MCP: the caller would lose the paths of the files made.
 - Remove old files automatically: a person may rely on cached results, so removal is explicit.
+
+## Acceptance checks
+- Over MCP with `keep_going`, when every file fails, the error keeps the first file's code and lists every
+  failure in input order, whichever order the files are given in (`tests/test_keep_going.py`).
+- A lease held by one process makes `cw cache clear` in another refuse with `store.busy`. After the holder
+  is killed, clearing works and its lease is gone (`tests/test_cache.py`).
+
+## Deciding the two parts
+Partial batches and clearing stored files do not depend on each other and can be accepted separately.
