@@ -312,6 +312,30 @@ class TestPiexifAdapter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fills the space a JPEG allows"):
             adapter._write_metadata(self.jpg, self.tmp.name, {"author": "Dana " * 60})
 
+    def test_read_reports_the_size_of_a_turned_video_as_it_is_shown(self):
+        plain = os.path.join(self.tmp.name, "plain.mp4")
+        with av.open(plain, "w") as file:
+            stream = file.add_stream("mpeg4", rate=10)
+            stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+            for number in range(3):
+                frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), "red"))
+                frame.pts = number
+                file.mux(stream.encode(frame))
+            file.mux(stream.encode())
+        with open(plain, "rb") as f:
+            data = bytearray(f.read())
+        # the matrix in the video track's header, here set to turn the picture a quarter
+        upright = struct.pack(">9i", 1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30)
+        quarter = struct.pack(">9i", 0, 1 << 16, 0, -(1 << 16), 0, 0, 48 << 16, 0, 1 << 30)
+        at = data.index(upright, data.index(b"tkhd"))
+        data[at:at + len(upright)] = quarter
+        turned = os.path.join(self.tmp.name, "turned.mp4")
+        with open(turned, "wb") as f:
+            f.write(data)
+        for path, size in ((plain, (64, 48)), (turned, (48, 64))):
+            info = adapter._read_metadata(path)
+            self.assertEqual((info["width"], info["height"]), size, path)
+
     def test_read_reports_tiff_title_and_author(self):
         src = os.path.join(self.tmp.name, "scan.tiff")
         Image.new("RGB", (8, 8)).save(src)
