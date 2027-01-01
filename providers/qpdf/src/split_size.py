@@ -19,6 +19,8 @@ def _serialize_range(src, start, end):
     """Build a deterministic PDF containing pages [start, end) and return its bytes."""
     chunk = pikepdf.Pdf.new()
     chunk.add_pages_from(src, range(start, end))
+    # A scanned document can give every page the same dictionary of images.
+    chunk.remove_unreferenced_resources()
     buf = io.BytesIO()
     chunk.save(
         buf,

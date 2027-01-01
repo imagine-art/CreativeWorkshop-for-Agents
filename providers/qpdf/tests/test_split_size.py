@@ -27,6 +27,10 @@ def _make_heavy_pdf(path, page_count=6, payload_bytes=22000):
             buf[j] = (state >> 16) & 0xFF
         page = pdf.add_blank_page(page_size=(612, 792))
         stream = pikepdf.Stream(pdf, bytes(buf))
+        stream.Type, stream.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
+        stream.Width, stream.Height = payload_bytes, 1
+        stream.ColorSpace, stream.BitsPerComponent = pikepdf.Name.DeviceGray, 8
+        page.Contents = pdf.make_stream(f"q 612 0 0 792 0 0 cm /Blob{i} Do Q".encode())
         page.obj["/Resources"] = pikepdf.Dictionary({
             "/XObject": pikepdf.Dictionary({f"/Blob{i}": stream})
         })
@@ -88,6 +92,32 @@ class SplitSizeTests(unittest.TestCase):
                     total_pages += len(part_pdf.pages)
                     self.assertEqual(len(part_pdf.pages), entry["page_count"])
         self.assertEqual(total_pages, 6)
+
+    def test_only_drawn_images_count_toward_the_budget(self):
+        src = os.path.join(self.tmp, "scans.pdf")
+        shared = os.path.join(self.tmp, "shared.pdf")
+        _make_heavy_pdf(src, page_count=3, payload_bytes=20000)
+        with pikepdf.open(src) as pdf:
+            images = {k: v for page in pdf.pages for k, v in page.Resources.XObject.items()}
+            resources = pdf.make_indirect(pikepdf.Dictionary(XObject=pikepdf.Dictionary(images)))
+            for page in pdf.pages:
+                page.Resources = resources
+            pdf.save(shared)
+        for budget, count in ((32, 3), (48, 2)):
+            out = self.invoke(shared, {"max_size_kb": budget, "strict": True})["result"]["outputs"]["archive"]
+            self.assertEqual(out["props"]["parts"], count)
+            with zipfile.ZipFile(out["path"]) as parts:
+                number = 0
+                for name in sorted(n for n in parts.namelist() if n.endswith(".pdf")):
+                    data = parts.read(name)
+                    self.assertLessEqual(len(data), budget * 1024)
+                    with pikepdf.open(io.BytesIO(data)) as part:
+                        for page in part.pages:
+                            key = f"/Blob{number}"
+                            self.assertIn(key, page.Resources.XObject)
+                            self.assertIn(f"{key} Do".encode(), page.Contents.read_bytes())
+                            number += 1
+                self.assertEqual(number, 3)
 
     def test_documents_that_fit_are_kept_byte_for_byte(self):
         for fixture in ("form.pdf", "attachments.pdf"):
