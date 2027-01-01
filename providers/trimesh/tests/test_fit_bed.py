@@ -134,6 +134,20 @@ class SplitToFitTests(unittest.TestCase):
         self.assertEqual({row["file"]: row["from"] for row in listed["pieces"]}, {
             "part-1-1-1.stl": [0, 0, 0], "part-2-1-1.stl": [300, 0, 0], "part-1-2-1.stl": [0, 200, 0]})
 
+    def test_grid_size_is_checked_before_cutting(self):
+        from unittest.mock import patch
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        self.addCleanup(sys.path.pop, 0)
+        import fit_bed
+        block = manifold3d.Manifold.cube((1, 1, 1))
+        with (
+            patch.object(fit_bed, "_cuts", return_value=[2200000] * 3),
+            patch.object(fit_bed, "_drill", side_effect=AssertionError("checked too late")),
+            patch.object(fit_bed, "_pieces", side_effect=AssertionError("checked too late")),
+        ):
+            with self.assertRaisesRegex(ValueError, "10648000000000000000 pieces"):
+                fit_bed.write(block, 2, {}, os.path.join(self.tmp, "unused.zip"))
+
     def test_what_cannot_be_cut_is_refused(self):
         self.assertIn("unit", self.split(trimesh.creation.box((50000, 30000, 9000)))[2])
         opened = trimesh.creation.box((300, 100, 50))

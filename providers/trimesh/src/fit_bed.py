@@ -156,12 +156,14 @@ def write(solid, up, s, out):
     if quarter:             # fewer pieces when the model stands the other way on the bed
         solid = solid.rotate((0, 0, 90))
     low, size = _size(solid)
-    counts = np.array(_cuts(size, bed))
-    if counts.prod() > MOST_PIECES:
-        raise ValueError(f"the model is {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm and would need {counts.prod()} pieces, "
+    cuts = _cuts(size, bed)
+    total = math.prod(cuts)
+    if total > MOST_PIECES:
+        raise ValueError(f"the model is {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm and would need {total} pieces, "
                          f"and {MOST_PIECES} is the most. Give its height in millimetres, as its unit may be another one")
+    counts = np.array(cuts)
     count, bare, notes, files, rows = 0, 0, [], [], []
-    if counts.prod() == 1:
+    if total == 1:
         notes.append("The model already fits the printer, so nothing was cut.")
     elif s.get("pegs", True):
         solid, length, count, bare = _drill(solid, low, size, counts, s)
