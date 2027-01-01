@@ -16,6 +16,7 @@ MOST = 100_000_000                  # pixels: more than a 61-megapixel camera
 STRIP = 1_000_000                   # pixels worked on at a time, so a large picture needs little more than itself
 NAMES = {"white": "#ffffff", "black": "#000000"}
 RIM = np.ones((5, 5), np.uint8)     # two pixels around the background: the soft edge of a subject
+FAINT, SPECK = 51, 64               # a patch smaller than SPECK pixels with nothing above FAINT of 255 is noise
 
 
 class Unsuitable(ValueError):
@@ -205,6 +206,21 @@ def background(amounts):
     return border[labels]
 
 
+def specks(amounts, outside):
+    """Faint marks with no solid patch or strong pixel beside them, such as JPEG noise, as True and False.
+
+    Measuring them against their own strongest pixel would turn them solid."""
+    solid = cv2.morphologyEx((outside == 0).view(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    held = cv2.dilate(np.where(solid == 1, 0, amounts).astype(np.uint8), RIM) <= FAINT
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((outside == 0).view(np.uint8), connectivity=8,
+                                                               ltype=cv2.CV_32S)
+    small = stats[:, cv2.CC_STAT_AREA] < SPECK
+    small[labels[amounts > FAINT]] = False
+    small[0] = False                                # label 0 is the background itself
+    beside = cv2.dilate(solid, RIM)               # the soft edge of a subject is left to the measure above
+    return small[labels] | (held & (beside == 0) & (outside == 0))
+
+
 def strips(height, width):
     """Rows of a picture, a strip at a time."""
     rows = max(1, STRIP // width)
@@ -233,12 +249,15 @@ def key_outside(picture, color, tolerance, solid_at):
         raise Unsuitable("the colour is nowhere on the edge of the picture. Set color to the background's colour, "
                          "raise tolerance, or set area to everywhere")
     near = cv2.dilate(outside, RIM)
+    noise = specks(amounts, outside)
     for top, bottom in strips(height, width):
         above, below = max(0, top - 2), min(height, bottom + 2)
         peak = cv2.dilate(amounts[above:below], RIM)[top - above:bottom - above].astype(np.float32) / 255
         alpha = key(picture[top:bottom], color, 0.0, solid_at)     # tolerance finds the background, no more
         np.minimum(alpha / np.maximum(peak, 1 / 255), 1, out=alpha)
         alpha[near[top:bottom] == 0] = 1            # away from the background nothing changes
+        alone = noise[top:bottom]
+        alpha[alone] = key(picture[top:bottom], color, tolerance, solid_at)[alone]
         alpha[outside[top:bottom] == 1] = 0
         unmix(picture[top:bottom], alpha, color)
 

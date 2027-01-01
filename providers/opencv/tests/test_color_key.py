@@ -129,6 +129,24 @@ class ColorToTransparent(unittest.TestCase):
         edge = (keyed[..., 3] > 60) & (cover < 0.99) & (inside == 1)
         self.assertLessEqual(np.abs(keyed[..., :3][edge].astype(int) - (90, 160, 200)).max(), 4)
 
+    def test_outside_leaves_noise_in_the_background_faint(self):
+        picture, _ = disc((0, 0, 0), size=240, radius=65)
+        picture[20, 20] = 245
+        rows, columns = np.ogrid[:240, :240]
+        far = (rows - 120) ** 2 + (columns - 120) ** 2 > 70 ** 2
+        keyed = self.run_on(self.save("speck.png", picture), area="outside")["pixels"]
+        self.assertLess(int(keyed[20, 20, 3]), 12)
+        self.assertEqual(keyed[120, 120].tolist(), [0, 0, 0, 255])
+        picture[20, 20] = 255
+        keyed = self.run_on(self.save("disc.jpg", picture), area="outside")["pixels"]
+        self.assertLess(int(keyed[..., 3][far].max()), 60)
+
+    def test_outside_keeps_a_large_pale_subject_solid(self):
+        picture, _ = disc((235, 235, 235))
+        keyed = self.run_on(self.save("pale.png", picture), area="outside")["pixels"]
+        self.assertEqual(keyed[100, 100].tolist(), [235, 235, 235, 255])
+        self.assertEqual(keyed[100, 45].tolist(), [235, 235, 235, 255])
+
     def test_clear_pixels_beside_the_subject_carry_its_colour_and_far_ones_are_empty(self):
         picture, _ = disc((0, 0, 255))
         keyed = self.run_on(self.save("red.png", picture))["pixels"]
