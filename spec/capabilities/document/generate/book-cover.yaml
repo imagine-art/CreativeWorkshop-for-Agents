@@ -1,0 +1,17 @@
+capability: document.generate.book-cover
+version: 1.0.0
+summary: Assemble front and back PDF artwork and an optional spine into one paperback cover with bleed.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  width_mm: { type: number, minimum: 1, maximum: 2000, default: 152, description: Finished width of one cover panel in millimetres. }
+  height_mm: { type: number, minimum: 1, maximum: 2000, default: 229, description: Finished height in millimetres. }
+  pages: { type: integer, minimum: 1, maximum: 10000, default: 200, description: Number of interior pages including blanks. }
+  thickness_mm: { type: number, minimum: 0.001, maximum: 1, default: 0.1, description: Thickness of one physical leaf in millimetres. }
+  spine_mm: { type: number, minimum: 0, maximum: 500, default: 0, description: Printer spine width in millimetres or zero to estimate from the paper. }
+  bleed_mm: { type: number, minimum: 0, maximum: 50, default: 3, description: Extra artwork along each outside edge in millimetres. }
+  binding: { type: string, enum: [left, right], default: left, description: Bound edge of the front cover. }
+  placement: { type: string, enum: [exact, crop], default: exact, description: Require matching dimensions or scale proportionally and centre crop. }
+deterministic: true

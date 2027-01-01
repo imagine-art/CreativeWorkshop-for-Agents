@@ -965,6 +965,78 @@ def pdf_booklet(inp, s, out_dir):
                                    "blank_pages": blanks, "bytes": os.path.getsize(out)}}}
 
 
+def book_cover(inp, s, out_dir):
+    def number(key, default, low, high):
+        value = s.get(key, default)
+        if type(value) not in (int, float) or not low <= value <= high:
+            raise ValueError(f"{key} must be between {low} and {high}")
+        return value
+
+    width = number("width_mm", 152, 1, 2000)
+    height = number("height_mm", 229, 1, 2000)
+    bleed = number("bleed_mm", 3, 0, 50)
+    pages = number("pages", 200, 1, 10000)
+    if type(pages) is not int:
+        raise ValueError("pages must be a whole number")
+    thickness = number("thickness_mm", 0.1, 0.001, 1)
+    override = number("spine_mm", 0, 0, 500)
+    spine = override or ((pages + 1) // 2) * thickness
+    binding = s.get("binding", "left")
+    placement = s.get("placement", "exact")
+    if binding not in ("left", "right") or placement not in ("exact", "crop"):
+        raise ValueError("use left or right binding and exact or crop placement")
+
+    pt = 72 / 25.4
+    panel = width + bleed
+    total = 2 * panel + spine
+    tall = height + 2 * bleed
+    if total * pt > 14400:
+        raise ValueError("reduce the spread width to at most 5080 mm")
+    # Bleed belongs only on outside edges, never between panels.
+    slots = [(0, panel), (panel + spine, panel)]
+    if binding == "left":
+        slots.reverse()
+    slots.append((panel, spine))
+    out = os.path.join(out_dir, "book-cover.pdf")
+    with fitz.open(inp) as source, fitz.open() as spread:
+        _require_unlocked(source)
+        if not source.is_pdf or len(source) not in (2, 3):
+            raise ValueError("supply front and back PDF pages and an optional third spine page")
+        if source.get_ocgs() or source.is_form_pdf:
+            raise ValueError("flatten layers and forms before assembling the cover")
+        sheet = spread.new_page(width=total * pt, height=tall * pt)
+        sheet.set_bleedbox(sheet.rect)
+        sheet.set_trimbox(sheet.rect + (bleed * pt, bleed * pt, -bleed * pt, -bleed * pt))
+        for index, page in enumerate(source):
+            x, size = slots[index]
+            target = fitz.Rect(x * pt, 0, (x + size) * pt, tall * pt)
+            if page.first_annot or page.first_link:
+                raise ValueError(f"remove links and flatten annotations on page {index + 1}")
+            angle = page.rotation
+            if angle:
+                page.set_rotation(0)
+            clip = page.rect
+            w, h = (target.height, target.width) if angle % 180 else (target.width, target.height)
+            if placement == "exact":
+                if max(abs(clip.width - w), abs(clip.height - h)) > 0.01 * pt:
+                    raise ValueError(f"page {index + 1} must measure {size:g} x {tall:g} mm including bleed")
+            else:
+                scale = min(clip.width / w, clip.height / h)
+                dx, dy = (clip.width - w * scale) / 2, (clip.height - h * scale) / 2
+                clip = fitz.Rect(dx, dy, clip.width - dx, clip.height - dy)
+            if page.get_contents():
+                sheet.show_pdf_page(target, source, index, rotate=(-angle) % 360,
+                                    clip=clip, keep_proportion=False)
+        with tempfile.TemporaryDirectory(dir=out_dir) as work:
+            staged = os.path.join(work, "spread.pdf")
+            spread.save(staged, deflate=True, no_new_id=True)
+            os.replace(staged, out)
+    return {"document": {"path": out, "format": "pdf",
+                         "props": {"format": "pdf", "pages": 1, "width_mm": total, "height_mm": tall,
+                                   "spine_mm": spine, "spine_source": "printer" if override else "estimate",
+                                   "bytes": os.path.getsize(out)}}}
+
+
 # One-sheet mini-zine. Each entry is (row, column, upside down) on the landscape
 # sheet for pages 1 to 8, spine on the left. The sheet folds into four leaves,
 # 1|2, 3|4, 5|6 and 7|8. Leaves 1|2 and 5|6 fold over the long centre line, so
@@ -2522,6 +2594,7 @@ HANDLERS = {
     "document.pdf.booklet": pdf_booklet,
     "document.pdf.trim-margins": pdf_trim_margins,
     "document.pdf.impose": pdf_impose,
+    "document.generate.book-cover": book_cover,
     "document.pdf.mini-zine": pdf_mini_zine,
     "document.pdf.interleave": pdf_interleave,
     "document.pdf.remove-blank-pages": pdf_remove_blank_pages,

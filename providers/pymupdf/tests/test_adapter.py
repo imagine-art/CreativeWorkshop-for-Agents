@@ -3481,6 +3481,7 @@ class PrintMarksTests(AdapterTestCase):
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_book_cover import BookCover  # noqa: E402, F401
 from test_table_of_contents import PdfTableOfContentsTests  # noqa: E402, F401
 
 

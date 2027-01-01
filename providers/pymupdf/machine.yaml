@@ -36,6 +36,7 @@ bindings:
   - document.pdf.trim-margins@1
   - document.pdf.impose@1
   - document.pdf.mini-zine@1
+  - document.generate.book-cover@1
   - document.pdf.interleave@1
   - document.pdf.remove-blank-pages@1
   - document.pdf.split-spreads@1
