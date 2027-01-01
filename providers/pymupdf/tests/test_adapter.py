@@ -368,6 +368,31 @@ class PyMuPdfTests(AdapterTestCase):
                     streams = b"".join(doc.xref_stream(x) or b"" for x in range(1, doc.xref_length()) if doc.xref_is_stream(x))
                     self.assertNotIn(b"110.25", streams)
 
+    def test_box_keeps_a_curve_that_only_comes_near(self):
+        """The points that bend a curve reach further than the curve. Its ink ends this far above or below the box."""
+        for gap, stays in ((4.75, True), (0.5, True), (-0.5, False), (-20, False)):
+            for upright in (True, False):       # below the box, and above it
+                with self.subTest(gap=gap, upright=upright):
+                    # The top of the curve is at 151.25, and half its width of 3 points above that.
+                    move = gap - 4.75
+                    points = [fitz.Point(x, y + move) for x, y in ((110, 200), (110, 135), (270, 135), (270, 200))]
+                    box = fitz.Rect(165, 100, 215, 145)
+                    if not upright:
+                        points, box = [fitz.Point(p.x, 300 - p.y) for p in points], fitz.Rect(165, 155, 215, 200)
+                    source = os.path.join(self.tmp, "near.pdf")
+                    with fitz.open() as doc:
+                        doc.new_page(width=400, height=300).draw_bezier(*points, color=(1, 0, 0), width=3)
+                        doc.save(source)
+                    res = self.call({"method": "invoke", "params": {
+                        "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": ",".join(map(str, box))},
+                        "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                    }})[0]["result"]["outputs"]["document"]
+                    with fitz.open(source) as before, fitz.open(res["path"]) as after:
+                        self.assertEqual((1.0, 0.0, 0.0) in [drawing["color"] for drawing in after[0].get_drawings()], stays)
+                        if stays:
+                            outside = fitz.Rect(100, 146, 280, 300) if upright else fitz.Rect(100, 0, 280, 154)
+                            self.assertEqual(before[0].get_pixmap(clip=outside).samples, after[0].get_pixmap(clip=outside).samples)
+
     def test_says_when_words_may_be_left(self):
         source, masked = (os.path.join(self.tmp, name) for name in ("outlines.pdf", "masked.pdf"))
         with fitz.open() as doc:

@@ -460,10 +460,22 @@ def _split(drawing):
 
 
 def _enters(piece, area):
-    """Whether a straight line, or the hull of a curve, comes into an area."""
+    """Whether a straight line or a curve comes into an area."""
     if len(piece) > 2:
-        xs, ys = zip(*piece)
-        return min(xs) <= area.x1 and max(xs) >= area.x0 and min(ys) <= area.y1 and max(ys) >= area.y0
+        # A curve stays between its points, but may not come near them. So halve it until the points are close to it.
+        parts = [[tuple(point) for point in piece]]
+        while parts:
+            a, b, c, d = parts.pop()
+            xs, ys = zip(a, b, c, d)
+            if min(xs) > area.x1 or max(xs) < area.x0 or min(ys) > area.y1 or max(ys) < area.y0:
+                continue
+            if max(max(xs) - min(xs), max(ys) - min(ys)) < 0.1 or (area.x0 <= a[0] <= area.x1 and area.y0 <= a[1] <= area.y1):
+                return True
+            ab, bc, cd = (((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for p, q in ((a, b), (b, c), (c, d)))
+            abc, bcd = (((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for p, q in ((ab, bc), (bc, cd)))
+            middle = (abc[0] + bcd[0]) / 2, (abc[1] + bcd[1]) / 2
+            parts += [a, ab, abc, middle], [middle, bcd, cd, d]
+        return False
     (x0, y0), (x1, y1) = piece
     first, last = 0.0, 1.0
     for start, way, low, high in ((x0, x1 - x0, area.x0, area.x1), (y0, y1 - y0, area.y0, area.y1)):
