@@ -291,7 +291,7 @@ class ManifoldTests(AdapterCase):
 
     def test_protocol(self):
         about, unknown = self.call({"method": "describe"}, {"method": "dance"})
-        self.assertEqual(about["result"]["bindings"], ["vector.convert.mesh@1", "vector.convert.shadow-sculpture@1"])
+        self.assertEqual(about["result"]["bindings"], ["vector.convert.mesh@1", "vector.convert.cookie-cutter@1", "vector.convert.shadow-sculpture@1"])
         self.assertEqual(unknown["error"]["data"]["code"], "protocol.unknown-method")
 
 
@@ -448,6 +448,119 @@ class ShadowSculptureTests(AdapterCase):
         self.assertIn("one picture is not enough", self.ask(front=SQUARE)["error"]["message"])
         self.assertIn("no solid shapes", self.ask(front=SQUARE, side="")["error"]["message"])
         self.assertIn("color 'red'", self.ask({"color": "red"}, front=SQUARE, side=SQUARE)["error"]["message"])
+
+
+class CookieCutterTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def cut(self, body, view="0 0 100 100", **settings):
+        path = os.path.join(self.tmp, "art.svg")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view}">{body}</svg>')
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "vector.convert.cookie-cutter@1", "inputs": {"vector": {"path": path}},
+            "settings": settings, "output_dir": tempfile.mkdtemp(dir=self.tmp)}}
+        run = subprocess.run([sys.executable, "-I", ADAPTER], input=json.dumps(request) + "\n", capture_output=True, text=True, encoding="utf-8")
+        reply = json.loads(run.stdout)
+        return reply["result"]["outputs"]["mesh"] if "result" in reply else reply["error"]["message"]
+
+    def across(self, model, z):
+        """The flat shape found at one height."""
+        return Manifold(Mesh(model.corners, model.faces.astype(np.uint32))).slice(z)
+
+    def test_the_wall_gets_thin_and_leaves_the_size_of_the_cookie_free(self):
+        made = self.cut('<circle cx="50" cy="50" r="50"/>', size=60, border=5, stamp="none", height=20, wall=1.5, edge=0.5)
+        self.assertEqual((made["props"]["cookie_mm"], made["props"]["parts"]), ([60, 60], ["cutter"]))
+        model = read_stl(made["path"])
+        self.assertTrue(model.closed())
+        self.assertAlmostEqual(model.bounds[0][2], 0, places=4)
+        self.assertAlmostEqual(model.bounds[1][2], 20, places=4)
+        for z, thick in ((1, 5.5), (10, 1.5), (17, 1), (19.5, 0.5)):
+            ring = self.across(model, z)
+            self.assertAlmostEqual(ring.area(), math.pi * ((30 + thick) ** 2 - 30 ** 2), delta=ring.area() * 0.01, msg=str(z))
+            self.assertAlmostEqual(ring.bounds()[2] - ring.bounds()[0], 60 + 2 * thick, delta=0.1)
+
+    def test_it_is_mirrored_so_that_the_cookie_is_not(self):
+        # The hole of this drawing is at the top left. Seen from the cutting side it has to be at the top right.
+        body = '<path fill-rule="evenodd" d="M0 0H100V100H0Z M10 10H40V40H10Z"/>'
+        made = self.cut(body, size=100, border=0, format="3mf", stamp="lines")
+        self.assertEqual(made["props"]["parts"], ["cutter", "stamp"])
+        whole = read_stl(self.cut(body, size=100, border=0, stamp="lines")["path"])
+        pieces = Manifold(Mesh(whole.corners, whole.faces.astype(np.uint32))).decompose()
+        self.assertEqual(len(pieces), 2)
+        stamp = max(pieces, key=lambda piece: piece.bounding_box()[0])
+        x0, y0, _, x1, y1, top = stamp.bounding_box()
+        self.assertAlmostEqual(top, 5.5, places=3)
+        ring = min(stamp.slice(5).decompose(), key=lambda part: part.area()).bounds()
+        self.assertGreater((ring[0] + ring[2]) / 2, (x0 + x1) / 2 + 15)
+        self.assertGreater((ring[1] + ring[3]) / 2, (y0 + y1) / 2 + 15)
+
+    def test_the_stamp_fits_into_the_cutter(self):
+        made = self.cut('<rect width="100" height="60" fill="#111111"/><rect x="30" y="20" width="40" height="20" fill="#ff0000"/>', "0 0 100 60", size=80)
+        model = read_stl(made["path"])
+        self.assertTrue(model.closed())
+        cutter, stamp = sorted(Manifold(Mesh(model.corners, model.faces.astype(np.uint32))).decompose(), key=lambda piece: piece.bounding_box()[0])
+        self.assertLess(cutter.bounding_box()[3] + 5, stamp.bounding_box()[0])
+        x0, y0, _, x1, y1, _ = stamp.bounding_box()
+        for size, cookie in zip((x1 - x0, y1 - y0), made["props"]["cookie_mm"]):
+            self.assertAlmostEqual(size, cookie - 1.2, delta=0.1)
+        self.assertEqual((cutter.bounding_box()[2], stamp.bounding_box()[2]), (0, 0))
+
+    def test_lines_and_shapes(self):
+        body = '<rect width="100" height="100" fill="#ffee00"/><rect x="30" y="30" width="40" height="40" fill="#0000ff"/>'
+        areas = {}
+        for style in ("lines", "shapes"):
+            model = read_stl(self.cut(body, size=106, stamp=style, line=2)["path"])
+            areas[style] = sorted(part.area() for part in Manifold(Mesh(model.corners, model.faces.astype(np.uint32))).slice(5).decompose()
+                                  if part.bounds()[0] > 0)
+        self.assertEqual([round(area) for area in areas["shapes"]], [1600])
+        self.assertAlmostEqual(areas["lines"][0], 42 ** 2 - 38 ** 2, delta=2)       # round the blue square
+        self.assertEqual(len(areas["lines"]), 2)                                    # and along the edge
+
+    def test_both_sides_of_a_thin_stroke_are_one_line(self):
+        body = '<circle cx="50" cy="50" r="50" fill="#ffee00"/><path d="M30 50H70" stroke="#000000" stroke-width="1.5"/>'
+        model = read_stl(self.cut(body, size=86, line=1.2)["path"])
+        inner = min((part for part in Manifold(Mesh(model.corners, model.faces.astype(np.uint32))).slice(5).decompose() if part.bounds()[0] > 0),
+                    key=lambda part: part.area())
+        self.assertEqual(len(inner.to_polygons()), 1)
+
+    def test_letters_apart_become_one_cookie(self):
+        made = self.cut('<rect width="30" height="60"/><rect x="50" width="30" height="60"/>', "0 0 80 60", size=90, stamp="none")
+        model = read_stl(made["path"])
+        self.assertTrue(model.closed())
+        self.assertEqual(model.pieces(), 1)
+        self.assertEqual(len(self.across(model, 10).to_polygons()), 2)              # one wall round one opening
+
+    def test_rounding_keeps_a_narrow_stem_and_warns_about_it(self):
+        body = '<circle cx="25" cy="25" r="25"/><rect x="45" y="24.25" width="25" height="1.5"/>'
+        made = self.cut(body, "0 0 70 50", size=70, border=0, stamp="none")
+        self.assertAlmostEqual(made["props"]["cookie_mm"][0], 70, delta=0.1)
+        self.assertIn("may break off", made["props"]["warnings"][0])
+        self.assertTrue(read_stl(made["path"]).closed())
+
+    def test_plain_shapes_and_narrow_parts_are_reported(self):
+        plain = self.cut('<rect width="100" height="100"/>', border=0)
+        self.assertEqual(plain["props"]["parts"], ["cutter"])
+        self.assertIn("no stamp", plain["props"]["warnings"][0])
+        slim = self.cut('<path d="M0 0H60V100H0Z M60 48H100V50H60Z"/>', border=1, stamp="none")
+        self.assertIn("may break off", slim["props"]["warnings"][0])
+        self.assertNotIn("warnings", self.cut('<circle cx="50" cy="50" r="50"/>', stamp="none")["props"])
+
+    def test_settings_that_cannot_work_are_explained(self):
+        square = '<rect width="100" height="100"/>'
+        self.assertIn("thicker than the wall", self.cut(square, wall=1, edge=2))
+        self.assertIn("less than 10 mm", self.cut(square, size=30, border=12))
+
+    def test_the_same_drawing_gives_the_same_file(self):
+        body = '<circle cx="50" cy="50" r="50" fill="#ffee00"/><circle cx="50" cy="50" r="20" fill="#ff0000"/>'
+        for fmt in ("stl", "3mf", "glb"):
+            found = []
+            for _ in range(2):
+                with open(self.cut(body, format=fmt)["path"], "rb") as f:
+                    found.append(f.read())
+            self.assertEqual(*found)
 
 
 if __name__ == "__main__":

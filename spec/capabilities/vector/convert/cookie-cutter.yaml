@@ -1,0 +1,18 @@
+capability: vector.convert.cookie-cutter
+version: 1.0.0
+summary: Turn a logo or drawing from an SVG into a cookie cutter for a 3D printer, with a stamp that presses the inner lines into the dough.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  mesh: { type: Mesh, primary: true, description: "the cutter with its cutting edge up and the stamp beside it, mirrored so that the cookie reads the right way round" }
+settings:
+  size: { type: number, minimum: 20, maximum: 400, default: 80, description: "longest side of the cookie in millimetres" }
+  border: { type: number, minimum: 0, maximum: 30, default: 3, description: "dough left around the artwork, in millimetres; it also joins letters that stand close together" }
+  stamp: { type: string, enum: [lines, shapes, none], default: lines, description: "lines presses in the outlines of all shapes and holes, shapes presses in everything drawn on top of another colour, none makes only the cutter" }
+  line: { type: number, minimum: 0.6, maximum: 5, default: 1.2, description: "width of the lines on the stamp in millimetres" }
+  height: { type: number, minimum: 8, maximum: 50, default: 15, description: "height of the cutter in millimetres" }
+  wall: { type: number, minimum: 0.8, maximum: 5, default: 1.2, description: "thickness of the cutter's wall in millimetres" }
+  edge: { type: number, minimum: 0.3, maximum: 5, default: 0.5, description: "thickness of the cutting edge in millimetres, about one line of the printer" }
+  background: { type: string, enum: [keep, remove], default: keep, description: "remove leaves out a plain shape that fills the whole picture behind the artwork" }
+  format: { type: string, enum: [stl, 3mf, glb], default: stl, description: "stl and 3mf for printing, glb for rendering" }
+deterministic: true

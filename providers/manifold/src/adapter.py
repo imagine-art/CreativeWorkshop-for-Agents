@@ -10,6 +10,7 @@ from manifold3d import Manifold, OpType
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import artwork  # noqa: E402
+import cutter  # noqa: E402
 import shadows  # noqa: E402
 import solid  # noqa: E402
 
@@ -157,7 +158,55 @@ def shadow_sculpture(inputs, s, out_dir):
             "shadows": {"path": proof, "format": "svg", "props": {"shadow_match_percent": kept}}}
 
 
-HANDLERS = {"vector.convert.mesh": convert_mesh, "vector.convert.shadow-sculpture": shadow_sculpture}
+def cookie_cutter(inputs, s, out_dir):
+    fmt, style = s.get("format", "stl"), s.get("stamp", "lines")
+    size, border, line = float(s.get("size", 80)), float(s.get("border", 3)), float(s.get("line", 1.2))
+    height, wall, edge = float(s.get("height", 15)), float(s.get("wall", 1.2)), float(s.get("edge", 0.5))
+    if edge > wall:
+        raise ValueError("the cutting edge is thicker than the wall. Make edge smaller or wall larger")
+    if size - 2 * border < 10:
+        raise ValueError("the border leaves less than 10 mm for the artwork. Make size larger or border smaller")
+    areas, tolerance, notes = artwork.read(inputs["vector"]["path"], out_dir, s.get("background", "keep"))
+
+    whole = artwork.join(area for area, _, _ in areas)
+    x0, y0, x1, y1 = whole.bounds()
+    scale = (size - 2 * border) / max(x1 - x0, y1 - y0)
+    fine = tolerance * scale
+    # The cutter is used upside down, which mirrors it. SVG has y down and the model y up, so x is turned round here.
+    place = ((-scale, 0, scale * (x0 + x1) / 2), (0, -scale, scale * (y0 + y1) / 2))
+    areas = [(area.transform(place), color, layer) for area, color, layer in areas]
+    whole = solid.closed(whole.transform(place), fine)
+    shape = cutter.outline(whole, border, fine)
+    if shape.is_empty():
+        raise ValueError("the artwork is too thin for a cookie. Use a larger border")
+    if cutter.slim(shape):
+        notes.append(f"Some parts of the cookie are narrower than {cutter.SLIM:g} mm and may break off. Use a larger size or border")
+
+    bodies = [("cutter", "#7c9cbf", cutter.cutter(shape, height, wall, edge, fine))]
+    drawn = cutter.ridges(areas, shape, style, line, fine) if style != "none" else None
+    if drawn is not None and drawn.is_empty():
+        notes.append("There is nothing inside the outline to press in, so there is no stamp")
+    elif drawn is not None:
+        bodies.append(("stamp", "#e0a458", cutter.stamp(shape, drawn, fine)))
+        placed = cutter.beside(bodies[0][2], bodies[1][2])
+        bodies = [(name, color, body) for (name, color, _), body in zip(bodies, placed)]
+    x0, y0, x1, y1 = shape.bounds()
+    together = Manifold.batch_boolean([body for _, _, body in bodies], OpType.Add)
+    a0, b0, _, a1, b1, _ = together.bounding_box()
+    if fmt == "stl":
+        parts = [("model", None, solid.triangles(together))]
+    else:
+        parts = [(name, _color(color), solid.triangles(body)) for name, color, body in bodies]
+    path = solid.write(out_dir, fmt, parts)
+    props = {"cookie_mm": [round(x1 - x0, 1), round(y1 - y0, 1)], "plate_mm": [round(a1 - a0, 1), round(b1 - b0, 1)],
+             "height_mm": height, "parts": [name for name, _, _ in bodies], "plastic_cm3": round(together.volume() / 1000, 1),
+             "faces": sum(len(faces) for _, _, (_, faces) in parts), "format": fmt, "bytes": os.path.getsize(path)}
+    if notes:
+        props["warnings"] = notes
+    return {"mesh": {"path": path, "format": fmt, "props": props}}
+
+
+HANDLERS = {"vector.convert.mesh": convert_mesh, "vector.convert.cookie-cutter": cookie_cutter, "vector.convert.shadow-sculpture": shadow_sculpture}
 
 
 def invoke(params):
