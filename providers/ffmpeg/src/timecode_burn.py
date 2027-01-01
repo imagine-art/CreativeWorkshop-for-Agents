@@ -13,7 +13,7 @@ from fontTools.ttLib import TTFont
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
 GUIDES = ("none", "safe-areas", "center", "both")
 RATES = [Fraction(n * 1000, 1001) for n in (24, 30, 48, 60, 120)] + [Fraction(n) for n in (24, 25, 30, 48, 50, 60, 100, 120)]
-START = re.compile(r"(\d\d):(\d\d):(\d\d)([:;.])(\d\d)")
+START = re.compile(r"(\d\d):(\d\d):(\d\d)([:;.])(\d{2,})")
 SMALL = 0.6         # the name and the frame number, next to the timecode
 
 
@@ -35,6 +35,10 @@ def to_count(hours, minutes, seconds, frames, base, drop):
     return count - base // 15 * (whole - whole // 10) if drop else count
 
 
+def _frame_width(base):
+    return max(2, len(str(base - 1)))
+
+
 def to_timecode(count, base, drop):
     """The timecode of a frame. Drop-frame leaves out the first numbers of every minute, but not of every tenth."""
     if drop:
@@ -45,13 +49,13 @@ def to_timecode(count, base, drop):
         count += 9 * skip * tens + (skip * ((rest - skip) // minute) if rest >= skip else 0)
     count %= 86400 * base
     seconds, frames = divmod(count, base)
-    return f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}{';' if drop else ':'}{frames:02}"
+    return f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}{';' if drop else ':'}{frames:0{_frame_width(base)}d}"
 
 
 def read_start(text, base, drop):
     """The frame number of the first picture, and whether the timecode drops frames. A ; asks for it as well."""
     found = START.fullmatch(text.strip())
-    if not found:
+    if not found or len(found[5]) > _frame_width(base):
         raise ValueError(f"start {text!r} is not a timecode. Write it as 01:00:00:00")
     drop = drop or found[4] != ":"
     hours, minutes, seconds, frames = (int(found[n]) for n in (1, 2, 3, 5))
@@ -75,9 +79,11 @@ def number_expressions(first, start, rate, base, drop):
 
 
 def digits(running, base):
-    """The eight digits of a timecode with the marks between them: expressions, and plain text for the marks."""
+    """The digits of a timecode with the marks between them: expressions, and plain text for the marks."""
     fields = [f"floor({running}/{3600 * base})", f"mod(floor({running}/{60 * base}),60)", f"mod(floor({running}/{base}),60)", f"mod({running},{base})"]
-    return [[f"floor({field}/10)", f"mod({field},10)"] for field in fields]
+    clock = [[f"floor({field}/10)", f"mod({field},10)"] for field in fields[:3]]
+    frames = [f"mod(floor({fields[-1]}/{10 ** n}),10)" for n in reversed(range(_frame_width(base)))]
+    return [*clock, frames]
 
 
 class _Page:
@@ -176,7 +182,7 @@ def render(inp, s, out_dir, kit):
     number, running = number_expressions(info["start"], start, rate, base, drop)
     (h, m, sec, f), marks = digits(running, base), (":", ":", ";" if drop else ":")
     code = [(d, "") for d in h] + [("", marks[0])] + [(d, "") for d in m] + [("", marks[1])] + [(d, "") for d in sec] + [("", marks[2])] + [(d, "") for d in f]
-    code_width = 8 * page.digit + 3 * page.mark
+    code_width = (6 + len(f)) * page.digit + 3 * page.mark
     lines = [(code_width, 1.3)]
     if label:
         measured = kit._title_size(label, 100, font)[0] / 100 * SMALL

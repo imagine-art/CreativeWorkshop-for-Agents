@@ -85,6 +85,15 @@ class TimecodeTests(unittest.TestCase):
         """How many pixels clearly differ between two pictures."""
         return sum(abs(x - y) > 60 for x, y in zip(a, b))
 
+    def test_high_rates_have_room_for_every_frame_number(self):
+        video = self.plain("fast", 120, 1)
+        out, frames = self.burn(video)
+        self.assertEqual(len(frames), 120)
+        self.assertEqual(tc.read_start(out["props"]["last_timecode"], 120, False), (119, False))
+        self.assertEqual(len(tc.digits("n", 120)[-1]), 3)
+        self.assertEqual(out["props"]["first_timecode"], "00:00:00:000")
+        self.assertEqual(tc.to_timecode(120, 120, False), "00:00:01:000")
+
     def test_timecode_moves_with_every_frame(self):
         out, frames = self.burn(start="00:00:01:20", box=False)
         self.assertEqual((out["props"]["first_timecode"], out["props"]["last_timecode"]), ("00:00:01:20", "00:00:02:04"))
