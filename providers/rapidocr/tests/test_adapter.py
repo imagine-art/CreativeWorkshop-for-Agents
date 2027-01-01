@@ -205,6 +205,89 @@ class TestRapidOcrAdapter(unittest.TestCase):
         with fitz.open(result["outputs"]["document"]["path"]) as out:
             self.assertIn("2026", out[0].get_text())
 
+    def test_words_lie_over_the_words_in_the_picture(self):
+        """Blacking out or marking a word goes by its place in the added text."""
+        scan = fitz.open()
+        page = scan.new_page(width=595, height=300)
+        for y, text in ((60, "Invoice for the annual maintenance with one mill"), (120, "Reply to our office before end of June")):
+            page.insert_text((50, y), text, fontname="cour", fontsize=14)
+        real = {word[4]: fitz.Rect(word[:4]) for word in page.get_text("words")}
+        for rotation in (0, 90, 180, 270):
+            for sideways in (False, True):      # a table that reads downwards, on an upright page
+                with self.subTest(rotation=rotation, sideways=sideways):
+                    shown = page.rect if not sideways else fitz.Rect(0, 0, 300, 595)
+                    doc = fitz.open()
+                    sheet = doc.new_page(width=shown.width, height=shown.height)
+                    sheet.insert_image(sheet.rect, pixmap=page.get_pixmap(dpi=200), rotate=270 if sideways else 0)
+                    if rotation:                # the same picture, stored turned and shown upright
+                        flat, doc = doc, fitz.open()
+                        wide, high = (shown.height, shown.width) if rotation % 180 else (shown.width, shown.height)
+                        sheet = doc.new_page(width=wide, height=high)
+                        sheet.show_pdf_page(sheet.rect, flat, 0, rotate=rotation)
+                        sheet.set_rotation(rotation)
+                    result, _ = self._searchable(doc)
+                    found = {word[4]: fitz.Rect(word[:4]) * result[0].rotation_matrix for word in result[0].get_text("words")}
+                    hits = 0
+                    for word, place in real.items():
+                        if sideways:
+                            place = fitz.Rect(300 - place.y1, place.x0, 300 - place.y0, place.x1)
+                        if word in found:
+                            hits += 1
+                            self.assertGreater((found[word].normalize() & place).get_area(), 0.7 * place.get_area(), word)
+                    self.assertGreaterEqual(hits, 8)
+                    if not sideways:            # the engine finds these word by word
+                        self.assertTrue(result[0].search_for("annual maintenance"))
+
+    def test_a_word_ends_where_it_ends_in_the_picture(self):
+        """On a widely spaced line the gap after a word is not part of the word."""
+        for upright in (False, True):
+            for gap in (0.5, 3, 10, 20, 60):
+                with self.subTest(upright=upright, gap=gap):
+                    edges = [(30, 35), (35, 40), (40, 40 + gap), (40 + gap, 48 + gap), (48 + gap, 53 + gap)]
+                    letters = [[[a, 20], [b, 20], [b, 32], [a, 32]] for a, b in edges]
+                    box = fitz.Rect(30, 20, 53 + gap, 32)
+                    if upright:
+                        letters = [[[y, x] for x, y in letter] for letter in letters]
+                        box = fitz.Rect(20, 30, 32, 53 + gap)
+                        if box.height <= 1.5 * box.width:       # read as a line from left to right
+                            continue
+                    with fitz.open() as doc:
+                        page = doc.new_page(width=200, height=200)
+                        shape = page.new_shape()
+                        adapter._write_line(shape, {"text": "to me", "letters": letters, "scale": 1}, box, [("to me", 0)], 0)
+                        shape.commit()
+                        words = {word[4]: word[1:4:2] if upright else word[0:3:2] for word in page.get_text("words")}
+                        for word, start, stop in (("to", 30, 40), ("me", 40 + gap, 53 + gap)):
+                            self.assertAlmostEqual(words[word][0], start, delta=0.3)
+                            self.assertAlmostEqual(words[word][1], stop, delta=0.3)
+                        self.assertTrue(page.search_for("to me"))
+
+    def test_words_follow_a_line_that_lies_askew(self):
+        text, slope = "first words of a long line on a tilted scan last", 0.035
+        wide = 450 / len(text)
+        for upright in (False, True):
+            with self.subTest(upright=upright), fitz.open() as doc:
+                letters = []
+                for place in range(len(text)):
+                    a, b = 40 + place * wide, 40 + (place + 1) * wide
+                    quad = [[a, 40 + slope * (a - 40)], [b, 40 + slope * (b - 40)],
+                            [b, 52 + slope * (b - 40)], [a, 52 + slope * (a - 40)]]
+                    letters.append([[y, x] for x, y in quad] if upright else quad)
+                box = fitz.Rect(40, 40, 490, 52 + slope * 450)
+                page = doc.new_page(width=600, height=600)
+                shape = page.new_shape()
+                adapter._write_line(shape, {"text": text, "letters": letters, "scale": 1},
+                                    fitz.Rect(box.y0, box.x0, box.y1, box.x1) if upright else box, [(text, 0)], 0)
+                shape.commit()
+                words = {word[4]: fitz.Rect(word[:4]) for word in page.get_text("words")}
+                for word in ("first", "last"):
+                    at = text.index(word)
+                    true = 46 + slope * (at + len(word) / 2) * wide
+                    low, high = (words[word].x0, words[word].x1) if upright else (words[word].y0, words[word].y1)
+                    self.assertAlmostEqual((low + high) / 2, true, delta=1.5)
+                    self.assertLess(high - low, 16)
+                self.assertTrue(page.search_for("words of a"))
+
     def test_searchable_pdf_keeps_chinese_text(self):
         items = [{"text": "你好世界", "box": [[30, 30], [300, 30], [300, 90], [30, 90]]}]
         with mock.patch.object(adapter, "_run_ocr", return_value=items):
