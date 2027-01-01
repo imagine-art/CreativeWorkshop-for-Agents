@@ -1,6 +1,7 @@
 """markitdown provider: extract structured Markdown and convert spreadsheets/office formats offline."""
 import csv
 import datetime
+import html
 import io
 import json
 import os
@@ -10,13 +11,16 @@ import unicodedata
 import xml.etree.ElementTree as ElementTree
 import zipfile
 from collections import Counter
+from itertools import chain, groupby, repeat
 
+import bs4
 import openpyxl
 from markitdown import MarkItDown, StreamInfo
 from markitdown._exceptions import ResourceLimitExceeded
 from markitdown.converter_utils._pdf import open_pdf
 from markitdown.converters._markdownify import _CustomMarkdownify
 from markitdown.converters._pdf_converter import _extract_form_content_from_words, _merge_partial_numbering_lines
+from markitdown.converters._pptx_converter import PptxConverter
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
 from openpyxl.styles.numbers import STRIP_RE
@@ -26,6 +30,8 @@ from pdfminer.layout import (IndexAssigner, LAParams, LTAnno, LTChar, LTContaine
                              LTTextLineHorizontal)
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.utils import decode_text
+from pptx.oxml.ns import nsdecls, qn
+from pptx.text.text import _Paragraph
 
 _MD = None
 csv.field_size_limit(2 ** 31 - 1)       # a cell can hold a whole article
@@ -62,6 +68,7 @@ def _converter():
     global _MD
     if _MD is None:
         _MD = MarkItDown(enable_plugins=False)
+        _MD.register_converter(_SlidesWithLinks())
     return _MD
 
 
@@ -609,6 +616,55 @@ def _pdf_markdown(path):
             page.close()
             pages.append(text.strip())
     return "\n\n".join(filter(None, pages))
+
+
+SLIDE_NAMES = {name: nsdecls(name).split('"')[1] for name in ("a", "p")}
+
+
+def _address(owner, element, place):
+    """The address that a part of a slide opens when it is clicked. Links to other slides have none."""
+    link = element.find(place, SLIDE_NAMES)
+    relation = None if link is None else owner.part.rels.get(link.get(qn("r:id")))
+    return relation.target_ref if relation is not None and relation.is_external else None
+
+
+def _link(text, address):
+    """A link, written as in the Markdown of web pages and Word files."""
+    if not address or not text.strip():
+        return text
+    tag = bs4.BeautifulSoup("<a></a>", "html.parser").a
+    tag["href"] = address
+    return _CustomMarkdownify().convert_a(tag, text)
+
+
+def _linked_pieces(paragraph):
+    """The text of a paragraph on a slide, in pieces with the address each links to or None."""
+    shape = next(paragraph._p.iterancestors(qn("p:sp")), None)
+    button = None if shape is None else _address(paragraph, shape, "./*/p:cNvPr/a:hlinkClick")
+    pieces = [(part.text, _address(paragraph, part, "a:rPr/a:hlinkClick") or button) for part in paragraph._p.content_children]
+    return [("".join(text for text, _ in same), address) for address, same in groupby(pieces, lambda piece: piece[1])]
+
+
+class _SlidesWithLinks(PptxConverter):
+    """The library reads the text of slides without the addresses of the links."""
+
+    def _convert_picture_to_markdown(self, shape, **kwargs):
+        picture = super()._convert_picture_to_markdown(shape, **kwargs)
+        address = _address(shape, shape._element, "./*/p:cNvPr/a:hlinkClick")
+        return f"\n{_link(picture, address)}\n" if address else picture
+
+    def _convert_table_to_markdown(self, table, **kwargs):
+        def cell_html(cell):
+            return "\n".join("".join(f'<a href="{html.escape(address)}">{html.escape(text)}</a>' if address else html.escape(text)
+                                     for text, address in _linked_pieces(paragraph)) for paragraph in cell.text_frame.paragraphs)
+
+        rows = ["".join(f"<{tag}>{cell_html(cell)}</{tag}>" for cell in row.cells)
+                for tag, row in zip(chain(["th"], repeat("td")), table.rows)]
+        page = f"<html><body><table>{''.join(f'<tr>{row}</tr>' for row in rows)}</table></body></html>"
+        return self._html_converter.convert_string(page, **kwargs).markdown.strip() + "\n"
+
+
+_Paragraph.text = property(lambda self: "".join(_link(*piece) for piece in _linked_pieces(self)), _Paragraph.text.fset)
 
 
 def _extract_markdown(src):
