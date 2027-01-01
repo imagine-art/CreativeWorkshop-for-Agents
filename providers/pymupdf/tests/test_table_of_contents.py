@@ -33,6 +33,13 @@ class PdfTableOfContentsTests(unittest.TestCase):
         doc.close()
         return path
 
+    def test_a_locked_pdf_says_to_decrypt_it(self):
+        path = self._make_pdf("open.pdf", 1)
+        locked = os.path.join(self.tmp, "locked.pdf")
+        with fitz.open(path) as doc:
+            doc.save(locked, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="x", owner_pw="y")
+        self.assertIn("document.pdf.decrypt", json.dumps(self.invoke(locked)["error"]))
+
     def invoke(self, pdf_path, settings=None):
         out_dir = tempfile.mkdtemp(dir=self.tmp)
         req = {
@@ -55,6 +62,19 @@ class PdfTableOfContentsTests(unittest.TestCase):
             check=True,
         )
         return json.loads(proc.stdout.splitlines()[0])
+
+    def test_short_landscape_source_has_visible_contents_and_working_links(self):
+        path = os.path.join(self.tmp, "slides.pdf")
+        with fitz.open() as doc:
+            for _ in range(3):
+                doc.new_page(width=300, height=120)
+            doc.set_toc([[1, "Section %d" % n, n] for n in range(1, 4)])
+            doc.save(path)
+        out = self.invoke(path, {"font_size": 18})["result"]["outputs"]["document"]
+        with fitz.open(out["path"]) as doc:
+            self.assertIn("Section 1", doc[0].get_text())
+            self.assertEqual([link["page"] for link in doc[0].get_links()], [1, 2, 3])
+            self.assertEqual(doc[1].rect, fitz.Rect(0, 0, 300, 120))
 
     def test_bookmarked_pdf_gets_clickable_toc_and_shifted_bookmarks(self):
         toc = [[1, "Introduction", 1], [2, "Background", 2], [3, "Deep Note", 2], [1, "Results", 3]]
