@@ -6,6 +6,8 @@ import os
 import fitz
 from PIL import Image, ImageDraw, ImageOps
 
+import deep_gray
+
 # Signs that stay apart from each other at the size of a stitch.
 SIGNS = "XO+SAZ=T#HV3ENL7K%U2CP4WJ&6RY<M5D>8G?9BQF@"
 MM = 72 / 25.4
@@ -77,10 +79,8 @@ def pattern(path, s):
         if source.format != "MPO" and getattr(source, "n_frames", 1) > 1:
             raise ValueError("this file has several frames or pages. Save the one to stitch as its own picture")
         picture = ImageOps.exif_transpose(source)
-    if picture.mode.startswith("I;16"):         # convert() would clip 16-bit grays to white
-        picture = picture.convert("I").point(lambda value: (value + 128) / 257).convert("L")
-    elif picture.mode in ("I", "F"):
-        raise ValueError("its pixels are measurements, not a picture. Save it as an ordinary PNG first")
+    if picture.mode.startswith(("I", "F")):
+        picture = deep_gray.eight_bit(picture)
     picture = picture.convert("RGBA")
     wide = int(s.get("width_stitches", 80))
     high = round(wide * picture.height / picture.width)

@@ -263,8 +263,6 @@ def mesh_repair(inp, s, out_dir):
 def mesh_transform(inp, s, out_dir):
     fmt = s.get("format", "glb")
     mesh = _load_mesh(inp, keep_materials=True)
-    if s.get("center", True):
-        mesh.apply_translation(-mesh.bounding_box.centroid)
     scale = float(s.get("scale", 1.0))
     if scale != 1.0:
         mesh.apply_scale(scale)
@@ -273,6 +271,8 @@ def mesh_transform(inp, s, out_dir):
         if deg != 0:
             mat = trimesh.transformations.rotation_matrix(math.radians(deg), vec)
             mesh.apply_transform(mat)
+    if s.get("center", True):
+        mesh.apply_translation(-mesh.bounding_box.centroid)
     if s.get("floor", False):
         min_y = float(mesh.bounds[0][1])
         mesh.apply_translation([0.0, -min_y, 0.0])
