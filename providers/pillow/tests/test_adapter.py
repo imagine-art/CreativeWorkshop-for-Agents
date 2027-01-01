@@ -16,7 +16,7 @@ import unittest
 import zipfile
 import zlib
 
-from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_sheet_panels import SheetPanelsTest  # noqa: E402,F401
@@ -58,6 +58,31 @@ class Adapter(unittest.TestCase):
         return self.call({"method": "invoke", "params": {"capability": capability, "settings": settings or {},
                           "inputs": {"image": {"path": path or self.rgba, "format": "png"}},
                           "output_dir": self.dir}})[0]
+
+    def test_print_sheets_and_icon_sets_do_not_drop_frames_or_pages(self):
+        frames = [Image.new("RGB", (160, 120), c) for c in ("red", "green", "blue")]
+        for name in ("moving.gif", "moving.webp", "moving.png", "pages.tif", "stereo.mpo"):
+            path = os.path.join(self.dir, name)
+            frames[0].save(path, save_all=True, append_images=frames[1:])
+            for capability in ("image.composite.print-sheet@1", "image.web.icon-set@1"):
+                before = set(os.listdir(self.dir))
+                error = self.invoke(capability, {}, path)["error"]["data"]
+                self.assertEqual(set(os.listdir(self.dir)), before)
+                self.assertIn("single-frame", error["message"], (name, capability))
+
+    def test_an_animated_png_stays_a_png_when_its_colours_are_adjusted(self):
+        frames = [Image.new("RGBA", (12, 8), (200, 40, 40, 128)), Image.new("RGBA", (12, 8), (40, 40, 200, 255))]
+        path = os.path.join(self.dir, "moving.png")
+        frames[0].save(path, "PNG", save_all=True, append_images=frames[1:], duration=[400, 900], loop=3)
+        made = self.invoke("image.animated.color-adjust@1", {"brightness": 10}, path)["result"]["outputs"]["image"]
+        self.assertEqual(made["format"], "png")
+        with Image.open(made["path"]) as image:
+            self.assertEqual((image.format, image.n_frames, image.info["loop"]), ("PNG", 2, 3))
+            self.assertEqual(image.convert("RGBA").getpixel((0, 0))[3], 128)     # a GIF keeps no half transparency
+            self.assertEqual(image.info["duration"], 400)
+            image.seek(1)
+            image.load()
+            self.assertEqual(image.info["duration"], 900)
 
     def test_phone_photos_with_a_second_picture_are_photos(self):
         """Many phones put a depth map or a larger view behind the photo. That is no reason to refuse it."""
@@ -1715,7 +1740,7 @@ class Adapter(unittest.TestCase):
         path = os.path.join(self.dir, "words.txt")
         photo = self.png("photo.png", Image.new("RGB", (300, 200)))
         for text, missing in (("Hello, it\u2019s 50% off!\nBye", None), ("Hi \u062e\u0648\u0634", "\u062e\u0648\u0634"),
-                              ("Caf\u00e9", "\u00e9"), ("\u6b22\u8fce", "\u6b22\u8fce")):
+                              ("Caf\u00e9 \u6b22\u8fce", "'\u6b22\u8fce'"), ("\u0928\u092e\u0938\u094d\u0924\u0947", "\u0928\u092e")):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             typeset = self.call({"method": "invoke", "params": {
@@ -1727,6 +1752,38 @@ class Adapter(unittest.TestCase):
                     self.assertIn("result", reply)
                 else:
                     self.assertIn(missing, reply["error"]["message"])
+
+    def test_accents_and_other_alphabets_are_drawn(self):
+        path = os.path.join(self.dir, "words.txt")
+        photo = self.png("photo.png", Image.new("RGB", (300, 200)))
+
+        def pictures(text):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            made = []
+            for capability, inputs in (("design.typeset.text-image", {"text": {"path": path}}),
+                                       ("image.composite.text", {"image": {"path": photo}}),
+                                       ("image.composite.watermark", {"image": {"path": photo}})):
+                reply = self.call({"method": "invoke", "params": {
+                    "capability": capability, "settings": {"text": text, "size": 40, "padding": 0},
+                    "inputs": inputs, "output_dir": self.dir}})[0]
+                self.assertIn("result", reply, reply)
+                image = _open_copy(reply["result"]["outputs"]["image"]["path"])
+                made.append((image.size, image.tobytes()))
+            return made
+
+        plain = pictures("Cafe")
+        for text in ("Caf\u00e9", "\u0141\u00f3d\u017a", "\u00a32\u2013\u20ac3\u00ae", "\u041f\u0440\u0438\u0432\u0435\u0442", "\u039a\u03b1\u03c6\u03ad\u03c2", "Ph\u1edf"):
+            with self.subTest(text=text):
+                self.assertEqual(len(set(pictures(text) + plain)), 6)
+        # As crossed boxes, both words would look the same.
+        self.assertEqual(len(set(pictures("Caf\u00e9") + pictures("Caf\u00f3"))), 6)
+        # An accent that is saved as a mark of its own, as in file names from a Mac.
+        self.assertEqual(pictures("Cafe\u0301"), pictures("Caf\u00e9"))
+        # Text that Pillow's own font can draw keeps that font.
+        font = ImageFont.load_default(size=40)
+        box = ImageDraw.Draw(Image.new("L", (1, 1))).multiline_textbbox((0, 0), "Cafe", font=font)
+        self.assertEqual(plain[0][0], (round(box[2]) - round(box[0]), round(box[3]) - round(box[1])))
 
     def ink(self, capability, settings, size=(200, 100)):
         """The box that holds every dark pixel drawn on a white picture, and how many there are."""
@@ -1999,8 +2056,10 @@ class Adapter(unittest.TestCase):
         for encoding in ("utf-8-sig", "utf-16"):
             with self.subTest(encoding=encoding):
                 self.assertEqual(picture(encoding), expected)
-        # The built-in font has no accents. The message names the letters as they were typed.
-        self.assertIn("cannot draw these characters: '\u00e9'", typeset("cp1252", "Caf\u00e9")["error"]["message"])
+        # The message names the letters as they were typed.
+        self.assertIn("cannot draw these characters: '\u6b22'", typeset("utf-16", "Caf\u00e9 \u6b22")["error"]["message"])
+        old, new = (_open_copy(typeset(encoding, "Caf\u00e9")["result"]["outputs"]["image"]["path"]) for encoding in ("cp1252", "utf-8"))
+        self.assertEqual(old.tobytes(), new.tobytes())
 
 
     def _playback(self, path):
@@ -2091,6 +2150,18 @@ class Adapter(unittest.TestCase):
         for path, name, note in [(blank, "", "transparent"), (logo, "你好", "cannot draw")]:
             reply = self.invoke("design.brand.extract-kit@1", {"brand_name": name}, path)
             self.assertIn(note, reply["error"]["message"])
+
+    def test_brand_names_and_headlines_can_have_accents(self):
+        logo = self._make_brand_logo()
+        self.assertIn("result", self.invoke("design.brand.extract-kit", {"brand_name": "Nestl\u00e9"}, logo))
+        cards = []
+        for headline in ("Cafe", "Caf\u00e9", "Caf\u00f3"):      # as crossed boxes, the last two would look the same
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "design.brand.apply-kit", "settings": {"headline": headline},
+                "inputs": {"source": {"path": logo}, "kit": {"path": logo}}, "output_dir": self.dir}})[0]
+            self.assertIn("result", reply, reply)
+            cards.append(_open_copy(reply["result"]["outputs"]["image"]["path"]).tobytes())
+        self.assertEqual(len(set(cards)), 3)
 
     def test_brand_reports_when_text_cannot_fit_in_the_layout(self):
         logo = self._make_brand_logo()

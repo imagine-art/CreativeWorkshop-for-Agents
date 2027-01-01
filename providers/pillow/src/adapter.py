@@ -1226,7 +1226,7 @@ def border(image, s):
 def _plain_text(text):
     """Write tabs and other odd spaces as a space and drop invisible marks: the built-in font shows a box for them."""
     kept = []
-    for char in text.replace("\r\n", "\n"):
+    for char in unicodedata.normalize("NFC", text.replace("\r\n", "\n")):
         kind = unicodedata.category(char)
         if char == "\t" or kind == "Zs":
             char = " "
@@ -1257,13 +1257,13 @@ def _wrap(text, font, width):
 def _fit_text(text, size, stroke, room, gx, angle=0):
     """Lay out text so that all of it shows: as asked if it fits, else on more lines, else smaller too."""
     draw = ImageDraw.Draw(Image.new("L", (1, 1)))
-    _text_font(size, text)  # refuses what the font cannot draw
+    font = _text_font(size, text)
     cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
     longest = min(room[0] / cos, room[1] / sin if sin else math.inf)
     widths = [longest * part for part in ((1, 0.8, 0.6, 0.4) if angle else (1,))]  # slanted lines need more room
     asked = size
     while size >= min(6, asked):
-        font = ImageFont.load_default(size=size)
+        font = font.font_variant(size=size)
         edge = max(1, round(stroke * size / asked)) if stroke else 0
         for lines in dict.fromkeys([text] + [_wrap(text, font, width - 2 * edge) for width in widths]):
             style = {"font": font, "stroke_width": edge}
@@ -1835,7 +1835,7 @@ def animated_color_adjust(inp_path, s, output_dir):
     frames, durations = [], []
     with _reading(inp_path) as im:
         src_fmt = (im.format or "").lower()
-        fmt = "webp" if src_fmt == "webp" else "gif"
+        fmt = src_fmt if src_fmt in ("webp", "png") else "gif"    # an animated PNG has colours a GIF cannot hold
         loop = im.info.get("loop")  # a GIF without a loop count plays once, and 0 would repeat it forever
         for source in _playback_frames(im, 0):
             rgba = _to_8bit(ImageOps.exif_transpose(source)).convert("RGBA")
@@ -1854,6 +1854,9 @@ def animated_color_adjust(inp_path, s, output_dir):
             webp_opts["background"] = (0, 0, 0, 0)
             webp_opts["kmax"] = 1
         frames[0].save(out, format="WEBP", **webp_opts)
+    elif fmt == "png":
+        frames[0].save(out, format="PNG", save_all=True, append_images=frames[1:], duration=durations,
+                       loop=1 if loop is None else loop)
     else:
         options = {"optimize": True}
         if transparent:
@@ -2301,7 +2304,8 @@ def invoke(params):
 
     if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)
-    single_frame = (capability in ("image.format.convert", "animation.sprite.unpack") or capability in IMAGE_TO_IMAGE
+    one_picture = ("image.format.convert", "animation.sprite.unpack", "image.composite.print-sheet", "image.web.icon-set")
+    single_frame = (capability in one_picture or capability in IMAGE_TO_IMAGE
                     or capability.startswith("image.geometry."))
     image = _open(params["inputs"]["image"], require_single_frame=single_frame)
     source_format = (image.format or "").lower()

@@ -765,6 +765,107 @@ class TestScourAdapter(unittest.TestCase):
                     self.assertEqual(tuple((root.get(name) or "").removesuffix("px") or None for name in ("width", "height")), shown)
                     self.assertEqual(root.get("viewBox"), box)
 
+    def test_optimize_keeps_the_shape_of_a_drawing_far_from_zero(self):
+        shape = ((20.5, 30.5), (120.25, 37), (60, 150.75))
+
+        def spots(root):
+            """The corners of the path and the middle of the circle, where they show in the viewBox."""
+            found, box = [], [float(n) for n in root.get("viewBox").split()]
+
+            def walk(elem, matrix):
+                matrix = adapter._compose(matrix, adapter._transform(elem.get("transform")))
+                points = [(float(elem.get("cx")), float(elem.get("cy")))] if elem.tag.endswith("circle") else []
+                if elem.tag.endswith("path"):
+                    points = adapter._path_points(elem.get("d"))[0]
+                a, b, c, d, e, f = matrix
+                found.extend((a * x + c * y + e - box[0], b * x + d * y + f - box[1]) for x, y in points)
+                for child in elem:
+                    walk(child, matrix)
+            walk(root, adapter._IDENTITY)
+            return found
+
+        for name, x, y, box, group in (
+                ("near", 0, 0, "0 0 200 200", ""),
+                ("a little away", 1000, 700, "1000 700 200 200", ""),
+                ("a map", 500000, 4649776, "500000 4649776 200 200", ""),
+                ("left and above", -80000, -90000, "-80000 -90000 200 200", ""),
+                ("a layer", 0, 10360, "0 0 200 200", "translate(0,-10360)"),
+                ("a scaled layer", 500000, 700, "0 0 20 20", "scale(.1) translate(-500000 -700)")):
+            with self.subTest(name):
+                path = "M" + "L".join(f"{x + px} {y + py}" for px, py in shape) + "z"
+                svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="{box}"><g transform="{group}">'
+                       f'<path d="{path}"/><circle cx="{x + 150.5}" cy="{y + 150}" r="9"/></g></svg>')
+                before, after = spots(ET.fromstring(svg)), spots(self.run_on("vector.svg.optimize@1", svg))
+                self.assertEqual(len(before), 4)
+                self.assertEqual(len(before), len(after))
+                size = float(box.split()[2])
+                for old, new in zip(before, after):
+                    self.assertLess(math.dist(old, new), size / 1000)
+
+    def test_optimize_keeps_detail_that_only_one_direction_has(self):
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="{}">{}</svg>'
+        line = '<path fill="none" stroke="red" d="M20000 {0}.66L40000 {0}.32"/>'
+        for box, body, expected in (
+                ("0 0 800 200", '<g transform="matrix(.01 0 0 -10 0 10250)">' + line.format(1015) + "</g>", "1015.66"),     # a pressure chart
+                ("0 5000 60000 40", line.format(5015), "5015.66"),
+                ("0 0 60000 40", line.format(15), "15.66"),
+                ("0 0 200 200", '<svg x="-500000" width="500200" height="200"><path d="M500020.5 9h9v9"/></svg>', "500020.5"),
+                ("0 0 200 200", '<defs><path id="a" d="M500020.5 9h9v9"/></defs><use href="#a" x="-500000"/>', "500020.5")):
+            with self.subTest(box=box):
+                self.assertIn(expected, ET.tostring(self.run_on("vector.svg.optimize@1", svg.format(box, body)), encoding="unicode"))
+
+    def test_optimize_accepts_an_entity_from_a_dtd_outside_the_file(self):
+        root = self.run_on("vector.svg.optimize@1", '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+                           '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><title>A&nbsp;B</title><path d="M1 1h5v5"/></svg>')
+        self.assertEqual(len(root.findall("{http://www.w3.org/2000/svg}path")), 1)
+
+    def test_optimize_spends_no_digits_on_a_drawing_near_zero(self):
+        for box, group in (("0 0 200 200", ""), ("-100 -100 200 200", ""), ("0 0 200 200", "translate(0,-150)"),
+                           ("0 0 200 200", "rotate(30 100 100)"), ("0 0 200 200", "scale(.001)"), ("0 0 90000 90000", ""),
+                           ("0 0 200 200", "scale(0)"), ("0 0 40 40", "translate(0,-60)")):
+            with self.subTest(box=box, group=group):
+                svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}"><g transform="{group}"><path d="M12.34567 1h5"/></g></svg>'
+                self.assertIn("12.35", ET.tostring(self.run_on("vector.svg.optimize@1", svg), encoding="unicode"))
+    def test_crop_counts_only_the_part_of_a_switch_that_shows(self):
+        art = '<rect x="60" y="70" width="30" height="20"/>'
+        all_of_it = '<rect width="200" height="200"/>'
+        placeholder = '<foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/" x="0" y="0" width="1" height="1"/>'
+        for body, expected in (
+                (f"<switch>{placeholder}<g>{art}</g></switch>", "60 70 30 20"),             # as Illustrator saves it
+                (f"<switch><!-- a note -->{placeholder}{art}{all_of_it}</switch>", "60 70 30 20"),
+                (f"<switch>{art}{all_of_it}</switch>", "60 70 30 20"),
+                (f'<switch><rect systemLanguage="de" x="50" y="70" width="9" height="9"/>{art}{all_of_it}</switch>', "50 70 40 20"),
+                (f'<switch><g requiredExtensions="">{all_of_it}</g>{art}{all_of_it}</switch>', "60 70 30 20"),
+                (f"{placeholder}{art}", "60 70 30 20"),
+                (f'<switch><g display="none">{all_of_it}</g>{all_of_it}</switch>{art}', "60 70 30 20"),
+                (f'<foreignObject requiredExtensions="http://www.w3.org/1999/xhtml" x="10" y="70" width="9" height="20"/>{art}', "10 70 80 20"),
+                (f"<g>{art}{all_of_it}</g>", "0 0 200 200")):
+            with self.subTest(body=body):
+                root = self.run_on("vector.svg.crop-to-content@1", f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">{body}</svg>')
+                self.assertEqual([float(n) for n in root.get("viewBox").split()], [float(n) for n in expected.split()])
+
+    def test_crop_keeps_every_part_of_a_switch_that_some_viewer_shows(self):
+        fallback = '<rect x="150" y="150" width="40" height="40"/>'
+        for first in ('<x:g xmlns:x="http://ns.adobe.com/AdobeIllustrator/10.0/"/>', '<p xmlns="http://www.w3.org/1999/xhtml"/>',
+                      "<title>Art</title>", "<metadata/>", "<style/>", "<unknown/>", '<rect width="9" height="9" requiredExtensions=" "/>',
+                      '<rect x="60" y="70" width="9" height="9" requiredFeatures="any"/>',
+                      '<foreignObject x="60" y="70" width="1" height="1" style="overflow:visible"/>',
+                      '<g requiredExtensions="http://www.w3.org/1999/xhtml"/>'):
+            with self.subTest(first=first):
+                root = self.run_on("vector.svg.crop-to-content@1", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+                                   f'<circle cx="65" cy="75" r="5"/><switch>{first}{fallback}</switch></svg>')
+                self.assertEqual([float(n) for n in root.get("viewBox").split()], [60, 70, 130, 120])
+
+    def test_crop_turns_a_switch_around_the_middle_of_what_shows(self):
+        art = '<rect x="60" y="90" width="100" height="20"/>'
+        hidden = '<rect width="1" height="1" requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/>'
+        for body in (f'<switch>{art}<rect width="200" height="9"/></switch>', f"<switch>{hidden}{art}</switch>", hidden + art):
+            with self.subTest(body=body):
+                root = self.run_on("vector.svg.crop-to-content@1", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+                                   f'<g style="transform-box:fill-box;transform-origin:center;transform:rotate(90deg)">{body}</g></svg>')
+                for got, wanted in zip(map(float, root.get("viewBox").split()), (100, 50, 20, 100)):
+                    self.assertAlmostEqual(got, wanted, places=3)
+
     def test_crop_keeps_the_scale_of_the_drawing(self):
         body = '<rect x="20" y="30" width="100" height="50"/>'
         for root, expected in (
@@ -1018,6 +1119,28 @@ class TestScourAdapter(unittest.TestCase):
             self.assertHolds(text.format(anchor), left, 30, left + 114.5, 54)
         self.assertHolds('<text x="50" y="50" text-anchor="end">\n   some\n   text   \n  </text>', -11.8, 36, 50.6, 53)
         self.assertHolds('<text x="50" y="50">\u65e5\u672c\u8a9e</text>', 50, 36, 99, 53)
+
+    def test_crop_does_not_widen_right_to_left_letters_to_the_other_side(self):
+        # A browser draws these to the right of x = 100, or to the left of it when anchored at the end.
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg"><text x="100" y="50" font-size="20" text-anchor="{}">'
+               '\u0633\u0644\u0627\u0645</text></svg>')
+        for anchor, left, right in ("start", 100, 128), ("end", 72, 100):
+            x, _, width, _ = map(float, adapter._crop_svg(svg.format(anchor), 0)[1].split())
+            self.assertLessEqual(x, left)
+            self.assertGreaterEqual(x + width, right)
+            if anchor == "start":
+                self.assertGreaterEqual(x, left - 10, "nothing is drawn to the left of the start")
+            else:
+                self.assertLessEqual(x + width, right + 10, "nothing is drawn to the right of the end")
+
+    def test_crop_respects_direction_on_a_positioned_span(self):
+        for attr in ('direction="rtl"', 'style="direction:rtl"'):
+            with self.subTest(attr=attr):
+                svg = ('<svg xmlns="http://www.w3.org/2000/svg" font-size="20"><text>'
+                       f'<tspan x="100" y="50" {attr}>\u0633\u0644\u0627\u0645</tspan></text></svg>')
+                x, _, width, _ = map(float, adapter._crop_svg(svg, 0)[1].split())
+                self.assertLessEqual(x, 72)
+                self.assertGreaterEqual(x + width, 100)
 
     def test_crop_reads_the_size_of_text_wherever_it_is_set(self):
         for body in ('<text x="5" y="50" font-size="48">Wide</text>', '<g font-size="48"><text x="5" y="50">Wide</text></g>',
