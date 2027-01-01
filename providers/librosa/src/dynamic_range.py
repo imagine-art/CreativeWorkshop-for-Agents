@@ -42,6 +42,11 @@ def _true_peak_linear(channel):
     return peak
 
 
+def _dr_rms(samples):
+    """RMS as DR meters take it: twice the mean square, so that a sine's RMS equals its peak."""
+    return float(np.sqrt(2.0 * np.mean(samples ** 2)))
+
+
 def _dr_score_channel(channel, block_samples):
     """Pleasurize-style DR score: difference between 2nd-highest block peak and top-20% RMS."""
     n = len(channel)
@@ -50,19 +55,19 @@ def _dr_score_channel(channel, block_samples):
     full_blocks = n // block_samples
     if full_blocks == 0:
         peak = float(np.max(np.abs(channel)))
-        rms = float(np.sqrt(np.mean(channel ** 2)))
+        rms = _dr_rms(channel)
         if peak <= FLOOR_LINEAR or rms <= FLOOR_LINEAR:
             return None
         return float(20.0 * math.log10(peak / rms))
 
     trimmed = channel[:full_blocks * block_samples].reshape(full_blocks, block_samples)
-    block_rms = np.sqrt(np.mean(trimmed ** 2, axis=1))
+    block_rms = np.sqrt(2.0 * np.mean(trimmed ** 2, axis=1))
     block_peaks = np.max(np.abs(trimmed), axis=1)
 
     if n % block_samples:
         # End with a full window so a short remainder is scored on the same scale.
         tail = channel[-block_samples:]
-        block_rms = np.append(block_rms, np.sqrt(np.mean(tail ** 2)))
+        block_rms = np.append(block_rms, _dr_rms(tail))
         block_peaks = np.append(block_peaks, np.max(np.abs(tail)))
 
     active = block_rms > FLOOR_LINEAR
