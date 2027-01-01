@@ -106,10 +106,10 @@ def plan(packets, wanted, safe):
         return nothing
     start = begins[0]
     skip, after = safe[start][0], wanted[-1]
-    stops = [i for i in sorted(safe) if i > start and safe[i][1] <= after]
-    stop = stops[-1] if stops else start
-    if all(p.pts <= after for p in packets):        # the cut runs to the last frame, so copy to the end
-        stop = len(packets)
+    # A join is exclusive. The next keyframe may already be outside the cut,
+    # but no packet copied before it may be shown beyond the last wanted frame.
+    limit = next((i for i, packet in enumerate(packets) if packet.pts > after), len(packets))
+    stop = limit if limit == len(packets) else max((i for i in safe if start < i <= limit), default=start)
     middle = [j for j in range(start, stop) if j not in skip]
     if not middle:
         return nothing

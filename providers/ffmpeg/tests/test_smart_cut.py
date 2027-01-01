@@ -72,9 +72,15 @@ class SmartCutTests(unittest.TestCase):
 
     def test_h264_copies_whole_groups(self):
         source = self.make("a.mp4", *PICTURE, *H264)
-        # frames 15..149: encode 15..29, copy 30..119, encode 120..149
-        result = self.assert_copied(source, 0.5, 5.0, 90, 45)
+        # frames 15..149: encode 15..29, copy 30..149
+        result = self.assert_copied(source, 0.5, 5.0, 120, 15)
         self.assertNotIn("warnings", result["props"])
+
+    def test_a_cut_ending_at_the_next_keyframe_keeps_the_entire_group(self):
+        source = self.make("a.mp4", *PICTURE, *H264)
+        self.assert_copied(source, 1, 2, 30, 0)
+        self.assert_copied(source, 1, 2 - 1 / 30, 0, 29)
+        self.assert_copied(source, 1, 2 + 1 / 30, 30, 1)
 
     def test_cut_to_the_end_copies_to_the_end(self):
         self.assert_copied(self.make("a.mp4", *PICTURE, *H264), 1.5, 0, 120, 15)
@@ -118,7 +124,7 @@ class SmartCutTests(unittest.TestCase):
     def test_rotation_is_kept(self):
         upright = self.make("a.mp4", *PICTURE, *H264)
         source = self.make("turned.mp4", "-display_rotation", "90", "-i", upright, "-c", "copy")
-        result = self.assert_copied(source, 0.5, 5.0, 90, 45)
+        result = self.assert_copied(source, 0.5, 5.0, 120, 15)
         self.assertEqual((result["props"]["width"], result["props"]["height"]), (120, 160))
 
     def test_every_sound_and_subtitle_track_stays_in_step(self):
