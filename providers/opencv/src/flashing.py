@@ -8,6 +8,7 @@ shown, so the picture is measured as if it fills that screen.
 import collections
 import math
 
+import av
 import cv2
 import numpy as np
 
@@ -20,6 +21,7 @@ STEP, DARK = 0.1, 0.8  # smallest change of relative luminance, and how bright t
 RED, SHIFT = 0.8, 0.2  # share of red in a saturated red, and the smallest change of its colour (CIE 1976 u'v')
 FAINT = 0.02           # linear R + G + B below which a colour is too dark to have a hue
 SLACK = 0.01           # seconds: files round the times of their pictures
+MISSING = 0.5          # seconds that may be missing at the end before a video counts as incomplete
 
 LINEAR = np.array([c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in np.arange(256) / 255],
                   np.float32)
@@ -156,6 +158,35 @@ def pictures(path):
         video.release()
 
 
+def _incomplete(path, seen):
+    """Why the file holds more than the `seen` seconds of pictures, or None. A reader ends the same way at a cut as at the end."""
+    try:
+        with av.open(path) as file:
+            video = file.streams.video[0]
+            packets, first, last, end = 0, math.inf, -math.inf, -math.inf
+            for packet in file.demux():
+                if packet.pts is None or not packet.size:
+                    continue
+                at = float(packet.pts * packet.time_base)
+                end = max(end, at + float((packet.duration or 0) * packet.time_base))
+                if packet.stream.index == video.index:
+                    packets += 1
+                    if not packet.is_discard:
+                        first, last = min(first, at), max(last, at)
+            exact = "mp4" in file.format.name            # its index counts every picture; other formats estimate
+            start = (file.start_time or 0) / av.time_base
+            length = file.duration / av.time_base if file.duration else 0
+            if exact and video.frames > packets:
+                return f"only {packets} of its {video.frames} pictures are in the file"
+            if length and end - start < length - max(MISSING, 0.02 * length):
+                return f"it should be {length:.2f} seconds long and ends after {max(0, end - start):.2f}"
+            if last - first > seen + max(MISSING, 0.02 * (last - first)):
+                return f"its pictures could be read only up to {seen:.2f} of {last - first:.2f} seconds"
+    except (av.FFmpegError, IndexError) as exc:
+        return f"reading it stopped with an error ({exc})"
+    return None
+
+
 def analyze(path):
     grid, watches, now, count = None, [], 0.0, 0
     for now, picture in pictures(path):
@@ -175,6 +206,9 @@ def analyze(path):
             watch.see(now, rgb)
     if not count:
         raise ValueError("no picture could be read from this file")
+    problem = _incomplete(path, now)
+    if problem:
+        raise ValueError(f"the video is damaged or incomplete, so it cannot be judged: {problem}")
     intervals = sorted((i for watch in watches for i in watch.intervals), key=lambda i: i["start_seconds"])
     for interval in intervals:
         interval.update({key: round(interval[key], 3) for key in ("start_seconds", "end_seconds")})

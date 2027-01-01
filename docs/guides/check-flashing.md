@@ -24,6 +24,7 @@ down, lower their contrast or make them smaller, and check the new file again. H
 - Fine patterns, film grain and noise are averaged out, because WCAG leaves them out.
 - A clip that repeats, such as a GIF, can also flash where it starts again. Join two copies with
   `video.timeline.concat` and check the result.
+- A video that is damaged or cut off is refused, because nobody can tell what the missing part shows.
 - HDR video is measured as if it were ordinary video.
 
 This is a technical check, not a medical one or a broadcast certificate. It does not look for striped patterns, which

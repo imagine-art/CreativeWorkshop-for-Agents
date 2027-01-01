@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 
+import av
 import cv2
 import numpy as np
 
@@ -125,6 +126,35 @@ class FlashingTests(unittest.TestCase):
                 yield np.full((320, 180, 3), 255 * (n // every % 2), np.uint8)
         self.assertFalse(self.report(flicker(6, 120), fps=60, size=(180, 320))["passes"])
         self.assertTrue(self.report(flicker(6, 60), fps=15, size=(180, 320))["passes"])
+
+    def encode(self, name, frames, faststart=True):
+        """A H.264 file whose index stands at the start, so that it opens after its end is cut off."""
+        path = os.path.join(os.path.dirname(self.path), name)
+        with av.open(path, "w", options={"movflags": "+faststart"} if faststart else {}) as file:
+            stream = file.add_stream("libx264", rate=25, options={"crf": "18", "bf": "2"})
+            stream.width, stream.height, stream.pix_fmt = *SIZE, "yuv420p"
+            for frame in frames:
+                file.mux(stream.encode(av.VideoFrame.from_ndarray(frame, "bgr24")))
+            file.mux(stream.encode())
+        return path
+
+    def test_a_video_that_is_cut_off_is_no_pass(self):
+        random = np.random.default_rng(5)
+
+        def late():
+            for _ in range(50):
+                yield random.integers(0, 40, (SIZE[1], SIZE[0], 3), np.uint8)
+            for n in range(50):
+                yield np.full((SIZE[1], SIZE[0], 3), 255 * (n // 2 % 2), np.uint8)
+        for name, options in (("late.mp4", {}), ("late.mkv", {"faststart": False})):
+            path = self.encode(name, late(), **options)
+            self.assertFalse(flashing.analyze(path)["passes"])
+            with open(path, "rb") as f:
+                data = f.read()
+            with open(path, "wb") as f:
+                f.write(data[:len(data) // 2])
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "incomplete"):
+                flashing.analyze(path)
 
     def test_the_tool_writes_the_report_and_refuses_other_files(self):
         def ask(path):
