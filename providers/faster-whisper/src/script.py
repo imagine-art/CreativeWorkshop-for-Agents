@@ -89,11 +89,17 @@ def line_up(ours, theirs):
     b = np.array([numbers.setdefault(word, len(numbers)) for word in theirs], dtype=np.int32)
     came = np.zeros((n + 1, m + 1), dtype=np.uint8)       # 0: both, 1: only ours, 2: only theirs
     came[0, 1:], came[1:, 0] = 2, 1
-    steps = SKIP * np.arange(m + 1, dtype=np.int64)
+    # Break ties in favour of consecutive exact matches, so a shared ending stays with the words heard before it.
+    # Even the longest run earns fewer extra points than one point of the original score.
+    unit = min(n, m) + 1
+    steps = SKIP * unit * np.arange(m + 1, dtype=np.int64)
     row = steps.copy()
     for i in range(1, n + 1):
-        both = row[:-1] + np.where(b == a[i - 1], SAME, SWAP)
-        best = row + SKIP
+        same = b == a[i - 1]
+        both = row[:-1] + np.where(same, SAME * unit, SWAP * unit)
+        if i > 1:
+            both[1:] += same[1:] & (b[:-1] == a[i - 2]) & (came[i - 1, 1:m] == 0)
+        best = row + SKIP * unit
         came[i, 1:] = both < best[1:]
         best[1:] = np.maximum(best[1:], both)
         row = np.maximum.accumulate(best - steps) + steps

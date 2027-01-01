@@ -461,6 +461,18 @@ class LiningUp(unittest.TestCase):
         self.assertAlmostEqual(self.start(placed, "天"), 1.0)
         self.assertEqual(missing, [])
 
+    def test_the_same_ending_stays_with_the_words_that_were_said(self):
+        first, second = "Open the door.", "Close the door."
+        for gap in (" ", "\n"):
+            for said, other in ((first, second), (second, first)):
+                with self.subTest(gap=gap, said=said):
+                    heard = self.heard(said.lower().rstrip("."))
+                    placed, missing = self.place(first + gap + second, heard)
+                    flat = [word for line in placed for word in line]
+                    self.assertEqual("".join(w[0] for w in flat).strip(), said)
+                    self.assertEqual(missing, [other])
+                    self.assertEqual([(w[1], w[2]) for w in flat], [(w[1], w[2]) for w in heard])
+
     def test_sentences_without_spaces_between_them_are_told_apart(self):
         first, second, third = "今天天气很好。", "我们一起去公园。", "晚上回家吃饭。"
         heard = [(first, 0, 2, .9), (third, 3, 5, .9)]
