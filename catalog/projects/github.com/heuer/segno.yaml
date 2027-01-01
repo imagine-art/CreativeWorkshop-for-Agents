@@ -16,7 +16,9 @@ activity:
   latest_release: 1.6.6
   archived: false
 status: integrated
-could_add:
+selected_for:
 - design.code.qr
+- design.code.qr-batch
+- design.code.qr-branded
 notes: 'vector-design-font: Best pure-Python QR (Micro QR, artistic QR); bwip-js already covers QR and
   barcodes.'

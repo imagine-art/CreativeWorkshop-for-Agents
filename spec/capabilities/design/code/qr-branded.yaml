@@ -1,0 +1,21 @@
+capability: design.code.qr-branded
+version: 1.0.0
+title: Make a QR code in your brand's style
+summary: Make a styled QR code with your logo, brand colours and rounded dots, and check that it still scans.
+inputs:
+  text: { type: Text, primary: true, description: "the link or text that the code holds" }
+  logo: { type: Any, optional: true, description: "your logo as SVG, PNG, JPG or WebP, for the middle of the code; empty edges are cut off" }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  dots: { type: string, enum: [square, rounded, round], default: rounded, description: "shape of the small squares; rounded joins the ones that touch" }
+  corners: { type: string, enum: [square, rounded, round], default: square, description: "shape of the three large marks in the corners; every scanner reads square ones, simple ones often miss rounded ones, and more miss round ones" }
+  dark: { type: string, default: "#000000", description: "colour of the dots; it must be darker than the background" }
+  dark_end: { type: string, default: "", description: "a second colour that the dots fade to, from top left to bottom right; empty for one colour" }
+  corner_color: { type: string, default: "", description: "colour of the corner marks; empty takes that of the dots" }
+  light: { type: string, default: "#ffffff", description: "colour of the background, or transparent for a light page" }
+  logo_size: { type: number, minimum: 5, maximum: 50, default: 22, description: "longer side of the logo as a percentage of the code's width" }
+  error_correction: { type: string, enum: [L, M, Q, H], default: H, description: "how much may be dirty or covered: L 7%, M 15%, Q 25%, H 30%" }
+  border: { type: integer, minimum: 0, maximum: 20, default: 4, description: "empty edge in small squares; phones need about 4" }
+  scale: { type: integer, minimum: 1, maximum: 100, default: 16, description: "pixels per small square; the drawing stays sharp at any size" }
+deterministic: true

@@ -1,7 +1,7 @@
 machine: segno
 kind: provider
 implements: provider-protocol@1
-summary: Pure-Python QR code generator (Segno) with zero runtime dependencies.
+summary: QR codes from Segno, plain, from a list, or in the style of a brand and read back with ZXing.
 
 upstream:
   repo: https://github.com/heuer/segno
@@ -9,6 +9,13 @@ upstream:
   version: "1.6.6"
   license: BSD-3-Clause
   forms: [library, cli]
+  also:
+    - repo: https://github.com/linebender/resvg
+      version: "0.51.0"
+      license: Apache-2.0
+    - repo: https://github.com/zxing-cpp/zxing-cpp
+      version: "3.2.3"
+      license: Apache-2.0
 integration: library
 
 runtime:
@@ -16,14 +23,41 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none
+  binary:
+    darwin-arm64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-macos-aarch64.zip
+      sha256: 2da57806865b63375a14de0c85efcedbe2a442c3e81038fdf4dd1bd663c839b8
+      extract: usvg
+      executable: usvg
+    darwin-x86_64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-macos-x86_64.zip
+      sha256: a311ab82312d12409e20081492ca0ec1359775454097ccaacaa81e2c5bf05cde
+      extract: usvg
+      executable: usvg
+    linux-x86_64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-linux-x86_64.tar.gz
+      sha256: 8a0e61fb109b12c0599630b2ae1e8f64ec6236aabb66a9829cc38a48458bf30f
+      extract: usvg
+      executable: usvg
+    linux-arm64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-linux-aarch64.tar.gz
+      sha256: 30208324e6bebf0a500eb8b72ae9cb01255471fff94e9e3415689cc042007de2
+      extract: usvg
+      executable: usvg
+    windows-x86_64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-win-x86_64.zip
+      sha256: 36ab5b8df538d606002cb753f43f20012237601188e9cbd5505a5b7e136bbdea
+      extract: usvg.exe
+      executable: usvg.exe
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - design.code.qr@1
   - design.code.qr-batch@1
+  - design.code.qr-branded@1
 
-version: 0.2.3
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -40,7 +40,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |  |  | [harfbuzz](https://github.com/harfbuzz/harfbuzz) 0.57.0 | MIT | `font.render.text`<br>`font.shape.measure`<br>`font.shape.text` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.chart.map` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.comic.page` |
-| <img src="https://github.com/heuer.png?size=80" width="40" height="40" alt=""> | [heuer](https://github.com/heuer) | [segno](https://github.com/heuer/segno) 1.6.6 | BSD-3-Clause | `design.code.qr`<br>`design.code.qr-batch` |
+| <img src="https://github.com/heuer.png?size=80" width="40" height="40" alt=""> | [heuer](https://github.com/heuer) | [segno](https://github.com/heuer/segno) 1.6.6 | BSD-3-Clause | `design.code.qr`<br>`design.code.qr-batch`<br>`design.code.qr-branded` |
 | <img src="https://github.com/hexgrad.png?size=80" width="40" height="40" alt=""> | [hexgrad](https://github.com/hexgrad) | [kokoro](https://github.com/hexgrad/kokoro) 1.0 | Apache-2.0 | `audio.generate.speech` |
 | <img src="https://github.com/hMatoba.png?size=80" width="40" height="40" alt=""> | [hMatoba](https://github.com/hMatoba) | [Piexif](https://github.com/hMatoba/Piexif) 1.1.3 | MIT | `media.metadata.read`<br>`media.metadata.strip`<br>`media.metadata.write` |
 | <img src="https://github.com/huggingface.png?size=80" width="40" height="40" alt=""> | [huggingface](https://github.com/huggingface) | [transformers](https://github.com/huggingface/transformers) 5.27.1 | Apache-2.0 | `image.analyze.depth` |
@@ -57,6 +57,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `video.generate.travel-map` |
 |  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `vector.convert.mesh`<br>`vector.convert.shadow-sculpture` |
 |  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `vector.render.raster`<br>`vector.svg.normalize`<br>`vector.text.to-path` |
+|  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `design.code.qr`<br>`design.code.qr-batch`<br>`design.code.qr-branded` |
 |  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `design.comic.page` |
 | <img src="https://github.com/Lymphatus.png?size=80" width="40" height="40" alt=""> | [Lymphatus](https://github.com/Lymphatus) | [caesium-clt](https://github.com/Lymphatus/caesium-clt) 1.5.0 | Apache-2.0 | `image.animated.optimize`<br>`image.compress.lossy`<br>`image.compress.optimize` |
 | <img src="https://github.com/MangoLion.png?size=80" width="40" height="40" alt=""> | [MangoLion](https://github.com/MangoLion) | [stretchystudio](https://github.com/MangoLion/stretchystudio) 24a83a2 | MIT | `animation.rig-2d.from-layers` |
@@ -116,4 +117,5 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 | <img src="https://github.com/WhyNotHugo.png?size=80" width="40" height="40" alt=""> | [WhyNotHugo](https://github.com/WhyNotHugo) | [python-barcode](https://github.com/WhyNotHugo/python-barcode) 0.16.1 | MIT | `design.code.barcode` |
 | <img src="https://github.com/xhtml2pdf.png?size=80" width="40" height="40" alt=""> | [xhtml2pdf](https://github.com/xhtml2pdf) | [xhtml2pdf](https://github.com/xhtml2pdf/xhtml2pdf) 0.2.29 | Apache-2.0 | `document.convert.html-to-pdf` |
 | <img src="https://github.com/zeux.png?size=80" width="40" height="40" alt=""> | [zeux](https://github.com/zeux) | [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 | MIT | `3d.format.compress`<br>`3d.format.optimize` |
-| <img src="https://github.com/zxing-cpp.png?size=80" width="40" height="40" alt=""> | [zxing-cpp](https://github.com/zxing-cpp) | [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) 3.2.3 | Apache-2.0 | `image.analyze.codes` |
+| <img src="https://github.com/zxing-cpp.png?size=80" width="40" height="40" alt=""> | [zxing-cpp](https://github.com/zxing-cpp) | [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) 3.2.3 | Apache-2.0 | `design.code.qr`<br>`design.code.qr-batch`<br>`design.code.qr-branded` |
+|  |  | [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) 3.2.3 | Apache-2.0 | `image.analyze.codes` |

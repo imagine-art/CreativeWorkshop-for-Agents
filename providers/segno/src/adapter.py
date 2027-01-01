@@ -47,10 +47,20 @@ def generate_qr_batch(inp, s, out_dir):
     return batch.write(_read_text(inp), s, out_dir)
 
 
+def generate_branded_qr(inputs, s, out_dir):
+    import branded      # it needs more than a plain code does, so load it only here
+    text = _read_text(inputs["text"]["path"]).replace("\r\n", "\n").strip()
+    if not text:
+        raise ValueError("QR code text input is empty")
+    return branded.write(text, (inputs.get("logo") or {}).get("path"), s, out_dir)
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap == "design.code.qr-batch":
         return {"outputs": generate_qr_batch(params["inputs"]["list"]["path"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "design.code.qr-branded":
+        return {"outputs": generate_branded_qr(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap != "design.code.qr":
         raise LookupError(cap)
     return {"outputs": generate_qr(params["inputs"]["text"]["path"],
@@ -59,7 +69,7 @@ def invoke(params):
 
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": getattr(segno, "__version__", "1.6.6"),
-            "bindings": ["design.code.qr@1", "design.code.qr-batch@1"]}
+            "bindings": ["design.code.qr@1", "design.code.qr-batch@1", "design.code.qr-branded@1"]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}
@@ -86,7 +96,7 @@ def main():
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"segno does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check the text and the colours")
+            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check the text, the logo and the colours")
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 

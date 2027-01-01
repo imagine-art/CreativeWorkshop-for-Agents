@@ -15,7 +15,5 @@ activity:
   latest_release: v1.9.2
   archived: false
 status: triaged
-could_add:
-- design.code.qr-branded
-notes: 'vector-design-font: Styled QR (dot shapes, logo, gradients); candidate for a later design.code.qr-branded.'
+notes: 'vector-design-font: Styled QR (dot shapes, logo, gradients), covered by design.code.qr-branded without a browser.'
 risks: Browser-first; needs jsdom/canvas in Node.
