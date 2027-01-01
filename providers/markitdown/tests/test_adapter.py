@@ -173,7 +173,16 @@ class TestMarkitdownAdapter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "column"):
             self.convert(path, "json")
 
-    def test_header_only_table_exports_no_json_rows(self):
+    def test_links_in_a_sheet_keep_their_addresses(self):
+        path = os.path.join(self.tmp.name, "links.xlsx")
+        wb = openpyxl.Workbook()
+        wb.active.append(["Name", "Site"])
+        wb.active.append(["Sara", "home [new]"])
+        wb.active["B2"].hyperlink = "https://example.com/a (1)"
+        wb.save(path)
+        self.assertIn("| Sara | [home \\[new\\]](https://example.com/a%20%281%29) |", adapter._extract_markdown(path))
+
+
         path = os.path.join(self.tmp.name, "header.csv")
         with open(path, "w", encoding="utf-8") as f:
             f.write("a,b\n")
