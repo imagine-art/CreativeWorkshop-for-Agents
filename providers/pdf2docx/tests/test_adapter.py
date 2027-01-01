@@ -84,6 +84,111 @@ class Pdf2DocxTests(unittest.TestCase):
                     paragraphs = [p.text.strip() for p in self.convert(self.report(angle, rotation)).paragraphs]
                     self.assertEqual([p for p in paragraphs if p], LINES)
 
+    def test_keeps_tables_links_and_notes_on_turned_pages(self):
+        cells = [["Item", "Qty", "Price"], ["Apples", "2", "1,200.50"], ["Pears", "7", "3.00"], ["Plums", "10", "4.50"]]
+        sheet = fitz.open()
+        page = sheet.new_page(width=700, height=450)
+        page.insert_text((50, 40), "Quarterly report", fontsize=18)
+        page.insert_text((50, 80), "A wide page, drawn sideways on tall paper and turned for the reader.")
+        for i, row in enumerate(cells):
+            for text, left, right in zip(row, (50, 200, 260), (200, 260, 350)):
+                page.draw_rect(fitz.Rect(left, 130 + 24 * i, right, 154 + 24 * i))
+                page.insert_text((left + 4, 146 + 24 * i), text, fontsize=10)
+        page.insert_text((50, 300), "Read more on the website")
+
+        def report(rotation, offset, cropped):
+            def draw(pdf):
+                turned = pdf.new_page(width=450 if rotation % 180 else 700, height=700 if rotation % 180 else 450)
+                turned.show_pdf_page(turned.rect, sheet, 0, rotate=rotation)
+                turned.set_rotation(rotation)
+                back = turned.derotation_matrix
+                turned.insert_link({"kind": fitz.LINK_URI, "uri": "https://example.com",
+                                    "from": fitz.Rect(48, 288, 200, 304) * back})
+                turned.add_highlight_annot(fitz.Rect(50, 24, 180, 44) * back)
+                if cropped:
+                    turned.set_cropbox(fitz.Rect(20, 10, 690, 440) * back)
+                if offset:      # pages cut out of a larger sheet do not start at 0
+                    wide, high = turned.mediabox.width, turned.mediabox.height
+                    for note in turned.annot_xrefs():
+                        if rect := pdf.xref_get_key(note[0], "Rect")[1]:
+                            x0, y0, x1, y1 = (float(side) for side in rect.strip("[]").split())
+                            pdf.xref_set_key(note[0], "Rect", f"[{x0 + 100} {y0 - 50} {x1 + 100} {y1 - 50}]")
+                    turned.set_contents(turned.get_contents()[0])
+                    pdf.update_stream(turned.get_contents()[0], b"q 1 0 0 1 100 -50 cm " + turned.read_contents() + b" Q")
+                    pdf.xref_set_key(turned.xref, "MediaBox", f"[100 -50 {100 + wide} {high - 50}]")
+            return draw
+
+        for rotation in (0, 90, 180, 270):
+            for offset, cropped in ((False, False), (True, False), (False, True)):
+                with self.subTest(rotation=rotation, offset=offset, cropped=cropped):
+                    document = self.convert(report(rotation, offset, cropped))
+                    self.assertEqual([[[cell.text.strip() for cell in row.cells] for row in table.rows]
+                                      for table in document.tables], [cells])
+                    text = " ".join(" ".join(p.text.split()) for p in document.paragraphs).strip()
+                    self.assertEqual(" ".join(text.split()), "Quarterly report A wide page, drawn sideways on tall paper "
+                                     "and turned for the reader. Read more on the website")
+                    self.assertIn("https://example.com", [r.target_ref for r in document.part.rels.values() if r.is_external])
+                    self.assertEqual(document.sections[0].page_width.pt, 670 if cropped else 700)
+
+    def test_turned_pages_look_the_same_once_they_are_laid_flat(self):
+        """Also with a unit of their own, and with fills that are placed on the page instead of in the drawing."""
+        content = (b"q 20 20 60 60 re W n /Direct sh Q /Pattern cs /Shade scn 100 20 80 60 re f "
+                   b"/Tiles scn 200 20 80 60 re f /Inline scn 20 110 260 70 re f")
+        shading = "/ShadingType 2/ColorSpace/DeviceRGB/Coords[%s]/Extend[true true]" \
+                  "/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>"
+        for rotation in (0, 90, 180, 270):
+            for unit in (1, 2):
+                with self.subTest(rotation=rotation, unit=unit), fitz.open() as doc:
+                    for _ in range(2):          # the second page shares the fills and is not turned
+                        doc.new_page(width=300, height=200)
+                    shared = doc.get_new_xref()
+                    doc.update_object(shared, "<</PatternType 2/Matrix[.5 0 0 1 60 0]/Shading<<%s>>>>" % (shading % "80 0 240 0"))
+                    tiles = doc.get_new_xref()
+                    doc.update_object(tiles, "<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 20 10]/XStep 20/YStep 10"
+                                             "/Resources<<>>/Matrix[1 .2 0 1 3 4]>>")
+                    doc.update_stream(tiles, b"0 .6 0 rg 0 0 9 4 re f 1 .5 0 rg 9 4 8 6 re f")
+                    resources = doc.get_new_xref()
+                    doc.update_object(resources, "<</Shading<</Direct<<%s>>>>/Pattern<</Shade %d 0 R/Tiles %d 0 R/Inline"
+                                      "<</PatternType 2/Shading<<%s>>>>>>>>" % (shading % "20 0 80 0", shared, tiles,
+                                                                              shading % "20 0 280 60"))
+                    for page in doc:
+                        contents = doc.get_new_xref()
+                        doc.update_object(contents, "<<>>")
+                        doc.update_stream(contents, content)
+                        page.set_contents(contents)
+                        doc.xref_set_key(page.xref, "Resources", f"{resources} 0 R")
+                        doc.xref_set_key(page.xref, "UserUnit", str(unit))
+                    doc[0].set_rotation(rotation)
+                    doc = fitz.open("pdf", doc.tobytes())
+                    before = [page.get_pixmap() for page in doc]
+                    adapter._lay_flat(doc, range(2))
+                    self.assertEqual(doc[0].rotation, 0)
+                    after = [page.get_pixmap() for page in fitz.open("pdf", doc.tobytes())]
+                    for old, new in zip(before, after):
+                        self.assertEqual((old.width, old.height), (new.width, new.height))
+                        far = sum(abs(a - b) > 40 for a, b in zip(old.samples, new.samples))
+                        self.assertLess(far, 0.01 * len(old.samples))
+
+    def test_keeps_links_written_inside_the_list_of_a_turned_page(self):
+        for rotation in (0, 90, 180, 270):
+            for words in (True, False):
+                with self.subTest(rotation=rotation, words=words):
+                    def draw(pdf):
+                        page = pdf.new_page(width=400, height=500)
+                        page.set_rotation(rotation)
+                        spot = fitz.Rect(60, 80, 200, 110) * page.derotation_matrix
+                        if words:
+                            page.insert_text(fitz.Point(64, 100) * page.derotation_matrix, "Workshop", rotate=rotation)
+                        page.draw_rect(fitz.Rect(60, 200, 200, 300) * page.derotation_matrix, fill=(1, 0, 0))
+                        rect = (spot.x0, 500 - spot.y1, spot.x1, 500 - spot.y0)
+                        pdf.xref_set_key(page.xref, "Annots", "[<</Type/Annot/Subtype/Link/Rect[%g %g %g %g]"
+                                         "/A<</S/URI/URI(https://example.com)>>>>]" % rect)
+                    document = self.convert(draw)
+                    text = "".join(p.text for p in document.paragraphs).strip()
+                    self.assertEqual(text, "Workshop" if words else "")
+                    targets = [r.target_ref for r in document.part.rels.values() if r.is_external]
+                    self.assertEqual(targets, ["https://example.com"] if words else [])
+
     def test_keeps_table_headings_that_read_downwards(self):
         def draw(pdf):
             page = pdf.new_page()
