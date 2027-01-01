@@ -1,0 +1,20 @@
+source: github.com/matplotlib/matplotlib
+name: matplotlib
+discovered: '2026-12-30'
+via:
+- contributor
+language: Python
+license: PSF-2.0
+forms:
+- library
+integration: library
+install: pip install matplotlib
+activity:
+  stars: 23606
+  last_push: '2026-12-30'
+  latest_release: 3.11.2
+  archived: false
+status: integrated
+selected_for:
+- design.chart.from-table
+notes: 'design: The standard Python library for charts. Works offline and writes vector drawings.'

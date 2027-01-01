@@ -9,20 +9,18 @@ forms:
 - cli
 - library
 integration: cli
-install: pip install ocrmypdf (+ tesseract, ghostscript)
+install: pip install ocrmypdf pikepdf[pdfa] pypdfium2
 activity:
   stars: 35579
   last_push: '2026-12-17'
-  latest_release: v17.15.1
+  latest_release: v17.16.0
   archived: false
-status: triaged
+status: integrated
 selected_for:
-- document.ocr.searchable-pdf
-- document.pdf.compress
 - document.pdf.to-pdfa
 could_add:
 - document.ocr.text
 notes: 'document-media-color: Reference tool for searchable PDFs; its optimiser and PDF/A output also
   cover compress and archiving.'
-risks: 'Requires Ghostscript (AGPL-3.0) as an external program: keep it a separate process. JBIG2 needs
-  jbig2enc installed separately.'
+risks: 'General OCR and Ghostscript conversion may need external binaries. This provider only
+  binds strict internal PDF/A-2b conversion with no OCR or Ghostscript; incompatible inputs are refused.'

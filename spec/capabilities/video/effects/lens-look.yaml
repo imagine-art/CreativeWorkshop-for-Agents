@@ -1,0 +1,14 @@
+capability: video.effects.lens-look
+version: 1.0.0
+summary: Give a video the look of a real camera lens, such as anamorphic, vintage or wide-angle, with bent edges, soft and darker corners, slight color fringes and flares around bright lights.
+inputs:
+  video: { type: Video, primary: true, description: "a video that looks too clean, or shots that should look filmed with the same lens" }
+outputs:
+  video: { type: Video, primary: true, description: "the same length, size, frame rate and sound, as MP4" }
+settings:
+  lens:        { type: string, enum: [anamorphic, vintage, wide, modern], default: anamorphic, description: "anamorphic adds long flares across the picture, vintage is soft with a warm glow around lights, wide bends straight lines the most, modern is only slightly different from no lens" }
+  strength:    { type: number, minimum: 0, maximum: 2, default: 1, description: "how much of the whole look: 0 leaves the picture as it is, 2 doubles it" }
+  bend:        { type: number, minimum: 0, maximum: 2, default: 1, description: "how much straight lines bend, as a multiple of the lens's own amount; 0 keeps them straight" }
+  flares:      { type: number, minimum: 0, maximum: 2, default: 1, description: "how strong the flares around bright lights are, as a multiple of the lens's own amount; 0 turns them off" }
+  flare_color: { type: string, default: "", description: "six hex digits such as #4D8DFF; empty uses the lens's own color" }
+deterministic: true

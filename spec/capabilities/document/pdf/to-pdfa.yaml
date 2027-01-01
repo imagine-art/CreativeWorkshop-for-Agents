@@ -1,0 +1,10 @@
+capability: document.pdf.to-pdfa
+version: 1.0.0
+summary: Convert a compatible PDF to validated PDF/A-2b for long-term archiving without adding OCR or rasterizing text; refuse a conversion that cannot be confirmed.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings: {}
+# Archival metadata and conversion identifiers can contain the current time.
+deterministic: false

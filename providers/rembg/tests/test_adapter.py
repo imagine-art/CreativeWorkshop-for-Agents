@@ -140,7 +140,9 @@ class TestRembgAdapter(unittest.TestCase):
                     self.assertNotIn("icc_profile", out.info)
                     for value, expected in zip(out.convert("RGB").getpixel((out.width // 2, out.height // 2)), (20, 40, 140)):
                         self.assertAlmostEqual(value, expected, delta=8)
-        self.assertEqual(self.opened("geometry.crop-to-subject", self.photo("float.tif", "F")).mode, "L")
+        # Pillow's own conversion to floats keeps 0 to 255, but 1 is white: such a picture is refused, not clipped.
+        with self.assertRaisesRegex(ValueError, "0 is black"):
+            self.opened("geometry.crop-to-subject", self.photo("float.tif", "F"))
 
     def test_cmyk_and_16_bit_inputs(self):
         cmyk, gray = os.path.join(self.tmp.name, "print.jpg"), os.path.join(self.tmp.name, "gray16.png")
@@ -155,6 +157,64 @@ class TestRembgAdapter(unittest.TestCase):
                         self.assertEqual(out.getpixel((32, 32))[:3], (78, 78, 78))
                     else:
                         self.assertEqual(out.mode, "RGB")
+
+    def test_animations_and_pages_are_refused_before_writing(self):
+        frames = [Image.new("RGB", (64, 64), c) for c in ("red", "blue", "green")]
+        for ext in ("gif", "webp", "png", "tiff", "mpo"):
+            path = os.path.join(self.tmp.name, f"moving.{ext}")
+            frames[0].save(path, save_all=True, append_images=frames[1:], duration=100)
+            for cap in ("image.background.remove@1", "image.segment.subject@1", "image.geometry.crop-to-subject@1"):
+                with self.subTest(ext=ext, cap=cap):
+                    out_dir = os.path.join(self.tmp.name, f"out-{ext}-{cap[:-2]}")
+                    os.makedirs(out_dir)
+                    with self.assertRaisesRegex(ValueError, "single-frame"):
+                        adapter.invoke({"capability": cap, "inputs": {"image": {"path": path, "format": ext}},
+                                        "settings": {}, "output_dir": out_dir})
+                    self.assertEqual(os.listdir(out_dir), [])
+
+    def test_a_phone_photo_with_a_small_preview_is_still_read(self):
+        path = os.path.join(self.tmp.name, "phone.jpg")
+        with Image.open(self.img) as im:
+            im.convert("RGB").save(path, "MPO", save_all=True, append_images=[Image.new("RGB", (16, 16), "red")])
+        with Image.open(path) as photo:
+            self.assertEqual((photo.format, photo.n_frames), ("MPO", 2))
+        out_dir = os.path.join(self.tmp.name, "out-phone")
+        os.makedirs(out_dir)
+        cut = adapter.invoke({"capability": "image.background.remove@1", "inputs": {"image": {"path": path, "format": "jpg"}},
+                              "settings": {}, "output_dir": out_dir})["outputs"]["image"]
+        self.assertEqual((cut["props"]["width"], cut["props"]["height"]), (160, 160))
+
+    def test_32_bit_grays_keep_their_brightness(self):
+        def run(cap, path):
+            res = adapter.invoke({"capability": cap, "inputs": {"image": {"path": path}}, "output_dir": self.tmp.name})
+            with Image.open(res["outputs"]["image"]["path"]) as out:
+                out.load()
+                return out
+
+        same = os.path.join(self.tmp.name, "gray16.png")
+        Image.new("I;16", (64, 64), 32768).save(same)
+        mask = run("image.background.remove@1", same).getchannel("A")
+        for mode, value in (("I", 32768), ("F", 0.5)):
+            with self.subTest(mode=mode):
+                path = os.path.join(self.tmp.name, "deep.tif")
+                Image.new(mode, (64, 64), value).save(path)
+                cut = run("image.background.remove@1", path)
+                self.assertEqual(cut.getpixel((32, 32))[:3], (128, 128, 128))
+                self.assertEqual(list(cut.getchannel("A").get_flattened_data()), list(mask.get_flattened_data()))
+                crop = run("image.geometry.crop-to-subject@1", path)     # keeps 16 bits, as for a 16-bit picture
+                self.assertTrue(crop.mode.startswith("I"))
+                self.assertAlmostEqual(crop.getpixel((crop.width // 2, crop.height // 2)), 32768, delta=1)
+
+    def test_32_bit_values_without_a_known_brightness_are_refused(self):
+        for mode, value, note in (("I", 70000, "0 to 65535"), ("I", -1, "0 to 65535"),
+                                  ("F", 255.0, "0 is black"), ("F", float("nan"), "0 is black")):
+            for cap in ("image.background.remove@1", "image.geometry.crop-to-subject@1"):
+                with self.subTest(mode=mode, value=value, cap=cap):
+                    path = os.path.join(self.tmp.name, "deep.tif")
+                    Image.new(mode, (64, 64), value).save(path)
+                    with self.assertRaisesRegex(ValueError, note):
+                        adapter.invoke({"capability": cap, "inputs": {"image": {"path": path}},
+                                        "output_dir": self.tmp.name})
 
 
 if __name__ == "__main__":

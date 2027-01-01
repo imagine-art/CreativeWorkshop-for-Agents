@@ -1,0 +1,14 @@
+capability: audio.analyze.dynamic-range
+version: 1.0.0
+summary: Measure an audio recording's dynamic range, crest factor, loudness spread, and over-compression warnings for mixing and mastering.
+inputs:
+  audio: { type: Audio, primary: true, description: "an audio recording to measure" }
+outputs:
+  report: { type: Data, primary: true, description: "JSON report with peak, RMS, crest factor, DR score, short-term loudness spread, per-channel metrics, and warnings" }
+settings:
+  window_sec: { type: number, minimum: 0.1, maximum: 10.0, default: 3.0, description: "analysis block length in seconds for short-term RMS and DR scoring (3.0 s is the standard DR meter window)" }
+  hop_sec: { type: number, minimum: 0.05, maximum: 5.0, default: 1.0, description: "step size in seconds between consecutive analysis windows" }
+  gate_db: { type: number, minimum: -120.0, maximum: -10.0, default: -70.0, description: "silence gate in dBFS; windows quieter than this are excluded from dynamic spread calculations" }
+  include_timeline: { type: boolean, default: false, description: "include per-window time, peak_dbfs, rms_dbfs, and crest_db entries in the JSON report" }
+  per_channel: { type: boolean, default: true, description: "include individual channel metrics when the recording has more than one channel" }
+deterministic: true

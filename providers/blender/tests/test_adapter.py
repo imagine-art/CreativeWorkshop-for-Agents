@@ -26,6 +26,9 @@ CUBE = os.path.join(HERE, "..", "..", "..", "conformance", "fixtures", "mesh", "
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
 
+sys.path.insert(0, HERE)
+from test_remesh import RemeshTests  # noqa: E402,F401
+
 SIZE = 96
 SETTINGS = {"view": "front", "width": SIZE, "height": SIZE, "background": "transparent", "shadow": False, "up": "auto"}
 CORNERS = np.array([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
@@ -81,6 +84,13 @@ class RenderTests(unittest.TestCase):
         if material:
             model["materials"] = [{"doubleSided": True, **material}]
         return self.save(name, json.dumps(model))
+
+    def glb(self, doc, name="model.glb"):
+        """A binary glTF holding only a JSON chunk, enough to check what files it points to."""
+        data = json.dumps(doc).encode()
+        data += b" " * (-len(data) % 4)
+        chunk = struct.pack("<I", len(data)) + b"JSON" + data
+        return self.save(name, struct.pack("<4sII", b"glTF", 2, 12 + len(chunk)) + chunk)
 
     def draw(self, path, **settings):
         out = tempfile.mkdtemp(dir=self.tmp)
@@ -197,6 +207,30 @@ class RenderTests(unittest.TestCase):
         for data in ("gone.png", "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nbroken").decode()):
             path = self.wall(material=skin, uvs=uvs, images=[{"uri": data, "name": "gone"}], textures=[{"source": 0}])
             self.assertIn("gone", self.refuse(path, "model.missing-files"))
+
+    def test_only_files_inside_the_folder_are_allowed(self):
+        base = self.tmp
+        for ref in ("tex.png", "textures/wood.png", "./a.png", "data:image/png;base64,AAAA"):
+            self.assertTrue(adapter._within(base, ref), ref)
+        for ref in ("/etc/hostname", "../secret.png", "../../x.png", "..\\secret.png", "C:\\x.png",
+                    "\\\\host\\share\\x.png", "file:///etc/hostname", "http://host/x.png", "a/../../x.png", "%2e%2e/x.png"):
+            self.assertFalse(adapter._within(base, ref), ref)
+
+    def test_a_model_may_not_pull_in_a_file_from_outside_its_folder(self):
+        # A texture path that is absolute or climbs out of the folder would draw that file into the picture.
+        skin = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
+        uvs = np.zeros((6, 2))
+        for where in ("/etc/hostname.png", "../secret.png", "..\\secret.png", "file:///etc/hostname"):
+            with self.subTest(kind="gltf", where=where):
+                path = self.wall(name="leak.gltf", material=skin, uvs=uvs, images=[{"uri": where}], textures=[{"source": 0}])
+                self.assertIn("outside", self.refuse(path, "model.outside-files"))
+        doc = {"asset": {"version": "2.0"}, "images": [{"uri": "/etc/hostname.png"}]}
+        self.assertIn("outside", self.refuse(self.glb(doc), "model.outside-files"))
+        for where in ("/etc/hostname.png", "../secret.png"):
+            with self.subTest(kind="obj", where=where):
+                self.save("leak.mtl", f"newmtl skin\nKd 1 1 1\nmap_Kd {where}\n")
+                path = self.obj(box((0, 0, 0), (1, 1, 1)), name="leak.obj", head="mtllib leak.mtl\nusemtl skin\n")
+                self.refuse(path, "model.outside-files")
 
     def test_light_and_cameras_in_the_file_change_nothing(self):
         lamp = {"extensions": {"KHR_lights_punctual": {"lights": [{"type": "point", "intensity": 90000, "color": [1, 0, 0]}]}},

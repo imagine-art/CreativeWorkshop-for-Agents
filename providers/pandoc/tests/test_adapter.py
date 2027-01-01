@@ -69,6 +69,23 @@ class PandocTests(unittest.TestCase):
                     self.assertEqual(convert(source, os.path.join(home, "out"), os.path.join(home, "src", "adapter.py")),
                                      convert(SAMPLE_MD, os.path.join(self.tmp, "out"), ADAPTER))
 
+    def test_markdown_of_a_web_page_leaves_out_browser_settings(self):
+        source = os.path.join(self.tmp, "page.html")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write('<html><head><meta name="viewport" content="width=device-width"><meta name="generator" content="x">'
+                    '<meta name="Generator" content="Word"><meta name="VIEWPORT" content="scale=1">'
+                    '<meta name="author" content="Sara"><title>My page</title></head><body><p>Text</p></body></html>')
+        made = self.call({"method": "invoke", "params": {
+            "capability": "document.convert.markup@1", "settings": {"format": "md"},
+            "inputs": {"document": {"path": source, "format": "html"}}, "output_dir": self.tmp,
+        }})[0]["result"]["outputs"]["document"]
+        with open(made["path"], encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("title: My page", text)
+        self.assertIn("author: Sara", text)
+        self.assertNotIn("viewport", text.lower())
+        self.assertNotIn("generator", text.lower())
+
     def test_html_uses_the_title_of_the_document(self):
         for front, title in (("---\ntitle: Annual report\n---\n\n", "Annual report"), ("", "Document")):
             source = os.path.join(self.tmp, "report.md")
@@ -393,6 +410,50 @@ class PandocTests(unittest.TestCase):
         self.assertNotIn("dir=", self.markdown_to(text))
         self.assertNotIn("<w:bidi", self.markdown_to(text, "docx"))
 
+    def page(self, head, text, encoding):
+        """The HTML that a page saved in an older encoding becomes."""
+        path = os.path.join(self.tmp, "page.html")
+        with open(path, "wb") as f:
+            f.write(f"{head}<p>{text}</p>".encode(encoding))
+        return self.text(path, "html")
+
+    def test_web_pages_are_read_in_the_encoding_they_name(self):
+        for name, encoding, text in (
+            ("windows-1251", "cp1251", "\u041f\u0440\u0438\u0432\u0435\u0442"),
+            ("KOI8-R", "koi8-r", "\u041f\u0440\u0438\u0432\u0435\u0442"),
+            ("iso-8859-2", "iso-8859-2", "\u0141\u00f3d\u017a"),
+            ("windows-1256", "cp1256", "\u0645\u0631\u062d\u0628\u0627"),
+            ("iso-8859-8-i", "iso-8859-8", "\u05e9\u05dc\u05d5\u05dd"),
+            ("windows-874", "cp874", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35"),
+            ("Shift_JIS", "cp932", "\u65e5\u672c\u8a9e \u2460"),
+            ("x-sjis", "cp932", "\u65e5\u672c\u8a9e"),
+            ("Big5", "cp950", "\u5b8f\u7881"),
+            ("ISO-2022-JP", "iso2022_jp", "\u65e5\u672c\u8a9e"),
+            ("tis-620", "cp874", "\u201c\u0e44\u0e17\u0e22\u201d"),
+            ("gb2312", "gbk", "\u4e2d\u6587 \u9555"),
+            ("euc-kr", "cp949", "\ud55c\uad6d\uc5b4 \ub620"),
+            ("iso-8859-1", "cp1252", "\u201ccaf\u00e9\u201d \u20ac5"),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(f"<p>{text}</p>", self.page(f'<meta charset="{name}">', text, encoding))
+        for head in ("<META content='text/html; charset=windows-1251' http-equiv=Content-Type>",
+                     '<?xml version="1.0" encoding="windows-1251"?>\n'):
+            with self.subTest(head=head):
+                self.assertIn("<p>\u041f\u0440\u0438\u0432\u0435\u0442</p>", self.page(head, "\u041f\u0440\u0438\u0432\u0435\u0442", "cp1251"))
+
+    def test_a_wrong_or_missing_encoding_name_changes_nothing(self):
+        text = "\u201ccaf\u00e9\u201d \u20ac5"
+        for name in ("no-such-name", "utf-8", "utf-16", "utf-7", "idna", "hex", ""):
+            with self.subTest(name=name):
+                self.assertIn(f"<p>{text}</p>", self.page(f'<meta charset="{name}">', text, "cp1252"))
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding):
+                self.assertIn(f"<p>{text}</p>", self.page('<meta charset="windows-1251">', text, encoding))
+        note = os.path.join(self.tmp, "note.md")
+        with open(note, "wb") as f:
+            f.write(f'`<meta charset="windows-1251">` \n\n{text}'.encode("cp1252"))
+        self.assertIn(text, self.text(note, "html"))
+
     def test_accents_and_quotes_survive_older_text_files(self):
         text = "\u201ccaf\u00e9\u201d \u2013 \u20ac5"
         for encoding in ("utf-8", "utf-8-sig", "utf-16", "cp1252"):
@@ -402,6 +463,61 @@ class PandocTests(unittest.TestCase):
                     with open(path, "w", encoding=encoding) as f:
                         f.write(body)
                     self.assertIn(text, self.text(path, "html"))
+
+    def table(self, text, encoding="utf-8", fmt="html"):
+        """The rows of the table that a CSV becomes."""
+        path = os.path.join(self.tmp, "table.csv")
+        with open(path, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        page = self.text(path, "html") if fmt == "html" else ""
+        if fmt == "docx":
+            with zipfile.ZipFile(self.convert(path, fmt)["result"]["outputs"]["document"]["path"]) as package:
+                page = package.read("word/document.xml").decode()
+        cells = r"<w:tc>(.*?)</w:tc>" if fmt == "docx" else r"<t[hd][^>]*>(.*?)</t[hd]>"
+        rows = re.findall(r"<w:tr>.*?</w:tr>" if fmt == "docx" else r"<tr>.*?</tr>", page, re.DOTALL)
+        return [[re.sub(r"<[^>]+>", "", cell) for cell in re.findall(cells, row, re.DOTALL)] for row in rows]
+
+    def test_csv_columns_whatever_separates_them(self):
+        rows = [["Name", "Price", "City"], ["Anna", "1,50", "K\u00f6ln"], ["Ben", "2,75", "Bonn"]]
+        for separator, encoding in ((";", "utf-8"), (";", "utf-8-sig"), (";", "cp1252"), ("\t", "utf-8"), ("\t", "utf-16")):
+            for end in ("\n", "\r\n", "\r"):
+                with self.subTest(separator=separator, encoding=encoding, end=end):
+                    self.assertEqual(self.table("".join(separator.join(row) + end for row in rows), encoding), rows)
+        self.assertEqual(self.table("Name;Price;City\nAnna;1,50;K\u00f6ln\nBen;2,75;Bonn\n", fmt="docx"), rows)
+        self.assertEqual(self.table("sep=|\nName|Price\nAnna|1,50\n"), [["Name", "Price"], ["Anna", "1,50"]])
+
+    def test_quoted_separators_do_not_choose_the_wrong_columns(self):
+        for separator, inside in ((",", ";"), ("\t", ";"), (";", ",")):
+            with self.subTest(separator=separator, inside=inside):
+                text = f'Name{separator}"Size{inside} cm"\nAnna{separator}"1{inside} 2"\n'
+                self.assertEqual(self.table(text), [["Name", f"Size{inside} cm"], ["Anna", f"1{inside} 2"]])
+        self.assertEqual(self.table('Name,"Size\tcm"\nAnna,"1\t2"\n'), [["Name", "Size cm"], ["Anna", "1 2"]])
+
+    def test_csv_ambiguous_columns_and_uneven_rows(self):
+        for text, rows in (
+            ("id,authors; editors,title\n1,Smith; Jones,Book\n", [["id", "authors; editors", "title"], ["1", "Smith; Jones", "Book"]]),
+            ('Name,"Size; cm"\nAnna,"1; 2",extra\n', [["Name", "Size; cm", ""], ["Anna", "1; 2", "extra"]]),
+            ('Name;"Size, cm"\nAnna;"1, 2"\nTotal\n', [["Name", "Size, cm"], ["Anna", "1, 2"], ["Total", ""]]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.table(text), rows)
+
+    def test_csv_separators_inside_the_text_stay(self):
+        for text, rows in (
+            ("Name,Note\nAnna,tea; milk\nBen,none\n", [["Name", "Note"], ["Anna", "tea; milk"], ["Ben", "none"]]),
+            ("Note\ntea; milk\n", [["Note"], ["tea; milk"]]),
+            ("Tea; milk\nyes\n", [["Tea; milk"], ["yes"]]),
+            ("tea; milk,Price\nyes; no,1\nno\n", [["tea; milk", "Price"], ["yes; no", "1"], ["no", ""]]),
+            ('Name;Note\nAnna;"a;b ""c"""\n', [["Name", "Note"], ["Anna", 'a;b "c"']]),
+            ('Name, Note\nAnna, "a, b"\n', [["Name", "Note"], ["Anna", "a, b"]]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.table(text), rows)
+
+    def test_csv_rows_of_other_lengths_lose_nothing(self):
+        self.assertEqual(self.table("Name;Price\nAnna;1,50;late\nTotal\n"),
+                         [["Name", "Price", ""], ["Anna", "1,50", "late"], ["Total", "", ""]])
+        self.assertEqual(self.table("a,b\n\n1,2,3\n"), [["a", "b", ""], ["1", "2", "3"]])
 
 
 if __name__ == "__main__":

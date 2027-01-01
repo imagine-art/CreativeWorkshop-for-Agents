@@ -1,9 +1,14 @@
 """Image loading, bit depth and built-in font checks shared by the Pillow tools."""
 import math
+import os
+import sys
+import unicodedata
 from array import array
 from contextlib import contextmanager
 
 from PIL import ExifTags, Image, ImageFont
+
+NOTO_SANS = os.path.join(os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files"), "NotoSans.ttf")
 
 
 def _resolution(image):
@@ -62,9 +67,10 @@ def _open(ref, *, require_single_frame=False):
             raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         fmt = "JPEG" if im.format == "MPO" else im.format          # what is kept of it is an ordinary JPEG
         info = dict(im.info)
-        # After loading, Pillow exposes 16-bit color PNGs as ordinary 8-bit RGB(A).
-        info["png_depth_loss"] = fmt == "PNG" and any(
-            tile.args in ("RGB;16B", "RGBA;16B", "LA;16B") for tile in im.tile)
+        # After loading, Pillow exposes 16-bit color PNGs and TIFFs as ordinary 8-bit RGB(A).
+        stored = [tile.args if isinstance(tile.args, str) else tile.args[0] if tile.args else "" for tile in im.tile]
+        info["depth_loss"] = fmt in ("PNG", "TIFF") and im.mode != "I" and not im.mode.startswith("I;16") and any(
+            isinstance(kind, str) and ";16" in kind for kind in stored)
         info["resolution"] = _resolution(im)
         im.load()
         copied = im.copy()
@@ -92,10 +98,32 @@ def _float_to_16bit(image):
     return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")
 
 
+def _int_to_16bit(image):
+    """Turn 32-bit whole-number grays, which PNG and most operations cannot handle, into 16-bit ones."""
+    low, high = image.getextrema()
+    if low < 0 or high > 65535:
+        raise ValueError(f"Grayscale values from {low} to {high} fall outside 0 to 65535. "
+                         "Use TIFF output to keep the original integer samples.")
+    return image.convert("I;16")
+
+
+def _plain_16bit(image):
+    """16-bit grays in the one byte order that Pillow resamples and writes as PNG. A TIFF from a scanner or a Mac
+    often has the other order, and Pillow then reads each sample backwards, also in its own conversion."""
+    if image.mode in ("I;16B", "I;16N"):
+        plain = image.convert("I").convert("I;16")
+        plain.info.update(image.info)
+        plain.format = image.format
+        return plain
+    return image
+
+
 def _to_8bit(image):
     """Scale 16-bit grays to 8-bit; Pillow's own convert() clips them to white."""
     if image.mode == "F":
         image = _float_to_16bit(image)
+    elif image.mode == "I":
+        image = _int_to_16bit(image)
     if not image.mode.startswith("I;16"):
         return image
     samples = image.convert("I")
@@ -108,17 +136,24 @@ def _to_8bit(image):
     return image
 
 
-def _text_font(size, text):
-    """The built-in font, once it is known to draw the whole text: it shows a crossed box for what it lacks."""
-    font = ImageFont.load_default(size=size)
-
+def _missing(font, text):
+    """The characters that this font lacks. Pillow draws a crossed box for them."""
     def drawn(char):
         mask = font.getmask(char)
         return mask.size, bytes(mask)
 
     box = drawn("\uffff")
-    missing = "".join(c for c in dict.fromkeys(text) if c != "\n" and drawn(c) == box)
-    if missing:
-        raise ValueError(f"the built-in font cannot draw these characters: {missing[:20]!r}. "
-                         "Use unaccented letters, digits and basic punctuation")
+    return [c for c in dict.fromkeys(text) if c != "\n" and drawn(c) == box]
+
+
+def _text_font(size, text):
+    """Pillow's own font, or Noto Sans for text with a letter that it lacks, such as an accent."""
+    font = ImageFont.load_default(size=size)
+    if _missing(font, text):
+        font = ImageFont.truetype(NOTO_SANS, size)
+        # It has Hindi letters too, but Pillow cannot join them here.
+        missing = _missing(font, text) + [c for c in dict.fromkeys(text) if "DEVANAGARI" in unicodedata.name(c, "")]
+        if missing:
+            raise ValueError(f"the built-in fonts cannot draw these characters: {''.join(missing)[:20]!r}. "
+                             "Use Latin, Greek or Cyrillic letters, digits and basic punctuation")
     return font
