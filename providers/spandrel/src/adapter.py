@@ -1,6 +1,8 @@
-"""spandrel provider: speaks provider-protocol@1 to upscale pictures with Real-ESRGAN x4plus on the CPU."""
+"""spandrel provider: speaks provider-protocol@1 on the CPU. Real-ESRGAN x4plus upscales pictures, FBCNN removes the
+marks of JPEG compression and SCUNet removes noise."""
 import json
 import os
+import shutil
 import sys
 
 # PyTorch calls getpass.getuser during import. The isolated Windows environment
@@ -15,10 +17,15 @@ from PIL import Image, ImageOps
 
 MODEL = "RealESRGAN_x4plus.safetensors"
 TILE, PAD = 256, 48           # tiles of 256 pixels, each seen with 48 more on every side so the seams match
+JPEG_MODEL, NOISE_MODEL = "fbcnn_color.pth", "scunet_color_real_psnr.pth"
+# The two cleaning models see 64 more pixels around each tile. Both work on blocks inside the picture, of 8 pixels
+# (JPEG's own grid) and 64 pixels, so tiles and margins are multiples of 64 to keep the blocks where they were.
+CLEAN_TILE, CLEAN_PAD = 512, 64
+QUALITY = {"light": 60, "medium": 35, "strong": 15}   # the JPEG quality FBCNN is told to repair
 MAX_SIDE, MAX_PIXELS = 16384, 64_000_000
 SAVE = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp", "TIFF": "tiff", "BMP": "bmp"}
 DEEP = ("I;16", "I;16L", "I;16B", "I")
-_MODEL = None
+_MODELS = {}
 
 
 class Refusal(ValueError):
@@ -27,18 +34,17 @@ class Refusal(ValueError):
         self.fix = fix
 
 
-def _model():
-    global _MODEL
-    if _MODEL is None:
+def _model(name=MODEL, scale=4):
+    if name not in _MODELS:
         folder = os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files")
-        path = os.path.join(folder, "model", MODEL)
+        path = os.path.join(folder, "model", name)
         if not os.path.isfile(path):
             raise RuntimeError(f"the model file {path} is missing; rebuild the tool with: cw add spandrel")
         model = spandrel.ModelLoader(device="cpu").load_from_file(path)
-        if not isinstance(model, spandrel.ImageModelDescriptor) or model.scale != 4:
-            raise RuntimeError(f"{MODEL} did not load as a 4x image model")
-        _MODEL = model.eval()
-    return _MODEL
+        if not isinstance(model, spandrel.ImageModelDescriptor) or model.scale != scale:
+            raise RuntimeError(f"{name} did not load as a {scale}x image model")
+        _MODELS[name] = model.eval()
+    return _MODELS[name]
 
 
 def _upscale(rgb, tile=TILE, pad=PAD, scale=4):
@@ -61,6 +67,40 @@ def _upscale(rgb, tile=TILE, pad=PAD, scale=4):
                 out[top * scale:bottom * scale, left * scale:right * scale] = patch[
                     y:y + (bottom - top) * scale, x:x + (right - left) * scale]
     return out
+
+
+def _clean(rgb, model, tile=CLEAN_TILE, pad=CLEAN_PAD):
+    """rgb: height x width x 3, floats from 0 to 1. The model gives back a picture of the same size, tile by tile."""
+    height, width, _ = rgb.shape
+    out = np.empty((height, width, 3), dtype=np.float32)
+    picture = torch.from_numpy(np.ascontiguousarray(rgb.transpose(2, 0, 1)))[None]
+    with torch.inference_mode():
+        for top in range(0, height, tile):
+            for left in range(0, width, tile):
+                bottom, right = min(top + tile, height), min(left + tile, width)
+                y0, x0 = max(top - pad, 0), max(left - pad, 0)
+                result = model(picture[:, :, y0:bottom + pad, x0:right + pad])[0].clamp_(0, 1).numpy()
+                out[top:bottom, left:right] = result.transpose(1, 2, 0)[top - y0:bottom - y0, left - x0:right - x0]
+    return out
+
+
+def _jpeg_quality(rgb, net, size=256, most=4):
+    """The JPEG quality, 0 to 100, the picture looks like it was saved at.
+
+    Only the parts with the most detail are asked: the model takes an even area, such as a clear sky, for one that
+    heavy compression has wiped clean.
+    """
+    height, width, _ = rgb.shape
+    parts = []
+    for top in range(0, max(height - size, 0) + 1, size):
+        for left in range(0, max(width - size, 0) + 1, size):
+            part = rgb[top:top + size, left:left + size]
+            parts.append((float(np.abs(np.diff(part, axis=1)).mean()) if part.shape[1] > 1 else 0.0, part))
+    parts.sort(key=lambda entry: -entry[0])
+    with torch.inference_mode():
+        found = [float(net(torch.from_numpy(np.ascontiguousarray(part.transpose(2, 0, 1)))[None])[1])
+                 for detail, part in parts[:most] if detail * 2 >= parts[0][0]]
+    return 100 * (1 - float(np.median(found)))
 
 
 def _resize(channels, size, how=Image.Resampling.LANCZOS):
@@ -150,40 +190,29 @@ def _print_size(image):
     return (down, across) if image.getexif().get(0x0112, 1) in (5, 6, 7, 8) else (across, down)
 
 
-def upscale(params):
-    settings = params.get("settings") or {}
-    scale = int(settings.get("scale", 4))
-    if scale not in (2, 3, 4):
-        raise ValueError("Choose an upscale factor of 2, 3 or 4")
+def _open(path, done, check):
+    """The upright picture, its file type, colour profile, print size and camera data. check(width, height) may refuse its size."""
     # Reading via a stream avoids a second rotation of memory-mapped 16-bit TIFFs.
-    with open(params["inputs"]["image"]["path"], "rb") as stream, Image.open(stream) as image:
+    with open(path, "rb") as stream, Image.open(stream) as image:
         if _several_frames(image):
             if image.format == "MPO":
-                raise Refusal("this file holds several views, such as the two of a stereo photo, and only one can be upscaled",
+                raise Refusal(f"this file holds several views, such as the two of a stereo photo, and only one can be {done}",
                               "save the view you want as a picture of its own first")
-            raise Refusal(f"this is an animation with {image.n_frames} frames, and only a still picture can be upscaled",
-                          "take the frames out with image.animated.extract-frames and upscale those")
-        width, height = image.size
-        size = (width * scale, height * scale)
-        if max(size) > MAX_SIDE or size[0] * size[1] > MAX_PIXELS:
-            raise Refusal(f"{width}x{height} upscaled {scale} times would be {size[0]}x{size[1]}, larger than the "
-                          f"{MAX_SIDE} pixels a side and {MAX_PIXELS // 1_000_000} megapixels this utility makes",
-                          "use a smaller scale, or crop the picture first")
+            raise Refusal(f"this is an animation with {image.n_frames} frames, and only a still picture can be {done}",
+                          f"take the frames out with image.animated.extract-frames; each frame can then be {done}")
+        check(*image.size)
         dpi = _print_size(image)        # asked before loading, which can drop the camera orientation of a TIFF
         image.load()
         kind = "JPEG" if image.format == "MPO" else image.format
         icc = image.info.get("icc_profile")
         image = ImageOps.exif_transpose(image)
         exif = image.getexif()
-    size = (image.width * scale, image.height * scale)
     if image.mode == "CMYK":          # the colours are converted, so its CMYK profile no longer applies
         icc = None
-    colour, alpha, mode = _layers(image)
-    colour = _upscale(colour, scale=scale)
-    if alpha is not None:   # bilinear: Lanczos would leave a faint haze over fully transparent areas
-        alpha = _resize(alpha[..., None], size, Image.Resampling.BILINEAR)[..., 0]
-    picture = _assemble(colour, alpha, mode)
+    return image, kind, icc, dpi, exif
 
+
+def _save(picture, name, kind, icc, dpi, exif, folder, **props):
     kind = kind if kind in SAVE else "PNG"
     if kind == "JPEG" and picture.mode not in ("L", "RGB"):
         kind = "PNG"
@@ -196,14 +225,74 @@ def upscale(params):
         extra["dpi"] = dpi
     if exif and kind in ("JPEG", "PNG", "WEBP", "TIFF"):
         extra["exif"] = exif
-    out = os.path.join(params["output_dir"], f"upscaled.{SAVE[kind]}")
+    out = os.path.join(folder, f"{name}.{SAVE[kind]}")
     picture.save(out, format=kind, **extra)
     return {"outputs": {"image": {"path": out, "format": SAVE[kind],
                                   "props": {"width": picture.width, "height": picture.height,
-                                            "scale": scale, "mode": picture.mode}}}}
+                                            **props, "mode": picture.mode}}}}
 
 
-HANDLERS = {"image.enhance.upscale@1": upscale}
+def upscale(params):
+    settings = params.get("settings") or {}
+    scale = int(settings.get("scale", 4))
+    if scale not in (2, 3, 4):
+        raise ValueError("Choose an upscale factor of 2, 3 or 4")
+
+    def check(width, height):
+        size = (width * scale, height * scale)
+        if max(size) > MAX_SIDE or size[0] * size[1] > MAX_PIXELS:
+            raise Refusal(f"{width}x{height} upscaled {scale} times would be {size[0]}x{size[1]}, larger than the "
+                          f"{MAX_SIDE} pixels a side and {MAX_PIXELS // 1_000_000} megapixels this utility makes",
+                          "use a smaller scale, or crop the picture first")
+
+    image, kind, icc, dpi, exif = _open(params["inputs"]["image"]["path"], "upscaled", check)
+    size = (image.width * scale, image.height * scale)
+    colour, alpha, mode = _layers(image)
+    colour = _upscale(colour, scale=scale)
+    if alpha is not None:   # bilinear: Lanczos would leave a faint haze over fully transparent areas
+        alpha = _resize(alpha[..., None], size, Image.Resampling.BILINEAR)[..., 0]
+    return _save(_assemble(colour, alpha, mode), "upscaled", kind, icc, dpi, exif, params["output_dir"], scale=scale)
+
+
+def _cleanable(width, height):
+    if max(width, height) > MAX_SIDE or width * height > MAX_PIXELS:
+        raise Refusal(f"{width}x{height} is larger than the {MAX_SIDE} pixels a side and "
+                      f"{MAX_PIXELS // 1_000_000} megapixels this utility cleans", "crop or shrink the picture first")
+
+
+def remove_compression(params):
+    strength = (params.get("settings") or {}).get("strength", "auto")
+    if strength != "auto" and strength not in QUALITY:
+        raise ValueError("Choose a strength of auto, light, medium or strong")
+    image, kind, icc, dpi, exif = _open(params["inputs"]["image"]["path"], "cleaned", _cleanable)
+    colour, alpha, mode = _layers(image)
+    net = _model(JPEG_MODEL, scale=1).model    # the network itself: spandrel's wrapper hides the quality
+    found = _jpeg_quality(colour, net)
+    # One quality for the whole picture. Left alone, each tile would guess its own and neighbours could differ.
+    quality = torch.tensor([[1 - (found if strength == "auto" else QUALITY[strength]) / 100]], dtype=torch.float32)
+    colour = _clean(colour, lambda tile: net(tile, quality)[0])
+    return _save(_assemble(colour, alpha, mode), "cleaned", kind, icc, dpi, exif, params["output_dir"],
+                 found_quality=round(found))
+
+
+def remove_noise(params):
+    strength = float((params.get("settings") or {}).get("strength", 1))
+    if not 0 <= strength <= 1:
+        raise ValueError("Choose a strength from 0 to 1")
+    image, kind, icc, dpi, exif = _open(params["inputs"]["image"]["path"], "cleaned", _cleanable)
+    if strength == 0 and kind in SAVE:      # saving a JPEG again would change it
+        out = os.path.join(params["output_dir"], f"denoised.{SAVE[kind]}")
+        shutil.copyfile(params["inputs"]["image"]["path"], out)
+        return {"outputs": {"image": {"path": out, "format": SAVE[kind],
+                                      "props": {"width": image.width, "height": image.height, "mode": image.mode}}}}
+    colour, alpha, mode = _layers(image)
+    if strength:
+        colour = colour + strength * (_clean(colour, _model(NOISE_MODEL, scale=1)) - colour)
+    return _save(_assemble(colour, alpha, mode), "denoised", kind, icc, dpi, exif, params["output_dir"])
+
+
+HANDLERS = {"image.enhance.upscale@1": upscale, "image.restore.compression-artifacts@1": remove_compression,
+            "image.restore.denoise@1": remove_noise}
 
 
 def describe(_params):

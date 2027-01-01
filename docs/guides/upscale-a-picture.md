@@ -16,8 +16,9 @@ The result keeps what the picture was: a JPEG stays a JPEG, a PNG stays a PNG, t
 transparent, gray stays gray, and a 16-bit gray PNG or TIFF stays 16-bit. Its colour profile is kept, and a
 photo stored sideways with a camera orientation tag comes out upright.
 
-It runs offline on the CPU. The first use downloads about 300 MB: the CPU build of PyTorch and the 67 MB
-model. On four CPU threads a 480x320 picture takes about 40 seconds to become 1920x1280, and time grows
+It runs offline on the CPU. The first use downloads about 650 MB: the CPU build of PyTorch, the 67 MB
+upscaling model, and the two models that [clean up noise and JPEG blocks](clean-noise-and-jpeg-blocks.md).
+On four CPU threads a 480x320 picture takes about 40 seconds to become 1920x1280, and time grows
 with the number of pixels. The model processes overlapping tiles and resizes each tile before assembly.
 Memory use still grows with the output size. The same picture always gives the same file.
 

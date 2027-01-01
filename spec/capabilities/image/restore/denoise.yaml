@@ -1,0 +1,10 @@
+capability: image.restore.denoise
+version: 1.0.0
+summary: Remove heavy noise and grain from a photo taken in low light or at high ISO, with an AI model that keeps more detail than a filter.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  strength: { type: number, minimum: 0, maximum: 1, default: 1, description: "1 removes all the noise it finds; lower keeps some of the original grain, 0 changes nothing" }
+deterministic: true

@@ -1,13 +1,20 @@
 machine: spandrel
 kind: provider
 implements: provider-protocol@1
-summary: Spandrel runs image-to-image AI models on the CPU; here Real-ESRGAN x4plus upscales pictures 2 to 4 times. A download of about 300 MB.
+summary: Spandrel runs image-to-image AI models on the CPU; here Real-ESRGAN x4plus upscales pictures 2 to 4 times, FBCNN removes JPEG blocks and SCUNet removes noise. A download of about 650 MB.
 
 upstream:
   repo: https://github.com/chaiNNer-org/spandrel
   version: "0.4.2"
   license: MIT
   forms: [library]
+  also:
+    - repo: https://github.com/jiaxi-jiang/FBCNN
+      version: "1.0"
+      license: Apache-2.0
+    - repo: https://github.com/cszn/SCUNet
+      version: "1.0"
+      license: Apache-2.0
 integration: library
 
 runtime:
@@ -19,13 +26,22 @@ runtime:
     - path: model/RealESRGAN_x4plus.safetensors
       url: https://huggingface.co/Comfy-Org/Real-ESRGAN/resolve/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors
       sha256: 37f9a931c215f040aa6d50f711f2cb115f713c46df1d0d6469a8bd7bfe9a60bb
+    # the authors' own releases of FBCNN and SCUNet, both Apache-2.0
+    - path: model/fbcnn_color.pth
+      url: https://github.com/jiaxi-jiang/FBCNN/releases/download/v1.0/fbcnn_color.pth
+      sha256: 8b0e4ef23d59cf7ac934a342cb31a17619e4fa4a0b3374a9d78c5174312387e8
+    - path: model/scunet_color_real_psnr.pth
+      url: https://github.com/cszn/KAIR/releases/download/v1.0/scunet_color_real_psnr.pth
+      sha256: fa78899ba2caec9d235a900e91d96c689da71c42029230c2028b00f09f809c2e
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - image.enhance.upscale@1
+  - image.restore.compression-artifacts@1
+  - image.restore.denoise@1
 
-version: 0.1.2
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

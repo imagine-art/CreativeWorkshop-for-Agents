@@ -1,0 +1,10 @@
+capability: image.restore.compression-artifacts
+version: 1.0.0
+summary: Fix a blocky, over-compressed photo by removing JPEG compression artifacts, the blocks and halos of a file saved too small, with an AI model.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  strength: { type: string, enum: [auto, light, medium, strong], default: auto, description: "auto finds out how hard the picture was compressed; choose one yourself when a picture was compressed, then resized, cropped or saved again, and auto leaves blocks behind" }
+deterministic: true

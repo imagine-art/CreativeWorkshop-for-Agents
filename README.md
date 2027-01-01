@@ -193,9 +193,10 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/ArtifexSoftware"><img src="https://github.com/ArtifexSoftware.png?size=52" width="26" height="26" alt="ArtifexSoftware" title="ArtifexSoftware: pdf2docx · powers 1 utility"></a>
 <a href="https://github.com/blender"><img src="https://github.com/blender.png?size=52" width="26" height="26" alt="blender" title="blender: blender · powers 4 utilities"></a>
 <a href="https://github.com/cdelker"><img src="https://github.com/cdelker.png?size=52" width="26" height="26" alt="cdelker" title="cdelker: ziamath · powers 1 utility"></a>
-<a href="https://github.com/chaiNNer-org"><img src="https://github.com/chaiNNer-org.png?size=52" width="26" height="26" alt="chaiNNer-org" title="chaiNNer-org: spandrel · powers 1 utility"></a>
+<a href="https://github.com/chaiNNer-org"><img src="https://github.com/chaiNNer-org.png?size=52" width="26" height="26" alt="chaiNNer-org" title="chaiNNer-org: spandrel · powers 3 utilities"></a>
 <a href="https://github.com/colour-science"><img src="https://github.com/colour-science.png?size=52" width="26" height="26" alt="colour-science" title="colour-science: colour · powers 3 utilities"></a>
 <a href="https://github.com/contentauth"><img src="https://github.com/contentauth.png?size=52" width="26" height="26" alt="contentauth" title="contentauth: c2pa-python · powers 2 utilities"></a>
+<a href="https://github.com/cszn"><img src="https://github.com/cszn.png?size=52" width="26" height="26" alt="cszn" title="cszn: SCUNet · powers 3 utilities"></a>
 <a href="https://github.com/d2lang"><img src="https://github.com/d2lang.png?size=52" width="26" height="26" alt="d2lang" title="d2lang: d2 · powers 1 utility"></a>
 <a href="https://github.com/danielgatis"><img src="https://github.com/danielgatis.png?size=52" width="26" height="26" alt="danielgatis" title="danielgatis: rembg · powers 3 utilities"></a>
 <a href="https://github.com/deeplook"><img src="https://github.com/deeplook.png?size=52" width="26" height="26" alt="deeplook" title="deeplook: svglib · powers 1 utility"></a>
@@ -215,6 +216,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/inkstitch"><img src="https://github.com/inkstitch.png?size=52" width="26" height="26" alt="inkstitch" title="inkstitch: pystitch · powers 2 utilities"></a>
 <a href="https://github.com/itfoundry"><img src="https://github.com/itfoundry.png?size=52" width="26" height="26" alt="itfoundry" title="itfoundry: Poppins · powers 108 utilities"></a>
 <a href="https://github.com/jgm"><img src="https://github.com/jgm.png?size=52" width="26" height="26" alt="jgm" title="jgm: pandoc · powers 1 utility"></a>
+<a href="https://github.com/jiaxi-jiang"><img src="https://github.com/jiaxi-jiang.png?size=52" width="26" height="26" alt="jiaxi-jiang" title="jiaxi-jiang: FBCNN · powers 3 utilities"></a>
 <a href="https://github.com/JohannesBuchner"><img src="https://github.com/JohannesBuchner.png?size=52" width="26" height="26" alt="JohannesBuchner" title="JohannesBuchner: imagehash · powers 4 utilities"></a>
 <a href="https://github.com/jsvine"><img src="https://github.com/jsvine.png?size=52" width="26" height="26" alt="jsvine" title="jsvine: pdfplumber · powers 1 utility"></a>
 <a href="https://github.com/laggykiller"><img src="https://github.com/laggykiller.png?size=52" width="26" height="26" alt="laggykiller" title="laggykiller: thorvg-python · powers 3 utilities"></a>
@@ -273,7 +275,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>83 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>85 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License

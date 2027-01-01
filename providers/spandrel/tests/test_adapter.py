@@ -1,4 +1,5 @@
 """Runs inside the spandrel environment: python -I providers/spandrel/tests/test_adapter.py"""
+import io
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -14,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ADAPTER = os.path.join(HERE, "..", "src", "adapter.py")
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 TEXT = os.path.join(ROOT, "conformance", "fixtures", "image", "text-sample.png")
+LANDSCAPE = os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png")
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
 
 import adapter  # noqa: E402
@@ -37,6 +40,12 @@ class SpandrelTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
+    def clean(self, utility, path, **settings):
+        reply = self.call({"method": "invoke", "params": {
+            "capability": f"image.restore.{utility}@1", "settings": settings,
+            "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+        return reply["result"]["outputs"]["image"] if "result" in reply else reply["error"]["data"]
+
     def upscale(self, path, **settings):
         return self.call({"method": "invoke", "params": {
             "capability": "image.enhance.upscale@1", "settings": settings,
@@ -47,9 +56,10 @@ class SpandrelTests(unittest.TestCase):
         image.save(path, **options)
         return path
 
-    def test_describes_its_one_utility(self):
+    def test_describes_its_utilities(self):
         reply = self.call({"method": "describe"})[0]["result"]
-        self.assertEqual(reply["bindings"], ["image.enhance.upscale@1"])
+        self.assertEqual(reply["bindings"], ["image.enhance.upscale@1", "image.restore.compression-artifacts@1",
+                                             "image.restore.denoise@1"])
 
     def test_adds_detail_an_ordinary_resize_cannot(self):
         # Shrink a piece of text to a quarter, then bring it back: the AI must land much closer to the original.
@@ -174,6 +184,113 @@ class SpandrelTests(unittest.TestCase):
                 self.assertEqual(error["code"], "input.unsupported")
                 self.assertIn(words, error["message"])
                 self.assertIn(hint, error["fix"])
+
+    def test_removes_jpeg_blocks_and_finds_the_quality(self):
+        original = Image.open(LANDSCAPE).convert("RGB")
+        for quality in (10, 30):
+            with self.subTest(quality=quality):
+                path = self.save(f"q{quality}.jpg", original, quality=quality)
+                result = self.clean("compression-artifacts", path)
+                self.assertEqual((result["format"], result["props"]["width"], result["props"]["height"]),
+                                 ("jpg", original.width, original.height))
+                self.assertAlmostEqual(result["props"]["found_quality"], quality, delta=8)
+                with Image.open(path) as before, Image.open(result["path"]) as after:
+                    self.assertGreater(psnr(after, original), psnr(before, original) + 0.5)
+
+    def test_a_chosen_strength_cleans_blocks_a_later_save_hides(self):
+        original = Image.open(LANDSCAPE).convert("RGB")
+        first = io.BytesIO()
+        original.save(first, "JPEG", quality=12)
+        box = (3, 5, original.width, original.height)     # cropping moves the blocks off the grid of the second save
+        path = self.save("again.jpg", Image.open(first).crop(box), quality=92)
+        scores = {}
+        for strength in ("auto", "strong"):
+            with Image.open(self.clean("compression-artifacts", path, strength=strength)["path"]) as after:
+                scores[strength] = psnr(after, original.crop(box))
+        self.assertGreater(scores["strong"], scores["auto"] + 0.3, scores)
+
+    def test_an_even_background_does_not_hide_the_quality(self):
+        photo = Image.open(LANDSCAPE).convert("RGB")
+        picture = Image.new("RGB", (1280, 1024), (120, 150, 190))      # one detailed part among many even ones
+        picture.paste(photo, (700, 600))
+        for quality in (20, 80):
+            jpeg = io.BytesIO()
+            picture.save(jpeg, "JPEG", quality=quality)
+            pixels = np.asarray(Image.open(jpeg).convert("RGB"), dtype=np.float32) / 255
+            found = adapter._jpeg_quality(pixels, adapter._model(adapter.JPEG_MODEL, scale=1).model)
+            self.assertAlmostEqual(found, quality, delta=10)
+
+    def test_removes_noise_as_strongly_as_asked(self):
+        original = Image.open(LANDSCAPE).convert("RGB")
+        noise = np.random.default_rng(3).normal(0, 25, (original.height, original.width, 3))
+        noisy = Image.fromarray(np.clip(np.asarray(original) + noise, 0, 255).astype(np.uint8))
+        path = self.save("noisy.png", noisy)
+        scores = []
+        for strength in (0, 0.5, 1):
+            with Image.open(self.clean("denoise", path, strength=strength)["path"]) as after:
+                scores.append(psnr(after, original))
+                if strength == 0:
+                    self.assertEqual(after.tobytes(), noisy.tobytes())
+        self.assertGreater(scores[1], scores[0] + 3, scores)
+        self.assertGreater(scores[2], scores[1] + 3, scores)
+
+    def test_no_strength_changes_nothing(self):
+        rng = np.random.default_rng(5)
+        grain = Image.fromarray(rng.integers(0, 256, (256, 256, 3), dtype=np.uint8))
+        for name, options in (("grain.jpg", {"quality": 84, "dpi": (300, 300)}), ("grain.png", {}), ("grain.webp", {"quality": 60})):
+            with self.subTest(name), mock.patch.object(adapter, "_model", side_effect=AssertionError("not needed")):
+                path, folder = self.save(name, grain, **options), tempfile.mkdtemp(dir=self.tmp)
+                image = adapter.remove_noise({"inputs": {"image": {"path": path}}, "settings": {"strength": 0},
+                                              "output_dir": folder})["outputs"]["image"]
+                with open(path, "rb") as before, open(image["path"], "rb") as after:
+                    self.assertEqual(before.read(), after.read())
+                self.assertEqual((image["format"], image["props"]["width"]), (name.split(".")[1], 256))
+        cut = os.path.join(self.tmp, "cut.jpg")
+        with open(os.path.join(self.tmp, "grain.jpg"), "rb") as f, open(cut, "wb") as out:
+            out.write(f.read(4000))
+        self.assertEqual(self.clean("denoise", cut, strength=0)["code"], "provider.failed")     # still has to be a picture
+
+    def test_cleaning_keeps_the_print_size(self):
+        path = self.save("scan.jpg", Image.new("L", (24, 16), 90), dpi=(300, 300))
+        for utility in ("compression-artifacts", "denoise"):
+            with self.subTest(utility), Image.open(self.clean(utility, path)["path"]) as after:
+                self.assertEqual(tuple(round(float(n)) for n in after.info["dpi"]), (300, 300))
+
+    def test_cleaning_tiles_join_without_seams(self):
+        rng = np.random.default_rng(7)
+        picture = np.asarray(Image.open(TEXT).convert("RGB").crop((0, 0, 200, 136)), dtype=np.float32) / 255
+        picture = np.clip(picture + rng.normal(0, 0.05, picture.shape).astype(np.float32), 0, 1)
+        net, quality = adapter._model(adapter.JPEG_MODEL, scale=1).model, adapter.torch.tensor([[0.7]])
+        for name, model in (("jpeg", lambda tile: net(tile, quality)[0]),
+                            ("noise", adapter._model(adapter.NOISE_MODEL, scale=1))):
+            with self.subTest(model=name):
+                whole, tiled = adapter._clean(picture, model, tile=1024), adapter._clean(picture, model, tile=64)
+                self.assertLess(float(np.abs(tiled - whole).mean()) * 255, 0.5)
+
+    def test_cleaning_keeps_transparency_gray_and_tiny_pictures(self):
+        half = Image.new("RGBA", (24, 16), (200, 40, 40, 255))
+        half.paste((0, 0, 0, 0), (0, 0, 12, 16))
+        deep = Image.fromarray(np.tile(np.linspace(0, 65535, 20), (12, 1)).astype(np.uint16))
+        for name, picture, mode in (("half", half, "RGBA"), ("gray", Image.new("L", (20, 12), 90), "L"),
+                                    ("deep", deep, "I;16"), ("dot", Image.new("RGB", (1, 1), "red"), "RGB")):
+            for utility in ("compression-artifacts", "denoise"):
+                with self.subTest(picture=name, utility=utility):
+                    result = self.clean(utility, self.save(name + ".png", picture))
+                    with Image.open(result["path"]) as after:
+                        self.assertEqual((after.mode, after.size), (mode, picture.size))
+                        if mode == "RGBA":
+                            self.assertEqual(after.getchannel("A").tobytes(), picture.getchannel("A").tobytes())
+
+    def test_cleaning_refuses_animations_and_huge_pictures(self):
+        frames = [Image.new("RGB", (8, 8), colour) for colour in ("red", "blue")]
+        gif = self.save("anim.gif", frames[0], save_all=True, append_images=frames[1:])
+        huge = self.save("huge.png", Image.new("1", (9000, 8000)))
+        for utility in ("compression-artifacts", "denoise"):
+            for path, words in ((gif, "animation with 2 frames"), (huge, "9000x8000")):
+                with self.subTest(utility=utility, path=os.path.basename(path)):
+                    error = self.clean(utility, path)
+                    self.assertEqual(error["code"], "input.unsupported")
+                    self.assertIn(words, error["message"])
 
 
 if __name__ == "__main__":
