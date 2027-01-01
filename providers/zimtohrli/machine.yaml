@@ -1,0 +1,28 @@
+machine: zimtohrli
+kind: provider
+implements: provider-protocol@1
+summary: Google's Zimtohrli scores how different two recordings sound to people, with a model of human hearing. It runs on the CPU and needs no download besides the package.
+
+upstream:
+  repo: https://github.com/google/zimtohrli
+  package: pypi:zimtohrli
+  version: "0.2.1.post1"
+  license: Apache-2.0
+  forms: [library, cli]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.analyze.compare-quality@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

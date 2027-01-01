@@ -1,0 +1,11 @@
+capability: audio.analyze.compare-quality
+version: 1.0.0
+summary: Compare a compressed or processed recording with its original, score how different they sound, and find the worst moments.
+inputs:
+  audio: { type: Audio, primary: true, description: "the copy to check, such as an MP3; from 1 second to 60 minutes long. An hour in stereo can take 20 minutes or more" }
+  original: { type: Audio, description: "the recording to compare it with. The copy may start up to 1 second earlier or later; that is found and evened out" }
+outputs:
+  report: { type: Data, primary: true, description: "the score from 1 (very different) to 5 (the same), overall and for every 10 seconds, with the worst moments, the time shift, the difference in loudness in dB, the seconds compared and missing, and notes in plain words. All times are those of the original. Left and right are judged separately and the lower score counts; surround sound is first mixed to stereo. Parts that are silent in both are left out of the overall score. The score is a computer's guide to what people hear, not a listening test. A small change of volume hardly counts, but a big one lowers the score. Two different recordings, or a copy at another speed, give an error instead of a score" }
+settings:
+  worst_moments: { type: integer, minimum: 0, maximum: 20, default: 5, description: "the most bad moments to list" }
+deterministic: true

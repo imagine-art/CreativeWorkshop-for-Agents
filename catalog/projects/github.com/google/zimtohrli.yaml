@@ -1,0 +1,25 @@
+source: github.com/google/zimtohrli
+name: Zimtohrli
+discovered: '2027-01-01'
+via:
+- research:audio
+language: C++
+license: Apache-2.0
+forms:
+- library
+- cli
+integration: library
+install: pip install zimtohrli
+activity:
+  stars: 235
+  last_push: '2026-12-28'
+  latest_release: v0.2.1
+  archived: false
+status: integrated
+selected_for:
+- audio.analyze.compare-quality
+notes: 'audio: Scores how different two recordings sound, with a model of human hearing made for judging
+  compression. CPU only, no model file.'
+risks: It writes outside its memory with less than about 0.1 s of sound, so the adapter never gives it less
+  than 1 second. Ready-made packages exist for Windows, Linux and macOS on Intel and AMD only; on ARM it has
+  to be compiled.

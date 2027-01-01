@@ -31,6 +31,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |  |  | [skia-pathops](https://github.com/fonttools/skia-pathops) 0.9.2 | BSD-3-Clause | `design.comic.page` |
 |  |  | [fonttools](https://github.com/fonttools/fonttools) 4.69.1 | MIT | `font.generate.handwriting`<br>`font.generate.handwriting-sheet`<br>`image.vectorize.trace` |
 | <img src="https://github.com/geographiclib.png?size=80" width="40" height="40" alt=""> | [geographiclib](https://github.com/geographiclib) | [geographiclib-python](https://github.com/geographiclib/geographiclib-python) 2.1 | MIT | `video.generate.travel-map` |
+| <img src="https://github.com/google.png?size=80" width="40" height="40" alt=""> | [google](https://github.com/google) | [zimtohrli](https://github.com/google/zimtohrli) 0.2.1.post1 | Apache-2.0 | `audio.analyze.compare-quality` |
 | <img src="https://github.com/googlefonts.png?size=80" width="40" height="40" alt=""> | [googlefonts](https://github.com/googlefonts) | [comicneue](https://github.com/googlefonts/comicneue) Comic Neue, balloon font | OFL-1.1 | `design.comic.page` |
 |  |  | [bangers](https://github.com/googlefonts/bangers) Bangers, sound effect font | OFL-1.1 | `design.comic.page` |
 | <img src="https://github.com/h2non.png?size=80" width="40" height="40" alt=""> | [h2non](https://github.com/h2non) | [filetype.py](https://github.com/h2non/filetype.py) 1.2.0 | MIT | `media.hash.checksum`<br>`media.probe.file-type` |
