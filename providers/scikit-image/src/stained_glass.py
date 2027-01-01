@@ -93,6 +93,21 @@ def _work_copy(rgb, alpha):
         else:
             weighted = _shrink(rgb[..., c] * a, shape)
             out[..., c] = np.divide(weighted, small_a, out=np.zeros_like(weighted), where=small_a > 1e-8)
+    if a is not None:
+        # Recover colours from extremely faint reduced pixels, too.
+        faint = (small_a > 0) & (small_a <= 1e-8)
+        if faint.any():
+            good = small_a > 1e-8
+            if good.any():
+                nearest = ndimage.distance_transform_edt(~good, return_distances=False, return_indices=True)
+                out[faint] = out[nearest[0][faint], nearest[1][faint]]
+            else:
+                factor = np.float64(1.0) / np.float64(a.max())
+                denominator = _shrink((a * factor).astype(F), shape)
+                for c in range(3):
+                    numerator = _shrink((rgb[..., c] * a * factor).astype(F), shape)
+                    values = np.divide(numerator, denominator, out=np.zeros_like(numerator), where=denominator > 0)
+                    out[..., c][faint] = values[faint]
     return np.clip(_extend(out, small_a), 0, 1), small_a, scale
 
 
@@ -170,13 +185,26 @@ def draw(rgb, alpha, settings):
     alpha = None if alpha is None else np.clip(np.asarray(alpha, dtype=F), 0, 1)
     mult, compactness, lead_mult, extra = STYLES[s["style"]]
     small, small_a, scale = _work_copy(rgb, alpha)
-    visible = np.ones(small.shape[:2], bool) if small_a is None else small_a >= 0.5
+    # Every pixel that is not fully clear is glass, including translucent ones.
+    visible = np.ones(small.shape[:2], bool) if small_a is None else small_a > 0
+    notes = []
+    if alpha is not None and not visible.any() and (alpha > 0).any():
+        # A tiny translucent detail can disappear from the reduced working copy.
+        chosen = alpha > 0
+        mean = np.average(rgb[chosen], axis=0, weights=alpha[chosen]).astype(F)
+        iy, ix = np.unravel_index(int(np.argmax(alpha)), alpha.shape)
+        sh, sw = small_a.shape
+        sy = min(sh - 1, int((iy + 0.5) * sh / h))
+        sx = min(sw - 1, int((ix + 0.5) * sw / w))
+        small = np.empty_like(small)
+        small[:] = mean
+        visible[sy, sx] = True
+        notes.append("the visible part of the picture is very small, so it becomes a single pane of glass")
     wanted = int(round(s["pieces"] * mult))
     spacing = np.sqrt(visible.sum() / max(wanted, 1)) if visible.any() else 1.0
     smooth = float(np.clip(0.09 * spacing, 1.2, 8.0))
     labels, count = _pieces(small, visible, wanted, compactness, smooth)
 
-    notes = []
     flat = float(np.ptp(small[visible], axis=0).max()) < 1.5 / 255 if visible.any() else True
     # A flat cut-out still gets glass pieces and a lead line around its outline.
     flat = flat and alpha is None
@@ -193,7 +221,17 @@ def draw(rgb, alpha, settings):
 
     # Colours of the glass: saturation follows vibrance (0.5 keeps the photo's own strength).
     glass = means.copy()
-    if not flat:
+    if not flat and s["vibrance"] < 0.5:
+        # Fade toward each pane's luma so saturated colours stay distinct from white.
+        grey = (glass @ np.array([0.2126, 0.7152, 0.0722], dtype=F))[..., None]
+        base = glass
+        if extra != 1.0 and s["vibrance"] > 0:
+            # Keep the transition continuous for styles that add saturation at vibrance 0.5.
+            hsv = color.rgb2hsv(np.clip(glass[None], 0, 1))[0]
+            hsv[:, 1] = np.clip(hsv[:, 1] * extra, 0, 1)
+            base = color.hsv2rgb(hsv[None])[0].astype(F)
+        glass = np.clip(grey + (base - grey) * (2.0 * s["vibrance"]), 0.0, 1.0).astype(F)
+    elif not flat:
         hsv = color.rgb2hsv(np.clip(glass[None], 0, 1))[0]
         hsv[:, 1] = np.clip(hsv[:, 1] * (2.0 * s["vibrance"]) * extra, 0, 1)
         glass = color.hsv2rgb(hsv[None])[0].astype(F)
@@ -255,6 +293,12 @@ def draw(rgb, alpha, settings):
         out[out[..., 3] == 0] = 0
         background = "transparent"
 
+    if alpha is not None and (alpha > 0).any() and count == 0:
+        notes.append("the visible pixels could not be divided into glass pieces")
+    if alpha is not None:
+        lost = (alpha > 0) & (np.rint(alpha * 255) == 0)
+        if lost.any():
+            notes.append("some pixels are almost fully transparent and disappear in the 8-bit PNG")
     if flat:
         notes.append("the picture is a single flat colour, so it becomes one pane of glass without lead lines")
     if max(h, w) < 64:

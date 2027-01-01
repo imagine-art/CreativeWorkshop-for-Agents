@@ -254,6 +254,105 @@ class StainedGlassTests(unittest.TestCase):
         self.assertGreater(int(a[150, 200, 0]), 150)
         self.assertEqual(int(a[10, 10, 3]), 0)
 
+    def split_picture(self):
+        arr = np.full((160, 240, 3), 255, np.uint8)
+        arr[:, :120] = (0, 0, 255)
+        return arr
+
+    def assert_split_contrast(self, arr, grey=False):
+        blue = arr[20:140, 20:100, :3].astype(int)
+        white = arr[20:140, 140:220, :3].astype(int)
+        self.assertGreater(float(white.mean() - blue.mean()), 100)
+        if grey:
+            for side in (blue, white):
+                np.testing.assert_array_equal(side[..., 0], side[..., 1])
+                np.testing.assert_array_equal(side[..., 0], side[..., 2])
+            np.testing.assert_array_equal(arr[80, 60, :3], (18, 18, 18))
+            np.testing.assert_array_equal(arr[80, 180, :3], (255, 255, 255))
+
+    def test_grey_keeps_the_contrast_between_blue_and_white(self):
+        src = self.save(self.split_picture())
+        settings = {"vibrance": 0, "lead": "none"}
+        a, props, _ = self.ok(src, settings)
+        self.assertEqual(a.shape, (160, 240, 3))
+        self.assertGreater(props["pieces"], 0)
+        self.assert_split_contrast(a, grey=True)
+        for style in stained_glass.CHOICES["style"]:
+            with self.subTest(style=style):
+                a, props, _ = self.ok(src, {**settings, "style": style})
+                self.assertGreater(props["pieces"], 0)
+                self.assert_split_contrast(a, grey=True)
+                muted, _, _ = self.ok(src, {"vibrance": 0.25, "lead": "none", "style": style})
+                self.assert_split_contrast(muted)
+        solid, props, _ = self.ok(self.save(np.full((160, 240, 3), (0, 0, 255), np.uint8), "blue.png"), settings)
+        self.assertGreater(props["pieces"], 0)
+        np.testing.assert_array_equal(solid, np.full((160, 240, 3), 18, np.uint8))
+
+    def test_uniform_translucent_picture_becomes_glass(self):
+        alpha = 102  # 0.4 * 255, rounded to the nearest 8-bit value
+        arr = np.dstack([self.split_picture(), np.full((160, 240), alpha, np.uint8)])
+        src = self.save(arr, "translucent.png")
+        for settings in ({}, {"vibrance": 0, "lead": "none"}):
+            with self.subTest(settings=settings):
+                a, props, _ = self.ok(src, settings)
+                self.assertEqual(a.shape, (160, 240, 4))
+                self.assertGreater(props["pieces"], 0)
+                self.assertEqual(props["background"], "transparent")
+                self.assertTrue((a[..., 3] == alpha).all())
+                self.assert_split_contrast(a, grey=settings.get("vibrance") == 0)
+                opaque = arr.copy()
+                opaque[..., 3] = 255
+                reference, ref_props, _ = self.ok(self.save(opaque, "opaque.png"), settings)
+                np.testing.assert_array_equal(a[..., :3], reference[..., :3])
+                self.assertEqual(props["pieces"], ref_props["pieces"])
+
+        white, props, _ = self.ok(src, {"background": "white", "vibrance": 0, "lead": "none"})
+        self.assertGreater(props["pieces"], 0)
+        self.assertEqual(white.shape, (160, 240, 3))
+        self.assertGreater(float(white[20:140, 140:220].mean() - white[20:140, 20:100].mean()), 80)
+
+        cut = arr.copy()
+        cut[:20, :] = (255, 0, 255, 0)
+        a, props, _ = self.ok(self.save(cut, "cut.png"), {"lead": "none", "vibrance": 0})
+        self.assertGreater(props["pieces"], 0)
+        np.testing.assert_array_equal(a[..., 3], cut[..., 3])
+        self.assertFalse(a[:20].any())
+        self.assert_split_contrast(a, grey=True)
+
+        clear, props, _ = self.ok(self.save(np.zeros((160, 240, 4), np.uint8), "clear.png"))
+        self.assertEqual(props["pieces"], 0)
+        self.assertFalse(clear.any())
+
+        white_clear, props, _ = self.ok(self.save(np.zeros((160, 240, 4), np.uint8), "clear.png"),
+                                       {"background": "white"})
+        self.assertEqual(props["pieces"], 0)
+        self.assertTrue((white_clear == 255).all())
+
+    def test_reduced_translucent_picture_and_faint_alpha(self):
+        small = Image.fromarray(self.split_picture()).resize((1200, 800), Image.Resampling.NEAREST)
+        arr = np.dstack([np.asarray(small), np.full((800, 1200), 102, np.uint8)])
+        settings = {"vibrance": 0, "lead": "none", "pieces": 30}
+        a, props, _ = self.ok(self.save(arr, "large.png", compress_level=1), settings)
+        self.assertGreater(props["pieces"], 0)
+        self.assertTrue((a[..., 3] == 102).all())
+        self.assertGreater(float(a[100:700, 700:1100, :3].mean() - a[100:700, 100:500, :3].mean()), 100)
+
+        rgb = np.zeros((80, 1800, 3), np.float32)
+        rgb[40, 900] = (0, 0, 1)
+        alpha = np.zeros((80, 1800), np.float32)
+        alpha[40, 900] = 0.000001
+        # Even when reduction erases the only visible point, keep it or return a warning.
+        a, notes, details = stained_glass.draw(rgb, alpha, settings)
+        self.assertGreater(details["pieces"], 0)
+        self.assertTrue(any("almost fully transparent" in n for n in notes))
+        self.assertFalse(a.any())
+
+        alpha[40, 900] = 1.0 / 255
+        a, notes, details = stained_glass.draw(rgb, alpha, {"vibrance": 1, "lead": "none"})
+        self.assertGreater(details["pieces"], 0)
+        np.testing.assert_array_equal(a[40, 900], (0, 0, 255, 1))
+        self.assertEqual(int(np.count_nonzero(a[..., 3])), 1)
+
     def test_fully_transparent_picture(self):
         a, props, _ = self.ok(self.save(np.zeros((40, 50, 4), np.uint8), "clear.png"))
         self.assertEqual(a.shape, (40, 50, 4))
@@ -342,17 +441,18 @@ class StainedGlassTests(unittest.TestCase):
             self.assertEqual(props["lead_width"], 0)
             np.testing.assert_array_equal(a, np.full((140, 150, 3), colour, np.uint8))
 
-    def test_animation_uses_first_frame_and_warns(self):
+    def test_animation_is_rejected(self):
         first = Image.fromarray(scene(140, 130))
         second = Image.new("RGB", first.size, (10, 20, 200))
         path = os.path.join(self.tmp, "anim.gif")
         first.save(path, save_all=True, append_images=[second], duration=100, loop=0)
-        a, props, _ = self.ok(path)
-        self.assertTrue(any("first" in n for n in props["warnings"]))
-        expected = self.ok(self.save(np.asarray(first).copy(), "first.png"))[0]
-        # GIF stores a palette, so allow a small colour difference, but not the blue second frame.
-        self.assertLess(float(np.abs(a.astype(int) - expected.astype(int)).mean()), 4.0)
-        self.assertTrue(any("first" in n for n in props["warnings"]))
+        self.fails(path, message="single-frame")
+        single = os.path.join(self.tmp, "single.gif")
+        first.save(single)
+        a, _, _ = self.ok(single)
+        with Image.open(single) as im:
+            reference = np.asarray(im.convert("RGB")).copy()
+        np.testing.assert_array_equal(a, self.ok(self.save(reference, "reference.png"))[0])
 
     def test_invalid_settings_and_files(self):
         src = self.save(scene())

@@ -25,8 +25,9 @@ cw run image.convert.stained-glass cutout.png --background white -o cutout-on-wh
 | `background` | `preserve` | `preserve` keeps the original transparency. `white` puts transparent parts onto an opaque white background. |
 
 The result is an 8-bit PNG with the same dimensions as the upright input. Photos stored sideways are turned
-using their orientation tag. Colour profiles and print resolution are kept. Colours hidden under fully
-transparent pixels do not affect the result. On a cut-out, a lead line follows the outline of the visible shape.
+using their orientation tag. Colour profiles and print resolution are kept. Translucent pixels also become glass pieces and keep their transparency.
+Colours hidden under fully transparent pixels do not affect the result; fully transparent pixels stay clear.
+On a cut-out, a lead line follows the outline of the visible shape.
 The props of the result list the number of pieces, their colours, the lead width and any warnings.
 
 ## Choosing another art effect
@@ -41,5 +42,4 @@ The props of the result list the number of pieces, their colours, the lead width
 Pictures longer than 900 pixels are analysed on a reduced copy, and the pieces and lead lines are then drawn at
 the original size, so very small details may disappear. Large areas of one colour are still divided into several
 glass pieces, as in a real window. An opaque picture of a single flat colour becomes one pane without lead lines
-and returns a warning. For an animation or a file with several pages, only the first picture is converted and a
-warning is returned. A 16-bit input is saved as an 8-bit PNG.
+and returns a warning. Animations and files with several pages are rejected; choose one still picture before converting. A 16-bit input is saved as an 8-bit PNG.
