@@ -406,6 +406,23 @@ def action_photo(path, settings, out_dir):
                             "and 'end' and adjust 'threshold'") from exc
 
 
+def make_cinemagraph(path, settings, out_dir, mask=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import cinemagraph
+    import surface
+    try:
+        return {"video": cinemagraph.make(path, settings, out_dir, mask)}
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except cinemagraph.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "use one short view, choose the part with 'start' and 'end', or turn 'steady' off") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "check the box or mask, and give times in seconds within the video") from exc
+
+
 def stack_focus(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -435,6 +452,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.frames.long-exposure": ("video", long_exposure_photo),
             "video.effects.lens-look": ("video", lens_look),
             "video.generate.blocking": ("plan", preview),
+            "video.generate.cinemagraph": ("video", make_cinemagraph),
             "video.restore.lock-background": ("video", lock_background),
             "video.restore.remove-object": ("video", remove_object),
             "video.restore.color-drift": ("video", correct_color_drift),
