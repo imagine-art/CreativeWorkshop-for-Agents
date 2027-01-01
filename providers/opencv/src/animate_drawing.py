@@ -233,12 +233,13 @@ def dance(actor, name, tempo, seconds, fps, still):
 def frame_around(low, high, share, picture):
     """The window with this width against its height that shows the whole movement, inside the picture if it fits."""
     middle, size = (low + high) / 2, (high - low)
-    size = size + 2 * ROOM * size.max()
+    margin = ROOM * size.max()
+    size = size + 2 * margin
     wide = max(size[0], size[1] * share)
     size = np.array([wide, wide / share])
     start = middle - size / 2
     inside = np.sort([np.zeros(2), picture - size], 0)
-    return np.clip(start, np.minimum(inside[0], low - ROOM * (high - low).max()), inside[1]), size
+    return np.clip(start, np.minimum(inside[0], low - margin), np.maximum(inside[1], high + margin - size)), size
 
 
 class Film:

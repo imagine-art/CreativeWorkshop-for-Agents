@@ -320,6 +320,19 @@ class Dance(unittest.TestCase):
         behind = animate_drawing.paper_behind(character, (0, 0, 600, 740))
         self.assertLess(np.abs(cv2.blur(behind, (5, 5)) - cv2.blur(paper, (5, 5)).astype(float)).max(), 28)
 
+    def test_the_window_follows_movement_past_each_edge_of_the_picture(self):
+        picture = np.array([1000, 1000])
+        for corner in [(600, 200), (-100, 200), (200, 400), (200, -100), (300, 100)]:
+            with self.subTest(corner=corner):
+                low = np.array(corner)
+                high = low + [500, 700]
+                start, size = animate_drawing.frame_around(low, high, 1, picture)
+                self.assertTrue(np.all(start <= low))
+                self.assertTrue(np.all(start + size >= high))
+                if corner == (300, 100):
+                    self.assertTrue(np.all(start >= 0))
+                    self.assertTrue(np.all(start + size <= picture))
+
     def test_a_frame_beyond_the_photo_shows_more_desk_and_no_second_sheet(self):
         photo = np.full((900, 760, 3), (45, 75, 120), np.uint8)
         photo[60:840, 60:700] = stick(sheet(640, 780), (20, 20))
