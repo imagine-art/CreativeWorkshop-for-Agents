@@ -2,6 +2,7 @@
 
     .cw/envs/matplotlib/bin/python -I providers/matplotlib/tests/test_adapter.py
 """
+import datetime
 import json
 import os
 import subprocess
@@ -108,6 +109,32 @@ class TableTests(Files):
         self.assertEqual(self.table("y,n\n2001,1\n2005,2\n").axis, [2001, 2005])
         self.assertIsNone(self.table("a,n\nx,1\n3,2\n").axis)
 
+    def axis(self, *cells):
+        return self.table("when,n\n" + "".join(f'"{cell}",{i}\n' for i, cell in enumerate(cells))).axis
+
+    def test_times_and_dates_as_spreadsheets_and_logs_write_them(self):
+        half_past_two = datetime.datetime(2026, 3, 15, 14, 30)
+        for cell in ("2026-03-15 14:30", "2026-03-15T14:30:00", "2026-03-15T14:30:00.000Z", "2026-03-15 14:30:00+01:00",
+                     "2026/03/15 14:30", "3/15/2026 2:30 PM", "15/03/2026 14:30", "15.3.2026 14:30", "Mar 15, 2026, 2:30 pm"):
+            with self.subTest(cell):
+                self.assertEqual(self.axis(cell), [half_past_two])
+        for cell in ("3/15/2026", "15/3/2026", "15.03.2026", "15 Mar 2026", "15-Mar-2026", "March 15, 2026"):
+            with self.subTest(cell):
+                self.assertEqual(self.axis(cell), [datetime.datetime(2026, 3, 15)])
+        self.assertEqual(self.axis("12/15/2026 12:05 AM"), [datetime.datetime(2026, 12, 15, 0, 5)])
+        for cell in ("2026-03-15 25:00", "3/15/2026 14:30 PM", "2026-03-15 lunch"):
+            with self.subTest(cell):
+                self.assertIsNone(self.axis(cell))
+
+    def test_one_date_settles_the_order_of_day_and_month_for_the_others(self):
+        self.assertEqual(self.axis("3/4/2026", "3/15/2026"), [datetime.datetime(2026, 3, 4), datetime.datetime(2026, 3, 15)])
+        self.assertEqual(self.axis("3/4/2026", "15/4/2026"), [datetime.datetime(2026, 4, 3), datetime.datetime(2026, 4, 15)])
+        self.assertIsNone(self.axis("3/4/2026", "3/5/2026"))
+
+    def test_times_keep_their_distance_when_the_clock_changes(self):
+        first, second = self.axis("2026-03-29T01:30:00+01:00", "2026-03-29T03:30:00+02:00")
+        self.assertEqual(second - first, datetime.timedelta(hours=1))
+
     def test_chooses_columns(self):
         self.assertEqual(list(self.table(SALES, "2025").series), ["2025"])
         self.assertIn("2024, 2025", self.stops("setting.invalid", self.table, SALES, "2030"))
@@ -199,6 +226,14 @@ class ChartTests(Files):
     def test_dates_keep_their_distance(self):
         x = self.chart("d,n\n2026-01-01,1\n2026-01-02,2\n2026-03-01,3\n").axes.lines[0].get_xdata(orig=False)
         self.assertEqual([x[1] - x[0], x[2] - x[1]], [1, 58])
+
+    def test_a_log_with_many_times_becomes_a_line(self):
+        start = datetime.datetime(2026, 3, 1)
+        rows = "".join(f"{start + datetime.timedelta(minutes=15 * i)},{i % 7}\n" for i in range(96))
+        made = self.chart("time,temperature\n" + rows)
+        self.assertEqual(made.kind, "line")
+        x = made.axes.lines[0].get_xdata(orig=False)
+        self.assertAlmostEqual(x[-1] - x[0], 95 / 96)
 
     def test_unsorted_dates_are_drawn_in_order(self):
         made = self.chart("d,n\n2026-02-01,2\n2026-01-01,1\n", type="line")

@@ -10,7 +10,10 @@ SIGNS = "$€£¥₹₩₽₺₨"
 EMPTY = {"", "-", "–", "—", "n/a", "na", "nan", "null", "none", "#n/a"}
 NUMBER = re.compile(rf"^(?P<open>\()?(?P<minus>[-+−])?\s*(?P<before>[{SIGNS}])?\s*(?P<minus2>[-−])?(?P<digits>\d[\d.,'\s\u00a0\u202f]*|[.,]\d+)"
                     rf"(?P<power>[eE][-+]?\d+)?\s*(?P<after>[%{SIGNS}])?(?P<close>\))?$")
-DATES = ("%Y-%m-%d", "%Y/%m/%d", "%Y-%m", "%b %Y", "%B %Y")
+DATES = ("%Y-%m-%d", "%Y/%m/%d", "%d.%m.%Y", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%b %d, %Y", "%B %d, %Y", "%Y-%m", "%b %Y", "%B %Y")
+ORDERS = ("%m/%d/%Y", "%d/%m/%Y")       # 3/4/2026 is March 4 or 3 April
+MOMENT = re.compile(r"(?P<day>.*?\d{4}.*?)(?:T|,?\s+)(?P<hour>\d{1,2}):(?P<minute>\d\d)(?::(?P<second>\d\d)(?:[.,](?P<part>\d{1,9}))?)?"
+                    r"(?:\s*(?P<half>[ap])\.?m\.?)?\s*(?P<zone>Z|UTC|[-+]\d\d:?\d\d)?", re.IGNORECASE)
 
 
 class Stop(Exception):
@@ -111,13 +114,41 @@ def number(cell, comma=False):
     return -value if match["open"] or match["minus"] in ("-", "−") or match["minus2"] else value
 
 
-def _date(cell):
-    for form in DATES:
+def _date(cell, order):
+    """The date in a cell, with its time when it has one. The order says what 3/4/2026 means."""
+    found = MOMENT.fullmatch(cell)
+    day = found["day"] if found else cell
+    for form in (*DATES, order):
         try:
-            return datetime.datetime.strptime(cell, form)
+            date = datetime.datetime.strptime(day, form)
+            break
         except ValueError:
             pass
-    raise ValueError(cell)
+    else:
+        raise ValueError(cell)
+    if not found:
+        return date
+    hour = int(found["hour"])
+    if found["half"]:
+        if not 1 <= hour <= 12:
+            raise ValueError(cell)
+        hour = hour % 12 + 12 * (found["half"].lower() == "p")
+    zone = found["zone"] and datetime.datetime.strptime(re.sub("(?i)^(z|utc)$", "+0000", found["zone"]), "%z").tzinfo
+    return date.replace(hour=hour, minute=int(found["minute"]), second=int(found["second"] or 0),
+                        microsecond=int((found["part"] or "0")[:6].ljust(6, "0")), tzinfo=zone)
+
+
+def _dates(cells):
+    """The cells as dates, or None. Dates that can be read in two ways are left as names: a wrong guess draws a wrong chart."""
+    read = [dates for order in ORDERS if (dates := _all(lambda cell: _date(cell, order), cells))]
+    if not read or any(dates != read[0] for dates in read):
+        return None
+    zones = {date.utcoffset() for date in read[0]}
+    if None in zones and len(zones) > 1:
+        return None
+    if len(zones) > 1:          # the clock changed on the way, so only one clock for all keeps the distances right
+        return [date.astimezone(datetime.timezone.utc).replace(tzinfo=None) for date in read[0]]
+    return [date.replace(tzinfo=None) for date in read[0]]
 
 
 def _all(convert, cells):
@@ -151,7 +182,7 @@ class Table:
         if not body:
             raise Stop("table.empty", "the table has headings and no rows", "add at least one row with numbers")
         self.heading, self.names = head[0], [row[0] for row in body]
-        self.axis = _all(_date, self.names) if all(self.names) else None
+        self.axis = _dates(self.names) if all(self.names) else None
         self.dates = self.axis is not None
         if not self.dates:
             values = _all(convert, self.names)

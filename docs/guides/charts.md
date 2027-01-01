@@ -26,7 +26,8 @@ February,1850,410
   other numbers decide, and then the separator. If only the separator does, the result says how it was read in `numbers_to_check`.
 - `$1,200`, `42%` and `(80)` for minus 80 are numbers. When all numbers have the same sign, the chart shows it.
 - An empty cell is a gap in a line, not a zero.
-- Dates such as `2026-03-31`, `2026-03` and `Mar 2026` get their true distance on a line chart.
+- Dates such as `2026-03-31`, `31.3.2026`, `Mar 2026` and `2026-03-31 14:30` get their true distance on a line chart. `3/4/2026` can be two
+  days, so it only counts as a date when another one in the column, such as `3/15/2026`, settles the order.
 - Columns with words are left out, and the result names them.
 - For an Excel sheet, save it as CSV first.
 
