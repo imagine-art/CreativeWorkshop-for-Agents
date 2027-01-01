@@ -197,6 +197,17 @@ class RenderTests(unittest.TestCase):
                 others = [colour[i] for i in range(3) if i != channel]
                 self.assertGreater(colour[channel], max(others) + 60, colour)
 
+    def test_a_render_links_the_opacity_of_solid_corners_too(self):
+        # Without the link, a few pixels of a still would come out one step different from what they were.
+        path = self.save("solid.ply", "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\n"
+                                      "property float z\nproperty uchar red\nproperty uchar green\n"
+                                      "property uchar blue\nelement face 1\nproperty list uchar int vertex_indices\n"
+                                      "end_header\n0 0 0 255 0 0\n1 0 0 255 0 0\n0.5 0 1 255 0 0\n3 0 1 2\n")
+        adapter._load_blender()
+        adapter._stage(path, SETTINGS, (SIZE, SIZE), 1)
+        skin = adapter.bpy.data.materials["clay"].node_tree.nodes["Principled BSDF"].inputs
+        self.assertTrue(skin["Alpha"].is_linked)
+
     def test_missing_colours_and_pictures_are_named(self):
         cube = box((0, 0, 0), (1, 1, 1))
         self.assertIn("paint.mtl", self.refuse(self.obj(cube, head="mtllib paint.mtl\n"), "model.missing-files"))
@@ -307,6 +318,84 @@ class RenderTests(unittest.TestCase):
         model["meshes"][0]["primitives"].append({"attributes": {"POSITION": len(model["accessors"]) - 1}, "material": 1})
         for view in ("front", "back", "top"):
             self.assert_red(self.draw(self.save("toon.gltf", json.dumps(model)), view=view))
+
+    def furnished(self, *parts, materials=1, nodes=None, sided=False, joined=False):
+        """A model with a mesh for each part, or one for all: (triangles, colour, number of its material).
+
+        All materials are alike."""
+        rows = [np.reshape(triangles, (-1, 3)) for triangles, *_ in parts]
+        colours = [[(*colour, 1)] * len(own) for (_, colour, _), own in zip(parts, rows)]
+        skin = {"pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 1}, "doubleSided": sided}
+        nodes = nodes or [{"mesh": n} for n in range(len(parts))]
+        path = self.gltf(np.concatenate(rows), colours=np.concatenate(colours), materials=[skin] * materials,
+                         nodes=nodes, scenes=[{"nodes": list(range(len(nodes)))}])
+        with open(path, encoding="utf-8") as f:
+            model = json.load(f)
+        (places, paint), model["accessors"], model["meshes"], start = model["accessors"], [], [], 0
+        for n, ((_, _, number), own) in enumerate(zip(parts, rows)):
+            model["accessors"] += [{**places, "count": len(own), "byteOffset": start * 12,
+                                    "min": own.min(0).tolist(), "max": own.max(0).tolist()},
+                                   {**paint, "count": len(own), "byteOffset": start * 16}]
+            model["meshes"].append({"primitives": [{"attributes": {"POSITION": 2 * n, "COLOR_0": 2 * n + 1},
+                                                    "material": number}]})
+            start += len(own)
+        if joined:
+            model["meshes"] = [{"primitives": [part for mesh in model["meshes"] for part in mesh["primitives"]]}]
+            model["nodes"], model["scenes"] = [{"mesh": 0}], [{"nodes": [0]}]
+        return self.save("furnished.gltf", json.dumps(model))
+
+    def solid(self, low, high, inwards=False):
+        """The triangles of a box, which face outwards, or inwards as those of a room."""
+        corners = box(low, high)
+        return [corners[list(t)] for a, b, c, d in SIDES
+                for t in (((c, b, a), (d, c, a)) if inwards else ((a, b, c), (a, c, d)))]
+
+    def test_a_crate_keeps_its_shadow_in_a_room_of_the_same_material(self):
+        white = (0.8, 0.8, 0.8)
+        room, crate = self.solid((-2, -1, -2), (2, 1, 2), inwards=True), self.solid((-0.4, -0.99, -0.4), (0.4, 0, 0.4))
+        nodes = [{"mesh": n} for n in range(3)] + [{"mesh": 1, "translation": [1.2, 0, 0]}]     # two share one mesh
+
+        def parts(number):
+            return [(room, white, 0), (crate, white, number), (np.subtract(crate, (1.2, 0, 0)), white, number)]
+        bare = self.draw(self.furnished((room, white, 0)), view="top")
+        for way in (1, -1):         # whichever comes first keeps the material
+            with self.subTest(way=way):
+                two = self.draw(self.furnished(*parts(1)[::way], materials=2, nodes=nodes), view="top")
+                darker = bare[..., :3].min(2) - two[..., :3].min(2) > 15        # the crates and their shadows
+                self.assertGreater(darker.sum(), 300)
+                one = self.draw(self.furnished(*parts(0)[::way], nodes=nodes), view="top")
+                np.testing.assert_allclose(one, two, atol=3)
+                self.assertEqual(len(adapter.bpy.data.materials), 2)        # one for the room and one for all crates
+        for name, some, more in (("seen from both sides", parts(0), {"sided": True}), ("no room", parts(0)[1:], {})):
+            with self.subTest(name=name):
+                self.draw(self.furnished(*some, **more), view="top")
+                self.assertEqual(len(adapter.bpy.data.materials), 1)        # nothing is copied without need
+        # in one mesh each material is judged by itself
+        apart, joined = (self.draw(self.furnished(*parts(1), materials=2, joined=joined), view="top")
+                         for joined in (False, True))
+        np.testing.assert_allclose(joined, apart, atol=3)
+
+    def test_a_surface_without_a_material_stops_no_picture(self):
+        # the files that are opened here leave none, since the importers and _dress fill the gaps
+        adapter._load_blender()
+        data = adapter.bpy.data
+        adapter.bpy.ops.wm.read_factory_settings(use_empty=True)
+        skin = data.materials.new("skin")
+        for materials in ([], [None], [skin, None]):
+            mesh = data.meshes.new("plate")
+            mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            for material in materials:
+                mesh.materials.append(material)
+            adapter.bpy.context.scene.collection.objects.link(data.objects.new("plate", mesh))
+        adapter._mend()
+        self.assertIn("MIX_SHADER", [node.type for node in skin.node_tree.nodes])
+
+    def test_a_card_in_a_room_of_the_same_material_does_not_bring_the_near_wall_back(self):
+        room = self.solid((-1, -1, -1), (1, 1, 1), inwards=True)
+        front = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+        path = self.furnished((room, (1, 1, 1), 0), (front + front[::-1], (1, 0, 0), 0))
+        for view in ("front", "back"):
+            self.assert_red(self.draw(path, view=view))
 
     def test_a_picture_with_nothing_in_it_is_refused(self):
         self.refuse(self.wall(name="one-sided.gltf", material=self.red(doubleSided=False)), "model.nothing-visible", view="back", shadow=True)
@@ -1077,6 +1166,575 @@ class UnwrapTests(RenderTests):
         with mock.patch.object(adapter, "MOST_FACES", 5):
             self.stopped(CUBE, "model.too-large")
 
+    def test_a_picture_that_does_not_open_is_named(self):
+        image = "data:image/png;base64," + base64.b64encode(b"not a picture").decode()
+        path = self.gltf([self.LEFT], uvs=[(0, 1), (1, 1), (0, 0)], textures=[{"source": 0}], images=[{"uri": image}],
+                         material={"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}})
+        self.stopped(path, "model.missing-files")
+
+    def every_list(self):
+        """A sound model holding a list of every kind the writer carries, a shape key, a material and a picture."""
+        plate = np.reshape([(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 0), (1, 0, 1), (0, 0, 1)], (-1, 3))
+        lists = {"P": self.packed(plate), "U": self.packed(plate[:, [0, 2]] * 0.8 + 0.1),
+                 "N": self.packed([(0, 1, 0)] * 6), "C": self.packed([(1, 1, 1, 1)] * 6),
+                 "I": self.packed([0, 1, 2, 3, 4, 5], "<u2"), "M": self.packed(plate * 0.0)}
+        primitive = {"attributes": {"POSITION": "P", "TEXCOORD_0": "U", "NORMAL": "N", "COLOR_0": "C"},
+                     "indices": "I", "material": 0}
+        image = "data:image/png;base64," + base64.b64encode(png("red")).decode()
+        path = self.assemble("every.gltf", lists, [primitive], images=[{"uri": image}], samplers=[{}],
+                             materials=[{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]},
+                                         "normalTexture": {"index": 0}}], textures=[{"source": 0, "sampler": 0}])
+        with open(path, encoding="utf-8") as f:
+            model = json.load(f)
+        model["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": list(lists).index("M")}]
+        return model
+
+    def missing_numbers(self):
+        """Each way a file can name a list or a picture it does not have, as a change to a sound model."""
+        def attribute(name, value):
+            def hurt(model):
+                model["meshes"][0]["primitives"][0]["attributes"][name] = value
+            return hurt
+
+        def stored(name, where, value):
+            def hurt(model):
+                model["accessors"][model["meshes"][0]["primitives"][0]["attributes"][name]][where] = value
+            return hurt
+
+        def picture(where, value):
+            def hurt(model):
+                holder = model["materials"][0]["normalTexture"] if where == "index" else model["textures"][0]
+                holder[where] = value
+            return hurt
+
+        def indices(model):
+            model["meshes"][0]["primitives"][0]["indices"] = 99
+
+        def indices_below_zero(model):
+            model["meshes"][0]["primitives"][0]["indices"] = -1
+
+        def shape_key(model):
+            model["meshes"][0]["primitives"][0]["targets"][0]["POSITION"] = 99
+
+        def count(model):
+            model["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = len(model["accessors"])
+
+        def no_pictures(model):
+            model["materials"][0]["normalTexture"] = {"index": 0}
+            del model["textures"], model["images"]
+
+        def extension(body):        # a known (KHR) top-level extension, which _drop_pictures walks like a material
+            def hurt(model):
+                model["extensions"] = {"KHR_shadow": body}
+            return hurt
+
+        def texture(body):          # replace the bump's texture with one shaped like body
+            def hurt(model):
+                model["textures"][0] = body
+            return hurt
+
+        def view(where, value):     # damage the normal's own buffer view
+            def hurt(model):
+                number = model["accessors"][model["meshes"][0]["primitives"][0]["attributes"]["NORMAL"]]["bufferView"]
+                model["bufferViews"][number][where] = value
+            return hurt
+
+        def shape_key_short(model):
+            model["accessors"][model["meshes"][0]["primitives"][0]["targets"][0]["POSITION"]]["count"] = 3
+
+        return {
+            "a list names 99": attribute("NORMAL", 99),
+            "a spare layout names 99": attribute("TEXCOORD_1", 99),
+            "the indices name 99": indices,
+            "the indices below zero": indices_below_zero,
+            "a shape key names 99": shape_key,
+            "a number below zero": attribute("NORMAL", -1),
+            "a number that is not whole": attribute("NORMAL", 1.5),
+            "a number given as true": attribute("NORMAL", True),
+            "the number of lists itself": count,
+            "a buffer view that is not there": stored("NORMAL", "bufferView", 99),
+            "a buffer view below zero": stored("NORMAL", "bufferView", -1),
+            "a list longer than its buffer view": stored("NORMAL", "count", 999),
+            "a view that starts beyond its buffer": view("byteOffset", 10 ** 6),
+            "a view that names no buffer": view("buffer", 99),
+            "a normal a row short of the points": stored("NORMAL", "count", 3),
+            "a shape key a row short of the points": shape_key_short,
+            "a picture in a file without any": no_pictures,
+            "a picture that is not there": picture("index", 5),
+            "a picture below zero": picture("index", -1),
+            "a picture with no image": picture("source", 99),
+            "a picture whose image is not a whole number": picture("source", 1.5),
+            "a picture with no sampler": picture("sampler", 99),
+            "a fallback source that is not there":
+                texture({"extensions": {"EXT_texture_webp": {"source": 0}}, "source": 99}),
+            "a fallback source that is the count":
+                texture({"extensions": {"EXT_texture_webp": {"source": 0}}, "source": 1}),
+            "a basisu source that is not there": texture({"extensions": {"KHR_texture_basisu": {"source": 99}}}),
+            "a basisu source that is the count": texture({"extensions": {"KHR_texture_basisu": {"source": 1}}}),
+            "a source in an extension the file does not list":
+                texture({"source": 0, "extensions": {"VENDOR_x": {"source": 99}}}),
+            "an extension names a picture that is not there": extension({"glowTexture": {"index": 99}}),
+            "an extension holds a source that is not there": extension({"source": 99}),
+        }
+
+    def no_layout(self):
+        """The file has to be refused before a layout is made, which can take minutes."""
+        import unwrap
+        return mock.patch.object(unwrap, "lay_out", side_effect=AssertionError("a layout was made first"))
+
+    def test_a_list_or_picture_the_file_does_not_name_refuses_it(self):
+        sound = self.every_list()
+        self.unwrap(self.save("sound.gltf", json.dumps(sound)))      # the model is otherwise sound
+        for case, hurt in self.missing_numbers().items():
+            with self.subTest(case=case), self.no_layout():
+                model = json.loads(json.dumps(sound))
+                hurt(model)
+                self.stopped(self.save("hurt.gltf", json.dumps(model)), "model.unreadable")
+
+    def every_kept_list(self):
+        """A sound model that also holds what the writer copies as it is: points, bones, movements, copies, an image."""
+        model = self.every_list()
+        blob = base64.b64decode(model["buffers"][0]["uri"].split(",")[1])
+
+        def view(data):
+            nonlocal blob
+            model["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)})
+            blob += data + b"\0" * (-len(data) % 4)
+            return len(model["bufferViews"]) - 1
+
+        def add(rows, kind, **more):
+            stored = view(np.asarray(rows, "<f4").tobytes())
+            model["accessors"].append({"bufferView": stored, "componentType": 5126, "count": len(rows), "type": kind,
+                                       **more})
+            return len(model["accessors"]) - 1
+
+        patch = {"count": 1, "indices": {"bufferView": view(b"\1"), "componentType": 5121},
+                 "values": {"bufferView": view(bytes(12))}}
+        spots, times = add(self.LEFT, "VEC3", sparse=patch), add([0, 1], "SCALAR")
+        model["images"] = [{"mimeType": "image/png", "bufferView": view(png("red"))}]
+        model["meshes"][0]["primitives"].append({"attributes": {"POSITION": spots}, "mode": 0})
+        model["nodes"] = [{"mesh": 0}, {"extensions": {"EXT_mesh_gpu_instancing": {
+            "attributes": {"TRANSLATION": add(self.LEFT, "VEC3")}}}}]
+        model["scenes"][0]["nodes"] = [0, 1]
+        model["extensionsUsed"] = ["EXT_mesh_gpu_instancing"]
+        model["skins"] = [{"joints": [1], "inverseBindMatrices": add([np.eye(4).ravel()], "MAT4")}]
+        model["animations"] = [{"channels": [{"sampler": 0, "target": {"node": 1, "path": "translation"}}],
+                                "samplers": [{"input": times, "output": add([(0, 0, 0), (1, 0, 0)], "VEC3")}]}]
+        model["buffers"] = [{"byteLength": len(blob), "uri": "data:application/octet-stream;base64,"
+                             + base64.b64encode(blob).decode()}]
+        return model
+
+    def kept_numbers(self):
+        """Changes to that model after which something that stays would point to what the writer adds, and the reply."""
+        def points(model):
+            return model["meshes"][0]["primitives"][1]
+
+        def stored(model):
+            return model["accessors"][points(model)["attributes"]["POSITION"]]
+
+        def bones(model):
+            return model["skins"][0]
+
+        def moves(model):
+            return model["animations"][0]["samplers"][0]
+
+        def image(model):
+            return model["images"][0]
+        no_list, no_data = "a list of numbers that is not in it", "a part of the data of this model is missing"
+        cases = {
+            "points": (lambda m: points(m)["attributes"], "POSITION", "accessors", no_list),
+            "the order of points": (points, "indices", "accessors", no_list),
+            "bones": (bones, "inverseBindMatrices", "accessors", no_list),
+            "the times of a movement": (moves, "input", "accessors", no_list),
+            "the values of a movement": (moves, "output", "accessors", no_list),
+            "copies": (lambda m: m["nodes"][1]["extensions"]["EXT_mesh_gpu_instancing"]["attributes"], "TRANSLATION",
+                       "accessors", no_list),
+            "the data of points": (stored, "bufferView", "bufferViews", no_data),
+            "the rows of a sparse list": (lambda m: stored(m)["sparse"]["indices"], "bufferView", "bufferViews",
+                                          no_data),
+            "the values of a sparse list": (lambda m: stored(m)["sparse"]["values"], "bufferView", "bufferViews",
+                                            no_data),
+            "the data of an image": (image, "bufferView", "bufferViews", no_data),
+        }
+
+        def number(holder, key, lists, past):
+            def hurt(model):
+                holder(model)[key] = len(model[lists]) + past
+            return hurt
+
+        def added(model):       # the writer gives what it adds a buffer below zero
+            model["bufferViews"][image(model)["bufferView"]]["buffer"] = -1
+
+        def unused(model):      # an unknown extension keeps every image in the file, also one that no texture names
+            model["images"].append({"mimeType": "image/png", "bufferView": len(model["bufferViews"])})
+            model["extensionsUsed"].append("VENDOR_x")
+        found = {f"{case}, {past} past the count": (number(holder, key, lists, past), said)
+                 for case, (holder, key, lists, said) in cases.items() for past in (0, 90)}
+        return {**found, "an image in a buffer below zero": (added, no_data),
+                "an image nobody names": (unused, no_data)}
+
+    def test_what_stays_in_the_file_never_points_to_what_the_writer_adds(self):
+        sound = self.every_kept_list()
+        self.unwrap(self.save("sound.gltf", json.dumps(sound)))
+        for case, (hurt, said) in self.kept_numbers().items():
+            with self.subTest(case=case), self.no_layout():
+                model = json.loads(json.dumps(sound))
+                hurt(model)
+                path, out = self.save("hurt.gltf", json.dumps(model)), tempfile.mkdtemp(dir=self.tmp)
+                with self.assertRaisesRegex(adapter.Stop, said) as caught:
+                    adapter.unwrap_model(path, self.CHOICES, out)
+                self.assertEqual(caught.exception.code, "model.unreadable")
+
+    def test_a_model_without_surfaces_is_told_so_also_when_a_number_is_wrong(self):
+        points = self.every_kept_list()
+        points["meshes"][0]["primitives"] = [{"attributes": {"POSITION": 99}, "mode": 0}]
+        for model in (points, {"asset": {"version": "2.0"}}):
+            self.stopped(self.save("empty.gltf", json.dumps(model)), "model.nothing-to-draw")
+
+    def test_a_list_that_stays_may_hold_numbers_of_a_kind_not_known_here(self):
+        model = self.every_kept_list()
+        model["accessors"][model["animations"][0]["samplers"][0]["output"]]["componentType"] = 5130     # 64 bits
+        model["extensionsUsed"].append("KHR_accessor_float64")
+        model["nodes"][0]["extensions"] = None      # says nothing, so it is no reason to refuse the model
+        after = read_glb(self.unwrap(self.save("wide.gltf", json.dumps(model)))["mesh"]["path"])[0]
+        self.assertEqual(after["accessors"][after["animations"][0]["samplers"][0]["output"]]["componentType"], 5130)
+
+    def vendor_model(self, number=7, listed=True):
+        """An unknown extension with a number of its own: at a surface, at points, and inside a known one at the top."""
+        model = self.every_kept_list()
+        own = {"ACME_palette": {"paletteTexture": {"index": number}, "source": number}}
+        model["materials"][0]["extensions"] = json.loads(json.dumps(own))
+        coat = {"clearcoatFactor": 1, "extensions": own}
+        model["materials"].append({"extensions": {"KHR_materials_clearcoat": coat}})
+        model["meshes"][0]["primitives"][1]["material"] = 1
+        model["extensions"] = {"KHR_shadow": {"lights": [{"extensions": own}]}}
+        model["extensionsUsed"] += ["KHR_materials_clearcoat"] + ["ACME_palette"] * listed
+        return model
+
+    def vendor_numbers(self, result):
+        model = read_glb(result["mesh"]["path"])[0]
+        coat = model["materials"][1]["extensions"]["KHR_materials_clearcoat"]
+        [top] = model["extensions"]["KHR_shadow"]["lights"]
+        holders = model["materials"][0], coat, top
+        found = [holder["extensions"]["ACME_palette"] for holder in holders]
+        numbers = [own["paletteTexture"]["index"] for own in found]
+        self.assertEqual(found, [{"paletteTexture": {"index": number}, "source": number} for number in numbers])
+        return numbers
+
+    def bad_pictures_beside_a_vendor(self):
+        """Files in which a number has to name a picture, although an unknown extension is there."""
+        known = self.vendor_model()
+        known["materials"][1]["extensions"]["KHR_materials_clearcoat"]["clearcoatTexture"] = {"index": 7}
+        # when the file does not list the extension, the writer follows its number like any other
+        material, top = self.vendor_model(listed=False), self.vendor_model(listed=False)
+        del material["extensions"], top["materials"][0]["extensions"], top["materials"][1]["extensions"]
+        return {"a known extension": known, "an unlisted extension in a material": material,
+                "an unlisted extension at the top": top}
+
+    def test_a_number_that_only_an_unknown_extension_knows_does_not_refuse_the_model(self):
+        result = self.unwrap(self.save("own.gltf", json.dumps(self.vendor_model())))
+        self.assertEqual(self.vendor_numbers(result), [7, 7, 7])
+        for case, model in self.bad_pictures_beside_a_vendor().items():
+            with self.subTest(case=case), self.no_layout():
+                self.stopped(self.save("bad.gltf", json.dumps(model)), "model.unreadable")
+
+    def sparse_plate(self, count):
+        """A plate whose NORMAL is a sparse accessor patching three rows; its sparse count is set to count."""
+        plate = np.reshape([(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 0), (1, 0, 1), (0, 0, 1)], (-1, 3)).astype("<f4")
+        blobs = [plate.tobytes(), (plate[:, [0, 2]] * 0.8 + 0.1).astype("<f4").tobytes(),
+                 np.array([0, 1, 2, 3, 4, 5], "<u2").tobytes(), np.array([0, 1, 2], "u1").tobytes(),
+                 np.tile(np.float32([1, 0, 0]), (3, 1)).tobytes()]
+        views, blob = [], b""
+        for part in blobs:
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(part)})
+            blob += part + b"\0" * (-len(part) % 4)
+        normal = {"componentType": 5126, "count": 6, "type": "VEC3",     # base zero, the sparse part patches three rows
+                  "sparse": {"count": count, "indices": {"bufferView": 3, "componentType": 5121},
+                             "values": {"bufferView": 4}}}
+        accessors = [{"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3"},
+                     {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC2"},
+                     {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"}, normal]
+        uri = "data:application/octet-stream;base64," + base64.b64encode(blob).decode()
+        doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+               "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1, "NORMAL": 3},
+                                           "indices": 2}]}],
+               "accessors": accessors, "bufferViews": views,
+               "buffers": [{"byteLength": len(blob), "uri": uri}]}
+        return self.save("sparse.gltf", json.dumps(doc))
+
+    def sparse_rows(self, rows, kind=5121):
+        """A plate with a list of its own (how the wind moves each point) that replaces these rows."""
+        with open(self.sparse_plate(3), encoding="utf-8") as f:
+            model = json.load(f)
+        attributes, store = model["meshes"][0]["primitives"][0]["attributes"], model["buffers"][0]
+        attributes["_WIND"] = attributes.pop("NORMAL")
+        blob = bytearray(base64.b64decode(store["uri"].split(",")[1]))
+        start = model["bufferViews"][3]["byteOffset"]
+        blob[start:start + 3] = np.array(rows, "i1" if kind == 5120 else "u1").tobytes()
+        store["uri"] = "data:application/octet-stream;base64," + base64.b64encode(blob).decode()
+        model["accessors"][attributes["_WIND"]]["sparse"]["indices"]["componentType"] = kind
+        return self.save("wind.gltf", json.dumps(model))
+
+    OUTSIDE = (([0, 1, 99], 5121), ([0, 1, 6], 5121), ([0, 1, -1], 5120))       # the list has six rows
+
+    def test_a_sparse_row_outside_its_list_is_a_damaged_model(self):
+        self.unwrap(self.sparse_rows([0, 1, 5]))
+        for rows, kind in self.OUTSIDE:
+            with self.subTest(rows=rows):
+                self.stopped(self.sparse_rows(rows, kind), "model.unreadable")
+
+    def second_colours(self, count, sparse):
+        """A model with a second list of corner colours, which has this count, or its sparse part does."""
+        model = self.every_list()
+        attributes = model["meshes"][0]["primitives"][0]["attributes"]
+        colours = model["accessors"][attributes["COLOR_0"]]
+        attributes["COLOR_1"] = len(model["accessors"])
+        part = {"bufferView": colours["bufferView"], "componentType": 5121}
+        more = {"sparse": {"count": count, "indices": part, "values": part}} if sparse else {"count": count}
+        model["accessors"].append({**colours, **more})
+        return model
+
+    def odd_counts(self):
+        """Models with a second list of corner colours whose count, or that of its sparse part, is no whole number."""
+        for value in (None, 5.5, True, -1, "6"):
+            for sparse in (False, True):
+                yield f"{value!r}, sparse {sparse}", self.second_colours(value, sparse)
+
+    def test_a_count_that_is_no_whole_number_is_a_damaged_model(self):
+        for case, model in self.odd_counts():
+            with self.subTest(case=case), self.no_layout():
+                self.stopped(self.save("count.gltf", json.dumps(model)), "model.unreadable")
+
+    def decimals(self):
+        """Ways to make a model from a number, which the file may write as 6 or as 6.0, and the number to use."""
+        kept = self.every_kept_list()
+        moves, points = kept["animations"][0]["samplers"][0], kept["meshes"][0]["primitives"][1]["attributes"]
+
+        def named(holder, key):
+            def made(number):
+                holder[key], was = number, holder[key]
+                model = json.loads(json.dumps(kept))
+                holder[key] = was
+                return model
+            return made
+
+        def every_count(number):
+            model = self.second_colours(number, False)
+            for accessor in model["accessors"]:
+                accessor["count"] = number
+            return model
+        return {"the times of a movement": (named(moves, "input"), moves["input"]),
+                "points": (named(points, "POSITION"), points["POSITION"]),
+                "a count": (lambda number: self.second_colours(number, False), 6),
+                "a sparse count": (lambda number: self.second_colours(number, True), 2),
+                "every count": (every_count, 6)}
+
+    def same_with_decimals(self, run):
+        for case, (made, number) in self.decimals().items():
+            with self.subTest(case=case):
+                found = []
+                for value in (number, float(number)):
+                    path = run(self.save("number.gltf", json.dumps(made(value))))["mesh"]["path"]
+                    with open(path, "rb") as f:
+                        data = f.read()
+                    found.append((read_glb(path)[0], data[20 + struct.unpack("<I", data[12:16])[0]:]))
+                self.assertEqual(*found)        # 6 and 6.0 are equal here, and what stays is written as it was
+            with self.subTest(case=case, fraction=True):
+                self.stopped(self.save("number.gltf", json.dumps(made(number + 0.5))), "model.unreadable")
+
+    def test_a_whole_number_written_as_a_decimal_is_read_as_one(self):
+        self.same_with_decimals(self.unwrap)
+
+    def materials(self):
+        """Ways to make a model from a number of a material, by who names it, and a number that is in the file."""
+        sound = self.every_kept_list()
+        sound["materials"] += [{}, {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}]
+        sound["extensionsUsed"].append("KHR_materials_variants")
+        sound["extensions"] = {"KHR_materials_variants": {"variants": [{"name": "red"}, {"name": "blue"}]}}
+        surface, points = sound["meshes"][0]["primitives"]
+        for primitive, numbers in ((surface, (0, 2)), (points, (1, 1))):
+            primitive["material"] = numbers[0]
+            primitive["extensions"] = {"KHR_materials_variants": {
+                "mappings": [{"material": number, "variants": [n]} for n, number in enumerate(numbers)]}}
+
+        def named(holder):
+            def made(number):
+                holder["material"], was = number, holder["material"]
+                model = json.loads(json.dumps(sound))
+                holder["material"] = was
+                return model
+            return made, holder["material"]
+
+        def variant(primitive):
+            return primitive["extensions"]["KHR_materials_variants"]["mappings"][1]
+        return {"a surface": named(surface), "points": named(points), "a variant": named(variant(surface)),
+                "a variant of points": named(variant(points))}
+
+    def missing_materials(self):
+        """Models in which a part or a variant names a material that is not one of the three in the file."""
+        for case, (made, _) in self.materials().items():
+            for number in (99, 3, -1, 1.5, True, "1", *((None,) if "variant" in case else ())):
+                yield f"{case}, {number!r}", made(number)
+
+    NO_MATERIAL = "points to a material that is not in it"
+
+    def test_a_material_that_is_not_in_the_file_refuses_it(self):
+        for case, model in self.missing_materials():
+            with self.subTest(case=case), self.no_layout():
+                path, out = self.save("look.gltf", json.dumps(model)), tempfile.mkdtemp(dir=self.tmp)
+                with self.assertRaisesRegex(adapter.Stop, self.NO_MATERIAL) as caught:
+                    adapter.unwrap_model(path, self.CHOICES, out)
+                self.assertEqual(caught.exception.code, "model.unreadable")
+
+    def sound_materials(self, run):
+        """What is sound stays so: a number written as 1.0, a part that names no material, and points with a null."""
+        for case, (made, number) in self.materials().items():
+            with self.subTest(case=case):
+                found = []
+                for value in (number, float(number)):
+                    with open(run(self.save("look.gltf", json.dumps(made(value))))["mesh"]["path"], "rb") as f:
+                        found.append(f.read())
+                self.assertEqual(*found)
+        model = self.materials()["points"][0](None)
+        parts = model["meshes"][0]["primitives"]
+        del parts[0]["material"]
+        name = "KHR_materials_variants"
+        parts += [{**parts[1], "extensions": empty} for empty in (None, {name: None}, {name: {"mappings": None}})]
+        after = read_glb(run(self.save("none.gltf", json.dumps(model)))["mesh"]["path"])[0]["meshes"][0]["primitives"]
+        self.assertEqual([part["material"] for part in after], [3, *[None] * 4])    # the surface gets one of its own
+
+    def test_a_material_that_is_in_the_file_or_not_named_is_sound(self):
+        self.sound_materials(self.unwrap)
+
+    def shape_keys(self):
+        """A model whose shape keys move points and colours, only colours, only a layout, and the last two."""
+        first = [(0, 0), (1, 0), (0, 1)]
+        lists = {"P": self.packed(self.LEFT), "U": self.packed(first), "C": self.packed([(1, 0, 0, 1)] * 3),
+                 "I": self.packed([0, 1, 2], "<u2"), "MP": self.packed(np.array(self.LEFT) / 4),
+                 "MC": self.packed([(0, 0.5, 0, 0)] * 3), "MU": self.packed(np.array(first) / 8)}
+        moves = {"POSITION": "MP", "COLOR_0": "MC", "TEXCOORD_0": "MU"}
+        targets = [{name: list(lists).index(moves[name]) for name in names} for names in
+                   (("POSITION", "COLOR_0"), ("COLOR_0",), ("TEXCOORD_0",), ("COLOR_0", "TEXCOORD_0"))]
+        path = self.assemble("keys.gltf", lists, [{"attributes": {"POSITION": "P", "TEXCOORD_0": "U", "COLOR_0": "C"},
+                                                   "indices": "I", "targets": targets}])
+        with open(path, encoding="utf-8") as f:
+            model = json.load(f)
+        model["meshes"][0]["weights"] = [0.1, 0.2, 0.3, 0.4]
+        return self.save("keys.gltf", json.dumps(model))
+
+    def still_shape_keys(self, result, still):
+        """Every weight still has its shape key, and those named in still move each point by nothing."""
+        model, values = read_glb(result["mesh"]["path"])
+        [mesh] = model["meshes"]
+        [part] = mesh["primitives"]
+        self.assertEqual(len(part["targets"]), len(mesh["weights"]))
+        order = values(part["indices"]).ravel()
+        np.testing.assert_allclose(values(part["targets"][0]["POSITION"])[order], np.array(self.LEFT) / 4)
+        self.assertEqual(sorted(part["targets"][0]), ["POSITION"])
+        for number in still:
+            self.assertEqual(sorted(part["targets"][number]), ["POSITION"])
+            stored = model["accessors"][part["targets"][number]["POSITION"]]
+            self.assertEqual((stored["type"], stored["componentType"]), ("VEC3", 5126))
+            self.assertEqual((stored["min"], stored["max"]), ([0, 0, 0], [0, 0, 0]))     # the format asks for both
+            rows = values(part["targets"][number]["POSITION"])
+            self.assertEqual((len(rows), rows.any()), (len(values(part["attributes"]["POSITION"])), False))
+        return part["targets"]
+
+    def still_cube(self, run, **settings):
+        """A cube whose sides share their points has more of them once it is cut, and a still shape key fits those."""
+        order = np.array([(a, b, c, a, c, d) for a, b, c, d in SIDES]).ravel()
+        lists = {"P": self.packed(CORNERS), "C": self.packed(np.ones((8, 4))), "I": self.packed(order, "<u2"),
+                 "MC": self.packed(np.full((8, 4), -0.5))}
+        primitive = {"attributes": {"POSITION": "P", "COLOR_0": "C"}, "indices": "I",
+                     "targets": [{"COLOR_0": list(lists).index("MC")}]}
+        model, values = read_glb(run(self.assemble("cube.gltf", lists, [primitive]), **settings)["mesh"]["path"])
+        [part] = model["meshes"][0]["primitives"]
+        points, still = values(part["attributes"]["POSITION"]), values(part["targets"][0]["POSITION"])
+        self.assertGreater(len(points), len(CORNERS))
+        self.assertEqual((still.shape, still.any()), (points.shape, False))
+
+    def test_a_shape_key_that_moves_no_points_stays_a_shape_key(self):
+        self.still_shape_keys(self.unwrap(self.shape_keys()), (1, 2, 3))
+        self.still_cube(self.unwrap)
+
+    def test_the_layouts_of_a_shape_key_are_left_out(self):
+        lists = {"P": self.packed(self.LEFT), "U": self.packed([(0, 0), (1, 0), (0, 1)]),
+                 "M": self.packed(np.array(self.LEFT) / 4), "MU": self.packed([(0.1, 0.1), (0.2, 0.1), (0.1, 0.2)])}
+        targets = [{"POSITION": list(lists).index("M"), "TEXCOORD_1": list(lists).index("MU")}]
+        primitive = {"attributes": {"POSITION": "P", "TEXCOORD_0": "U", "TEXCOORD_1": "U"}, "material": 0,
+                     "targets": targets}
+        path = self.assemble("shape.gltf", lists, [primitive], textures=[{"source": 0}],
+                             materials=[{"normalTexture": {"index": 0, "texCoord": 1}}],
+                             images=[{"uri": "data:image/png;base64," + base64.b64encode(png("red")).decode()}])
+        part = read_glb(self.unwrap(path)["mesh"]["path"])[0]["meshes"][0]["primitives"][0]
+        self.assertIn("TEXCOORD_1", part["attributes"])         # the bump still uses the layout itself
+        self.assertEqual([sorted(target) for target in part["targets"]], [["POSITION"]])
+
+    def test_a_scan_is_see_through_only_where_its_corners_are(self):
+        for opacity, mode, look in ((255, "RGB", "OPAQUE"), (128, "RGBA", "BLEND")):
+            with self.subTest(opacity=opacity):
+                rows = "".join(f"{x} {y} 0 255 0 0 {clear}\n" for x, y, clear in
+                               ((0, 0, opacity), (1, 0, 255), (1, 1, 255), (0, 1, 255)))
+                kinds = [*(f"float {name}" for name in "xyz"),
+                         *(f"uchar {name}" for name in ("red", "green", "blue", "alpha"))]
+                head = "".join(f"property {kind}\n" for kind in kinds)
+                path = self.save("scan.ply", f"ply\nformat ascii 1.0\nelement vertex 4\n{head}element face 1\n"
+                                             f"property list uchar int vertex_indices\nend_header\n{rows}4 0 1 2 3\n")
+                result = self.unwrap(path)
+                self.assertEqual(self.look(result["picture"]["path"]).mode, mode)
+                material = read_glb(result["mesh"]["path"])[0]["materials"][0]
+                self.assertEqual(material.get("alphaMode", "OPAQUE"), look)
+
+    def side_by_side(self, rows):
+        """Points and normals by turns in one piece of data. The list of the normals ends with this many rows."""
+        both = np.c_[np.reshape(plate(0), (-1, 3)), np.tile((0, 1, 0), (6, 1))].astype("<f4")
+        kind = {"componentType": 5126, "type": "VEC3", "count": 6}
+        lists = {"P": (both.tobytes(), {"byteStride": 24}, {**kind}),
+                 "N": (b"", {"byteOffset": 12, "byteStride": 24, "byteLength": 24 * (rows - 1) + 12}, {**kind})}
+        return self.assemble("side by side.gltf", lists, [{"attributes": {"POSITION": "P", "NORMAL": "N"}}])
+
+    def test_the_last_row_of_a_list_beside_another_needs_no_room_behind_it(self):
+        result = self.unwrap(self.side_by_side(6))
+        part = read_glb(result["mesh"]["path"])[0]["meshes"][0]["primitives"][0]
+        rows = self.elements(result, part["attributes"]["NORMAL"])
+        self.assertEqual(np.unique(rows, axis=0).tolist(), [[0, 1, 0]])
+        with self.no_layout():          # five rows are more bytes than six normals alone would take
+            self.stopped(self.side_by_side(5), "model.unreadable")
+
+    def test_a_list_without_rows_that_is_left_out_is_not_too_short(self):
+        model = self.every_list()       # the unwrap leaves a second list of colours out; a list it carries needs rows
+        # it begins behind the end of its data, where it has nothing to read
+        empty = {"bufferView": 0, "byteOffset": 96, "count": 0, "componentType": 5126, "type": "VEC4"}
+        model["accessors"].append(empty)
+        model["meshes"][0]["primitives"][0]["attributes"]["COLOR_1"] = len(model["accessors"]) - 1
+        self.unwrap(self.save("no rows.gltf", json.dumps(model)))
+
+    def test_a_damaged_image_that_leaves_the_file_is_no_reason_to_refuse_it(self):
+        model = self.every_kept_list()          # every extension is known, so an image that nobody names goes
+        model["images"].append({"mimeType": "image/png", "bufferView": 99})
+        after = read_glb(self.unwrap(self.save("spare.gltf", json.dumps(model)))["mesh"]["path"])[0]
+        self.assertEqual(len(after["images"]), 2)       # the new picture and that of the bumps
+
+    def test_null_extensions_of_a_texture_are_sound_beside_an_unknown_extension(self):
+        model = self.vendor_model()
+        model["textures"][0]["extensions"] = None
+        self.assertEqual(self.vendor_numbers(self.unwrap(self.save("null.gltf", json.dumps(model)))), [7, 7, 7])
+
+    def test_deep_notes_beside_an_unknown_extension_do_not_refuse_the_model(self):
+        # Deeper than a function in Python can follow, on any system. Reading and writing JSON have a limit of their
+        # own, which is higher: 3,000 levels on Windows and 10,000 on Linux and macOS (Python 3.13).
+        model, deep = self.vendor_model(), sys.getrecursionlimit() + 100
+        model["materials"].append({"extras": "here"})
+        text = json.dumps(model).replace('"here"', '{"a": ' * deep + "1" + "}" * deep)
+        self.assertEqual(self.vendor_numbers(self.unwrap(self.save("notes.gltf", text))), [7, 7, 7])
+
+
+def plate(height, side=1.0, middle=0.5):
+    """A square that faces up."""
+    low, high = middle - side / 2, middle + side / 2
+    a, b, c, d = (low, height, high), (high, height, high), (high, height, low), (low, height, low)
+    return [(a, b, c), (a, c, d)]
+
 
 # The helpers above come with their tests; run those once.
 for name in [name for name in dir(RenderTests) if name.startswith("test_")]:
@@ -1084,4 +1742,5 @@ for name in [name for name in dir(RenderTests) if name.startswith("test_")]:
 
 
 if __name__ == "__main__":
+    from test_bake import BakeTests  # noqa: F401  (last and only here, since that file takes its helpers from this one)
     unittest.main()

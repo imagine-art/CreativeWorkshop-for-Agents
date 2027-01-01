@@ -1,0 +1,18 @@
+capability: 3d.texture.bake
+version: 1.0.0
+summary: Bake a 3D model's colour, ambient occlusion (the soft shade of its own shape), roughness, metallic, bumps and glow into texture maps on one layout, for game engines, the web and AR.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "GLB, glTF that holds everything inside, OBJ without external materials, STL or PLY; bones, movements and almost everything else in a GLB stay as they are" }
+outputs:
+  mesh: { type: Mesh, primary: true, description: "a GLB whose colour, occlusion, roughness, metallic, bumps and glow come from the baked maps" }
+  maps: { type: Archive, description: "a ZIP with base_color.png, occlusion.png, roughness.png, metallic.png, normal.png with the bumps (green is up) and emissive.png, which shows what glows" }
+settings:
+  size:    { type: integer, minimum: 128, maximum: 8192, default: 2048, description: "width and height of each map in pixels; 1024 is enough for the web, a phone or a small object on a page; twice the size takes two to three times as long, and from 2048 on about four times; above 4096 the finished model needs more graphics memory than phones and many browsers may have" }
+  layout:  { type: string, enum: [auto, keep, new], default: auto, description: "auto keeps the model's own layout where every surface has room on it and none shares a pixel with one that looks different or is shaded otherwise, and makes a new one otherwise; keep uses it as it is, or stops where it cannot be used; new always makes one" }
+  gap:     { type: integer, minimum: 1, maximum: 64, default: 16, description: "pixels between two pieces of a new layout, fewer where there is no room for them; the margin drawn around each piece is half of it, with a kept layout as well" }
+  occlusion: { type: string, enum: [bake, keep, none], default: bake, description: "bake makes a fresh soft shade, and where the model brings its own the darker of the two counts; keep takes only the model's own; none leaves it to the program that shows the model. The shade takes most of the time of a run, so keep and none are more than twice as fast" }
+  materials: { type: string, enum: [merge, keep], default: merge, description: "merge gives parts one material, named baked, where they differ only in what the maps hold, such as colour or bumps, and joins such parts where they follow each other in a mesh, so a program draws them faster; keep leaves every material under its name and every part on its own" }
+  quality: { type: string, enum: [draft, fast, clean, finest], default: clean, description: "how clean the occlusion is: draft for a look while working, fast for the web and phones, clean for a finished model seen on a monitor, finest for dark, tight models or maps that are worked on afterwards; draft takes about a quarter of the time of clean, fast two thirds and finest three times; finest may also lay the pieces of a new layout out more tightly, which can take more time" }
+  reach:   { type: number, minimum: 0.01, maximum: 1, default: 0.1, description: "how far the occlusion looks for nearby surfaces, as a share of the model's size; it fades out towards that distance" }
+  near:    { type: number, minimum: 0, maximum: 0.01, default: 0.0001, description: "parts closer together than this share of the model's size do not shade each other, as with decals and painted lines" }
+deterministic: true

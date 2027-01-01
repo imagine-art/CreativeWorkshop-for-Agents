@@ -1,4 +1,7 @@
 """Lay the surface of a 3D model out flat, so that one picture can cover all of it."""
+import collections
+import functools
+import heapq
 import math
 import os
 import tempfile
@@ -12,6 +15,17 @@ from glb import Unreadable
 LAYOUT = "Layout"           # the name of the new texture coordinates
 ANGLES = {"few": 80, "medium": 66, "many": 45}       # how far a surface may bend, in degrees, before it is cut
 CELLS = 4_000_000           # of the grid on which pieces that lie on themselves are found
+# Surfaces that lie on each other by no more than this only touch: pieces tells places apart to half of it. The whole
+# layout is about 1 wide, so it is a sixtieth of a pixel in a map of 8192.
+TOUCH = 2e-6
+# Pairs of triangles that are compared for that, in all pieces together. A pair counts once for each row in which it
+# meets. Usual are 4 to 9 for each triangle. Where there are more in all, the pieces with the most stay as they are.
+MOST_NEAR = 30_000_000
+NEAR_AT_ONCE = 250_000      # About so many at a time: all would take gigabytes. What one triangle meets is not split.
+MOST_OVER = 1_000_000       # pairs that lie on each other and are cut, 4 seconds: a stack of 1,400 has as many
+HOLLOW = 0.4                # of its box: a piece that fills less is cut where it bends, if that makes room
+MORE = 1.1                  # times as many pixels in each direction, for all surfaces: less is not worth the seams
+MOST_OUTLINES = 256         # pieces that are packed by their outline: the more there are, the less that wins
 
 
 class Shape:
@@ -85,11 +99,16 @@ class Shape:
         return _groups(len(self.corners), pairs), pairs
 
 
-def lay_out(shape, pieces, size, gap):
-    """Cut the model and pack its pieces. Returns the working copy, the places or None, the number of pieces and the gap kept."""
+def lay_out(shape, pieces, size, gap, thin=False):
+    """Cut the model and pack its pieces. Returns the working copy, the places or None, the number of pieces and the gap
+    kept.
+
+    thin also cuts where surfaces lie on each other by less than _unstack sees. In a bake that can be a dark spot."""
     thing, flat = shape.project(ANGLES[pieces])
     label, pairs = shape.pieces(flat)
     label = _unstack(flat, label, pairs)
+    if thin:
+        label = _unfold(flat, label, pairs)
     flat, gap = _pack(flat, label, size, gap)
     if flat is not None:
         _write(thing.data.uv_layers[LAYOUT].uv, "vector", flat)
@@ -165,6 +184,125 @@ def _unstack(flat, label, pairs):
     return np.unique(label, return_inverse=True)[1].ravel()
 
 
+def _unfold(flat, label, pairs):
+    """Cut what still lies on itself, however narrow: a thin fold slips between the points of the grid of _unstack.
+
+    What lies on something is taken out. Then the largest part takes in what is beside it, over the longest border
+    first, unless that would lie on something there, and so on with what is left. So the cut is short: it runs across
+    the strip that goes under the rest. To cut the rest around the strip would leave a hole with the strip in it, and
+    without any gap between them the shade of one would run into the other."""
+    over = _overlaps(flat, label)[:MOST_OVER]
+    if not len(over):
+        return label
+    pairs = pairs[label[pairs[:, 0]] == label[pairs[:, 1]]]         # what _unstack has cut stays so
+    sheet = _sheets(len(flat), over)
+    inner = sheet[pairs[:, 0]] == sheet[pairs[:, 1]]
+    part, pairs = _groups(len(flat), pairs[inner]), pairs[~inner]
+    one, two = flat[pairs[:, 0]], flat[pairs[:, 1]]
+    # the corner that is farthest from those of the other triangle lies across from the side between them
+    alone = abs(one[:, :, None] - two[:, None]).max(3).min(2).argmax(1)
+    sides = one[np.arange(len(one)), alone - 1] - one[np.arange(len(one)), alone - 2]
+    borders, own = np.unique(np.sort(part[pairs], 1), axis=0, return_inverse=True)
+    beside, apart = collections.defaultdict(list), collections.defaultdict(set)
+    # lengths and areas are rounded, so that equal ones keep their order on every system
+    for (one, two), long in zip(borders.tolist(), np.bincount(own.ravel(), np.hypot(*sides.T)).round(9).tolist()):
+        beside[one].append((-long, two))
+        beside[two].append((-long, one))
+    for one, two in part[over].tolist():
+        apart[one].add(two)
+        apart[two].add(one)
+    areas = np.bincount(part, _areas(flat)).round(9)
+    within, barred = [-1] * len(areas), [-1] * len(areas)       # for each part: what took it in, and what it lies on
+    for start in np.argsort(-areas, kind="stable").tolist():
+        waiting = [(0, start)]
+        while waiting:
+            _, one = heapq.heappop(waiting)
+            if within[one] < 0 and barred[one] != start:
+                within[one] = start
+                for other in apart[one]:
+                    barred[other] = start
+                for border in beside[one]:
+                    heapq.heappush(waiting, border)
+    return np.unique(within, return_inverse=True)[1][part]
+
+
+def _sheets(count, over):
+    """Sort the triangles that lie on each other into an upper and a lower sheet, or into more where they lie deeper.
+
+    Returns a number for each triangle: 0 for those that lie on nothing, and one of its own for each sheet of a fold."""
+    apart, level = collections.defaultdict(list), {}
+    for one, two in over.tolist():
+        apart[one].append(two)
+        apart[two].append(one)
+    sheet, following = np.zeros(count, np.int64), 1
+    for first in apart:
+        if first in level:
+            continue
+        level[first], fold = 0, [first]
+        for one in fold:            # it grows while it is gone through
+            for two in apart[one]:
+                if two not in level:
+                    taken = {level[other] for other in apart[two] if other in level}
+                    level[two] = min(set(range(len(taken) + 1)) - taken)
+                    fold.append(two)
+        sheet[fold] = [following + level[one] for one in fold]
+        following = sheet[fold].max() + 1
+    return sheet
+
+
+def _overlaps(flat, label):
+    """The pairs of triangles of one piece that lie on each other, each side reckoned and not looked at on a grid.
+
+    Each piece is cut into rows as high as its triangles are on average, so most lie in one or two. Only triangles that
+    meet in a row are compared. Where that is too much, as when thousands of needles meet in a point, the pieces with
+    the most pairs are left out."""
+    low, high, foot = flat.min(1), flat.max(1), _boxes(flat, label)[0][label, 1]        # of the whole piece
+    step = np.bincount(label, high[:, 1] - low[:, 1]) / np.bincount(label)
+    first, last = (((rows[:, 1] - foot) / np.maximum(step, TOUCH)[label]).astype(np.int64) for rows in (low, high))
+    rows = np.zeros(len(step), np.int64)
+    np.maximum.at(rows, label, last + 1)
+    number, row = _repeat(np.arange(len(flat)), last - first + 1)
+    first += (np.cumsum(rows) - rows)[label]            # the rows of all pieces lie one above the other
+    row += first[number]
+    # One long line of all rows, with room between them. A triangle meets those that begin on it before it ends.
+    wide = 2 * np.ptp(flat[:, :, 0])
+    begin = row * wide + low[number, 0]
+    order = np.argsort(begin, kind="stable")
+    begin, number, row = begin[order], number[order], row[order]
+    met = np.searchsorted(begin, row * wide + high[number, 0]) - np.arange(len(begin)) - 1
+    met = np.maximum(met, 0)            # below 0 where a triangle has no width
+    many = np.bincount(label[number], met)
+    order = np.argsort(many, kind="stable")
+    good = np.zeros(len(many), bool)
+    good[order] = np.cumsum(many[order]) <= MOST_NEAR
+    met[~good[label[number]]] = 0
+    cuts = np.searchsorted(np.cumsum(met), np.arange(NEAR_AT_ONCE, met.sum(), NEAR_AT_ONCE))
+    found = []
+    for start, end in zip([0, *cuts], [*cuts, len(met)]):
+        place, step = _repeat(np.arange(start, end), met[start:end])
+        one, two = number[place], number[place + step + 1]
+        near = (np.minimum(high[one], high[two]) - np.maximum(low[one], low[two]) > TOUCH).all(1)
+        near &= row[place] == np.maximum(first[one], first[two])        # once, and not in each row where they meet
+        one, two = one[near], two[near]
+        for _ in range(2):          # across the sides of the one, then across those of the other
+            deep = _reach(flat[one], flat[two]) > TOUCH
+            one, two = two[deep], one[deep]
+        found.append(np.c_[one, two])
+    return np.concatenate(found)
+
+
+def _reach(these, others):
+    """How wide each pair overlaps, across the side of the first triangle where it is least. Below 0 it does not."""
+    least = np.full(len(these), np.inf)
+    for k in range(3):
+        start, side = these[:, k], these[:, k - 1] - these[:, k]
+        across = np.c_[-side[:, 1], side[:, 0]] / np.maximum(np.hypot(*side.T), 1e-300)[:, None]
+        own, other = (np.einsum("ijk,ik->ij", spots - start[:, None], across) for spots in (these, others))
+        wide = np.minimum(own.max(1), other.max(1)) - np.maximum(own.min(1), other.min(1))
+        np.minimum(least, wide, out=least)
+    return least
+
+
 def _boxes(flat, label):
     count = label.max() + 1
     low, high = np.full((count, 2), np.inf), np.full((count, 2), -np.inf)
@@ -183,8 +321,11 @@ def _areas(flat):
     return np.abs(one[:, 0] * two[:, 1] - one[:, 1] * two[:, 0]) / 2
 
 
-def _cover(triangles):
-    """Which grid points lie inside which triangle, a batch at a time: triangle numbers in rising order, x and y."""
+def _cover(triangles, most=None):
+    """Which grid points lie inside which triangle, a batch at a time: triangle numbers in rising order, x and y.
+
+    All points of a triangle come in one batch, and one alone can have millions. With most, a batch is cut between two
+    rows after about so many points, also within a triangle."""
     low = np.floor(triangles[:, :, 1].min(1)).astype(np.int64) + 1
     rows = np.ceil(triangles[:, :, 1].max(1)).astype(np.int64) - low
     able = np.flatnonzero((rows > 0) & (_areas(triangles) > 1e-9))
@@ -206,8 +347,11 @@ def _cover(triangles):
         inside = np.isfinite(left) & np.isfinite(right)
         begin = np.floor(np.where(inside, left, 0) + 1e-6).astype(np.int64) + 1          # a point on a side belongs to nobody
         until = np.ceil(np.where(inside, right, 0) - 1e-6).astype(np.int64)
-        row, step = _repeat(np.arange(len(number)), np.maximum(until - begin, 0) * inside)
-        yield number[row], begin[row] + step, y[row]
+        wide = np.maximum(until - begin, 0) * inside
+        cuts = [] if most is None else np.searchsorted(np.cumsum(wide), np.arange(most, wide.sum(), most))
+        for first, last in zip([0, *cuts], [*cuts, len(wide)]):
+            row, step = _repeat(np.arange(first, last), wide[first:last])
+            yield number[row], begin[row] + step, y[row]
 
 
 def _repeat(values, times):
@@ -226,10 +370,10 @@ def _batches(sizes, most):
         yield start, len(sizes)
 
 
-def _pack(flat, label, size, gap):
-    """Turn each piece to its smallest box and set the boxes in rows. The gap is exact, in pixels of the picture."""
+def _turn(flat, label):
+    """Turn each piece to its smallest box. Returns the places, the boxes, their lower left corners and the angles."""
     count = label.max() + 1
-    best = np.full(count, np.inf)
+    best, angles = np.full(count, np.inf), np.zeros(count)
     turned, boxes, lows = flat.copy(), np.zeros((count, 2)), np.zeros((count, 2))
     for degrees in range(0, 90, 3):
         for extra in (0, 90):
@@ -239,7 +383,13 @@ def _pack(flat, label, size, gap):
             box = high - low
             better = (box.prod(1) < best * (1 - 1e-9)) & (box[:, 0] >= box[:, 1])
             best[better], boxes[better], lows[better] = box.prod(1)[better], box[better], low[better]
-            turned[better[label]] = spun[better[label]]
+            turned[better[label]], angles[better] = spun[better[label]], angle
+    return turned, boxes, lows, angles
+
+
+def _pack(flat, label, size, gap):
+    """Turn each piece to its smallest box and set the boxes in rows. The gap is exact, in pixels of the picture."""
+    turned, boxes, lows, _ = _turn(flat, label)
     order = np.lexsort((-boxes[:, 0], -boxes[:, 1]))
     tightest = _fit(boxes[order], size, 1)
     if tightest is None:
@@ -249,10 +399,86 @@ def _pack(flat, label, size, gap):
         found = _fit(boxes[order], size, space)
         if found and found[0] >= 0.7 * tightest[0]:
             break
-    scale, places = found
+    return _set(turned, label, lows, order, *found) / size, space
+
+
+def _set(flat, label, lows, order, scale, places):
+    """Put the pieces, whose boxes begin at lows, at these places, which are in this order."""
     spot = np.empty_like(places)
     spot[order] = places
-    return ((turned - lows[label][:, None]) * scale + spot[label][:, None]) / size, space
+    return (flat - lows[label][:, None]) * scale + spot[label][:, None]
+
+
+def straighten(shape, flat, size, gap):
+    """Cut long bent pieces, as frames and rims are, which leave their box nearly empty, and pack once more.
+
+    flat and gap are what lay_out returned. Returns the new places, or None where that does not give all surfaces MORE
+    times as many pixels in each direction. A piece is cut where it turns from one side of its box to the next. All are
+    looked at together, so a thousand window frames take as long as one of as many triangles: at most nine calls of
+    _turn, none of which sees more than the whole model."""
+    label, pairs = shape.pieces(flat)
+    flat, before, seen = flat * size, label.max(), 0            # from here on in pixels
+    for _ in range(3):          # the parts of a strip with several bends can be bent themselves
+        low, high = _boxes(flat, label)
+        room, area = (high - low).prod(1), np.bincount(label, _areas(flat))
+        waste = np.where(area < HOLLOW * room, room - area, 0)
+        waste[:seen] = 0
+        # Those that waste least stay whole, in each round up to a tenth of the surface in all. Pieces that
+        # are equal up to a rounding go the same way.
+        rising = np.append(np.sort(waste), np.inf)
+        hollow = waste > 0.99 * rising[np.searchsorted(np.cumsum(rising), area.sum() / 10)]
+        mine = np.flatnonzero(hollow[label])
+        if not len(mine):
+            break
+        own, whole, beside = flat[mine], label[mine], np.searchsorted(mine, pairs[hollow[label[pairs[:, 0]]]])
+        part, angle, least = whole.copy(), np.zeros(len(mine)), (high - low + gap).prod(1)
+        for count in (4, 8, 16):
+            cut, whose = _sides(own, whole, beside, area, count)
+            _, boxes, _, angles = _turn(own, cut)
+            takes = np.bincount(whose, (boxes + gap).prod(1), len(room))            # of the picture, as least
+            better = takes < 0.6 * least            # each part more is a seam more, and has to be worth it
+            least[better] = takes[better]
+            good = better[whole]
+            part[good], angle[good] = len(room) + count * len(mine) + cut[good], angles[cut[good]]
+        (x, y), right, up = np.moveaxis(own, 2, 0), np.cos(angle)[:, None], np.sin(angle)[:, None]
+        flat[mine] = np.stack((x * right - y * up, x * up + y * right), 2)
+        label[mine] = part
+        names, label = np.unique(label, return_inverse=True)
+        seen = np.searchsorted(names, len(room))            # the parts come after these
+        pairs = pairs[label[pairs[:, 0]] == label[pairs[:, 1]]]
+    if label.max() == before:
+        return None
+    low, high = _boxes(flat, label)
+    wide, tall = (high - low).round(6).T            # so that equal ones keep their order on every system
+    order = np.lexsort((-wide, -tall))
+    found = _fit((high - low)[order], size, gap)
+    return _set(flat, label, low, order, *found) / size if found and found[0] >= MORE else None
+
+
+def _sides(flat, label, pairs, area, count):
+    """Part each piece by the nearest of so many lines around it. area is that of the pieces.
+
+    Returns the part of each triangle and the piece of each part."""
+    line, nearest = np.zeros(len(flat), np.int64), np.full(len(flat), np.inf)
+    for k in range(count):          # one after the other, for all together would take much memory
+        reach = flat @ (math.cos(2 * math.pi * k / count), math.sin(2 * math.pi * k / count))
+        edge = np.full(len(area), -np.inf)
+        np.maximum.at(edge, label, reach.max(1))
+        # the middle between the nearest and the farthest corner: along a straight stretch both triangles have the same
+        away = (edge[label] - (reach.min(1) + reach.max(1)) / 2).round(6)
+        line[away < nearest] = k
+        np.minimum(nearest, away, out=nearest)
+    for _ in range(2):
+        part = _groups(len(flat), pairs[line[pairs[:, 0]] == line[pairs[:, 1]]])
+        whose, goes = np.zeros((2, part.max() + 1), np.int64)
+        whose[part], goes[part] = label, line
+        # the end of a strip is nearer to the line across it: what is so small goes with what is beside it
+        small = (np.bincount(part, _areas(flat)) < area[whose] / 30)[part]
+        for one, two in (pairs.T, pairs.T[::-1]):
+            meet = small[one] & ~small[two]
+            goes[part[one[meet]]] = line[two[meet]]
+        line = goes[part]
+    return part, whose
 
 
 def _fit(boxes, size, gap):
@@ -289,6 +515,54 @@ def _fit(boxes, size, gap):
             if places is not None:
                 return scale, places
     return found
+
+
+def pack(shape, copy, flat, size, gap, outlines):
+    """Set the pieces closer with Blender's packer. Returns the fullest layout of the same pieces, or flat itself.
+
+    copy, flat and gap are what lay_out returned. To pack the boxes of the pieces takes no time. To pack their outlines
+    can take many seconds, even for four, so that is tried only on request and where the boxes are rather empty."""
+    label = shape.pieces(flat)[0]
+    count = label.max() + 1
+    low, high = _boxes(flat, label)
+    half = gap / 2 / size           # Blender leaves the margin on both sides of a piece
+    found = [_repack(copy, flat, "AABB", "FRACTION", half)]
+    if outlines and count <= MOST_OUTLINES and 0 < used(flat) < 0.75 * (high - low).prod(1).sum():
+        # FRACTION keeps the gap exactly, but is many times slower here. ADD lets the margin grow with the pieces, so
+        # the gap comes out too wide. The second margin is smaller by that, less a hair since the growth varies.
+        margin = half
+        for _ in range(2):
+            new = _repack(copy, flat, "CONCAVE", "ADD", margin)
+            grown = math.sqrt(used(new) / used(flat))
+            if not grown > 0:       # an answer without any area, or with places that are no numbers
+                break
+            kept = margin * 2 * size * grown
+            if kept >= gap - 0.01:
+                found.append(new)
+                # What is too wide lies about sqrt(count) times beside each other, across and down. Where that is less
+                # than the hundredth that has to be won, a second call is not worth its time.
+                if 2 * math.sqrt(count) * (kept - gap) / size < 0.01:
+                    break
+            margin = half / grown * 1.005
+    best = flat
+    for new in found:
+        if used(new) > 1.01 * used(best) and new.min() >= 0 and new.max() <= 1:
+            best = new
+    return best
+
+
+def _repack(copy, flat, how, method, margin):
+    """The places of flat after one call of Blender's packer, which turns the pieces and makes all larger alike."""
+    layer = copy.data.uv_layers[LAYOUT]
+    _write(layer.uv, "vector", flat)
+    copy.data.uv_layers.active = layer
+    _only(copy)
+    bpy.context.scene.tool_settings.use_uv_select_sync = True       # what is selected in the mesh is what is packed
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.pack_islands(shape_method=how, margin_method=method, margin=margin)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return _read(copy.data.uv_layers[LAYOUT].uv, "vector", np.float32, 2).astype(np.float64).reshape(-1, 3, 2)
 
 
 def _read(rows, name, kind, width=1):
@@ -343,40 +617,15 @@ def _material(picture, clear, work):
     tree = material.node_tree
     tree.nodes.clear()
     exit = tree.nodes.new("ShaderNodeOutputMaterial")
-
-    def join(kind, *sources, **settings):
-        node = tree.nodes.new(kind)
-        for name, value in settings.items():
-            setattr(node, name, value)
-        inputs = [slot for slot in node.inputs if slot.enabled]
-        for slot, source in zip(inputs, sources):
-            if isinstance(source, (int, float)):
-                slot.default_value = source
-            elif source:
-                tree.links.new(source, slot)
-        return [slot for slot in node.outputs if slot.enabled]
-
+    join = functools.partial(_join, tree)
     colour = join("ShaderNodeVertexColor", layer_name="tint")[0]
     alpha = join("ShaderNodeVertexColor", layer_name="clear")[0]
     if picture:
-        content, (across, down), sharp = picture
-        path = os.path.join(work, f"picture{len(os.listdir(work))}")
-        with open(path, "wb") as f:
-            f.write(content)
-        try:
-            image = bpy.data.images.load(path)
-            image.pack()
-        except RuntimeError:
-            image = None
-        if image is None or not image.size[0]:
-            raise Unreadable("a picture of this model is missing or damaged", "model.missing-files", "export it as glb with its pictures inside")
+        image, ways, sharp = picture
+        if not isinstance(image, bpy.types.Image):      # the bake hands over one that many materials share
+            image = _load(image, work)
         image.alpha_mode = "CHANNEL_PACKED"         # the colour under a see-through part stays as it is
-        place = join("ShaderNodeUVMap", uv_map="before")[0]
-        if across != down:      # Blender knows only one way for both directions
-            x, y, _ = join("ShaderNodeSeparateXYZ", place)
-            place = join("ShaderNodeCombineXYZ", _go_on(join, x, across), _go_on(join, y, down))[0]
-        kind = {33071: "EXTEND", 33648: "MIRROR"}.get(across, "REPEAT") if across == down else "EXTEND"
-        drawn = join("ShaderNodeTexImage", place, extension=kind, interpolation="Closest" if sharp else "Linear", image=image)
+        drawn = _look_up(join, image, ways, sharp, "before")
         colour = join("ShaderNodeVectorMath", colour, drawn[0], operation="MULTIPLY")[0]
         if clear:
             alpha = join("ShaderNodeMath", alpha, drawn[1], operation="MULTIPLY")[0]
@@ -386,6 +635,49 @@ def _material(picture, clear, work):
         tree.links.new(source, glow.inputs["Color"])
     exit.name = "exit"
     return material
+
+
+def _join(tree, kind, *sources, **settings):
+    """Add a node, fill its inputs with numbers or other outputs, and return its outputs."""
+    node = tree.nodes.new(kind)
+    for name, value in settings.items():
+        setattr(node, name, value)
+    inputs = [slot for slot in node.inputs if slot.enabled]
+    for slot, source in zip(inputs, sources):
+        if isinstance(source, (int, float)):
+            slot.default_value = source
+        elif source:
+            tree.links.new(source, slot)
+    return [slot for slot in node.outputs if slot.enabled]
+
+
+def _load(content, work):
+    """Open the file of a picture as colours. Whoever reads other values from it says so."""
+    path = os.path.join(work, f"picture{len(os.listdir(work))}")
+    with open(path, "wb") as f:
+        f.write(content)
+    try:
+        image = bpy.data.images.load(path)
+        image.colorspace_settings.name = "sRGB"     # glTF says so, and to ignore what a picture says of its colours
+        image.pack()
+    except RuntimeError:
+        image = None
+    if image is None or not image.size[0]:
+        raise Unreadable("a picture of this model is missing or damaged", "model.missing-files",
+                         "export it as glb with its pictures inside")
+    return image
+
+
+def _look_up(join, image, ways, sharp, layer):
+    """The colour and the opacity of a picture at the places of this layer."""
+    across, down = ways
+    place = join("ShaderNodeUVMap", uv_map=layer)[0]
+    if across != down:      # Blender knows only one way for both directions
+        x, y, _ = join("ShaderNodeSeparateXYZ", place)
+        place = join("ShaderNodeCombineXYZ", _go_on(join, x, across), _go_on(join, y, down))[0]
+    kind = {33071: "EXTEND", 33648: "MIRROR"}.get(across, "REPEAT") if across == down else "EXTEND"
+    return join("ShaderNodeTexImage", place, extension=kind, interpolation="Closest" if sharp else "Linear",
+                image=image)
 
 
 def _go_on(join, value, how):
