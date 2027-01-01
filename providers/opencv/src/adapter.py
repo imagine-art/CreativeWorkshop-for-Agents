@@ -420,10 +420,17 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
+def motion_trails(path, settings, output_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import motion_trails as motion_trails_mod
+    return motion_trails_mod.apply_motion_trails(path, settings, output_dir)
+
+
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
+            "video.effects.motion-trails": ("video", motion_trails),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
             "video.analyze.global-motion": ("video", global_motion_report),

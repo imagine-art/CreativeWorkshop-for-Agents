@@ -1992,6 +1992,9 @@ class LiftSignature(unittest.TestCase):
         self.assertIn("margin", self.lift(self.photo, margin=-1)["message"])
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_motion_trails import MotionTrailsTests  # noqa: E402,F401
+
 if __name__ == "__main__":
     sys.path.insert(0, HERE)
     from test_repair_frames import RepairFrames  # noqa: F401
