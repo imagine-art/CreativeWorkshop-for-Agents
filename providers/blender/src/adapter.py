@@ -177,6 +177,35 @@ def remesh_model(path, settings, out_dir):
             "report": {"path": notes, "format": "json", "props": {"format": "json", **report}}}
 
 
+def shatter_model(path, settings, out_dir):
+    colour = None if settings["inside"].strip().lower() == "auto" else _colour(settings["inside"])
+    if settings["hold"] > settings["seconds"] - 0.5:
+        raise Stop("settings.no-time", f"of {settings['seconds']:g} seconds the model stands still for {settings['hold']:g}, which leaves too little to move in",
+                   "make hold shorter or seconds longer")
+    _load_blender()
+    import shatter      # needs Blender
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _open(path, settings["up"])
+    _dress()
+    _check_pictures()
+    _corners()          # stops if there is no surface
+    faces = sum(len(thing.data.polygons) for thing, _ in _surfaces())
+    if faces > MOST_FACES:
+        raise Stop("model.too-large", f"{faces} faces are too many to break", "make the model lighter with 3d.mesh.decimate first")
+    lying = settings["up"] == "z" and path.lower().endswith((".glb", ".gltf"))          # opened as if y were up
+    try:
+        pieces = shatter.shatter(mathutils.Matrix.Rotation(math.radians(-90 if lying else 0), 4, "X"), settings, colour)
+    except shatter.Unbreakable:
+        raise Stop("model.unbreakable", "no pieces could be made of this model", "repair it with 3d.mesh.repair first") from None
+    out = os.path.join(out_dir, "model.glb")
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        staged = os.path.join(work, "model.glb")
+        bpy.ops.export_scene.gltf(filepath=staged, export_format="GLB", export_animation_mode="ACTIONS", export_force_sampling=False,
+                                  export_all_vertex_colors=False, export_active_vertex_color_when_no_material=False)
+        os.replace(staged, out)
+    return {"mesh": {"path": out, "format": "glb", "props": {"pieces": pieces, "seconds": settings["seconds"], "format": "glb"}}}
+
+
 def _as_glb(path, copy):
     """Open any other kind of model and save it as GLB, with a light grey where it has no colour."""
     _open(path, "auto")
@@ -214,6 +243,15 @@ def _background(value):
         return ImageColor.getcolor(value.strip(), "RGBA")
     except ValueError:
         raise Stop("settings.unknown-color", f"{value!r} is not a colour", "use a hex colour such as #ffffff, or transparent") from None
+
+
+def _colour(value):
+    """A hex colour as the renderer counts it, in amounts of light."""
+    try:
+        parts = [part / 255 for part in ImageColor.getcolor(value.strip(), "RGB")]
+    except ValueError:
+        raise Stop("settings.unknown-color", f"{value!r} is not a colour", "use a hex colour such as #ff7a1a, or auto") from None
+    return [part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in parts]
 
 
 def _size(settings):
@@ -606,7 +644,7 @@ def _visible(scene, ground, work):
         ground.hide_render, cycles.samples, cycles.use_denoising = before
 
 
-HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
+HANDLERS = {"3d.animate.shatter": shatter_model, "3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
             "3d.uv.unwrap": unwrap_model}
 
 

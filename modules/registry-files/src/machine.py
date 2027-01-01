@@ -41,6 +41,7 @@ MEANS = {
     "spreadsheet": "xlsx office", "powerpoint": "pptx office", "slides": "pptx", "cutout": "background remove",
     "unlock": "decrypt", "password": "encrypt decrypt", "protect": "encrypt", "combine": "merge concat",
     "join": "merge concat", "gps": "metadata", "exif": "metadata", "scan": "ocr", "noise": "denoise",
+    "explode": "shatter", "explosion": "shatter", "smash": "shatter", "fracture": "shatter",
     "noisy": "denoise", "hiss": "denoise", "clean": "denoise clean", "louder": "normalize loudness volume",
     "loud": "loudness normalize", "shaky": "stabilize", "shake": "stabilize", "shorten": "trim", "mirror": "flip",
     "minify": "optimize", "collage": "grid", "colour": "color", "stl": "mesh", "obj": "mesh", "glb": "mesh",

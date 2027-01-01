@@ -27,6 +27,8 @@ steps:
   - 3d.render.turntable: {}
 ```
 
+To let the logo burst, or form out of flying pieces, [shatter it](shatter-a-logo.md).
+
 What a solid cannot show changes, and the run says so. A gradient becomes its average colour, a pattern becomes one colour, and shadows and blurs are left out. A shape that is less than half opaque tints what is under it, and disappears where nothing is under it.
 
 A photo inside the SVG is left out. Trace it first with `image.vectorize.trace`. Lettering needs its font on this computer, otherwise the run stops: convert the text to outlines in the design app. Lines finer than about 1/5000 of the longest side are dropped.

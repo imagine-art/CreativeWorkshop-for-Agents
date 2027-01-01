@@ -41,6 +41,7 @@
     word: "docx", excel: "xlsx", spreadsheet: "xlsx", powerpoint: "pptx", slides: "pptx", captions: "subtitles", caption: "subtitles caption", subs: "subtitles",
     voice: "speech voice", talking: "speech", narration: "speech", dictation: "transcribe speech",
     louder: "loudness volume normalize", quieter: "volume loudness", volume: "volume loudness",
+    explode: "shatter", explosion: "shatter", smash: "shatter", fracture: "shatter",
     noise: "denoise noise", hiss: "denoise", noisy: "denoise", clean: "denoise clean restore",
     vocals: "vocals separate stems", karaoke: "separate vocals", acapella: "separate vocals", stems: "stems separate",
     combine: "merge concat", join: "merge concat", glue: "concat merge", shorten: "trim", clip: "trim video",

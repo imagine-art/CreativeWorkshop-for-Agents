@@ -1,0 +1,22 @@
+capability: 3d.animate.shatter
+version: 1.0.0
+summary: Break a 3D model or logo into solid pieces that burst, fall, crumble or blow away with real physics, or fly together and form it. The result is an animated GLB.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "GLB, glTF, OBJ, STL or PLY, such as a logo in 3D, a scan or a generated model" }
+outputs:
+  mesh: { type: Mesh, primary: true, description: "GLB with one animation that moves all pieces; it plays in browsers, game engines and 3D programs" }
+settings:
+  style:   { type: string, enum: [burst, drop, crumble, wind], default: burst, description: "burst explodes from the middle, drop falls and breaks on the ground, crumble comes apart from the top down, wind blows the pieces away to the right" }
+  play:    { type: string, enum: [apart, together, loop], default: apart, description: "apart breaks the model; together plays it backwards, so that the pieces fly in and form it; loop does both and repeats without a jump" }
+  pieces:  { type: integer, minimum: 2, maximum: 500, default: 60, description: "about how many pieces" }
+  edges:   { type: string, enum: [rough, clean], default: rough, description: "rough breaks like stone, clean like crystal" }
+  inside:  { type: string, default: auto, description: "hex colour of the broken faces (auto continues the colour next to them)" }
+  glow:    { type: number, minimum: 0, maximum: 20, default: 0, description: "how strongly the broken faces shine; 3 looks like embers" }
+  seconds: { type: number, minimum: 1, maximum: 20, default: 4, description: "length of the animation" }
+  hold:    { type: number, minimum: 0, maximum: 19, default: 0.5, description: "how many of these seconds the model stands whole, before it breaks or after it has formed" }
+  speed:   { type: number, minimum: 0.05, maximum: 3, default: 0.5, description: "1 is as fast as in real life, 0.5 is slow motion at half the speed" }
+  force:   { type: number, minimum: 0, maximum: 5, default: 1, description: "how hard the pieces are thrown; at 0 they only fall" }
+  gravity: { type: number, minimum: 0, maximum: 3, default: 1, description: "1 is as on Earth; at 0 the pieces float and there is no ground" }
+  seed:    { type: integer, minimum: 0, maximum: 1000000, default: 1, description: "another number breaks it in another way; the same number always gives the same pieces" }
+  up:      { type: string, enum: [auto, y, z], default: auto, description: "which way is up in the file (auto takes z for STL and PLY, y for the rest); change it if the model lies on its side" }
+deterministic: true

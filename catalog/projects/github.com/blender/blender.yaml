@@ -17,6 +17,7 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- 3d.animate.shatter
 - 3d.format.convert
 - 3d.mesh.remesh
 - 3d.render.frames
