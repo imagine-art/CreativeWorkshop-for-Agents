@@ -1,0 +1,34 @@
+capability: color.palette.gradient
+version: 1.0.0
+summary: Generate a perceptually smooth multi-stop colour gradient palette in OKLCH, OKLab, Lab, LCH, HSL, or sRGB space.
+inputs:
+  palette: { type: Palette, primary: true, description: "input palette supplying 2 or more gradient stop colours" }
+outputs:
+  palette: { type: Palette, primary: true, description: "sampled multi-stop gradient palette with hex, RGB, and OKLCH coordinates" }
+settings:
+  steps:
+    type: integer
+    minimum: 3
+    maximum: 64
+    default: 9
+    description: total number of evenly sampled colours in the output gradient
+  space:
+    type: string
+    enum: [oklch, oklab, lab, lch, hsl, srgb]
+    default: oklch
+    description: colour interpolation space (oklch and oklab avoid muddy midtones)
+  hue_method:
+    type: string
+    enum: [shorter, longer, increasing, decreasing]
+    default: shorter
+    description: hue interpolation direction for cylindrical spaces (oklch, lch, hsl)
+  easing:
+    type: string
+    enum: [linear, ease-in, ease-out, ease-in-out]
+    default: linear
+    description: progression curve controlling how sample positions distribute along the gradient
+  include_css:
+    type: boolean
+    default: true
+    description: include a ready-to-paste CSS linear-gradient(...) string in the output palette metadata
+deterministic: true

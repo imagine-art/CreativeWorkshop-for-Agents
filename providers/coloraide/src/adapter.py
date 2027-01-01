@@ -15,6 +15,7 @@ import coloraide
 from coloraide import Color
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dark_mode  # noqa: E402
+import gradient as gradient_mod  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import palettes  # noqa: E402
@@ -98,16 +99,18 @@ def _swatch_color(item):
     return color, item
 
 
-def _load_palette(path):
-    return _palette_with_notes(path)[1]
+def _load_palette(path, *, allow_list=False):
+    return _palette_with_notes(path, allow_list=allow_list)[1]
 
 
-def _palette_with_notes(path):
+def _palette_with_notes(path, *, allow_list=False):
     """The kind of file, its colours as (colour, what the file tells about it), and what could not be read."""
     kind, items, skipped = palettes.read(path)
     if items is None:
         payload = _read_json(path)
         items = payload.get("colors") if isinstance(payload, dict) else None
+        if allow_list and isinstance(payload, list):
+            items = payload
     if skipped and not items:
         raise ValueError(f"no colour of this palette can be read: {', '.join(skipped[:5])}")
     if not isinstance(items, list) or not items:
@@ -768,7 +771,6 @@ def accessibility_contrast_grid(params):
                                               {"pairs": len(pairs), "readable_pairs": readable})}}
 
 
-
 def palette_dark_mode(params):
     settings = params.get("settings") or {}
     entries = _load_palette(params["inputs"]["palette"]["path"])
@@ -784,6 +786,16 @@ def palette_dark_mode(params):
         params["output_dir"], swatches, {"direction": str(settings.get("direction", "to-dark")), "surface": surface_hex}
     )}}
 
+
+def palette_gradient(params):
+    _, entries, skipped = _palette_with_notes(params["inputs"]["palette"]["path"], allow_list=True)
+    if skipped:
+        raise ValueError(f"cannot read every gradient stop: {', '.join(skipped[:5])}")
+    stops = [color for color, _ in entries]
+    return {"outputs": gradient_mod.build_gradient(stops, params.get("settings") or {}, params["output_dir"])}
+
+
+
 CAPABILITIES = {
     "color.generate.pattern": generate_pattern,
     "color.convert.values": convert_values,
@@ -792,6 +804,7 @@ CAPABILITIES = {
     "color.accessibility.fix-contrast": accessibility_fix_contrast,
     "color.accessibility.simulate-cvd": accessibility_simulate_cvd,
     "color.palette.harmony": palette_harmony,
+    "color.palette.gradient": palette_gradient,
     "color.palette.scale": palette_scale,
     "color.palette.swatches": palette_swatches,
     "color.palette.export-tokens": palette_export_tokens,
