@@ -5908,6 +5908,13 @@ class AssDrawingTests(unittest.TestCase):
                 self.assertEqual(f.read().count("m 0 0"), 2)        # ASS can draw them, so they stay
 
 
+class CaptionEntitiesTests(unittest.TestCase):
+    def test_caption_entities(self):
+        words = adapter._timed_words(0, 6, "A &amp; B")
+        self.assertEqual([t for _, t, _ in words], [0, 2, 4])
+        self.assertEqual(words[1][0], "&amp;")
+
+
 class SubtitleClockTests(unittest.TestCase):
     def test_shift_preserves_indentation_and_byte_order_mark(self):
         for prefix in ["\u00a0", "\u2003", " \ufeff", "\ufeff  ", "\t"]:

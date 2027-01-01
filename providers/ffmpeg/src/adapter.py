@@ -4124,10 +4124,10 @@ def _timed_words(start, end, raw):
         words = [(w.strip(), t) for w, t in zip(clean, times) if w.strip()]
     else:
         plain, seen, words = clean[0].split(), 0, []
-        total = sum(len(w) + 1 for w in plain)
+        total = sum(len(html.unescape(w)) + 1 for w in plain)
         for w in plain:
             words.append((w, start + (end - start) * seen / total))
-            seen += len(w) + 1
+            seen += len(html.unescape(w)) + 1
     ends = [t for _, t in words[1:]] + [end]
     return [(w, t, max(t, e)) for (w, t), e in zip(words, ends)]
 
