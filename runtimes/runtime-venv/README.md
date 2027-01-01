@@ -30,4 +30,15 @@ Some Linux systems forbid unprivileged user namespaces, for example Ubuntu 24.04
 CW_NETWORK_SANDBOX=require bin/cw run image.adjust.invert examples/landscape.png
 ```
 
+On Linux the block also changes what a tool can reach on this computer, because its namespace is separate:
+
+| Local connection | Inside the namespace |
+|---|---|
+| A service on this computer at `127.0.0.1` or `localhost` | not reachable |
+| The tool's own `127.0.0.1`, for example to talk to a helper it starts | does not work: the loopback interface is down |
+| An abstract Unix socket made outside the namespace | not reachable |
+| A Unix socket file, or pipes to a child process | work as before |
+
+A tool that needs a local connection must declare a network other than `none`.
+
 Downloads during setup are not affected: the block applies only while a tool runs.
