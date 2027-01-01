@@ -1,5 +1,6 @@
 """Provider tests for xhtml2pdf adapter."""
 import base64
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from PIL import Image, ImageColor
 from pypdf import PdfReader
 from reportlab.pdfgen import textobject
 from xhtml2pdf import reportlab_paragraph
@@ -259,6 +261,32 @@ class Xhtml2PdfTests(unittest.TestCase):
             <p>text <a href="next.html">next</a></p><img src="{png}" width="40"><img src="{png.replace('data:', 'DATA:', 1)}" width="40">
             <img src="{svg}"><div style="display:none"><img src="hidden.png"><svg></svg></div><svg width="0" height="0"></svg>"""
         self.assertNotIn("error", self.convert(page))
+
+    def test_pictures_look_as_in_a_browser(self):
+        def link(image, kind, **options):
+            data = io.BytesIO()
+            image.save(data, kind, **options)
+            return f"data:image/{kind.lower()};base64,{base64.b64encode(data.getvalue()).decode()}"
+
+        halves = Image.new("RGB", (32, 16), "blue")
+        halves.paste("red", (0, 0, 16, 16))
+        turned = Image.Exif()
+        turned[0x0112] = 6                  # a phone photo: turn it to the right to look at it
+        src = os.path.join(self.tmp, "page.html")
+        for picture, size, *colours in (
+                (link(halves, "JPEG", quality=95, exif=turned), (16, 32), "red", "blue"),
+                (link(halves.convert("CMYK"), "JPEG", quality=95, exif=turned), (16, 32), "red", "blue"),
+                (link(halves, "WEBP", lossless=True, exif=turned), (16, 32), "red", "blue"),
+                (link(Image.new("I;16", (32, 16), 0x8000), "PNG"), (32, 16), "#808080", "#808080")):
+            for tag in (f'<img src="{picture}">', f'<svg width="32" height="32"><image width="32" height="32" href="{picture}"/></svg>'):
+                with self.subTest(tag=tag[:60]):
+                    with open(src, "w", encoding="utf-8") as f:
+                        f.write(tag)
+                    reader = PdfReader(adapter.html_to_pdf(src, {}, self.tmp)["document"]["path"])
+                    shown, = (image.image.convert("RGB") for image in reader.pages[0].images)
+                    self.assertEqual(shown.size, size)
+                    for spot, colour in zip(((2, 2), (size[0] - 3, size[1] - 3)), colours):
+                        self.assertLess(max(abs(a - b) for a, b in zip(shown.getpixel(spot), ImageColor.getrgb(colour))), 40)
 
     def test_inline_drawings_are_drawn_at_their_own_size(self):
         page = """<style>.bar{fill:#ff0000}</style><p style="color:#0000ff">a

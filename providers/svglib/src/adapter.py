@@ -1,6 +1,9 @@
 """svglib provider: speaks provider-protocol@1 for vector SVG to PDF conversion."""
+import base64
+import contextlib
 import copy
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -8,6 +11,7 @@ import sys
 import tempfile
 import unicodedata
 
+from PIL import ExifTags, Image, ImageOps
 from reportlab.graphics import renderPDF
 from reportlab.graphics.shapes import DirectDraw, Group, Rect, String, getPointsBounds, getRectsBounds
 from reportlab.graphics.transform import inverse, mmult, transformPoints
@@ -316,6 +320,14 @@ def _identity_filter(node, value):
             and blend.get("in") == "SourceGraphic" and blend.get("in2") == name and blend.get("mode", "normal") == "normal")
 
 
+def _as_shown(picture):
+    """A picture as browsers show it. ReportLab leaves a turned phone photo on its side, and makes 16-bit grays white."""
+    picture = ImageOps.exif_transpose(picture)
+    if picture.mode.startswith("I;16"):
+        picture = picture.convert("I").point(lambda value: (value + 128) / 257).convert("L")
+    return svglib._convert_palette_to_rgba(picture)
+
+
 class Renderer(SvgRenderer):
     """svglib leaves out the outlines of text, gradients in outlines and text, and shadows and other effects, without a warning.
 
@@ -334,6 +346,21 @@ class Renderer(SvgRenderer):
 
         self.shape_converter.applyStyleOnShape = remember_node
         self.attrConverter.findOpacity = self._opacity_of_shape
+
+    def xlink_href_target(self, node, group=None):
+        """svglib reads only JPEG and PNG among the pictures that are inside the file, and leaves out the others."""
+        link = svglib._href_of(node)
+        embedded = re.match(r"data:image/(?!svg)[^,]*;base64,", link, re.I)
+        if embedded:
+            with contextlib.suppress(OSError, SyntaxError, ValueError, Image.DecompressionBombError):    # svglib reports a damaged one
+                with Image.open(io.BytesIO(base64.b64decode(link[embedded.end():])), formats=svglib._file_image_formats()) as picture:
+                    return _as_shown(picture)
+        target = super().xlink_href_target(node, group)
+        if isinstance(target, str):         # the path of a picture, which goes into the PDF as it is when nothing has to change
+            with Image.open(target) as picture:
+                if picture.getexif().get(ExifTags.Base.Orientation) in range(2, 9) or picture.mode.startswith("I;16"):
+                    return _as_shown(picture)
+        return target
 
     def _check_effects(self, node):
         self.attrConverter.findAttr(node, "display")    # applies the style sheet to the node

@@ -10,8 +10,9 @@ import sys
 import tempfile
 import unittest
 import zlib
+from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageColor
 from reportlab.pdfgen import textobject
 
 from svglib.svglib import svg2rlg
@@ -238,6 +239,50 @@ class SvglibTests(unittest.TestCase):
         data = base64.b64encode(picture.getvalue()).decode()
         _, pdf = self.drawn(f'<image width="50" height="50" xlink:href="data:image/png;base64,{data}"/>')
         self.assertIn("/SMask", pdf)
+
+    def test_pictures_look_as_in_a_browser(self):
+        def saved(image, kind, **options):
+            data = BytesIO()
+            image.save(data, kind, **options)
+            return data.getvalue()
+
+        halves = Image.new("RGB", (32, 16), "blue")
+        halves.paste("red", (0, 0, 16, 16))
+        turned = Image.Exif()
+        turned[0x0112] = 6                  # a phone photo: turn it to the right to look at it
+        upright = [(16, 32), "red", "blue"]
+        for name, data, shown in (
+                ("photo.jpg", saved(halves, "JPEG", quality=95, exif=turned), upright),
+                ("photo.webp", saved(halves, "WEBP", lossless=True, exif=turned), upright),
+                ("drawing.webp", saved(halves, "WEBP", lossless=True), [(32, 16), "red", "blue"]),
+                ("drawing.gif", saved(halves, "GIF"), [(32, 16), "red", "blue"]),
+                ("deep.png", saved(Image.new("I;16", (32, 16), 0x8000), "PNG"), [(32, 16), "#808080", "#808080"])):
+            with open(os.path.join(self.tmp, name), "wb") as f:
+                f.write(data)
+            embedded = f"data:image/{name.split('.')[1].replace('jpg', 'jpeg')};base64,{base64.b64encode(data).decode()}"
+            for link in (name, embedded):
+                with self.subTest(link=link[:40]):
+                    size, *colours = self.picture(link)
+                    self.assertEqual(size, shown[0])
+                    for colour, wanted in zip(colours, shown[1:]):
+                        self.assertLess(max(abs(a - b) for a, b in zip(colour, ImageColor.getrgb(wanted))), 6)
+
+        cut = base64.b64encode(saved(Image.effect_noise((64, 64), 60), "JPEG")[:-900]).decode()
+        with self.assertRaises(OSError):
+            self.picture(f"data:image/jpeg;base64,{cut}")
+
+    def picture(self, link):
+        """The size of the picture that the PDF draws, and its colours at the top left and the bottom right."""
+        path = os.path.join(self.tmp, "in.svg")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><image width="50" height="50" href="{link}"/></svg>')
+        with patch.object(adapter.Canvas, "drawImage") as draw:
+            adapter.convert_pdf(path, {}, self.tmp)
+        draw.assert_called_once()
+        reader = adapter.ImageReader(draw.call_args.args[0])
+        data = reader.getRGBData()
+        image = Image.frombytes(reader.mode, reader.getSize(), data).convert("RGB")
+        return image.size, image.getpixel((2, 2)), image.getpixel((image.width - 3, image.height - 3))
 
     def test_effects_the_pdf_would_lose_are_refused(self):
         blur = '<filter id="f"><feGaussianBlur {}stdDeviation="3"/></filter>'

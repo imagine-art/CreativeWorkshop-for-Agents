@@ -14,7 +14,7 @@ import threading
 import unicodedata
 from urllib.parse import urlsplit
 
-from PIL import Image
+from PIL import ExifTags, Image, ImageOps, JpegImagePlugin
 from reportlab import rl_config
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import textobject
@@ -91,6 +91,26 @@ def _is_required(uri):
         (".ttf", ".otf", ".ttc", ".woff", ".woff2", ".eot", ".pfb"))
 
 
+def _as_shown(data):
+    """A picture as browsers show it. ReportLab leaves a turned phone photo on its side, and makes 16-bit grays white."""
+    try:
+        with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as image:
+            deep = image.mode.startswith("I;16")
+            if not deep and image.getexif().get(ExifTags.Base.Orientation) not in range(2, 9):
+                return data
+            options = {"format": "PNG"}
+            if image.format in ("JPEG", "MPO"):         # as small and as good as it was
+                options = {"format": "JPEG", "qtables": image.quantization, "subsampling": JpegImagePlugin.get_sampling(image)}
+            image = ImageOps.exif_transpose(image)
+            if deep:
+                image = image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
+            shown = io.BytesIO()
+            image.save(shown, **options)
+            return shown.getvalue()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return data         # a style sheet, a font, or a damaged picture, which the renderer reports
+
+
 def _checked_files(unloaded):
     """Collect the files a page uses that could not be loaded. The renderer only logs them."""
     def get_file(uri, *args, **kwargs):
@@ -104,7 +124,7 @@ def _checked_files(unloaded):
             data = load()
             if data is None and _is_required(uri):
                 unloaded[uri] = None
-            return data
+            return data and _as_shown(data)
 
         file.instance.get_data = get_data
         return file
