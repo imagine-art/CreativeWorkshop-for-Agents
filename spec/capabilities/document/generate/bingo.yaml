@@ -1,0 +1,20 @@
+capability: document.generate.bingo
+version: 1.0.0
+summary: Make bingo cards to print from your own list of words, all different, with a sheet for the caller that says which card wins first.
+inputs:
+  words: { type: Text, primary: true, description: "a word or short phrase of up to 60 letters on each line; a first line such as # Animals is the title" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with the cards, then the sheet for the caller, then the slips" }
+settings:
+  cards: { type: integer, minimum: 1, maximum: 200, default: 24, description: "how many cards; no two are the same" }
+  size: { type: integer, enum: [3, 4, 5], default: 5, description: "squares across and down; a card of 5 needs 24 words, of 4 needs 16, of 3 needs 8" }
+  title: { type: string, default: "", description: "above each card; up to 60 letters; empty takes the title in the list, or BINGO. A title with one letter for each column stands above the columns" }
+  free: { type: boolean, default: true, description: "a free square in the middle; a card of 4 has no middle" }
+  free_text: { type: string, default: "★", description: "what stands in the free square, up to 60 letters" }
+  per_page: { type: integer, enum: [1, 2, 4], default: 2, description: "cards on each page" }
+  caller: { type: boolean, default: true, description: "add a sheet with the words in an order in which one card alone has the first full line; with many cards from very few words, several can have it together, and the sheet names them" }
+  slips: { type: boolean, default: false, description: "add all words as slips to cut out and draw from a bag" }
+  seed: { type: integer, minimum: 1, maximum: 9999, default: 1, description: "another number deals other cards" }
+  language: { type: string, enum: [auto, en, ar, de, es, fr, ur], default: auto, description: "for the sheet of the caller; auto finds Arabic and Urdu by their letters and takes English for all others" }
+  paper: { type: string, enum: [a4, a5, letter], default: a4 }
+deterministic: true

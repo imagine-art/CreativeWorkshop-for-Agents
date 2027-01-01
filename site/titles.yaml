@@ -24,6 +24,7 @@ design.brand.campaign-kit: Create matching banners, slides and posters
 design.code.barcode: Generate a barcode
 design.code.qr: Generate a QR code
 design.template.render: Make a card for every name on a list
+document.generate.bingo: Make bingo cards
 document.generate.crossword: Make a crossword puzzle
 document.generate.typeset: Typeset a PDF
 document.pdf.attach: Attach files to a PDF

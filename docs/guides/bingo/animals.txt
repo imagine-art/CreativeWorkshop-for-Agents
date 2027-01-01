@@ -1,0 +1,31 @@
+# Animals
+cat
+dog
+lion
+tiger
+elephant
+giraffe
+zebra
+monkey
+penguin
+dolphin
+shark
+whale
+eagle
+owl
+parrot
+snake
+crocodile
+turtle
+frog
+butterfly
+bee
+spider
+rabbit
+horse
+cow
+sheep
+goat
+duck
+chicken
+polar bear

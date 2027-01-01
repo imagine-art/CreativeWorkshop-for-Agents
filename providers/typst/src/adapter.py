@@ -163,6 +163,12 @@ def flipbook(inp, s, out_dir):
     return leaves.write(inp, s, out_dir, UNDATED)
 
 
+def bingo(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import bingo as cards
+    return cards.write(_read_text(inp), s, out_dir, UNDATED, _language)
+
+
 def fill_design(inputs, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import fill_design as cards
@@ -186,6 +192,8 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap == "document.generate.flipbook":
         return {"outputs": flipbook(params["inputs"]["frames"]["path"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "document.generate.bingo":
+        return {"outputs": bingo(params["inputs"]["words"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap == "design.template.render":
         return {"outputs": fill_design(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap == "document.generate.crossword":

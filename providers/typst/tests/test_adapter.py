@@ -20,6 +20,7 @@ from PIL import Image, ImageCms, ImageStat
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 sys.path.insert(0, os.path.dirname(ADAPTER))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_bingo import BingoTests  # noqa: E402,F401
 from test_crossword import CrosswordTests  # noqa: E402,F401
 
 
