@@ -1992,6 +1992,391 @@ class LiftSignature(unittest.TestCase):
         self.assertIn("margin", self.lift(self.photo, margin=-1)["message"])
 
 
+
+class KeyframeInterpolate(unittest.TestCase):
+    """Tests for animation.keyframe.interpolate on transparent RGBA and opaque 2D key drawings."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dir = tmp.name
+
+    def _invoke(self, archive_path, **settings):
+        out = tempfile.mkdtemp(dir=self.dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "animation.keyframe.interpolate@1",
+            "inputs": {"frames": {"path": archive_path}},
+            "settings": settings,
+            "output_dir": out,
+        }}
+        reply = json.loads(subprocess.run(
+            [sys.executable, "-I", ADAPTER],
+            input=json.dumps(request) + "\n",
+            capture_output=True, text=True, check=True,
+        ).stdout)
+        if "error" in reply:
+            return reply["error"]["data"]
+        return reply["result"]["outputs"]
+
+    @staticmethod
+    def _read_json(path):
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    @staticmethod
+    def _read_bytes(path):
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    def _pack_zip(self, filename, members):
+        import zipfile
+        path = os.path.join(self.dir, filename)
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, payload in members:
+                if isinstance(payload, np.ndarray):
+                    ok, enc = cv2.imencode(".png", payload)
+                    self.assertTrue(ok)
+                    zf.writestr(name, enc.tobytes())
+                else:
+                    zf.writestr(name, payload)
+        return path
+
+    @staticmethod
+    def _rgba_ball(cx, cy, w=120, h=96, r=16):
+        img = np.zeros((h, w, 4), dtype=np.uint8)
+        cv2.circle(img, (cx, cy), r, (60, 150, 240, 255), -1, cv2.LINE_AA)
+        cv2.circle(img, (cx, cy), r, (20, 20, 30, 255), 2, cv2.LINE_AA)
+        return img
+
+    @staticmethod
+    def _opaque_ball(cx, cy, bg=(30, 45, 70), w=120, h=96, r=16):
+        img = np.full((h, w, 3), bg, dtype=np.uint8)
+        cv2.circle(img, (cx, cy), r, (240, 200, 70), -1, cv2.LINE_AA)
+        cv2.circle(img, (cx, cy), r, (255, 255, 255), 2, cv2.LINE_AA)
+        return img
+
+    @staticmethod
+    def _alpha_centroid_x(bgra):
+        a = bgra[:, :, 3].astype(np.float32)
+        total = float(a.sum())
+        if total < 1e-3:
+            return -1.0
+        xs = np.arange(bgra.shape[1], dtype=np.float32)[None, :]
+        return float((xs * a).sum() / total)
+
+    def test_rgba_inbetweens_move_smoothly_and_preserve_alpha(self):
+        import zipfile
+        zpath = self._pack_zip("rgba_keys.zip", [
+            ("key_01.png", self._rgba_ball(30, 48)),
+            ("key_02.png", self._rgba_ball(78, 48)),
+        ])
+        outputs = self._invoke(zpath, inbetweens=3, easing="linear", quality="balanced", fps=12.0)
+        self.assertIn("frames", outputs)
+        self.assertIn("report", outputs)
+        self.assertIn("preview", outputs)
+        self.assertTrue(os.path.isfile(outputs["preview"]["path"]))
+        self.assertGreater(os.path.getsize(outputs["preview"]["path"]), 500)
+
+        with open(outputs["report"]["path"], encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual(report["keyframe_count"], 2)
+        self.assertEqual(report["output_frame_count"], 5)
+        self.assertTrue(report["has_alpha"])
+        self.assertGreater(report["overall_confidence"], 0.6)
+
+        with zipfile.ZipFile(outputs["frames"]["path"]) as zf:
+            self.assertIn("report.json", zf.namelist())
+            xs = []
+            for entry in report["frames"]:
+                raw = np.frombuffer(zf.read(entry["filename"]), np.uint8)
+                img = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED)
+                self.assertEqual(img.shape, (96, 120, 4))
+                self.assertEqual(int(img[0, 0, 3]), 0)
+                xs.append(self._alpha_centroid_x(img))
+        for a, b in zip(xs, xs[1:]):
+            self.assertLess(a + 4.0, b)
+
+    def test_opaque_dark_background_outputs_rgb_without_border_artifacts(self):
+        import zipfile
+        bg = (30, 45, 70)
+        zpath = self._pack_zip("opaque_keys.zip", [
+            ("a.png", self._opaque_ball(34, 48, bg=bg)),
+            ("b.png", self._opaque_ball(74, 48, bg=bg)),
+        ])
+        outputs = self._invoke(zpath, inbetweens=2, easing="linear", quality="fast")
+        with open(outputs["report"]["path"], encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertFalse(report["has_alpha"])
+        self.assertEqual(report["output_frame_count"], 4)
+        with zipfile.ZipFile(outputs["frames"]["path"]) as zf:
+            mid = cv2.imdecode(np.frombuffer(zf.read("frame_0002.png"), np.uint8), cv2.IMREAD_UNCHANGED)
+            self.assertEqual(mid.shape, (96, 120, 3))
+            # Corner pixel stays on the solid background color rather than turning black
+            self.assertTrue(np.allclose(mid[0, 0], bg, atol=3))
+
+    def test_easing_curves_and_custom_bezier(self):
+        zpath = self._pack_zip("easing_keys.zip", [
+            ("k1.png", self._rgba_ball(30, 48)),
+            ("k2.png", self._rgba_ball(60, 48)),
+        ])
+        rep_lin = self._read_json(self._invoke(zpath, inbetweens=3, easing="linear")["report"]["path"])
+        rep_in = self._read_json(self._invoke(zpath, inbetweens=3, easing="ease-in")["report"]["path"])
+        rep_out = self._read_json(self._invoke(zpath, inbetweens=3, easing="ease-out")["report"]["path"])
+        rep_io = self._read_json(self._invoke(zpath, inbetweens=3, easing="ease-in-out")["report"]["path"])
+        rep_cus = self._read_json(
+            self._invoke(zpath, inbetweens=3, easing="custom", custom_bezier="0.2,0.8,0.8,0.95")["report"]["path"]
+        )
+
+        t_lin = [f["t"] for f in rep_lin["frames"] if f["kind"] == "inbetween"]
+        t_in = [f["t"] for f in rep_in["frames"] if f["kind"] == "inbetween"]
+        t_out = [f["t"] for f in rep_out["frames"] if f["kind"] == "inbetween"]
+        t_io = [f["t"] for f in rep_io["frames"] if f["kind"] == "inbetween"]
+        t_cus = [f["t"] for f in rep_cus["frames"] if f["kind"] == "inbetween"]
+
+        self.assertEqual(t_lin, [0.25, 0.5, 0.75])
+        self.assertLess(t_in[0], t_lin[0])
+        self.assertGreater(t_out[0], t_lin[0])
+        self.assertAlmostEqual(t_io[1], 0.5, delta=0.01)
+        self.assertAlmostEqual(t_io[0] + t_io[2], 1.0, delta=0.01)
+        self.assertGreater(t_cus[0], t_lin[0])
+        self.assertEqual(rep_cus["custom_bezier"], "0.2,0.8,0.8,0.95")
+
+    def test_loop_and_exclude_keys(self):
+        zpath = self._pack_zip("three_keys.zip", [
+            ("k1.png", self._rgba_ball(28, 48)),
+            ("k2.png", self._rgba_ball(58, 34)),
+            ("k3.png", self._rgba_ball(88, 48)),
+        ])
+        rep_loop = self._read_json(self._invoke(zpath, inbetweens=2, loop=True, include_keys=True)["report"]["path"])
+        # 3 keys + 3 pairs * 2 inbetweens = 9 frames (no duplicate key 1 at the end)
+        self.assertEqual(rep_loop["output_frame_count"], 9)
+        self.assertEqual(len(rep_loop["pairs"]), 3)
+        self.assertEqual(rep_loop["pairs"][-1]["to_key"], 1)
+
+        rep_no_keys = self._read_json(self._invoke(zpath, inbetweens=2, loop=False, include_keys=False)["report"]["path"])
+        self.assertEqual(rep_no_keys["output_frame_count"], 4)
+        self.assertTrue(all(f["kind"] == "inbetween" for f in rep_no_keys["frames"]))
+
+    def test_identical_keys_and_large_motion_warning(self):
+        same = self._rgba_ball(50, 48)
+        z_same = self._pack_zip("same.zip", [("k1.png", same), ("k2.png", same)])
+        rep_same = self._read_json(self._invoke(z_same, inbetweens=2)["report"]["path"])
+        self.assertEqual(rep_same["overall_confidence"], 1.0)
+        self.assertEqual(rep_same["pairs"][0]["mean_motion_px"], 0.0)
+        self.assertEqual(rep_same["warnings"], [])
+
+        # Jump from far left to far right (> 60% of frame width) should emit a breakdown-key warning
+        z_far = self._pack_zip("far.zip", [
+            ("k1.png", self._rgba_ball(18, 48, w=120, h=96, r=10)),
+            ("k2.png", self._rgba_ball(102, 48, w=120, h=96, r=10)),
+        ])
+        rep_far = self._read_json(self._invoke(z_far, inbetweens=2)["report"]["path"])
+        self.assertTrue(any("breakdown" in w.lower() or "intermediate key" in w.lower() for w in rep_far["warnings"]))
+
+    def test_natural_sort_metadata_skip_odd_size_and_tiny_fallback(self):
+        # Odd dimensions (65x49) + natural sort (key_2 before key_10) + ignored macOS/metadata entries
+        zpath = self._pack_zip("natural_odd.zip", [
+            ("key_10.png", self._rgba_ball(46, 24, w=65, h=49, r=8)),
+            ("key_2.png", self._rgba_ball(20, 24, w=65, h=49, r=8)),
+            ("alignment.json", b'{"note":"chained"}'),
+            ("__MACOSX/._key_2.png", b"junk"),
+            (".DS_Store", b"junk"),
+        ])
+        outputs = self._invoke(zpath, inbetweens=1, quality="accurate")
+        rep = self._read_json(outputs["report"]["path"])
+        self.assertEqual(rep["pairs"][0]["from_file"], "key_2.png")
+        self.assertEqual(rep["pairs"][0]["to_file"], "key_10.png")
+        self.assertTrue(os.path.isfile(outputs["preview"]["path"]))
+
+        # Tiny 12x12 frames exercise the Farneback fallback cleanly
+        tiny = self._pack_zip("tiny.zip", [
+            ("a.png", self._rgba_ball(4, 6, w=12, h=12, r=2)),
+            ("b.png", self._rgba_ball(8, 6, w=12, h=12, r=2)),
+        ])
+        tiny_out = self._invoke(tiny, inbetweens=1)
+        self.assertIn("frames", tiny_out)
+
+    def test_deterministic_outputs(self):
+        zpath = self._pack_zip("det.zip", [
+            ("k1.png", self._rgba_ball(32, 48)),
+            ("k2.png", self._rgba_ball(64, 48)),
+        ])
+        o1 = self._invoke(zpath, inbetweens=2, easing="ease-in-out")
+        o2 = self._invoke(zpath, inbetweens=2, easing="ease-in-out")
+        self.assertEqual(self._read_bytes(o1["frames"]["path"]), self._read_bytes(o2["frames"]["path"]))
+        self.assertEqual(self._read_bytes(o1["report"]["path"]), self._read_bytes(o2["report"]["path"]))
+
+    def test_error_handling_and_validation(self):
+        # Not a ZIP
+        bad_zip = os.path.join(self.dir, "not_a_zip.zip")
+        with open(bad_zip, "wb") as f:
+            f.write(b"hello world")
+        self.assertEqual(self._invoke(bad_zip)["code"], "input.unreadable")
+
+        # Fewer than 2 images
+        one_img = self._pack_zip("one.zip", [("only.png", self._rgba_ball(40, 40))])
+        self.assertEqual(self._invoke(one_img)["code"], "input.unsuitable")
+
+        # Corrupt PNG inside ZIP
+        corrupt = self._pack_zip("corrupt.zip", [("k1.png", self._rgba_ball(40, 40)), ("k2.png", b"not-a-png")])
+        self.assertEqual(self._invoke(corrupt)["code"], "input.unreadable")
+
+        # Mismatched dimensions
+        mismatch = self._pack_zip("mismatch.zip", [
+            ("k1.png", self._rgba_ball(30, 30, w=80, h=80)),
+            ("k2.png", self._rgba_ball(30, 30, w=100, h=80)),
+        ])
+        err_mis = self._invoke(mismatch)
+        self.assertEqual(err_mis["code"], "input.unsuitable")
+        self.assertIn("align", err_mis["fix"].lower())
+
+        # Unsafe path traversal member
+        unsafe = self._pack_zip("unsafe.zip", [
+            ("../escape.png", self._rgba_ball(30, 30)),
+            ("k2.png", self._rgba_ball(50, 30)),
+        ])
+        self.assertEqual(self._invoke(unsafe)["code"], "input.unsuitable")
+
+        # Too small (< 8x8)
+        too_small = self._pack_zip("small.zip", [
+            ("k1.png", np.zeros((4, 4, 4), np.uint8)),
+            ("k2.png", np.zeros((4, 4, 4), np.uint8)),
+        ])
+        self.assertEqual(self._invoke(too_small)["code"], "input.unsuitable")
+
+        # Invalid custom_bezier
+        valid = self._pack_zip("valid_err.zip", [
+            ("k1.png", self._rgba_ball(30, 48)),
+            ("k2.png", self._rgba_ball(60, 48)),
+        ])
+        self.assertEqual(self._invoke(valid, easing="custom", custom_bezier="0.2,0.5")["code"], "input.invalid")
+        self.assertEqual(self._invoke(valid, easing="custom", custom_bezier="0.2,1.5,0.5,0.5")["code"], "input.invalid")
+        self.assertEqual(self._invoke(valid, easing="custom", custom_bezier="a,b,c,d")["code"], "input.invalid")
+
+    def test_memory_stays_flat_for_long_sequences(self):
+        # Identical 640x360 keys, default settings: peak memory must not grow with the key count.
+        child = (
+            "import sys, json, resource\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import inbetween\n"
+            "inbetween.interpolate(sys.argv[2], {}, sys.argv[3])\n"
+            "peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+            "peak = peak if sys.platform == 'darwin' else peak * 1024\n"
+            "print(json.dumps({'peak': peak}))\n"
+        )
+        if sys.platform == "win32":
+            import textwrap
+            child = (
+                "import sys, json, ctypes\n"
+                "from ctypes import wintypes\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import inbetween\n"
+                "inbetween.interpolate(sys.argv[2], {}, sys.argv[3])\n"
+            ) + textwrap.dedent("""\
+                class PMC(ctypes.Structure):
+                    _fields_ = [
+                        ("cb", wintypes.DWORD),
+                        ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t),
+                        ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t),
+                        ("PeakPagefileUsage", ctypes.c_size_t),
+                    ]
+
+                result = {"peak": 0, "reason": ""}
+                try:
+                    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                    get_memory = getattr(kernel32, "K32GetProcessMemoryInfo", None)
+                    if get_memory is None:
+                        get_memory = ctypes.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
+                    current = kernel32.GetCurrentProcess
+                    current.argtypes = []
+                    current.restype = wintypes.HANDLE
+                    # The current-process pseudo handle is (HANDLE)-1. Without argtypes, ctypes
+                    # tries to pass it as a 32-bit C long on Windows and raises OverflowError.
+                    get_memory.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+                    get_memory.restype = wintypes.BOOL
+                    pmc = PMC()
+                    pmc.cb = ctypes.sizeof(PMC)
+                    if get_memory(current(), ctypes.byref(pmc), pmc.cb):
+                        result["peak"] = int(pmc.PeakWorkingSetSize)
+                        if not result["peak"]:
+                            result["reason"] = "Windows returned a zero peak working set"
+                    else:
+                        result["reason"] = "Windows GetProcessMemoryInfo failed: " + ctypes.FormatError(ctypes.get_last_error())
+                except (AttributeError, OSError) as exc:
+                    result["reason"] = "Windows memory measurement API is unavailable: " + str(exc)
+                print(json.dumps(result))
+                """)
+        solid = np.full((360, 640, 3), (90, 140, 200), np.uint8)
+
+        def peak_for(count):
+            zpath = self._pack_zip(f"mem_{count}.zip", [(f"key_{i + 1:03d}.png", solid) for i in range(count)])
+            out = tempfile.mkdtemp(dir=self.dir)
+            proc = subprocess.run(
+                [sys.executable, "-c", child, os.path.dirname(ADAPTER), zpath, out],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=120,
+            )
+            self.assertEqual(
+                proc.returncode, 0,
+                f"memory measurement subprocess failed for {count} keys:\n{proc.stdout}\n{proc.stderr}",
+            )
+            self.assertTrue(os.path.isfile(os.path.join(out, "frames.zip")))
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+            if not result["peak"] and result.get("reason"):
+                self.skipTest(result["reason"])
+            return result["peak"]
+
+        peak_small = peak_for(2)
+        peak_long = peak_for(50)
+        if not peak_small or not peak_long:
+            self.fail("peak memory measurement returned no value")
+        mib = 1024 * 1024
+        # Before streaming, 50 keys peaked around 418 MiB versus 72 MiB for 2 keys.
+        self.assertLess(
+            peak_long, peak_small + 64 * mib,
+            f"peak memory grew with the sequence: {peak_small / mib:.0f} MiB for 2 keys, "
+            f"{peak_long / mib:.0f} MiB for 50 keys",
+        )
+
+    def test_opaque_odd_preview_replicates_edge_without_white_stripe(self):
+        black = np.zeros((97, 121, 3), dtype=np.uint8)
+        zpath = self._pack_zip("black_odd.zip", [("k1.png", black), ("k2.png", black)])
+        outputs = self._invoke(zpath, inbetweens=1)
+        cap = cv2.VideoCapture(outputs["preview"]["path"])
+        try:
+            ok, frame = cap.read()
+        finally:
+            cap.release()
+        self.assertTrue(ok)
+        self.assertEqual(frame.shape[:2], (98, 122))
+        self.assertLess(float(frame[:, -1].mean()), 16.0, "right padded column should stay dark, not matte white")
+        self.assertLess(float(frame[-1, :].mean()), 16.0, "bottom padded row should stay dark, not matte white")
+
+    def test_total_decoded_size_is_checked_from_headers(self):
+        import struct
+        import zipfile
+        import zlib
+
+        def png_header_only(width, height):
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            chunk = b"IHDR" + ihdr
+            return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + chunk + struct.pack(">I", zlib.crc32(chunk))
+
+        # 40 headers of 4000x4000 declare about 2.4 GiB of decoded pixels; none of them is a decodable image.
+        path = os.path.join(self.dir, "huge_total.zip")
+        with zipfile.ZipFile(path, "w") as zf:
+            for i in range(40):
+                zf.writestr(f"key_{i + 1:03d}.png", png_header_only(4000, 4000))
+        err = self._invoke(path)
+        self.assertEqual(err["code"], "input.unsuitable")
+        self.assertIn("decode to about", err["message"])
+
 if __name__ == "__main__":
     sys.path.insert(0, HERE)
     from test_repair_frames import RepairFrames  # noqa: F401

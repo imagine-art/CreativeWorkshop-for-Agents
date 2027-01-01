@@ -1,0 +1,55 @@
+capability: animation.keyframe.interpolate
+version: 1.0.0
+summary: Generate smooth 2D animation in-between frames from two or more key drawings using bidirectional motion warping, easing curves, and flow quality diagnostics.
+inputs:
+  frames:
+    type: Archive
+    primary: true
+    description: "ZIP archive of two or more key drawings in sorted filename order (PNG, JPEG, WebP, TIFF, or BMP; transparent line art and opaque backgrounds are both supported)"
+outputs:
+  frames:
+    type: Archive
+    primary: true
+    description: "ZIP archive containing the numbered 8-bit PNG sequence (key drawings and generated in-betweens; 16-bit inputs are quantised to 8 bits per channel) plus report.json"
+  report:
+    type: Data
+    description: "JSON report with per-frame timing, bidirectional flow confidence, motion statistics, and warnings when motion is too large"
+  preview:
+    type: Video
+    description: "MP4 preview playing back the complete interpolated animation sequence at the chosen frame rate"
+settings:
+  inbetweens:
+    type: integer
+    minimum: 1
+    maximum: 32
+    default: 3
+    description: "number of in-between frames to generate between each consecutive pair of key drawings"
+  easing:
+    type: string
+    enum: [linear, ease-in, ease-out, ease-in-out, custom]
+    default: linear
+    description: "timing curve spacing the in-between frames between each key pair; use custom with custom_bezier for a cubic Bezier curve"
+  custom_bezier:
+    type: string
+    default: "0.42,0,0.58,1"
+    description: "four comma-separated cubic Bezier control points x1,y1,x2,y2 (all in 0..1) used when easing is custom"
+  quality:
+    type: string
+    enum: [fast, balanced, accurate]
+    default: balanced
+    description: "motion estimation accuracy: fast for quick drafts, balanced for general 2D art, accurate for fine line art and larger moves"
+  include_keys:
+    type: boolean
+    default: true
+    description: "include the original key drawings alongside the generated in-betweens in the output sequence (saved at 8 bits per channel)"
+  loop:
+    type: boolean
+    default: false
+    description: "also interpolate from the last key drawing back to the first to form a seamless loop"
+  fps:
+    type: number
+    minimum: 1.0
+    maximum: 60.0
+    default: 12.0
+    description: "playback frame rate used for timing metadata in the report and the MP4 preview"
+deterministic: true
