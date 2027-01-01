@@ -4471,6 +4471,20 @@ class FFmpegAdapterTests(unittest.TestCase):
                 self.assertEqual(self.picture_hash(video["path"]), self.picture_hash(clip))
 
 
+class TrackPrecisionTests(unittest.TestCase):
+    def test_track_precision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, "two.mka")
+            subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "sine=r=16000:d=0.1",
+                            "-f", "lavfi", "-i", "sine=r=48000:d=0.2", "-map", "0:a", "-map", "1:a",
+                            "-disposition:a:0", "0", "-disposition:a:1", "default",
+                            "-c:a:0", "pcm_s16le", "-c:a:1", "pcm_s24le", source], check=True)
+            for edit in (adapter.audio_edit_trim, adapter.audio_format_convert, adapter.audio_format_channels):
+                with self.subTest(edit=edit.__name__):
+                    out = edit(source, {"format": "wav"}, folder)["audio"]["path"]
+                    self.assertEqual(adapter._probe(out)["wav_codec"], "pcm_s24le")
+
+
 class HideAreasTests(unittest.TestCase):
     """The picture is a fine checkerboard, so any part of it that can still be seen has strong contrast."""
     WIDTH, HEIGHT, RATE = 320, 180, 10

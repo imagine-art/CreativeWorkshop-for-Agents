@@ -802,7 +802,7 @@ def audio_edit_trim(inp, s, out_dir):
     args = ["-i", inp, "-vn", "-ss", str(start)]
     if end > start:
         args += ["-to", str(end)]
-    args += ["-c:a", _probe(inp)["wav_codec"], out]
+    args += ["-c:a", _probe(inp, select_audio=True)["wav_codec"], out]
     _run(args)
     return {"audio": _audio_out(out, "wav")}
 
@@ -866,7 +866,7 @@ def audio_format_channels(inp, s, out_dir):
     out = os.path.join(out_dir, "audio.wav")
     # For 32-bit recordings FFmpeg adds the channels up without making room for the sum, so say that 1 is the loudest.
     mix = f"aresample=out_chlayout={'mono' if ch == 1 else 'stereo'}:rematrix_maxval=1"
-    info = _probe(inp)
+    info = _probe(inp, select_audio=True)
     if ch == 2 and info["channels"] == 1:
         # FFmpeg would put a single channel on both sides 3 dB quieter. Both sides get it as loud as it is.
         mix = "pan=stereo|c0=c0|c1=c0"
@@ -886,7 +886,7 @@ AUDIO_CODECS = {
 
 def _audio_codec(fmt, inp):
     codec, lossy = AUDIO_CODECS[fmt]
-    return (_probe(inp)["wav_codec"] if fmt == "wav" else codec), lossy
+    return (_probe(inp, select_audio=True)["wav_codec"] if fmt == "wav" else codec), lossy
 
 
 def _ogg_rate(inp, codec):
