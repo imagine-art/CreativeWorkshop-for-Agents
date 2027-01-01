@@ -606,7 +606,36 @@ def _visible(scene, ground, work):
         ground.hide_render, cycles.samples, cycles.use_denoising = before
 
 
-HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
+def retarget_model(path, settings, out_dir, movement):
+    _load_blender()
+    import glb
+    import retarget     # needs numpy, which comes with Blender
+    if not glb.is_gltf(path):
+        raise Stop("model.unknown-kind", "only characters in GLB and glTF files can be moved",
+                   "save the character with its skeleton as glb in the program it comes from")
+    _check_refs(movement)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    try:
+        try:
+            model = retarget.Character(path)
+            people = model.people()
+        except (glb.Unreadable, retarget.Problem):
+            raise
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError) as exc:
+            raise Stop("model.unreadable", f"this model is damaged: {type(exc).__name__}: {exc}", "download or export it again") from exc
+        recording = retarget.read(movement, settings["animation"].strip(), bpy, settings["start"], settings["seconds"])
+        times, moves, props = retarget.perform(recording, model, people, settings)
+        with tempfile.TemporaryDirectory(dir=out_dir) as work:
+            staged = os.path.join(work, "model.glb")
+            model.add(staged, settings["name"].strip() or "movement", times, moves)
+            out = os.path.join(out_dir, "model.glb")
+            os.replace(staged, out)
+    except (glb.Unreadable, retarget.Problem) as exc:
+        raise Stop(exc.code, str(exc), exc.fix) from None
+    return {"mesh": {"path": out, "format": "glb", "props": {**props, "format": "glb"}}}
+
+
+HANDLERS = {"3d.animate.retarget": retarget_model, "3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
             "3d.uv.unwrap": unwrap_model}
 
 
@@ -615,7 +644,7 @@ def invoke(params):
     if capability not in HANDLERS:
         raise Stop("provider.unsupported", f"Blender does not implement {capability}", "check machine.yaml bindings")
     inputs = params["inputs"]
-    more = {"painting": inputs["painting"]["path"]} if inputs.get("painting") else {}
+    more = {name: inputs[name]["path"] for name in ("painting", "movement") if inputs.get(name)}
     return {"outputs": HANDLERS[capability](inputs["mesh"]["path"], params["settings"], params["output_dir"], **more)}
 
 

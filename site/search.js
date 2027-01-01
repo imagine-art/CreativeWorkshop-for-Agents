@@ -33,6 +33,7 @@
     "file size": "compress optimize", "smaller file": "compress optimize", "make smaller": "resize compress",
     "make bigger": "upscale resize", "higher resolution": "upscale", "3d model": "3d mesh model",
     "chroma key": "green screen", "blue screen": "green screen", "hdr photos": "merge exposures",
+    "motion capture": "retarget recording", mocap: "retarget recording",
     "speed up": "speed", "slow down": "speed", "colour blind": "simulate cvd", "color blind": "simulate cvd",
     bigger: "upscale resize scale", larger: "upscale resize", enlarge: "upscale resize", upscale: "upscale",
     smaller: "resize compress", shrink: "resize compress", downsize: "resize", reduce: "compress resize",

@@ -44,6 +44,7 @@ MEANS = {
     "noisy": "denoise", "hiss": "denoise", "clean": "denoise clean", "louder": "normalize loudness volume",
     "loud": "loudness normalize", "shaky": "stabilize", "shake": "stabilize", "shorten": "trim", "mirror": "flip",
     "minify": "optimize", "collage": "grid", "colour": "color", "stl": "mesh", "obj": "mesh", "glb": "mesh",
+    "motion capture": "retarget recording", "mocap": "retarget recording",
     "fix": "repair", "straighten": "perspective rotate", "logo": "logo vector", "thumbnail": "thumbnail poster",
 }
 WEIGHTS = {"name": 2.4, "kind": 1.8, "formats": 0.8, "summary": 1.0}

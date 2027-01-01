@@ -1,0 +1,16 @@
+capability: 3d.animate.retarget
+version: 1.0.0
+summary: Make your 3D character walk, dance or fight with a motion capture recording (BVH, FBX or GLB). Fits the recorded movement to its body, whatever its bones are called.
+inputs:
+  mesh:     { type: Mesh, primary: true, description: "the character, a GLB or glTF with a skeleton; its look and the movements it already has stay as they are" }
+  movement: { type: Any, description: "the recorded movement of a person as BVH, FBX or GLB, such as motion capture or a download from an animation library" }
+outputs:
+  mesh: { type: Mesh, primary: true, description: "the character as GLB with the new movement as its first animation; it plays in browsers, game engines and 3D programs" }
+settings:
+  animation: { type: string, default: "", description: "which movement to take when the file holds several, by its name or number; empty takes the one that plays by itself" }
+  start:     { type: number, minimum: 0, maximum: 600, default: 0, description: "where to begin in the recording, in seconds" }
+  seconds:   { type: number, minimum: 0, maximum: 600, default: 0, description: "how much of it to use; 0 goes on to the end" }
+  travel:    { type: boolean, default: true, description: "the character moves through the scene as the person did; turn it off to keep it on the spot, for games" }
+  fps:       { type: integer, minimum: 10, maximum: 60, default: 30, description: "how many poses are saved for each second" }
+  name:      { type: string, default: "", description: "what the new animation is called in the file; empty calls it movement" }
+deterministic: true

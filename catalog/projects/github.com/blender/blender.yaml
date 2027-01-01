@@ -17,6 +17,7 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- 3d.animate.retarget
 - 3d.format.convert
 - 3d.mesh.remesh
 - 3d.render.frames
@@ -25,7 +26,6 @@ selected_for:
 - 3d.texture.bake
 - 3d.uv.unwrap
 could_add:
-- 3d.animate.retarget
 - 3d.mesh.decimate
 - 3d.mesh.repair
 notes: '3d-animation: Broadest 3D tool: reads/writes FBX and USD, renders, unwraps, bakes and remeshes

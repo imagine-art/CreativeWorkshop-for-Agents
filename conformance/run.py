@@ -43,6 +43,7 @@ FIXTURES = {
     "Any": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape.png"),
 }
 CAPABILITY_FIXTURES = {
+    "3d.animate.retarget": os.path.join(ROOT, "conformance", "fixtures", "mesh", "figure.glb"),
     "design.template.render": os.path.join(ROOT, "docs", "guides", "fill-a-design", "badge.svg"),
     "video.restore.color-drift": os.path.join(ROOT, "conformance", "fixtures", "video", "color-drift.mkv"),
     "audio.analyze.chords": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
@@ -125,6 +126,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},
     "video.composite.twin-takes": {"second": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-second.mp4")},
     "font.merge.combine": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},
+    "3d.animate.retarget": {"movement": os.path.join(ROOT, "conformance", "fixtures", "animation", "walk.bvh")},
     "3d.uv.unwrap": {"painting": os.path.join(ROOT, "conformance", "fixtures", "image", "codes.png")},
     "image.composite.panorama": {"following": os.path.join(ROOT, "conformance", "fixtures", "image", "panorama-right.jpg")},
     "image.composite.long-screenshot": {"following": os.path.join(ROOT, "conformance", "fixtures", "image", "scroll-next.png")},

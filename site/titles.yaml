@@ -1,4 +1,5 @@
 3d.format.papercraft: Turn a 3D model into a paper model
+3d.animate.retarget: Animate a 3D character with motion capture
 3d.format.slices: Slice a 3D model for laser cutting
 3d.mesh.boolean: Join, cut or intersect 3D meshes
 3d.print.ready-mesh: Prepare a mesh for 3D printing

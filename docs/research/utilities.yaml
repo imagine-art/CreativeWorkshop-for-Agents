@@ -24,10 +24,10 @@ utilities:
   input: Mesh
   output: Mesh
   priority: P2
-  implementation: null
+  implementation: github.com/blender/blender
   composed_of: null
-  how: 'none: see gaps'
-  confidence: low
+  how: bpy importers read the recording; the turns are measured from a common pose and the legs bent to keep the feet on the ground
+  confidence: high
 - id: 3d.format.compress
   summary: Compress glTF geometry with Draco or meshopt quantisation.
   input: Mesh

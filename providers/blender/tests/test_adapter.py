@@ -28,6 +28,7 @@ import adapter  # noqa: E402
 
 sys.path.insert(0, HERE)
 from test_remesh import RemeshTests  # noqa: E402,F401
+from test_retarget import RetargetTests  # noqa: E402,F401
 
 SIZE = 96
 SETTINGS = {"view": "front", "width": SIZE, "height": SIZE, "background": "transparent", "shadow": False, "up": "auto"}
