@@ -14,6 +14,23 @@ OVERRIDE = re.compile(r"\{\\[^{}]*\}")
 WORD_TIME = re.compile(r"<\d[\d:.]*>")
 
 
+# One command of an override code, and its name without the value. Those that place the whole caption stay whatever follows.
+COMMAND = re.compile(r"\\(?:\w+\([^()]*(?:\([^()]*\)[^()]*)*\)|[^\\{}]*)")
+NAME = re.compile(r"\\(iclip|clip|alpha|xbord|ybord|xshad|yshad|move|fade|bord|shad|blur|fscx|fscy|pos|org|fad|fsp|fax|fay|frx|fry|frz|[1-4][ac]|an|be|fn|fs|fr|fe|kf|ko|pbo|[abcikKpqrstu])")
+PLACES = {"an", "a", "pos", "move", "org", "fad", "fade", "clip", "iclip", "q"}
+SAME = {"c": "1c", "fr": "frz"}
+
+
+def _commands(codes):
+    """[(name, command)]"""
+    out = []
+    for command in COMMAND.findall(codes):
+        found = NAME.match(command)
+        name = found[1] if found else command
+        out.append((SAME.get(name, name), command.strip()))
+    return out
+
+
 class Cue:
     """One caption. Its lines hold HTML text: tags, and &amp; for a real &."""
 
@@ -37,12 +54,22 @@ def _escape(text):
 
 
 def _codes(cue):
-    """Take the position codes at the start apart, and leave out those between words."""
+    """Take the codes at the start apart, and leave out those between words.
+
+    A style from the start that changes between words goes too: without its end it would cover the whole caption.
+    """
     text = "\n".join(cue.lines)
     lead = re.match(rf"(?:\s*{OVERRIDE.pattern})*", text)[0]
-    rest, count = OVERRIDE.subn("", text[len(lead):])
-    rest, times = WORD_TIME.subn("", rest)
-    cue.lead, cue.lost = lead, bool(count or times)
+    words, opened = text[len(lead):], dict(_commands(lead))
+    inner = re.sub(rf"(?:\s*{OVERRIDE.pattern})+\s*$", "", words)      # after the last word a code changes nothing
+    changed = {name for name, command in _commands("".join(OVERRIDE.findall(inner))) if opened.get(name) != command}
+    if changed:
+        def keep(code):
+            kept = "".join(command for name, command in _commands(code[0]) if name in PLACES or name not in changed and "r" not in changed)
+            return "{" + kept + "}" if kept else ""
+        lead = OVERRIDE.sub(keep, lead)
+    rest, times = WORD_TIME.subn("", OVERRIDE.sub("", words))
+    cue.lead, cue.lost = lead, bool(changed or times)
     cue.lines = [_escape(line.strip()) for line in rest.split("\n") if line.strip()]
     return cue
 

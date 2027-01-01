@@ -169,6 +169,14 @@ class FileTests(Files):
         text, _ = self.run_on(head + drawing + "Dialogue: 0,0:00:01.00,0:00:02.00,Main,{\\an8}one, two\\Nthree & {\\i1}four{\\i0}\n", name="in.ass")
         self.assertEqual(text, head + drawing + "Dialogue: 0,0:00:01.00,0:00:02.00,Main,{\\an8}ONE, TWO THREE & FOUR\n")
 
+    def test_a_style_that_ends_between_words(self):
+        for given, wanted, lost in ((r"{\i1}Wait{\i0} here", "WAIT HERE", 1), (r"{\an8\i1\b1}Wait{\i0} here", r"{\an8\b1}WAIT HERE", 1), (r"{\an8}{\i1\c&H00FF00&}Wait{\r} here", r"{\an8}WAIT HERE", 1),
+                                    (r"{\i1}Wait here", r"{\i1}WAIT HERE", None), (r"{\i1}Wait here{\i0}", r"{\i1}WAIT HERE", None), ("{\\i1}Wait\n{\\i1}here", r"{\i1}WAIT HERE", None),
+                                    (r"{\an8\pos(10,20)\fs20}Wait {\fs30}here", r"{\an8\pos(10,20)}WAIT HERE", 1)):
+            with self.subTest(given):
+                shown, props = self.captions(srt(given))
+                self.assertEqual((shown, props.get("styles_left_out")), ([wanted], lost))
+
     def test_files_from_everywhere(self):
         for content in (srt("one", "two").replace("\n", "\r\n").encode("utf-8-sig"), srt("one", "two").encode("utf-16"), srt("one", "two").replace("one\n\n", "one\n").encode()):
             self.assertRegex(self.run_on(content)[0], r"ONE\s+2\s+00:00:02,000 --> 00:00:04,000\nTWO\n$")
@@ -199,6 +207,11 @@ class LanguageTests(unittest.TestCase):
                 "hi": "तुम मेरे घर में क्या कर रहे हो?", "bn": "তুমি আমার বাড়িতে কী করছ?", "ja": "私の家で何をしているの?", "ko": "내 집에서 뭐 하는 거야?", "zh": "你在我家做什么?"}.items():
             with self.subTest(code):
                 self.assertEqual(language.guess(text), code)
+        for code, text in (("uk", "Привіт, як справи?"), ("uk", "Привіт, Україно!"), ("uk", "Ні. Він сказав: «Мы»? Де мої речі, і хто це зробив, і навіщо їм усі ці книжки?"), ("ru", "Привет, как дела?"), ("ru", "Не знаю."),
+                           ("ru", "Мы были в кафе «Київ», и это было очень вкусно, а потом мы пошли домой, чтобы ты мог выспаться.")):
+            self.assertEqual(language.guess(text), code, text)
+        for text in ("Прывітанне, як справы?", "Ён сказаў, што ўсё добра і мы пойдзем дадому.", "Мінск", "Здравей, как си?", "Здраво, како си?", "Сәлем, қалайсың?"):
+            self.assertEqual(language.guess(text), "", text)
         for text in ("", "123 ...", "Waar is het huis van mijn moeder?", "Nie wiem, co to jest, ale to nie jest moje.", "شما در خانه من چه می‌کنید؟"):
             self.assertEqual(language.guess(text), "")
 

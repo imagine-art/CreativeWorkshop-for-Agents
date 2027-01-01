@@ -29,6 +29,27 @@ def words(text):
     return re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", html.unescape(TAG.sub(" ", text)).replace("’", "'").lower())
 
 
+# Words that tell short texts in Cyrillic letters apart, and those of the neighbours of Russian.
+RUSSIAN = set("привет что это как нет да и не я ты мы вы он она они оно где когда кто почему если или только уже для от меня тебя его её нас вас был была было есть хорошо спасибо пожалуйста здравствуйте очень дела так там тут здесь".split())
+OTHERS = set("що це як ні та й є де коли хто чому якщо або тільки вже від мене його був була було добре дякую привіт дуже справи гэта што яна яны але калі дзе вельмі добра дзякуй прывітанне "
+             "е се си съм са това този какво къде кога защо ще за със добре благодаря здравей аз тя то той не си шта како није сам је на у".split()) - RUSSIAN
+
+
+def _cyrillic(low):
+    """Ukrainian, Russian, or nothing when it could be a language that this tool does not translate."""
+    if re.search("[ўјљњћђќѓѕџәғқңөұүһҳҷӣӯ]", low):          # Belarusian, Serbian, Macedonian, Kazakh and others
+        return ""
+    ukrainian, russian = len(re.findall("[іїєґ]", low)), len(re.findall("[ыэё]", low))
+    if ukrainian > 5 * russian:
+        # Belarusian has і too, but neither и nor щ.
+        return "uk" if re.search("[їєґищ]", low) else ""
+    if ukrainian and russian <= 5 * ukrainian:
+        return ""
+    found = words(low)
+    ours, other = sum(word in RUSSIAN for word in found), sum(word in OTHERS for word in found)
+    return "ru" if (russian or ours) and ours >= other else ""
+
+
 def guess(text):
     """The code of the language, or an empty string when it is not clear."""
     text = html.unescape(TAG.sub(" ", text))
@@ -47,9 +68,7 @@ def guess(text):
             return "ur"
         return "" if re.search("[پچژگ]", text) else "ar"        # Persian and others also have these
     if share.get("CYRILLIC", 0) > 0.4:
-        if re.search("[їєґ]", text.lower()):
-            return "uk"
-        return "" if re.search("[ўјљњћђќѓ]", text.lower()) else "ru"
+        return _cyrillic(text.lower())
     if share.get("LATIN", 0) < 0.5:
         return ""
     found = words(text)

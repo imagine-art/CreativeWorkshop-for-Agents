@@ -14,6 +14,7 @@ bin/cw run video.subtitle.burn-in talk.mp4 --subtitle talk.ur.srt -o talk.ur.mp4
   word they cannot match, because other languages have another order.
 - **What stays:** the times, the format (SRT, WebVTT or ASS), positions, italics and colours, music notes, dashes and names of speakers.
   Codes inside an ASS line and karaoke times cannot follow the words. They are left out, and `styles_left_out` counts these captions.
+  A style that starts with the caption and ends between its words is left out as a whole.
 - **Language of the file:** it is found by its words. When that is not clear, say it with `--from`.
 - **Check it:** this is a machine translation. Read it before you publish. `captions_to_check` in the result lists captions where a number
   changed or the length is suspicious, but other mistakes can be anywhere.
