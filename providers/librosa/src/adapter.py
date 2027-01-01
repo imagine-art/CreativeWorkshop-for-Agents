@@ -18,6 +18,7 @@ import declip  # noqa: E402
 import de_ess  # noqa: E402
 import dynamic_range  # noqa: E402
 import chords  # noqa: E402
+import fit_dub  # noqa: E402
 import fit_music  # noqa: E402
 import loop  # noqa: E402
 import match_room  # noqa: E402
@@ -271,6 +272,8 @@ def invoke(params):
         inputs = params["inputs"]
         return {"outputs": VIDEO_HANDLERS[cap](inputs["video"]["path"], inputs["audio"]["path"],
                                                params["settings"], params["output_dir"])}
+    if cap == "audio.edit.fit-dub":
+        return {"outputs": fit_dub.fit(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap not in HANDLERS:
         raise LookupError(cap)
     return {"outputs": HANDLERS[cap](params["inputs"]["audio"]["path"],
@@ -279,7 +282,7 @@ def invoke(params):
 
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": librosa.__version__,
-            "bindings": [f"{k}@1" for k in (*HANDLERS, *RECORDINGS_HANDLERS, *VIDEO_HANDLERS, *ARCHIVE_HANDLERS)]}
+            "bindings": [f"{k}@1" for k in (*HANDLERS, *RECORDINGS_HANDLERS, *VIDEO_HANDLERS, *ARCHIVE_HANDLERS, "audio.edit.fit-dub")]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}

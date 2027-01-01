@@ -79,6 +79,7 @@ CAPABILITY_FIXTURES = {
     "document.scan.searchable-copy": os.path.join(ROOT, "conformance", "fixtures", "document", "scan.pdf"),
     "vector.convert.icon-font": os.path.join(ROOT, "conformance", "fixtures", "archive", "icons.zip"),
     "image.layers.to-psd": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.ai"),
+    "audio.edit.fit-dub": os.path.join(ROOT, "conformance", "fixtures", "subtitle", "dub.srt"),
     "audio.mix.match-room": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.edit.fit-length": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "audio.edit.bleep": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
@@ -132,6 +133,10 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "document.pdf.mail-merge": {"data": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv")},
     "video.color.match-look": {"reference": FIXTURES["Video"]},
     "video.audio.match-mix": {"reference": FIXTURES["Video"]},
+    "audio.edit.fit-dub": {
+        "speech": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
+        "line_files": os.path.join(ROOT, "conformance", "fixtures", "archive", "dub-lines.zip"),
+    },
     "audio.mix.match-room": {"reference": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.audio.sync": {"audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.timeline.multicam": {"audio": None, "edit": None},

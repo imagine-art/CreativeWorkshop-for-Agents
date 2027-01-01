@@ -212,6 +212,7 @@ def write(frames, source, path):
     with av.open(path, "w") as file:
         stream = file.add_stream(STORED[form], rate=source.rate)
         context = stream.codec_context
+        context.thread_count = 1
         stream.width, stream.height = source.size
         stream.pix_fmt = form
         context.time_base = stream.time_base = source.time_base
@@ -226,7 +227,7 @@ def write(frames, source, path):
             setattr(context, name, value)
         if form == "yuv420p10le":
             context.codec_tag = "hvc1"
-            context.options = {"crf": "15", "preset": "medium", "x265-params": "log-level=error"}
+            context.options = {"crf": "15", "preset": "medium", "x265-params": "log-level=error:pools=none:frame-threads=1"}
         else:
             # With its macroblock tree on, x264 now and then stores the same pictures differently.
             context.options = {"crf": "14", "preset": "medium", "x264-params": "mbtree=0"}

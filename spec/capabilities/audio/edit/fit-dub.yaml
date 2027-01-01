@@ -1,0 +1,17 @@
+capability: audio.edit.fit-dub
+version: 1.0.0
+summary: Fit a dubbed or computer-made voice to the subtitles of a video, so that every line starts on time, never runs into the next one, and is only spoken faster where the pauses are not enough.
+inputs:
+  subtitle:   { type: Subtitle, primary: true, description: "what is spoken and when each line must start, in the language of the recording" }
+  speech:     { type: Audio, optional: true, description: "one recording of all lines in order, with a short pause after each; not needed when line_files has every line" }
+  line_files: { type: Archive, optional: true, description: "ZIP with one sound file per line, named after the number of its subtitle, such as 12.wav; used in place of that line of the recording" }
+  background: { type: Audio, optional: true, description: "music and noises of the scene to put under the voice" }
+outputs:
+  audio:  { type: Audio, primary: true, description: "the voice in time with the subtitles, mixed with the background if there is one" }
+  report: { type: Data, description: "JSON with every line: its start, end and speed, where it was found, and whether to listen to it again" }
+settings:
+  maximum_speed: { type: number, minimum: 1, maximum: 2, default: 1.25, description: "how much faster a line may be spoken; 1 never changes it, above 1.3 it sounds hurried" }
+  minimum_speed: { type: number, minimum: 0.7, maximum: 1, default: 1, description: "how much slower a line may be spoken to last as long as its subtitle; 1 never slows it" }
+  borrow_pauses: { type: boolean, default: true, description: "let a line go on after its subtitle, into the pause before the next line, before it is spoken faster" }
+  duck:          { type: number, minimum: 0, maximum: 60, default: 12, description: "how many decibels quieter the background is while somebody speaks" }
+deterministic: true
