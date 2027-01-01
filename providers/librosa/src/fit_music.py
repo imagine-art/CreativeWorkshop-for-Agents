@@ -66,6 +66,8 @@ def _mono(sound):
 
 def _without_silence(sound, rate):
     """The music without the silence a file often ends with."""
+    if not len(sound):
+        return sound
     block = max(1, rate // 100)
     peaks = np.maximum.reduceat(np.abs(sound).max(axis=1), np.arange(0, len(sound), block))
     heard = np.flatnonzero(peaks > max(peaks.max() * 1e-3, 1e-5))

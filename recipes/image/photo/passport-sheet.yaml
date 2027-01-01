@@ -1,0 +1,8 @@
+recipe: image.photo.passport-sheet
+version: 1.0.0
+summary: "Put a head-and-shoulders photo on a white background and fill a 10 x 15 cm sheet with 35 x 45 mm passport photos to print and cut."
+input: Image
+output: Image
+steps:
+  - image.background.remove:     { bgcolor: "#ffffff" }
+  - image.composite.print-sheet: { size: 35x45, paper: 10x15cm, keep: top, cut_marks: true }

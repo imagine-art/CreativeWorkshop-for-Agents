@@ -28,7 +28,7 @@ SPEEDS = (
 )
 
 ARROW = re.compile(
-    r"(?P<a>(?:\d+:){1,2}\d{1,2}[.,]\d{1,3})\s*-->\s*(?P<b>(?:\d+:){1,2}\d{1,2}[.,]\d{1,3})"
+    r"^(?:\s*\ufeff)?\s*(?P<a>(?:\d+:){1,2}\d{1,2}[.,]\d{1,3})\s*-->\s*(?P<b>(?:\d+:){1,2}\d{1,2}[.,]\d{1,3})"
 )
 ASS_LINE = re.compile(r"^(?P<kind>Dialogue|Comment):", re.IGNORECASE)
 ASS_TIME = re.compile(r"\d+:\d{2}:\d{2}\.\d{2}")

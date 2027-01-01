@@ -403,6 +403,61 @@ class PandocTests(unittest.TestCase):
                         f.write(body)
                     self.assertIn(text, self.text(path, "html"))
 
+    def table(self, text, encoding="utf-8", fmt="html"):
+        """The rows of the table that a CSV becomes."""
+        path = os.path.join(self.tmp, "table.csv")
+        with open(path, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        page = self.text(path, "html") if fmt == "html" else ""
+        if fmt == "docx":
+            with zipfile.ZipFile(self.convert(path, fmt)["result"]["outputs"]["document"]["path"]) as package:
+                page = package.read("word/document.xml").decode()
+        cells = r"<w:tc>(.*?)</w:tc>" if fmt == "docx" else r"<t[hd][^>]*>(.*?)</t[hd]>"
+        rows = re.findall(r"<w:tr>.*?</w:tr>" if fmt == "docx" else r"<tr>.*?</tr>", page, re.DOTALL)
+        return [[re.sub(r"<[^>]+>", "", cell) for cell in re.findall(cells, row, re.DOTALL)] for row in rows]
+
+    def test_csv_columns_whatever_separates_them(self):
+        rows = [["Name", "Price", "City"], ["Anna", "1,50", "K\u00f6ln"], ["Ben", "2,75", "Bonn"]]
+        for separator, encoding in ((";", "utf-8"), (";", "utf-8-sig"), (";", "cp1252"), ("\t", "utf-8"), ("\t", "utf-16")):
+            for end in ("\n", "\r\n", "\r"):
+                with self.subTest(separator=separator, encoding=encoding, end=end):
+                    self.assertEqual(self.table("".join(separator.join(row) + end for row in rows), encoding), rows)
+        self.assertEqual(self.table("Name;Price;City\nAnna;1,50;K\u00f6ln\nBen;2,75;Bonn\n", fmt="docx"), rows)
+        self.assertEqual(self.table("sep=|\nName|Price\nAnna|1,50\n"), [["Name", "Price"], ["Anna", "1,50"]])
+
+    def test_quoted_separators_do_not_choose_the_wrong_columns(self):
+        for separator, inside in ((",", ";"), ("\t", ";"), (";", ",")):
+            with self.subTest(separator=separator, inside=inside):
+                text = f'Name{separator}"Size{inside} cm"\nAnna{separator}"1{inside} 2"\n'
+                self.assertEqual(self.table(text), [["Name", f"Size{inside} cm"], ["Anna", f"1{inside} 2"]])
+        self.assertEqual(self.table('Name,"Size\tcm"\nAnna,"1\t2"\n'), [["Name", "Size cm"], ["Anna", "1 2"]])
+
+    def test_csv_ambiguous_columns_and_uneven_rows(self):
+        for text, rows in (
+            ("id,authors; editors,title\n1,Smith; Jones,Book\n", [["id", "authors; editors", "title"], ["1", "Smith; Jones", "Book"]]),
+            ('Name,"Size; cm"\nAnna,"1; 2",extra\n', [["Name", "Size; cm", ""], ["Anna", "1; 2", "extra"]]),
+            ('Name;"Size, cm"\nAnna;"1, 2"\nTotal\n', [["Name", "Size, cm"], ["Anna", "1, 2"], ["Total", ""]]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.table(text), rows)
+
+    def test_csv_separators_inside_the_text_stay(self):
+        for text, rows in (
+            ("Name,Note\nAnna,tea; milk\nBen,none\n", [["Name", "Note"], ["Anna", "tea; milk"], ["Ben", "none"]]),
+            ("Note\ntea; milk\n", [["Note"], ["tea; milk"]]),
+            ("Tea; milk\nyes\n", [["Tea; milk"], ["yes"]]),
+            ("tea; milk,Price\nyes; no,1\nno\n", [["tea; milk", "Price"], ["yes; no", "1"], ["no", ""]]),
+            ('Name;Note\nAnna;"a;b ""c"""\n', [["Name", "Note"], ["Anna", 'a;b "c"']]),
+            ('Name, Note\nAnna, "a, b"\n', [["Name", "Note"], ["Anna", "a, b"]]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.table(text), rows)
+
+    def test_csv_rows_of_other_lengths_lose_nothing(self):
+        self.assertEqual(self.table("Name;Price\nAnna;1,50;late\nTotal\n"),
+                         [["Name", "Price", ""], ["Anna", "1,50", "late"], ["Total", "", ""]])
+        self.assertEqual(self.table("a,b\n\n1,2,3\n"), [["a", "b", ""], ["1", "2", "3"]])
+
 
 if __name__ == "__main__":
     unittest.main()
