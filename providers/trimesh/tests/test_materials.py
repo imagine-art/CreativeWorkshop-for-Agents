@@ -83,6 +83,29 @@ class MaterialTests(unittest.TestCase):
                 self.assertEqual((pane.alphaMode, pane.doubleSided, list(pane.baseColorFactor)), ("BLEND", True, [0, 0, 255, 80]))
                 self.assertEqual(list(pane.emissiveFactor), [0.5, 0.0, 0.0])
 
+    def test_each_part_keeps_its_own_shading(self):
+        """The file says how light falls on one part only. The other one must not get shading that nobody made."""
+        slanted, turn = [0.6, 0.0, 0.8], trimesh.transformations.rotation_matrix(np.pi / 2, [0, 0, 1])
+        for shaded in (0, 1):
+            tiles = [tile(0, 1, baseColorTexture=stripes(RED, GREEN)), tile(0, 1, baseColorTexture=stripes(BLUE, RED))]
+            tiles[shaded].vertex_normals = np.tile(slanted, (len(tiles[shaded].vertices), 1))
+            scene = trimesh.Scene()
+            for place, part in zip((0, 3), tiles):      # the second one is also turned
+                scene.add_geometry(part, transform=trimesh.transformations.translation_matrix([place, 0, 0]) @ (turn if place else np.eye(4)))
+            path = os.path.join(self.tmp, f"shaded-{shaded}.glb")
+            scene.export(path)
+            stands = [0.0, 0.6, 0.8] if shaded else slanted
+            for cap, more, wanted in ((EDITS[0], {}, stands), (EDITS[0], {"format": "gltf"}, stands),
+                                      (EDITS[1], {"center": False, "rotate_z": 180}, [-stands[0], -stands[1], stands[2]])):
+                with self.subTest(shaded=shaded, capability=cap, **more):
+                    made = trimesh.load_scene(self.run_block(cap, path, **more)["path"])
+                    self.assertEqual(len(made.geometry), 2)
+                    for part in made.geometry.values():
+                        second = abs(part.bounds[:, 0]).max() > 1.5
+                        self.assertEqual("vertex_normals" in part._cache, second == bool(shaded))
+                        if second == bool(shaded):
+                            np.testing.assert_allclose(part.vertex_normals, np.tile(wanted, (4, 1)), atol=1e-6)
+
     def test_formats_without_pictures_take_the_colours_of_a_repeating_texture(self):
         # Four corners to a repeat, so that corners lie in the middle of both stripes.
         path = self.save(tile(0.0, 2, steps=8, baseColorTexture=stripes(RED, GREEN)), tile(2, 1, baseColorFactor=[0, 0, 255, 255]))

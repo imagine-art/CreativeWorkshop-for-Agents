@@ -86,7 +86,8 @@ def _flatten_scene(scene, *, keep_materials=False):
             if part.visual.kind != "texture":
                 _paint_as_texture(part)
         if keep_materials:
-            placed = [part for part in scene.dump() if isinstance(part, trimesh.Trimesh) and len(part.faces)]
+            # scene.dump() forgets the shading that the file came with
+            placed = [part.copy(include_cache=True).apply_transform(place) for _, _, part, place in _scene_parts(scene)]
             if len(placed) > 1:
                 return materials.join(placed)
     loaded = scene.to_mesh()

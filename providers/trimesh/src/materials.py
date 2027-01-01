@@ -13,20 +13,21 @@ def join(parts):
     """One mesh with the corners and triangles of all parts. Every part needs a texture visual."""
     counts = [len(part.vertices) for part in parts]
     faces = np.vstack([part.faces + start for part, start in zip(parts, np.cumsum([0, *counts[:-1]]))])
-    skins = [part.visual.uv for part in parts]
+    skins, shaded = [part.visual.uv for part in parts], ["vertex_normals" in part._cache for part in parts]
     uv = np.vstack([np.zeros((count, 2)) if skin is None else np.asarray(skin)[:, :2]
                     for skin, count in zip(skins, counts)])
     mesh = trimesh.Trimesh(np.vstack([part.vertices for part in parts]), faces, process=False,
-                           vertex_normals=_normals(parts), visual=trimesh.visual.TextureVisuals(uv=uv))
+                           vertex_normals=_normals(parts, shaded), visual=trimesh.visual.TextureVisuals(uv=uv))
     mesh.face_attributes[OWNER] = np.repeat(np.arange(len(parts)), [len(part.faces) for part in parts])
-    mesh.metadata[OWNER] = [(part.visual.material, skin is not None) for part, skin in zip(parts, skins)]
+    mesh.metadata[OWNER] = [(part.visual.material, skin is not None, own) for part, skin, own in zip(parts, skins, shaded)]
     return mesh
 
 
-def _normals(parts):
-    """The shading the file came with, or None unless every part has its own."""
-    if all("vertex_normals" in part._cache for part in parts):
-        return np.vstack([part.vertex_normals for part in parts])
+def _normals(parts, shaded):
+    """The shading the file came with, or None. A part without gets a stand-in, which split() leaves out again."""
+    if any(shaded):
+        return np.vstack([part.vertex_normals if own else np.tile((0.0, 0.0, 1.0), (len(part.vertices), 1))
+                          for part, own in zip(parts, shaded)])
     return None
 
 
@@ -47,12 +48,12 @@ def split(mesh):
         return None
     normals = mesh.vertex_normals if "vertex_normals" in mesh._cache else None
     parts = []
-    for index, (material, has_uv) in enumerate(looks):
+    for index, (material, has_uv, shaded) in enumerate(looks):
         faces = mesh.faces[mesh.face_attributes[OWNER] == index]
         if not len(faces):
             continue
         used, corners = np.unique(faces, return_inverse=True)
         skin = trimesh.visual.TextureVisuals(uv=mesh.visual.uv[used] if has_uv else None, material=material)
         parts.append(trimesh.Trimesh(mesh.vertices[used], corners.reshape(-1, 3), process=False, visual=skin,
-                                     vertex_normals=None if normals is None else normals[used]))
+                                     vertex_normals=normals[used] if shaded and normals is not None else None))
     return parts
