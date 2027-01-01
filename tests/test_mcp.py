@@ -156,6 +156,53 @@ class Tools(unittest.TestCase):
         data, _ = self.call("search", query="PNG to JPG", limit=1)
         self.assertEqual([b["id"] for b in data["blocks"]], ["image.format.convert"])
 
+    def test_search_without_arguments_shows_every_area(self):
+        """Issue #944: with no arguments, search returned the first 50 ids, all 3d, animation and audio."""
+        blocks = self.mcp.registry.blocks()
+        expected = {}
+        for block in blocks:
+            area = block["id"].split(".", 1)[0]
+            expected[area] = expected.get(area, 0) + 1
+        for arguments in ({}, {"query": ""}):
+            with self.subTest(arguments=arguments):
+                reply = self.mcp.handle(request(1, "tools/call", {"name": "search", "arguments": arguments}))
+                data = reply["result"]["structuredContent"]
+                self.assertFalse(reply["result"]["isError"])
+                self.assertEqual(data["count"], len(blocks))
+                self.assertEqual(data["areas"], dict(sorted(expected.items())))
+                self.assertEqual(sum(data["areas"].values()), data["count"])
+                self.assertIn("image", data["areas"])
+                self.assertIn("video", data["areas"])
+                self.assertEqual(data["truncated"], len(blocks) > 50)
+                self.assertIn("limit", data["hint"])
+
+    def test_search_overview_keeps_the_first_page_for_existing_clients(self):
+        overview, _ = self.call("search")
+        page, _ = self.call("search", limit=50)
+        for key in ("count", "blocks", "truncated"):
+            self.assertEqual(overview[key], page[key])
+        self.assertNotIn("areas", page)
+
+    def test_search_description_says_what_no_arguments_returns(self):
+        tools = self.mcp.handle(request(1, "tools/list"))["result"]["tools"]
+        description = next(tool for tool in tools if tool["name"] == "search")["description"]
+        self.assertNotIn("lists everything", description)
+        self.assertIn("each area", description)
+        # Clients that fill schema defaults must still get the overview.
+        schema = next(tool for tool in tools if tool["name"] == "search")["inputSchema"]
+        self.assertNotIn("default", schema["properties"]["limit"])
+
+    def test_search_with_a_limit_or_a_filter_still_lists_blocks(self):
+        data, error = self.call("search", limit=500)
+        self.assertFalse(error)
+        self.assertEqual(len(data["blocks"]), data["count"])
+        self.assertFalse(data["truncated"])
+        data, _ = self.call("search", in_type="Image")
+        self.assertEqual(len(data["blocks"]), 50)
+        self.assertGreater(data["count"], 50)
+        self.assertTrue(data["truncated"])
+        self.assertNotIn("areas", data)
+
     def test_search_treats_markdown_and_md_as_the_same_format(self):
         def ids(query):
             data, error = self.call("search", query=query)
