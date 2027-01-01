@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deep_gray  # noqa: E402
 import table_of_contents  # noqa: E402
 from fitz import mupdf
-from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageFilter, ImageFont, ImageMath, ImageOps, ImageSequence
 
 PROVIDER = "pymupdf"
 fitz.set_messages(stream=sys.stderr)    # MuPDF prints warnings about damaged files, which must not mix with the replies
@@ -1134,6 +1134,54 @@ def pdf_impose(inp, s, out_dir):
         count = len(output)
     return {"document": {"path": out, "format": "pdf",
                          "props": {"format": "pdf", "pages": count, "bytes": os.path.getsize(out)}}}
+
+
+def pdf_proof_sheet(inp, s, out_dir):
+    size = s.get("thumbnail_size", 240)
+    first = s.get("first_page", 1)
+    gap = max(12, size // 12)
+    label_height = 28
+    with fitz.open(inp) as source:
+        _require_unlocked(source)
+        if not source.is_pdf or not len(source):
+            raise ValueError("provide a PDF with at least one page")
+        last = s.get("last_page", 0) or len(source)
+        if not 1 <= first <= last <= len(source):
+            raise ValueError(f"choose first_page and last_page in order within the PDF's {len(source)} pages")
+
+        count = last - first + 1
+        columns = min(s.get("columns", 3), count)
+        rows = math.ceil(count / columns)
+        stride_x = size + gap
+        stride_y = size + label_height + gap
+        width = gap + columns * stride_x
+        height = gap + rows * stride_y
+        if width * height > 32_000_000:
+            raise ValueError("the proof sheet exceeds 32 megapixels; choose a smaller thumbnail_size or page range")
+
+        sheet = Image.new("RGB", (width, height), "#edf0f4")
+        draw = ImageDraw.Draw(sheet)
+        font = ImageFont.load_default(size=15)
+        for index, page_number in enumerate(range(first, last + 1)):
+            page = source[page_number - 1]
+            bounds = page.rect
+            if bounds.is_empty or bounds.is_infinite:
+                raise ValueError(f"page {page_number} has invalid dimensions")
+            scale = size / max(bounds.width, bounds.height)
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
+            row, col = divmod(index, columns)
+            left = gap + col * stride_x
+            top = gap + row * stride_y
+            x = left + (size - pix.width) // 2
+            y = top + (size - pix.height) // 2
+            draw.rectangle((x - 1, y - 1, x + pix.width, y + pix.height), outline="#bbc4cf")
+            sheet.paste(Image.frombytes("RGB", (pix.width, pix.height), pix.samples), (x, y))
+            draw.text((left + size // 2, top + size + label_height // 2), f"Page {page_number}",
+                      font=font, fill="#263444", anchor="mm")
+
+    out = os.path.join(out_dir, "proof-sheet.png")
+    sheet.save(out)
+    return {"image": {"path": out, "format": "png", "props": {"width": width, "height": height}}}
 
 
 def _split_paths(value):
@@ -2523,6 +2571,7 @@ HANDLERS = {
     "document.pdf.trim-margins": pdf_trim_margins,
     "document.pdf.impose": pdf_impose,
     "document.pdf.mini-zine": pdf_mini_zine,
+    "document.pdf.proof-sheet": pdf_proof_sheet,
     "document.pdf.interleave": pdf_interleave,
     "document.pdf.remove-blank-pages": pdf_remove_blank_pages,
     "document.pdf.split-spreads": pdf_split_spreads,
@@ -2585,6 +2634,8 @@ def main():
             capability = (req.get("params") or {}).get("capability", "").split("@")[0]
             if capability == "document.pdf.mail-merge":
                 fix = "check the fillable PDF and match the UTF-8 CSV headers and values to its fields"
+            elif capability == "document.pdf.proof-sheet":
+                fix = "use an unlocked PDF and check the page range and thumbnail size"
             elif capability == "document.extract.attachments":
                 fix = "use a PDF with files attached, each under its own plain file name"
             elif (req.get("params") or {}).get("capability", "").split("@")[0] == "image.convert.pdf":

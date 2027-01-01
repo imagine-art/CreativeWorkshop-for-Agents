@@ -1079,6 +1079,66 @@ class PreflightTests(AdapterTestCase):
         self.assertIn("result", replies[-1])
 
 
+class ProofSheetTests(AdapterTestCase):
+    def request(self, source, **settings):
+        return {"method": "invoke", "params": {
+            "capability": "document.pdf.proof-sheet@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }}
+
+    def test_proof_sheet_orders_pages_and_keeps_labels_for_a_range(self):
+        source = os.path.join(os.path.dirname(__file__), "fixtures", "proof-sheet.pdf")
+        full, selected = self.call(self.request(source), self.request(source, first_page=3, last_page=3))
+        full = full["result"]["outputs"]["image"]
+        selected = selected["result"]["outputs"]["image"]
+        with Image.open(full["path"]) as grid, Image.open(selected["path"]) as single, fitz.open(source) as doc:
+            self.assertEqual(grid.size, (full["props"]["width"], full["props"]["height"]))
+            self.assertEqual(grid.size, (800, 596))
+            self.assertEqual(single.size, (280, 308))
+            for index, page in enumerate(doc):
+                row, col = divmod(index, 3)
+                x, y = 140 + col * 260, 140 + row * 288
+                self.assertEqual(grid.getpixel((x, y)), page.get_pixmap().pixel(3, 3))
+
+            label = single.crop((90, 260, 190, 288))
+            self.assertIn((38, 52, 68), label.get_flattened_data())
+            self.assertEqual(label.tobytes(), grid.crop((610, 260, 710, 288)).tobytes())
+            self.assertNotEqual(label.tobytes(), grid.crop((90, 260, 190, 288)).tobytes())
+
+    def test_proof_sheet_respects_crop_rotation_and_blank_pages(self):
+        source = os.path.join(self.tmp, "cropped.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page(width=240, height=160)
+            page.draw_rect(fitz.Rect(40, 0, 240, 160), color=None, fill=(0, 0, 1))
+            page.draw_rect(fitz.Rect(0, 0, 40, 160), color=None, fill=(1, 0, 0))
+            page.set_cropbox(fitz.Rect(40, 0, 240, 120))
+            page.set_rotation(90)
+            doc.new_page(width=100, height=100)
+            doc.save(source)
+
+        response = self.call(self.request(source, columns=2, thumbnail_size=100))[0]
+        with Image.open(response["result"]["outputs"]["image"]["path"]) as grid:
+            self.assertEqual(grid.getpixel((33, 16)), (0, 0, 255))
+            self.assertEqual(grid.getpixel((16, 16)), (237, 240, 244))
+            self.assertEqual(grid.getpixel((132, 16)), (255, 255, 255))
+            self.assertNotIn((255, 0, 0), grid.get_flattened_data())
+
+    def test_proof_sheet_rejects_invalid_ranges_and_oversized_grids(self):
+        source = os.path.join(self.tmp, "many-pages.pdf")
+        with fitz.open() as doc:
+            for _ in range(80):
+                doc.new_page(width=100, height=100)
+            doc.save(source)
+        reversed_range, past_end, oversized, valid = self.call(
+            self.request(source, first_page=3, last_page=2), self.request(source, last_page=81),
+            self.request(source, thumbnail_size=640), self.request(source, first_page=80),
+        )
+        for reply in (reversed_range, past_end):
+            self.assertIn("first_page and last_page", reply["error"]["message"])
+        self.assertIn("exceeds 32 megapixels", oversized["error"]["message"])
+        self.assertIn("result", valid)
+
+
 class ImposeTests(AdapterTestCase):
     def request(self, source, *, out_dir=None, **settings):
         return {"method": "invoke", "params": {

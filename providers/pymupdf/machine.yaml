@@ -36,6 +36,7 @@ bindings:
   - document.pdf.trim-margins@1
   - document.pdf.impose@1
   - document.pdf.mini-zine@1
+  - document.pdf.proof-sheet@1
   - document.pdf.interleave@1
   - document.pdf.remove-blank-pages@1
   - document.pdf.split-spreads@1
@@ -46,7 +47,7 @@ bindings:
   - document.extract.attachments@1
   - vector.convert.to-svg@1
 
-version: 0.15.4
+version: 0.16.0
 status: experimental
 license: Apache-2.0
 maintainers: []
