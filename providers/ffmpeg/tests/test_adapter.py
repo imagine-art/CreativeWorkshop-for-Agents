@@ -6267,8 +6267,16 @@ class OneDimensionalLutTests(unittest.TestCase):
                 made = adapter.video_color_apply_lut(clip, {"lut_path": lut, "intensity": intensity}, out)["video"]
                 pixel = subprocess.run([adapter.FFMPEG, "-v", "error", "-i", made["path"], "-frames:v", "1", "-f",
                                         "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout[:3]
-                self.assertLess(pixel[0], 200 - 30 * intensity, (intensity, tuple(pixel)))
-                self.assertGreater(pixel[0], 60, (intensity, tuple(pixel)))
+                for measured, original in zip(pixel, (200, 100, 40)):
+                    self.assertAlmostEqual(measured, original * (1 - 0.5 * intensity), delta=10)
+
+    def test_mixed_cube_is_not_silently_applied_in_part(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lut = os.path.join(folder, "combined.cube")
+            with open(lut, "w", encoding="utf-8") as f:
+                f.write("LUT_1D_SIZE 2\nLUT_3D_SIZE 2\n0 0 0\n1 1 1\n" + "0 0 1\n" * 8)
+            with self.assertRaisesRegex(ValueError, "both 1D and 3D"):
+                adapter.video_color_apply_lut("unused.mp4", {"lut_path": lut}, folder)
 
 
 class VideoFixture(unittest.TestCase):
@@ -6468,15 +6476,16 @@ class ReverseTests(VideoFixture):
     def test_the_title_stays_and_old_chapters_do_not(self):
         notes = os.path.join(self.dir, "notes.txt")
         with open(notes, "w", encoding="utf-8") as f:
-            f.write(";FFMETADATA1\ntitle=My Film\nartist=Sara\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Intro\n")
+            f.write(";FFMETADATA1\ntitle=My Film\nartist=Sara\ncreation_time=2021-03-04T01:01:01Z\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Intro\n")
         plain = self.counting()
         tagged = self.clip("tagged.mp4", "-i", plain, "-i", notes, "-map_metadata", "1", "-map_chapters", "1", "-c", "copy")
-        for settings in {}, {"mode": "boomerang"}, {"repeat": 2}, {"sound": "none"}:
+        for settings in {}, {"mode": "boomerang"}, {"repeat": 2}, {"mode": "boomerang", "repeat": 2}, {"sound": "none"}:
             made = self.play(tagged, **settings)["path"]
-            read = subprocess.run([FFMPEG, "-v", "error", "-i", made, "-f", "ffmetadata", "-"],
+            read = subprocess.run([FFMPEG, "-v", "error", "-i", made, "-map_metadata", "0", "-f", "ffmetadata", "-"],
                                   capture_output=True, check=True, text=True).stdout
             self.assertIn("title=My Film", read, settings)
             self.assertIn("artist=Sara", read, settings)
+            self.assertIn("creation_time=2021-03-04T01:01:01", read, settings)
             self.assertNotIn("[CHAPTER]", read, settings)
 
     def test_backwards_in_one_piece_and_in_many(self):
@@ -6799,6 +6808,22 @@ class SlowMotionTests(VideoFixture):
 
 
 class ShortClipAnimationTests(VideoFixture):
+    def test_ordinary_clips_still_use_the_nearest_animation_frame(self):
+        clip = self.clip("normal.mp4", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25",
+                         "-frames:v", "26", "-pix_fmt", "yuv420p")
+        made = adapter.video_format_to_animation(clip, {"format": "gif", "width": 160, "fps": 12}, self.dir)["image"]
+        raw = subprocess.run([FFMPEG, "-v", "error", "-i", made["path"], "-fps_mode", "passthrough",
+                              "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+        self.assertEqual(len(raw), 12 * 160 * 90)  # 1.04 seconds at 12 fps rounds to 12
+
+
+    def test_one_frame_with_longer_audio_still_makes_a_picture(self):
+        clip = self.clip("short.mp4", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=0.04",
+                         "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libx264", "-c:a", "aac")
+        for fmt in ("gif", "webp", "apng"):
+            made = adapter.video_format_to_animation(clip, {"format": fmt}, tempfile.mkdtemp(dir=self.dir))["image"]
+            self.assertGreater(os.path.getsize(made["path"]), 32, fmt)
+
     def test_a_clip_shorter_than_one_animation_frame_still_has_a_picture(self):
         # at 12 frames a second, 0.04 s of video rounded to no frames at all: an empty WebP, or an FFmpeg error
         clip = self.clip("one.mp4", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25", "-frames:v", "1",

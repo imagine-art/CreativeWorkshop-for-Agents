@@ -1992,15 +1992,26 @@ def video_format_to_animation(inp, s, out_dir):
     width = int(s.get("width", 320))
     out = os.path.join(out_dir, f"animation.{fmt}")
     info = _probe(inp)
-    # eof_action=pass keeps the last picture, so that a clip shorter than one frame of the animation is not empty.
-    source, look = _picture(inp, info), f"fps={fps}:eof_action=pass,{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
+    look = f"{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
     if fmt == "gif":
-        vf = f"{look},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
-        _run(source + ["-vf", vf, "-loop", "0", out])
+        look += ",split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
+        options = ["-loop", "0"]
     elif fmt == "webp":
-        _run(source + ["-vf", look, "-c:v", "libwebp", "-loop", "0", "-quality", "75", "-an", out])
+        options = ["-c:v", "libwebp", "-loop", "0", "-quality", "75", "-an"]
     else:
-        _run(source + ["-vf", look, "-plays", "0", "-f", "apng", "-an", out])
+        options = ["-plays", "0", "-f", "apng", "-an"]
+
+    def encode(rate):
+        _run(["-abort_on", "empty_output", *_picture(inp, info), "-vf", f"fps={rate},{look}", *options, out])
+
+    try:
+        encode(str(fps))
+    except RuntimeError as exc:
+        # The picture may last less than half a frame even when the sound is long.
+        # Round up only when normal rounding produced no frames at all.
+        if "empty" not in str(exc).lower() and not re.search(r"frame=\s*0\b", str(exc)):
+            raise
+        encode(f"{fps}:eof_action=pass")
     return {"image": {"path": out, "format": fmt, "props": {"format": fmt, "fps": fps, "width": width}}}
 
 
@@ -3941,7 +3952,9 @@ def video_timeline_reverse(inp, s, out_dir):
         _run([*args, "-filter_complex", ";".join(graph), "-map", "[p]", *(["-map", "[q]"] if sound else ["-an"]),
               "-r", f"{fps:g}", *tags, *encode, turn, *(_picture_in_play(2) if sound and boomerang else [])], even_frame=False)
         if times > 1:
-            _run(["-stream_loop", str(times - 1), "-i", turn, *_video_encode_args("mp4"), out], even_frame=False)
+            # The intermediate Matroska file does not carry every MP4 tag through a loop.
+            _run(["-stream_loop", str(times - 1), "-i", turn, "-i", inp, "-map", "0:v:0", "-map", "0:a?",
+                  "-map_metadata", "1", "-map_chapters", "-1", *_video_encode_args("mp4"), out], even_frame=False)
     return {"video": _video_out(out, "mp4")}
 
 
@@ -4608,8 +4621,11 @@ def video_color_apply_lut(inp, s, out_dir):
     grade = "lut3d"
     if lut_path.lower().endswith(".cube"):
         with open(lut_path, encoding="utf-8-sig", errors="replace") as f:
-            if any(line.lstrip().startswith("LUT_1D_SIZE") for line in f):
-                grade = "lut1d"
+            tables = {match[1] for line in f if (match := re.match(r"\s*LUT_([13]D)_SIZE\s+", line))}
+        if len(tables) > 1:
+            raise ValueError("This .cube contains both 1D and 3D tables. Export a single table for each pass.")
+        if "1D" in tables:
+            grade = "lut1d"
     out = os.path.join(out_dir, "graded.mp4")
     if intensity >= 0.999:
         vf = f"{grade}=file={ff_lut}"
