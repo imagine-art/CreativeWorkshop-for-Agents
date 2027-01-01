@@ -1901,10 +1901,10 @@ def _ready_to_share(inp, info, sound):
             and info["pixels"] in ("yuv420p", "yuvj420p") and (not info["has_audio"] or sound and info["audio_codec"] == "aac"))
 
 
-def _two_pass(source, look, sound, video, preset, out, log):
+def _two_pass(source, look, sound, video, preset, threads, out, log):
     """Encode twice: the first run learns where the picture needs bits, the second spends exactly that many."""
-    common = ["-map", "0:V:0", "-vf", look, "-c:v", "libx264", "-preset", preset, "-b:v", str(video),
-              "-pix_fmt", "yuv420p", "-passlogfile", log]
+    common = ["-map", "0:V:0", "-vf", look, "-c:v", "libx264", "-preset", preset, "-threads", str(threads),
+              "-b:v", str(video), "-pix_fmt", "yuv420p", "-passlogfile", log]
     _run(source + common + ["-pass", "1", "-an", "-f", "null", "-"])
 
     def second(rate):
@@ -1964,8 +1964,9 @@ def video_encode_fit_size(inp, s, out_dir):
     if sound:
         audio_map += ["-b:a", str(audio)] + ["-ac", "1" if audio <= 48_000 or info["channels"] == 1 else "2"]
 
+    threads = fitting.threads(seconds * rate, new_height, os.cpu_count() or 1)
     with tempfile.TemporaryDirectory() as work:
-        encode = _two_pass(source, look, audio_map, video, preset, out, os.path.join(work, "pass"))
+        encode = _two_pass(source, look, audio_map, video, preset, threads, out, os.path.join(work, "pass"))
         for _ in range(4):                  # hold the result to the promise, not to the plan
             encode(video)
             if os.path.getsize(out) <= target:

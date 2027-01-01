@@ -11,6 +11,7 @@ AUDIO_STEPS = (128_000, 96_000, 64_000, 48_000, 32_000, 24_000)
 AUDIO_SHARE = 0.15
 LOWEST_VIDEO = 30_000                   # bits per second; below this the picture is not worth keeping
 ENOUGH_DETAIL = 0.05                    # bits per pixel and frame that H.264 needs to stay clean
+FRAMES_PER_THREAD = 40                  # with fewer, a short video misses its size
 SHORT_SIDES = (2160, 1440, 1080, 900, 720, 540, 480, 360, 270, 240, 180, 144)
 
 
@@ -54,6 +55,12 @@ def picture(width, height, fps, video):
         if video >= size[0] * size[1] * rate * ENOUGH_DETAIL:
             break
     return (*size, rate)
+
+
+def threads(frames, height, cores):
+    """How many threads may encode the picture. Each one works on a frame of its own, so with many of them the encoder
+    learns too late how large the frames get. The other two limits are the ones x264 has itself."""
+    return max(1, min(int(frames / FRAMES_PER_THREAD), cores * 3 // 2, (height + 15) // 32))
 
 
 def next_rate(video, size, target_bytes):

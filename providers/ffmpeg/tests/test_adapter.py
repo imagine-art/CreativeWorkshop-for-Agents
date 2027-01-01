@@ -312,6 +312,12 @@ class FitSizePlanTests(unittest.TestCase):
     def test_a_result_that_came_out_too_large_gets_a_lower_rate(self):
         self.assertEqual(fit_size.next_rate(1_000_000, 11_000_000, 10_000_000), 863_636)
 
+    def test_short_videos_get_few_threads(self):
+        self.assertEqual([fit_size.threads(seconds * 30, 1080, 12) for seconds in (1, 5, 10, 24, 600)], [1, 3, 7, 18, 18])
+        # Otherwise as many as x264 takes itself
+        self.assertEqual([fit_size.threads(18000, 1080, cores) for cores in (1, 2, 4)], [1, 3, 6])
+        self.assertEqual([fit_size.threads(18000, height, 12) for height in (16, 144, 360)], [1, 4, 11])
+
 
 class CameraTests(unittest.TestCase):
     """The picture is 1000 wide and the crop 300, so its left edge runs from 0 to 700."""
@@ -1893,11 +1899,11 @@ class FFmpegAdapterTests(unittest.TestCase):
             res = self.invoke("video.effects.frame-screen@1", "video", video, settings)
             self.assertEqual(res["error"]["data"]["code"], code, res)
 
-    def fit_clip(self, name="fit.mkv", size="640x360", extra=()):
+    def fit_clip(self, name="fit.mkv", size="640x360", extra=(), seconds=6):
         path = os.path.join(self.tmp, name)
         subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
-                        f"testsrc2=size={size}:rate=30:duration=6,noise=alls=20:allf=t,format=yuv420p",
-                        "-f", "lavfi", "-i", "sine=duration=6", "-c:v", "libx264", "-preset", "ultrafast",
+                        f"testsrc2=size={size}:rate=30:duration={seconds},noise=alls=20:allf=t,format=yuv420p",
+                        "-f", "lavfi", "-i", f"sine=duration={seconds}", "-c:v", "libx264", "-preset", "ultrafast",
                         "-c:a", "aac", *extra, path], check=True, capture_output=True)
         return path
 
@@ -1912,6 +1918,11 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertGreater(os.path.getsize(out["path"]), 1_500_000)
         self.assertAlmostEqual(out["props"]["duration"], 6, delta=0.2)
         self.assertTrue(out["props"]["has_audio"])
+
+    def test_fit_size_comes_near_the_target_with_a_very_short_video(self):
+        out = self.fit_size(self.fit_clip(size="1280x720", seconds=2), target_mb=0.7)["result"]["outputs"]["video"]["props"]
+        self.assertLessEqual(out["size_bytes"], 700_000)
+        self.assertGreater(out["size_bytes"], 500_000)
 
     def test_fit_size_makes_the_picture_smaller_unless_told_not_to(self):
         video = self.fit_clip(size="1280x720")
