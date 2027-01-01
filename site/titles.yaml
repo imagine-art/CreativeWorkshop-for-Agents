@@ -23,6 +23,8 @@ color.palette.harmony: Create a colour harmony
 design.brand.campaign-kit: Create matching banners, slides and posters
 design.code.barcode: Generate a barcode
 design.code.qr: Generate a QR code
+design.template.render: Make a card for every name on a list
+document.generate.crossword: Make a crossword puzzle
 document.generate.typeset: Typeset a PDF
 document.pdf.attach: Attach files to a PDF
 document.pdf.letterhead: Add letterhead to a PDF
@@ -52,7 +54,9 @@ image.composite.border: Add an image border
 image.composite.clean-plate: Make a clean background plate from three photos
 image.composite.merge-exposures: Merge photo exposures for an HDR look
 image.composite.panorama: Stitch photos into a panorama
+image.composite.photo-mosaic: Make a photo mosaic from many small photos
 image.composite.text: Add text to an image
+image.convert.coloring-page: Turn a photo into a coloring page
 image.convert.paint-by-numbers: Turn a photo into a paint-by-numbers page
 image.convert.relief: Turn a photo into a 3D relief or lithophane
 image.enhance.low-light: Brighten a low-light photo
@@ -72,6 +76,7 @@ image.product.alpha-delivery-kit: Export transparent PNG and WebP sizes
 image.restore.face: Restore faces in a photo
 image.vectorize.trace: Trace an image to SVG
 image.web.responsive-set: Make responsive WebP images
+material.generate.procedural: Make a brick, wood or stone texture
 material.texture.channel-pack: Pack texture channels
 media.probe.file-type: Detect file type
 vector.convert.dxf: Convert SVG to DXF

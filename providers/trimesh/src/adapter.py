@@ -14,8 +14,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loose_parts  # noqa: E402
 import papercraft  # noqa: E402
 import papersheets  # noqa: E402
+import hollow  # noqa: E402
 import relief  # noqa: E402
 import slices  # noqa: E402
+import voxelize  # noqa: E402
 
 PROVIDER = "trimesh"
 
@@ -605,12 +607,28 @@ def image_convert_relief(inp, s, out_dir):
     return made
 
 
+def mesh_voxelize(inp, s, out_dir):
+    mesh = _load_mesh(inp)
+    result, props = voxelize.voxelize_mesh(mesh, s)
+    made = _export_mesh(result, out_dir, str(s.get("format", "glb")))
+    made["mesh"]["props"].update(props)
+    return made
+
+
 def mesh_split_parts(inp, s, out_dir):
     mesh = _load_mesh(inp)
     out = os.path.join(out_dir, "parts.zip")
     props = loose_parts.write(mesh, _welded(mesh), s, out, _export_mesh)
     return {"archive": {"path": out, "format": "zip", "props": props}}
 
+
+
+def mesh_hollow(inp, s, out_dir):
+    mesh = _load_mesh(inp)
+    result, props = hollow.build(mesh, s)
+    made = _export_mesh(result, out_dir, str(s.get("format", "glb")))
+    made["mesh"]["props"].update(props)
+    return made
 
 HANDLERS = {
     "3d.analyze.inspect": analyze_inspect,
@@ -620,9 +638,11 @@ HANDLERS = {
     "3d.format.slices": format_slices,
     "3d.mesh.boolean": mesh_boolean,
     "3d.mesh.decimate": mesh_decimate,
+    "3d.mesh.hollow": mesh_hollow,
     "3d.mesh.repair": mesh_repair,
     "3d.mesh.split-parts": mesh_split_parts,
     "3d.mesh.transform": mesh_transform,
+    "3d.mesh.voxelize": mesh_voxelize,
     "image.convert.relief": image_convert_relief,
 }
 

@@ -1,0 +1,24 @@
+source: github.com/Pacidus/py-ssimulacra2
+name: py-ssimulacra2
+discovered: '2026-12-30'
+via:
+- research:image
+language: Python
+license: BSD-3-Clause
+forms:
+- library
+- cli
+integration: library
+install: pip install ssimulacra2
+activity:
+  stars: 2
+  last_push: '2025-05-08'
+  latest_release: 0.3.0
+  archived: false
+status: integrated
+selected_for:
+- image.compress.visually-lossless
+notes: 'image: Python version of SSIMULACRA 2, a full-reference score made for compressed pictures. 90 is
+  visually lossless.'
+risks: Small project. It reads pictures as RGB and ignores transparency, so the adapter places them on
+  black and on white first.

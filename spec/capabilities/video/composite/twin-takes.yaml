@@ -1,0 +1,17 @@
+capability: video.composite.twin-takes
+version: 1.0.0
+summary: Show the same person twice in one shot by joining two takes from one camera position, with a join that stays between them.
+inputs:
+  video: { type: Video, primary: true, description: "the first take, from a camera that stands still" }
+  second: { type: Video, description: "the second take from the same camera position and at the same picture size, with the person somewhere else" }
+outputs:
+  video: { type: Video, primary: true, description: "both takes in one shot, for the time they share, as MP4" }
+  report: { type: Data, description: "which take is on which side, how far the camera had moved, the light correction, and whether the join moves" }
+settings:
+  sides: { type: string, enum: [auto, first-left, first-right], default: auto, description: "which side the person in the first take is on" }
+  offset: { type: number, minimum: -600, maximum: 600, default: 0, description: "seconds after the start of the first take at which the second one starts; negative starts it earlier" }
+  join_at: { type: number, minimum: 0, maximum: 0.99, default: 0, description: "0 finds a join between the people; any other value is a straight join at that share of the width from the left" }
+  softness: { type: number, minimum: 0, maximum: 10, default: 1, description: "width of the soft join, as a percentage of the picture width" }
+  match_light: { type: boolean, default: true, description: "adjust the brightness and color of the second take to the first" }
+  sound: { type: string, enum: [both, first, second, none], default: both, description: "which takes are heard" }
+deterministic: true

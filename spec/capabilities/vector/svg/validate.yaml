@@ -1,0 +1,29 @@
+capability: vector.svg.validate
+version: 1.0.0
+summary: Check an SVG file for XML, viewBox, reference, path, transform, portability, and security issues and return a JSON report.
+inputs:
+  vector:
+    type: Vector
+    primary: true
+    description: SVG file to validate
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: JSON report with valid flag, error and warning counts, and detailed issues
+settings:
+  strict:
+    type: boolean
+    default: false
+    description: treat portability and accessibility warnings as validation failures
+  check_security:
+    type: boolean
+    default: true
+    description: flag inline scripts, event handler attributes, and javascript URLs
+  max_issues:
+    type: integer
+    minimum: 1
+    maximum: 500
+    default: 100
+    description: maximum number of issues to include in the report
+deterministic: true

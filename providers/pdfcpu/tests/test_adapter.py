@@ -43,12 +43,14 @@ class PdfcpuTests(unittest.TestCase):
     def test_describe(self):
         res = self.call({"method": "describe"})[0]["result"]
         self.assertEqual(res["provider"], "pdfcpu")
-        self.assertEqual(len(res["bindings"]), 11)
+        self.assertEqual(len(res["bindings"]), 12)
+        self.assertIn("document.pdf.page-labels@1", res["bindings"])
 
     def test_edits_keep_dates_and_repeat_byte_for_byte(self):
         cases = (("delete-pages", {"pages": "2"}), ("extract-pages", {"pages": "1"}),
                  ("rotate", {"degrees": 90}), ("watermark", {"text": "Review"}), ("page-numbers", {}),
-                 ("split", {"span": 1}), ("merge", {"extra_pdfs": SAMPLE_PDF}), ("resize-pages", {"size": "a5"}))
+                 ("split", {"span": 1}), ("merge", {"extra_pdfs": SAMPLE_PDF}), ("resize-pages", {"size": "a5"}),
+                 ("page-labels", {"sections": [{"page": 1, "prefix": "Sheet-"}]}))
 
         def run(cap, settings):
             reply = self.invoke(f"document.pdf.{cap}@1", settings=settings)
@@ -176,6 +178,88 @@ class PdfcpuTests(unittest.TestCase):
 
         with pdf.open_outline() as outline:
             return list(walk(outline.root, 1))
+
+    def test_page_labels_replace_navigation_only(self):
+        source = self.book()
+        with open(source, "rb") as stream:
+            original = stream.read()
+        sections = [{"page": 1, "style": "roman"}, {"page": 3}, {"page": 5, "prefix": "A-"}]
+        result = self.invoke("document.pdf.page-labels@1", source, {"sections": sections})
+        self.assertIn("result", result, result)
+        out = result["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["sections"], 3)
+        with pikepdf.open(source) as before, pikepdf.open(out["path"]) as pdf:
+            self.assertEqual([p.label for p in pdf.pages], ["i", "ii", "1", "2", "A-1", "A-2"])
+            self.assertEqual(list(pikepdf.NumberTree(pdf.Root.PageLabels).keys()), [0, 2, 4])
+            self.assertEqual([p.Contents.read_raw_bytes() for p in pdf.pages],
+                             [p.Contents.read_raw_bytes() for p in before.pages])
+            self.assertEqual(self.bookmarks(pdf), self.bookmarks(before))
+            self.assertEqual(pdf.pages[0].Annots[0].Dest[0].objgen, pdf.pages[1].objgen)
+            self.assertEqual(str(pdf.Root.AcroForm.Fields[0].V), "Ada")
+            self.assertEqual(pdf.attachments["notes.txt"].get_file().read_bytes(), b"kept with the document")
+        with open(source, "rb") as stream:
+            self.assertEqual(stream.read(), original)
+        with self.after("extract-pages", out["path"], "2,4,5") as part:
+            self.assertEqual([p.label for p in part.pages], ["ii", "2", "A-1"])
+
+    def test_page_labels_defaults_and_styles(self):
+        source = self.book()
+        sections = [{"page": 1, "style": "upper-roman", "start": 4}, {"page": 3, "style": "letters"},
+                    {"page": 4, "style": "upper-letters"}, {"page": 5, "prefix": "جلد-", "start": 9}]
+        for settings, want in [({}, list("123456")), ({"sections": json.dumps(sections)},
+                                                     ["IV", "V", "a", "A", "جلد-9", "جلد-10"])]:
+            reply = self.invoke("document.pdf.page-labels@1", source, settings)
+            with pikepdf.open(reply["result"]["outputs"]["document"]["path"]) as pdf:
+                self.assertEqual([page.label for page in pdf.pages], want)
+
+    def test_page_labels_keep_encoded_image_and_rotation(self):
+        source = os.path.join(self.tmp, "picture.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.obj.Rotate = 90
+            image = pdf.make_stream(b"FF8020>", Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                    Width=1, Height=1, BitsPerComponent=8, ColorSpace=pikepdf.Name.DeviceRGB,
+                                    Filter=pikepdf.Name.ASCIIHexDecode)
+            page.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Pic=image))
+            page.obj.Contents = pdf.make_stream(b"q 40 0 0 40 10 20 cm /Pic Do Q")
+            pdf.save(source, compress_streams=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
+        result = self.invoke("document.pdf.page-labels@1", source, {"sections": [{"page": 1, "prefix": "Art "}]})
+        with pikepdf.open(result["result"]["outputs"]["document"]["path"]) as pdf:
+            page = pdf.pages[0]
+            self.assertEqual(page.label, "Art 1")
+            self.assertEqual(page.Rotate, 90)
+            self.assertEqual(page.Resources.XObject.Pic.read_raw_bytes(), b"FF8020>")
+            self.assertEqual(page.Resources.XObject.Pic.Filter, "/ASCIIHexDecode")
+
+    def test_page_labels_invalid_sections(self):
+        bad = [([], "nonempty"), ("not JSON", "JSON"), ([{"page": 2}], "first section"),
+               ([{"page": 1}, {"page": 1}], "after"), ([{"page": 1}, {"page": 3}], "1 to 2"),
+               ([{"page": True}], "whole page"), ([{"page": 1, "start": 0}], "starting number"),
+               ([{"page": 1, "start": 5000, "style": "roman"}], "Roman numeral"),
+               ([{"page": 1, "style": "unknown"}], "style"), ([{"page": 1, "prefix": 1}], "prefix"),
+               ([{"page": 1, "prefx": "A"}], "accepts only")]
+        for sections, reason in bad:
+            with self.subTest(sections=sections):
+                reply = self.invoke("document.pdf.page-labels@1", settings={"sections": sections})
+                self.assertIn(reason, reply["error"]["message"])
+                self.assertIn("sections", reply["error"]["data"]["fix"])
+
+    def test_page_labels_refuse_signed_and_encrypted_inputs(self):
+        path = os.path.join(self.tmp, "protected.pdf")
+        with pikepdf.open(SAMPLE_PDF) as pdf:
+            pdf.save(path, encryption=pikepdf.Encryption(owner="owner", user=""))
+            self.assertIn("password-protected", self.invoke("document.pdf.page-labels@1", path)["error"]["message"])
+            field = pdf.make_indirect(pikepdf.Dictionary(FT=pikepdf.Name.Sig, T="approval"))
+            pdf.Root.AcroForm = pikepdf.Dictionary(Fields=[field])
+            pdf.save(path)
+            self.assertIn("result", self.invoke("document.pdf.page-labels@1", path))
+            signature = pikepdf.Dictionary(Type=pikepdf.Name.Sig, Contents=b"sample", ByteRange=[0, 10, 30, 20])
+            field.V = signature
+            pdf.save(path)
+            self.assertIn("signature", self.invoke("document.pdf.page-labels@1", path)["error"]["message"])
+            field.V = pdf.make_indirect(signature)
+            pdf.save(path)
+            self.assertIn("signature", self.invoke("document.pdf.page-labels@1", path)["error"]["message"])
 
     def pages_after(self, cap, pages):
         return self.after(cap, self.book(), pages)
@@ -527,6 +611,14 @@ class PdfcpuTests(unittest.TestCase):
         res = self.invoke("document.pdf.extract-pages@1", source, {"pages": "1 2"})
         self.assertIn("error", res)     # never read as page 12
 
+    def test_split_parts_are_not_named_after_a_stored_copy(self):
+        stored = shutil.copy(SAMPLE_PDF, os.path.join(self.tmp, "a1" * 32 + ".pdf"))
+        res = self.invoke("document.pdf.split@1", stored)
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+            names = ["page_1.pdf", "page_2.pdf"]
+            self.assertEqual(archive.namelist(), names + ["manifest.json"])
+            self.assertEqual(json.loads(archive.read("manifest.json"))["files"], names)
+
     def test_split_pages_are_listed_in_page_order(self):
         for span, expected in ((1, [str(n) for n in range(1, 13)]), (5, ["1-5", "6-10", "11-12"])):
             res = self.invoke("document.pdf.split@1", self.pdf(12), {"span": span})
@@ -534,6 +626,43 @@ class PdfcpuTests(unittest.TestCase):
                 names = [f"pages_{part}.pdf" for part in expected]
                 self.assertEqual(archive.namelist(), names + ["manifest.json"])
                 self.assertEqual(json.loads(archive.read("manifest.json"))["files"], names)
+                with pikepdf.open(io.BytesIO(archive.read(names[-1]))) as last:
+                    self.assertNotIn("/PageLabels", last.Root)
+
+    def test_split_keeps_page_labels_across_chunks(self):
+        source = self.pdf(12)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            for number, page in enumerate(pdf.pages, 1):
+                page.obj.MediaBox = [0, 0, 400 + number, 600]
+            pdf.Root.PageLabels = pikepdf.Dictionary(Nums=pikepdf.Array([
+                0, pikepdf.Dictionary(S=pikepdf.Name.r),
+                2, pikepdf.Dictionary(S=pikepdf.Name.D),
+                8, pikepdf.Dictionary(S=pikepdf.Name.D, P=pdf.make_indirect(pikepdf.String("A-")), St=7)]))
+            pdf.save()
+        labels = ["i", "ii", "1", "2", "3", "4", "5", "6", "A-7", "A-8", "A-9", "A-10"]
+        for span in (1, 5):
+            with self.subTest(span=span):
+                res = self.invoke("document.pdf.split@1", source, {"span": span})
+                with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+                    names = json.loads(archive.read("manifest.json"))["files"]
+                    chunks, widths = [], []
+                    for name in names:
+                        with pikepdf.open(io.BytesIO(archive.read(name))) as pdf:
+                            chunks.append([page.label for page in pdf.pages])
+                            widths.extend(page.MediaBox[2] for page in pdf.pages)
+                    self.assertEqual(widths, list(range(401, 413)))
+                    self.assertEqual(chunks, [labels[i:i + span] for i in range(0, len(labels), span)])
+
+    def test_split_ignores_unreadable_page_labels(self):
+        source = self.pdf(3)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            pdf.Root.PageLabels = pikepdf.Dictionary(Nums=[0, pikepdf.Dictionary(S=pikepdf.Name.D, St="bad")])
+            pdf.save()
+        res = self.invoke("document.pdf.split@1", source, {"span": 2})
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+            for name in json.loads(archive.read("manifest.json"))["files"]:
+                with pikepdf.open(io.BytesIO(archive.read(name))) as pdf:
+                    self.assertNotIn("/PageLabels", pdf.Root)
 
     def test_merge_includes_only_requested_files(self):
         for extras, count in (("", 1), (SAMPLE_PDF, 2)):
@@ -554,6 +683,50 @@ class PdfcpuTests(unittest.TestCase):
                         for page, item in zip((0, 2 + int(divider)), outline.root):
                             self.assertEqual([child.title for child in item.children], ["CreativeWorkshop", "Page Two"])
                             self.assertEqual(destinations[str(item.destination)][0].objgen, doc.pages[page].objgen)
+
+    def test_merge_keeps_different_attachments_that_share_a_name(self):
+        paths = []
+        for number, data in enumerate((b"first", b"second", b"first")):
+            paths.append(os.path.join(self.tmp, f"{number}.pdf"))
+            with pikepdf.open(SAMPLE_PDF) as pdf:
+                pdf.attachments["note.txt"] = pikepdf.AttachedFileSpec(pdf, data, filename="note.txt")
+                pdf.save(paths[-1])
+        res = self.invoke("document.pdf.merge@1", paths[0], {"extra_pdfs": ",".join(paths[1:])})
+        with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as doc:
+            held = {name: spec.get_file().read_bytes() for name, spec in doc.attachments.items()}
+        self.assertEqual(held, {"note.txt": b"first", "note (2).txt": b"second"})
+
+    def test_merge_keeps_the_attachment_filename_and_metadata_when_its_key_is_a_number(self):
+        paths = []
+        for number, data in enumerate((b"first", b"second")):
+            paths.append(os.path.join(self.tmp, f"invoice{number}.pdf"))
+            with pikepdf.open(SAMPLE_PDF) as pdf:
+                pdf.attachments["0001"] = pikepdf.AttachedFileSpec(
+                    pdf, data, filename="invoice.xml", mime_type="application/xml", description="Invoice",
+                    relationship=pikepdf.Name.Data, creation_date="D:20260503142500Z", mod_date="D:20260503142600Z")
+                pdf.save(paths[-1])
+        res = self.invoke("document.pdf.merge@1", paths[0], {"extra_pdfs": paths[1]})
+        with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as pdf:
+            by_name = {spec.filename: spec for spec in pdf.attachments.values()}
+            self.assertEqual(set(by_name), {"invoice.xml", "invoice (2).xml"})
+            copy = by_name["invoice (2).xml"]
+            self.assertEqual(copy.relationship, pikepdf.Name.Data)
+            self.assertEqual(copy.description, "Invoice")
+            self.assertEqual(copy.get_file().mime_type, "application/xml")
+            self.assertEqual(copy.get_file().read_bytes(), b"second")
+            self.assertEqual(copy.get_file().creation_date, by_name["invoice.xml"].get_file().creation_date)
+            self.assertEqual(copy.get_file().mod_date, by_name["invoice.xml"].get_file().mod_date)
+
+    def test_merge_keeps_equal_files_with_distinct_names_under_the_same_key(self):
+        paths = []
+        for name in ("invoice.xml", "receipt.xml"):
+            paths.append(os.path.join(self.tmp, name + ".pdf"))
+            with pikepdf.open(SAMPLE_PDF) as pdf:
+                pdf.attachments["0001"] = pikepdf.AttachedFileSpec(pdf, b"same", filename=name)
+                pdf.save(paths[-1])
+        res = self.invoke("document.pdf.merge@1", paths[0], {"extra_pdfs": paths[1]})
+        with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as pdf:
+            self.assertEqual({s.filename for s in pdf.attachments.values()}, {"invoice.xml", "receipt.xml"})
 
     def test_merge_uses_original_titles_when_paths_are_snapshots(self):
         settings = {"extra_pdfs": SAMPLE_PDF, "_bookmark_titles": ["Résumé", "Appendix A"]}
@@ -599,6 +772,22 @@ class PdfcpuTests(unittest.TestCase):
         out = self.invoke("document.pdf.rotate@1", settings={"pages": "2,5"})["result"]["outputs"]["document"]
         self.assertEqual(out["props"]["pages"], 2)
         self.assertEqual(os.listdir(os.path.dirname(out["path"])).count("selection.pdf"), 0)
+
+    def test_extracted_images_are_not_named_after_a_stored_copy(self):
+        stored = os.path.join(self.tmp, "a1" * 32 + ".pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(100, 100))
+            image = pikepdf.Stream(pdf, bytes([100]) * 16, Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image,
+                                   Width=4, Height=4, ColorSpace=pikepdf.Name.DeviceGray, BitsPerComponent=8)
+            page.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=image))
+            page.obj.Contents = pikepdf.Stream(pdf, b"q 100 0 0 100 0 0 cm /Im0 Do Q")
+            pdf.save(stored)
+        res = self.invoke("document.extract.images@1", stored)
+        with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as archive:
+            names = [name for name in archive.namelist() if name != "manifest.json"]
+            self.assertEqual(json.loads(archive.read("manifest.json"))["files"], names)
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].startswith("page_1_"), names)
 
     def test_extract_images_outside_document_fails(self):
         res = self.invoke("document.extract.images@1", settings={"pages": "9"})
