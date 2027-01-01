@@ -21,6 +21,7 @@ from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageFont,
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_sheet_panels import SheetPanelsTest  # noqa: E402,F401
 from test_jigsaw import Jigsaw  # noqa: E402,F401
+from test_split_tone import SplitToneTests  # noqa: E402,F401
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 

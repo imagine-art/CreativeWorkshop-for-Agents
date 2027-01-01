@@ -58,6 +58,7 @@ bindings:
   - image.adjust.threshold@1
   - image.adjust.tint@1
   - image.adjust.duotone@1
+  - image.adjust.split-tone@1
   - image.adjust.white-balance@1
   - image.filter.bloom@1
   - image.filter.blur@1

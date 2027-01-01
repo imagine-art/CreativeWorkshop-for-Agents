@@ -1,0 +1,44 @@
+capability: image.adjust.split-tone
+version: 1.0.0
+summary: Apply cinematic split toning to a photo by tinting shadows and highlights independently with balance and luminance preservation.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  preset:
+    type: string
+    enum: [custom, teal-orange, warm-cool, golden-hour, moonlight, vintage-fade, noir-cyan]
+    default: teal-orange
+    description: "built-in film split-toning look, or custom to choose shadow_color and highlight_color"
+  shadow_color:
+    type: string
+    default: "#1b4d6e"
+    description: "hex tint applied to darker shadow tones when preset is custom"
+  highlight_color:
+    type: string
+    default: "#f4a261"
+    description: "hex tint applied to brighter highlight tones when preset is custom"
+  shadow_strength:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.45
+    description: "how strongly shadow_color tints dark tones (0 leaves shadows neutral)"
+  highlight_strength:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.45
+    description: "how strongly highlight_color tints bright tones (0 leaves highlights neutral)"
+  balance:
+    type: number
+    minimum: -1.0
+    maximum: 1.0
+    default: 0.0
+    description: "shift the split point toward shadows (negative, more highlights tinted) or highlights (positive, more shadows tinted)"
+  preserve_luminance:
+    type: boolean
+    default: true
+    description: "keep original tonal brightness so tinting changes colour mood without darkening or washing out exposure"
+deterministic: true
