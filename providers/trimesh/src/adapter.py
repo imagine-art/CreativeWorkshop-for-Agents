@@ -87,9 +87,11 @@ def _missing_pictures(path):
     """The pictures a Collada model names that are not there. The reader leaves them out without a word."""
     if not path.lower().endswith(".dae"):
         return []
-    root = etree.parse(path, etree.XMLParser(resolve_entities=False, no_network=True))
+    # Match the Collada reader's support for large coordinate arrays.
+    with open(path, "rb") as stream:
+        root = etree.parse(stream, etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True))
     images = []
-    for item in root.findall(".//{*}library_images/{*}image/{*}init_from"):
+    for item in root.findall(".//{*}image/{*}init_from"):
         name = item.findtext("{*}ref", item.text or "").strip()
         if name:
             images.append(name)

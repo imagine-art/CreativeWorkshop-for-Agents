@@ -769,6 +769,21 @@ class TrimeshTests(unittest.TestCase):
                 colors = trimesh.load(made["path"], force="mesh").visual.vertex_colors
                 self.assertTrue(((colors[:, 0] > 150) | (colors[:, 2] > 150)).all(), colors[0])
 
+    def test_collada_finds_local_images_and_ignores_comments_in_large_models(self):
+        path = self.collada()
+        with open(path, encoding="utf-8") as f:
+            xml = f.read()
+        local = '<profile_COMMON><image id="wood"><init_from>wood.png</init_from></image>'
+        xml = xml.replace("<profile_COMMON>", local, 1)
+        note = '<!-- <image><init_from>gone.png</init_from></image> -->'
+        # A single text node can exceed 10 MB, just like a large array of coordinates.
+        extra = '<extra><technique profile="test"><note>' + '0 ' * 5_100_000 + '</note></technique></extra>'
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(xml.replace("</COLLADA>", note + extra + "</COLLADA>"))
+        props = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]
+        self.assertIn("wood.png", props["warnings"][0])
+        self.assertIn("without 1 of its pictures", props["warnings"][0])
+
     def test_collada_reads_escaped_picture_names(self):
         path = self.collada(picture="oak &amp; ash.png")
         missing = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]
