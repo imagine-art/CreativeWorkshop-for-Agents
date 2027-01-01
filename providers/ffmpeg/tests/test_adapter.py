@@ -3594,16 +3594,18 @@ class FFmpegAdapterTests(unittest.TestCase):
                     self.assertAlmostEqual(turns, asked, delta=0.05 * asked)
 
     def test_normalize_does_not_amplify_unmeasurably_quiet_noise(self):
-        noise = os.path.join(self.tmp, "quiet.wav")
-        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
-                        "aevalsrc=sin(2*PI*1000*t)/32768:s=44100:d=0.2", noise], check=True)
-        result = self.invoke("audio.master.normalize@1", "audio", noise)
-        path = result["result"]["outputs"]["audio"]["path"]
-        made = subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-f", "s16le", "-"])
-        original = subprocess.check_output([FFMPEG, "-v", "error", "-i", noise, "-f", "s16le", "-"])
-        self.assertEqual(len(made), 8820 * 2)
-        self.assertTrue(any(original))
-        self.assertTrue(made == original, "a signal below the loudness gate must not be raised to peak level")
+        for samples in (8820, 220500):
+            with self.subTest(samples=samples):
+                noise = os.path.join(self.tmp, f"quiet-{samples}.wav")
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                                f"aevalsrc=sin(2*PI*1000*t)/32768:s=44100,atrim=end_sample={samples}", noise], check=True)
+                result = self.invoke("audio.master.normalize@1", "audio", noise)
+                path = result["result"]["outputs"]["audio"]["path"]
+                made = subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-f", "s16le", "-"])
+                original = subprocess.check_output([FFMPEG, "-v", "error", "-i", noise, "-f", "s16le", "-"])
+                self.assertEqual(len(made), samples * 2)
+                self.assertTrue(any(original))
+                self.assertTrue(made == original, "a signal below the loudness gate must not be raised to peak level")
 
     def test_short_edits_follow_the_selected_track(self):
         source = os.path.join(self.tmp, "two.mka")
@@ -3663,6 +3665,62 @@ class FFmpegAdapterTests(unittest.TestCase):
             sound = array.array("f", subprocess.check_output([FFMPEG, "-v", "error", "-i", out, "-f", "f32le", "-"]))
             self.assertEqual(len(sound), 8820)
             self.assertAlmostEqual(max(map(abs, sound)), peak, delta=0.03)
+
+    def ebu_loudness(self, path, start=0, end=100):
+        """Integrated loudness, range and true peak of a part, from another meter than the one the utilities use."""
+        report = subprocess.run([FFMPEG, "-hide_banner", "-nostats", "-ss", str(start), "-to", str(end), "-i", path, "-af",
+                                 "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+        summary = report.rpartition("Summary:")[2]
+        return [float(re.search(rf"\b{name}:\s+(\S+)", summary)[1]) for name in ("I", "LRA", "Peak")]
+
+    def test_normalize_leaves_the_start_of_a_recording_as_quiet_as_it_is(self):
+        # Five seconds before the first word: room noise, or silence.
+        for noise in (0.001, 0):
+            with self.subTest(noise=noise):
+                path = self.sound(f"late-{noise}.wav", f"if(lt(t,5),{noise},0.05)*sin(2*PI*1000*t)*(1+0.3*sin(t))", 20, rate=16000)
+                out = self.invoke("audio.master.normalize@1", "audio", path)["result"]["outputs"]["audio"]["path"]
+                gain = self.ebu_loudness(out)[0] - self.ebu_loudness(path)[0]
+                for start, end in ((0, 4.5), (5, 7), (17, 20)) if noise else ((5, 7), (17, 20)):
+                    self.assertAlmostEqual(self.ebu_loudness(out, start, end)[0] - self.ebu_loudness(path, start, end)[0], gain, delta=1,
+                                           msg=f"from {start} to {end} seconds")
+
+    def test_normalize_reaches_the_loudness_when_peaks_are_in_the_way(self):
+        clicks = os.path.join(self.tmp, "clicks.flac")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.sound("clicks.wav", "0.05*sin(2*PI*300*t)+0.9*sin(2*PI*900*t)"
+                        "*exp(-60*mod(t,2))", 12, rate=16000), "-sample_fmt", "s32", "-bits_per_raw_sample", "24", clicks], check=True)
+        for target in (-16, -12, -5):
+            with self.subTest(target=target):
+                out = self.invoke("audio.master.normalize@1", "audio", clicks, {"target_lufs": target})["result"]["outputs"]["audio"]
+                loudness, _, peak = self.ebu_loudness(out["path"])
+                self.assertLessEqual(peak, -1.3)
+                if target != -5:       # there the peaks leave no room
+                    self.assertAlmostEqual(loudness, target, delta=0.5)
+                self.assertEqual(os.listdir(os.path.dirname(out["path"])), ["audio.wav"])
+                info = adapter._probe(out["path"])
+                self.assertEqual((info["sample_rate"], info["wav_codec"]), (16000, "pcm_s24le"))
+
+    def test_normalize_brings_a_quiet_speaker_closer_to_the_others(self):
+        path = self.sound("quiet-first.wav", "if(lt(t,8),0.01,0.06)*sin(2*PI*1000*t)", 20, rate=16000)
+        self.assertGreater(self.ebu_loudness(path)[1], 15)
+        out = self.invoke("audio.master.normalize@1", "audio", path)["result"]["outputs"]["audio"]["path"]
+        self.assertLess(self.ebu_loudness(out)[1], 11)
+
+    def test_normalize_only_turns_a_sound_up_when_that_is_enough(self):
+        path = self.sound("steps.wav", "if(lt(mod(t,10),5),0.02,0.05)*sin(2*PI*1000*t)", 20, rate=16000)
+        out = self.invoke("audio.master.normalize@1", "audio", path)["result"]["outputs"]["audio"]["path"]
+        self.assertAlmostEqual(self.ebu_loudness(out)[0], -16, delta=0.2)
+        for start in (1, 6, 11, 16):
+            self.assertAlmostEqual(self.ebu_loudness(out, start, start + 3)[0] - self.ebu_loudness(path, start, start + 3)[0],
+                                   self.ebu_loudness(out)[0] - self.ebu_loudness(path)[0], delta=0.2)
+
+    def test_loudness_counts_every_part_of_a_sound_once(self):
+        # A 1 kHz tone in one channel is as many LUFS as its level in dB. The level is 3 dB below the peak.
+        quiet, loud = 0.06, 0.25
+        for name, source in (("end", f"if(lt(t,9),{quiet},{loud})"), ("start", f"if(lt(t,3),{loud},{quiet})")):
+            with self.subTest(loud=name):
+                path = self.sound(f"loud-{name}.wav", f"{source}*sin(2*PI*1000*t)", 12, rate=16000)
+                report = self.invoke("audio.analyze.loudness@1", "audio", path)["result"]["outputs"]["loudness"]["props"]
+                self.assertAlmostEqual(report["integrated_lufs"], 10 * math.log10((9 * quiet ** 2 + 3 * loud ** 2) / 12 / 2), delta=0.2)
 
     def test_extra_clips_may_have_commas_in_their_names(self):
         folder = os.path.join(self.tmp, "Rome, Italy")

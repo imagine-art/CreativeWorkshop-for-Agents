@@ -511,9 +511,13 @@ def _measured(value):
     return number if math.isfinite(number) else None
 
 
-def _loudnorm(inp, before=""):
+# Told that the sound is right already, loudnorm only measures it. Otherwise it counts the last 3 seconds twice.
+MEASURE = "aresample=192000,loudnorm=I=-16:measured_I=-16:measured_TP=-9:measured_LRA=1:measured_thresh=-26"
+
+
+def _loudnorm(inp, before="", loudnorm=MEASURE, after="", out=("-f", "null", "-")):
     """What the loudness filter measures, after other filters that each end in a comma."""
-    stderr = _run(["-i", inp, "-vn", "-af", f"{before}loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"])
+    stderr = _run(["-i", inp, "-vn", "-af", f"{before}{loudnorm}:print_format=json{after}", *out])
     match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr, re.DOTALL)
     return json.loads(match.group(0)) if match else {}
 
@@ -961,9 +965,7 @@ def audio_master_normalize(inp, s, out_dir):
     target = float(s.get("target_lufs", -16.0))
     tp = float(s.get("true_peak_db", -1.5))
     lra = float(s.get("lra", 11.0))
-    # loudnorm resamples to 192 kHz internally, so put the input rate back.
     info = _probe(inp, select_audio=True)
-    af = f"loudnorm=I={target}:TP={tp}:LRA={lra},aresample={info['sample_rate']}"
     samples = _short_samples(inp, info, 0.4)
     if samples:
         # Loudness is measured over 0.4 seconds. Repeat a shorter sound for a second, only to measure it, and turn the
@@ -972,8 +974,35 @@ def audio_master_normalize(inp, s, out_dir):
         peak = _loudnorm(inp, "apad=pad_dur=1,")["input_tp"]
         # Below the loudness gate there is no measured level. Raising the noise floor to the peak limit is audible.
         gain = min(target - float(level), tp - float(peak)) if math.isfinite(float(level)) else 0
-        af = f"volume={gain:.4f}dB:precision=double"
-    return {"audio": _audio_filter(inp, af, out_dir, codec=info["wav_codec"])}
+        return {"audio": _audio_filter(inp, f"volume={gain:.4f}dB:precision=double", out_dir, codec=info["wav_codec"])}
+    sound = _loudnorm(inp)
+    gain = target - float(sound["input_i"])
+    if not math.isfinite(gain):
+        return {"audio": _audio_filter(inp, "anull", out_dir, codec=info["wav_codec"])}
+
+    def level(name, offset=0.0):
+        """Write the sound at the target. Returns the file, and by how many dB it missed."""
+        # loudnorm hears a sound once and guesses what comes: it raises the noise before the first word to the level of the
+        # voice, and begins too quietly after silence. So bring the sound to the target first and tell what is in it. A
+        # start that is 20 LU below the target is then left alone. The loudness range does not count it either.
+        out = os.path.join(out_dir, f"{name}.wav")
+        made = _loudnorm(inp, f"volume={gain:.4f}dB:precision=double,",
+                         f"loudnorm=I={target}:TP={tp}:LRA={lra}:measured_I={target}:measured_thresh={target - 20}"
+                         f":measured_TP={float(sound['input_tp']) + gain:.2f}:measured_LRA={sound['input_lra']}:offset={offset}",
+                         # loudnorm resamples to 192 kHz internally, so put the input rate back.
+                         f",aresample={info['sample_rate']}", ["-c:a", info["wav_codec"], out])
+        return out, float(made["target_offset"])
+
+    out, missed = level("audio")
+    if abs(missed) > 0.1:
+        # Peaks were in the way, so ask for as much more as it missed. Keep that only when it helps a lot. Where it does
+        # not, the peaks leave no room, and loudnorm lets some of them through.
+        again, still = level("again", missed)
+        if abs(still) < abs(missed) / 2:
+            os.replace(again, out)
+        else:
+            os.remove(again)
+    return {"audio": _audio_out(out, "wav")}
 
 
 def _pan_surround(layout, pan):
