@@ -1,0 +1,28 @@
+capability: vector.convert.gcode
+version: 1.0.0
+summary: Turn an SVG into G-code for a pen plotter or a laser cutter, at its real size. Joins lines, keeps the ways between them short, leaves out what is covered and can fill shapes with lines.
+inputs:
+  vector: { type: Vector, primary: true, description: "lines are followed along their middle, and filled shapes along their edge" }
+outputs:
+  toolpath: { type: Text, primary: true, description: "G-code in millimetres, with 0, 0 at the lower left" }
+settings:
+  machine:      { type: string, enum: [pen, laser], default: pen, description: "a pen is lifted between lines and waits for the next pen at each new colour; a laser is turned off on the way" }
+  width:        { type: number, minimum: 0, maximum: 10000, default: 0, description: "width of the page in millimetres; 0 keeps the size written in the SVG" }
+  speed:        { type: string, default: "1500", description: "millimetres per minute while drawing or cutting, for all colours or for one, such as 1500,#ff0000=300" }
+  travel_speed: { type: number, minimum: 1, maximum: 100000, default: 3000, description: "millimetres per minute on the way to the next line" }
+  power:        { type: string, default: "20", description: "for laser: percent for all colours or for one, such as 20,#ff0000=85; the weakest colour comes first" }
+  full_power:   { type: number, minimum: 1, maximum: 100000, default: 1000, description: "for laser: the S value of your machine at 100 percent, which GRBL calls $30" }
+  passes:       { type: integer, minimum: 1, maximum: 50, default: 1, description: "how often to go over each colour" }
+  pen_up:       { type: string, default: "G0 Z5", description: "for pen: G-code that lifts the pen, such as M3 S30; G4 P0.2 for a servo" }
+  pen_down:     { type: string, default: "G1 Z0 F500", description: "for pen: G-code that lowers the pen" }
+  fill:         { type: string, enum: [none, lines, cross], default: none, description: "fill the shapes with parallel lines or with lines both ways" }
+  spacing:      { type: number, minimum: 0.03, maximum: 100, default: 0.5, description: "millimetres between the lines of the fill; about the width of your pen or beam" }
+  angle:        { type: number, minimum: -180, maximum: 180, default: 45, description: "direction of the fill in degrees" }
+  hide_covered: { type: boolean, default: true, description: "leave out what lies under a filled shape" }
+  colors:       { type: string, default: "", description: "only these colours, in this order, such as #000000,#ff0000; empty takes all" }
+  place:        { type: string, enum: [page, corner], default: page, description: "page keeps the place on the page; corner moves the drawing itself to 0, 0" }
+  x:            { type: number, minimum: -10000, maximum: 10000, default: 0, description: "move everything right by these millimetres" }
+  y:            { type: number, minimum: -10000, maximum: 10000, default: 0, description: "move everything up by these millimetres" }
+  bed_width:    { type: number, minimum: 0, maximum: 10000, default: 0, description: "width your machine can reach in millimetres; it stops if the drawing is wider, and 0 does not check" }
+  bed_height:   { type: number, minimum: 0, maximum: 10000, default: 0, description: "height your machine can reach in millimetres" }
+deterministic: true

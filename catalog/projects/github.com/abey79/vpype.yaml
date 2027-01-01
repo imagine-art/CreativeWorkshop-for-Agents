@@ -1,0 +1,21 @@
+source: github.com/abey79/vpype
+name: vpype
+discovered: '2026-12-31'
+via:
+- contributor
+language: Python
+license: MIT
+forms:
+- library
+- cli
+integration: library
+install: pip install vpype
+activity:
+  stars: 1001
+  last_push: '2026-12-31'
+  latest_release: '1.15.0'
+  archived: false
+status: integrated
+selected_for:
+- vector.convert.gcode
+notes: 'vector: Prepares drawings for pen plotters. Joins lines and sorts them for short ways.'
