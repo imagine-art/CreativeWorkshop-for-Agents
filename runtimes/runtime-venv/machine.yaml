@@ -1,7 +1,7 @@
 machine: runtime-venv
 kind: runtime
 implements: runtime@1
-summary: Runs each Python provider in its own virtual environment, sandboxed from the network on macOS.
+summary: Runs each Python provider in its own virtual environment, sandboxed from the network on macOS and Linux.
 entry: src/machine.py
 config: [state_dir]
 version: 0.1.0

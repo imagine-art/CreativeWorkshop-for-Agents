@@ -2,7 +2,9 @@
 
 Isolation is what keeps providers independent: each has its own dependencies (no shared
 dependency tree), its own process (a crash affects nobody else), and no network when its
-manifest says `network: none` (enforced with macOS sandbox-exec when available).
+manifest says `network: none`: with sandbox-exec on macOS, and with a private network namespace
+(util-linux `unshare`) on Linux. CW_NETWORK_SANDBOX=require refuses to run such a provider where neither
+works; CW_NETWORK_SANDBOX=off runs it with the network.
 
 Minimal-fetch provisioning (never clone full upstream history or unused files):
   - `requirements`: pinned PyPI packages installed into the provider's own venv.
@@ -14,6 +16,7 @@ Minimal-fetch provisioning (never clone full upstream history or unused files):
                     `<env>/files`. Downloads are kept by checksum, so upgrading a tool reuses them.
 """
 import contextlib
+import functools
 import glob
 import hashlib
 import json
@@ -43,6 +46,51 @@ _WIN_KEEP_ENV = (
     "HOMEDRIVE", "HOMEPATH", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
     "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
 )
+
+
+@functools.cache
+def _network_sandbox():
+    """The command prefix that runs a program without network access on this machine, or () if it has none."""
+    if sys.platform == "darwin":
+        return ("sandbox-exec", "-p", NO_NETWORK) if shutil.which("sandbox-exec") else ()
+    if not sys.platform.startswith("linux"):
+        return ()
+    unshare = shutil.which("unshare")
+    if not unshare:
+        return ()
+    # A new, empty network namespace. Ordinary users get one inside a user namespace that keeps their own
+    # user id. Root can make one directly and keeps its access to files owned by other users.
+    ways = [("--map-current-user", "--net")]
+    if os.geteuid() == 0:
+        ways.insert(0, ("--net",))
+    for way in ways:
+        prefix = (unshare, *way, "--")
+        # Containers and some distributions forbid this, so try it instead of guessing from versions.
+        try:
+            probe = subprocess.run([*prefix, sys.executable, "-I", "-c", ""], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if probe.returncode == 0:
+            return prefix
+    return ()
+
+
+def _sandbox_for(manifest):
+    """The prefix for a provider's command, following its manifest and CW_NETWORK_SANDBOX."""
+    mode = os.environ.get("CW_NETWORK_SANDBOX") or "auto"
+    if mode not in ("auto", "require", "off"):
+        raise _error("runtime.invalid-sandbox", "CW_NETWORK_SANDBOX must be auto, require or off",
+                     "unset it to block the network wherever this system can")
+    if mode == "off" or manifest.get("runtime", {}).get("network", "none") != "none":
+        return ()
+    prefix = _network_sandbox()
+    if mode == "require" and not prefix:
+        raise _error("runtime.no-sandbox",
+                     f"cannot block the network for {manifest['machine']} on this system",
+                     "on Linux, allow unprivileged user namespaces or install util-linux unshare; "
+                     "or unset CW_NETWORK_SANDBOX to run without the block")
+    return prefix
 
 
 def _platform_key():
@@ -358,16 +406,11 @@ class VenvRuntime:
         except ValueError:
             raise _error("runtime.invalid-timeout", "CW_PROVIDER_TIMEOUT must be a non-negative integer",
                          "set the limit in seconds or use 0 to disable it")
-        env = self.ensure(provider)
         manifest = provider["manifest"]
-        command = [_python(env), "-I", "-X", "utf8", os.path.join(provider["dir"], _safe_relpath(manifest["entry"]))]
-        sandboxed = (
-            os.name != "nt"
-            and manifest.get("runtime", {}).get("network", "none") == "none"
-            and shutil.which("sandbox-exec")
-        )
-        if sandboxed:
-            command = ["sandbox-exec", "-p", NO_NETWORK] + command
+        sandbox = _sandbox_for(manifest)      # before setup: a refusal should not cost a download
+        env = self.ensure(provider)
+        command = [*sandbox, _python(env), "-I", "-X", "utf8",
+                   os.path.join(provider["dir"], _safe_relpath(manifest["entry"]))]
         proc_env = _base_proc_env(env)
         bin_dir = os.path.join(env, "bin")
         if os.path.isdir(bin_dir):
@@ -395,7 +438,7 @@ class VenvRuntime:
             _kill_tool(process)
             log.close()
             raise
-        return Session(manifest["machine"], process, log, bool(sandboxed), timeout, job, watch, watcher)
+        return Session(manifest["machine"], process, log, bool(sandbox), timeout, job, watch, watcher)
 
 
 def _kill_tool(process):
