@@ -1,0 +1,18 @@
+capability: audio.effects.spatial
+version: 1.0.0
+summary: Put a sound around the listener for headphones (binaural 3D or 8D audio). It circles, stands in one place, follows a list of places, or turns 5.1 and 7.1 surround sound into headphone sound.
+inputs:
+  audio: { type: Audio, primary: true, description: "up to 20 minutes, from mono to 7.1" }
+  path:  { type: Text, optional: true, description: "where the sound is at which time, one place on each line: 0:05 front left, up 30, 2 m. It replaces motion, angle and height" }
+outputs:
+  audio: { type: Audio, primary: true, description: "stereo WAV for headphones, as long as the input" }
+settings:
+  motion:       { type: string, enum: [circle, still], default: circle, description: "go round the listener, or stay in one place" }
+  angle:        { type: number, minimum: -360, maximum: 360, default: 0, description: "where it stands or starts, in degrees clockwise: 0 is in front, 90 right, 180 behind, -90 left" }
+  turn_seconds: { type: number, minimum: 2, maximum: 120, default: 10, description: "seconds for one turn of the circle" }
+  direction:    { type: string, enum: [clockwise, counterclockwise], default: clockwise, description: "seen from above" }
+  height:       { type: number, minimum: -40, maximum: 90, default: 0, description: "degrees above the ears; 90 is right above" }
+  distance:     { type: number, minimum: 0.3, maximum: 20, default: 1.5, description: "metres; a far sound has more of the room in it" }
+  spread:       { type: number, minimum: 0, maximum: 180, default: 60, description: "degrees between the left and right side of a stereo sound" }
+  room:         { type: number, minimum: 0, maximum: 100, default: 25, description: "echoes of a living room, which make the sound seem outside of the head; 0 has none" }
+deterministic: true

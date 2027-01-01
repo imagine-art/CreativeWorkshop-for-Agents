@@ -1,0 +1,37 @@
+machine: pyroomacoustics
+kind: provider
+implements: provider-protocol@1
+summary: Puts sounds around the listener for headphones, with the measured ears that pyroomacoustics ships. They (1 MB) are downloaded once on first use, checksum-verified.
+
+upstream:
+  repo: https://github.com/LCAV/pyroomacoustics
+  package: pypi:pyroomacoustics
+  version: "0.11.1"
+  license: MIT
+  forms: [library]
+  also:
+    - repo: https://github.com/FFmpeg/FFmpeg
+      version: "9.0"
+      license: LGPL-2.1-or-later
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    # MIT Media Lab, "provided without any usage restrictions": Gardner and Martin (1995), HRTF measurements of a KEMAR, J Acoust Soc Am 97, 3907-3908
+    - path: ears/mit_kemar_normal_pinna.sofa
+      url: https://raw.githubusercontent.com/LCAV/pyroomacoustics/v0.11.1/pyroomacoustics/data/sofa/mit_kemar_normal_pinna.sofa
+      sha256: e7035994f5fd754058424c061380ee92b1d5ed58fccef2887a4266916616acdf
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.effects.spatial@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
