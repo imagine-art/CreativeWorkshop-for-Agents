@@ -615,6 +615,110 @@ class FlipbookTests(unittest.TestCase):
         return self.run_it({})
 
 
+class FlashCardTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def make(self, text, encoding="utf-8", **settings):
+        path = os.path.join(self.tmp, "cards.csv")
+        with open(path, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"capability": "document.generate.flash-cards@1",
+                           "settings": settings, "inputs": {"cards": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}}) + "\n"
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True, text=True, encoding="utf-8")
+        reply = json.loads(done.stdout)
+        return reply["error"]["message"] if "error" in reply else reply["result"]["outputs"]["document"]
+
+    def test_quoted_separators_without_a_heading(self):
+        import flash_cards
+        for mark, inside in ((",", ";"), (";", ","), (",", "\t"), ("\t", ";")):
+            text = f'happy{mark}"glad{inside} content"\nsad{mark}"blue{inside} unhappy"\n'
+            self.assertEqual(flash_cards._cards(text, "auto"),
+                             [("happy", f"glad{inside} content"), ("sad", f"blue{inside} unhappy")])
+
+    def test_cards_fill_the_sheets(self):
+        text = "question,answer\n" + "".join(f"Question {n},Answer {n}\n" for n in range(11))
+        made = self.make(text)
+        # 90 by 55 mm: 2 by 5 on upright A4, 3 by 3 on lying A4.
+        self.assertEqual({key: made["props"][key] for key in ("cards", "sheets", "pages", "cards_on_a_sheet")},
+                         {"cards": 11, "sheets": 2, "pages": 4, "cards_on_a_sheet": 10})
+        with open(made["path"], "rb") as f:
+            body = f.read()
+        self.assertTrue(body.startswith(b"%PDF"))
+        with open(self.make(text)["path"], "rb") as f:
+            self.assertEqual(f.read(), body)
+
+    def test_every_answer_lies_behind_its_question(self):
+        import flash_cards
+        written = []
+
+        def keep(path):
+            with open(path, encoding="utf-8") as f:
+                written.append(f.read())
+            return b"%PDF"
+
+        cards = "".join(f"Q{n},A{n}\n" for n in range(1, 8))
+        for size, turn, sideways in (((90, 55), "long-edge", True), ((90, 55), "short-edge", False),
+                                     ((90, 60), "long-edge", False), ((90, 60), "short-edge", True)):      # the last two lie on their side
+            with mock.patch.object(flash_cards.typst, "compile", keep):
+                flash_cards.write(cards, {"card_width": size[0], "card_height": size[1], "turn": turn}, self.tmp, "", lambda _: "")
+            wide, high = map(float, re.search(r"page\(width: ([\d.]+)mm, height: ([\d.]+)mm", written[-1]).groups())
+            front, back = ({int(m[4]): (float(m[1]), float(m[2]), bool(m[3])) for m in re.finditer(
+                r'dx: ([\d.]+)mm, dy: ([\d.]+)mm, (rotate\(180deg, )?box\(.*?side\("(\d+)"', page)} for page in written[-1].split("#pagebreak()"))
+            self.assertEqual((len(front), len(back)), (7, 7))
+            for number, (x, y, _) in front.items():
+                # Turning the paper over mirrors it left to right, or top to bottom.
+                behind = (wide - x - size[0], y) if sideways else (x, high - y - size[1])
+                self.assertAlmostEqual(back[number][0], behind[0], 2)
+                self.assertAlmostEqual(back[number][1], behind[1], 2)
+                self.assertEqual(back[number][2], not sideways)
+
+    def test_lists_from_spreadsheets_and_other_programs(self):
+        import flash_cards
+        plain = [("Red, green; blue", "RGB"), ("One", "1")]
+        for text in ('"Red, green; blue",RGB\nOne,1\n', "Red, green; blue\tRGB\r\nOne\t1", 'Question;Answer\n"Red, green; blue";RGB;\n\nOne;1\n'):
+            self.assertEqual(flash_cards._cards(text, "auto"), plain)
+        self.assertEqual(flash_cards._cards("front,back\n1,2\n", "card"), [("front", "back"), ("1", "2")])
+        self.assertEqual(flash_cards._cards("Deutsch,English\nHund,dog\n", "headings"), [("Hund", "dog")])
+        self.assertEqual(self.make("Straße\tstreet\n", encoding="utf-16")["props"]["cards"], 1)
+
+    def test_marks_lines_and_other_scripts_are_printed(self):
+        made = self.make('"A ""quoted"" #name [x] \\ $1","*two*\nlines"\nGood morning,صبح بخیر\n早上好,' + "早" * 60 + "\n", numbers=False)
+        self.assertEqual(made["props"]["cards"], 3)
+
+    def test_right_to_left_words_take_all_letters_from_one_font(self):
+        import adapter
+        import flash_cards
+        written = []
+
+        def keep(path):
+            with open(path, encoding="utf-8") as f:
+                written.append(f.read())
+            return b"%PDF"
+
+        with mock.patch.object(flash_cards.typst, "compile", keep):
+            flash_cards.write("This is a book,یہ کتاب ہے\nThe word کتاب,book\n", {}, self.tmp, "", adapter._language)
+        fonts = ", ".join(f'"{name}"' for name in flash_cards.JOINED)
+        self.assertIn(f"set text(lang: lang, font: ({fonts})) if lang != none", written[0])
+        self.assertIn(f'#set text(font: ("Libertinus Serif", {fonts}))', written[0])
+        self.assertRegex(written[0], r'side\("1", \("یہ کتاب ہے", \), [^)]*\), "ur"')
+        self.assertRegex(written[0], r'side\("2", \("The word کتاب", \), [^)]*\), none')
+
+    def test_long_text_is_made_smaller_and_too_much_is_refused(self):
+        self.assertEqual(self.make("One," + "several words " * 30)["props"]["cards"], 1)
+        self.assertEqual(self.make("One,Donaudampfschifffahrtsgesellschaftskapitän\n", text_size=72)["props"]["cards"], 1)
+        self.assertIn("card 2 holds more words than fit", self.make("One,1\nTwo," + "several words " * 200))
+
+    def test_what_is_wrong_is_explained(self):
+        self.assertIn("no cards", self.make("question,answer\n"))
+        self.assertIn("no cards", self.make(""))
+        self.assertIn("row 2 has no back", self.make("a,b\nc\n"))
+        self.assertIn("row 2 has more than a front and a back", self.make("a,b\nParis, France,city\nc,d\n"))
+        self.assertIn("never closed", self.make('a,"b\n'))
+        self.assertIn("does not fit on this paper", self.make("a,b\n", card_width=280, card_height=280))
+
+
 class FillDesignTests(unittest.TestCase):
     """The pages are drawn and looked at. They are 200 x 100 pixels."""
 

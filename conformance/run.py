@@ -88,6 +88,7 @@ CAPABILITY_FIXTURES = {
     "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
     "document.convert.office-format": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.xlsx"),
     "document.generate.photo-calendar": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),
+    "document.generate.flash-cards": os.path.join(ROOT, "conformance", "fixtures", "data", "cards.csv"),
     "document.generate.crossword": os.path.join(ROOT, "conformance", "fixtures", "text", "crossword.txt"),
     "document.pdf.fill-form": os.path.join(ROOT, "conformance", "fixtures", "document", "form.pdf"),
     "document.pdf.mail-merge": os.path.join(ROOT, "conformance", "fixtures", "document", "form.pdf"),

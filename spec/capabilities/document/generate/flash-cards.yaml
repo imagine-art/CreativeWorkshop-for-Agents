@@ -1,0 +1,16 @@
+capability: document.generate.flash-cards
+version: 1.0.0
+summary: Make flash cards to print and cut out from a list of questions and answers, with each answer on the back of its question.
+inputs:
+  cards: { type: Document, primary: true, description: "CSV with the front and the back of one card in each row, such as Capital of Japan,Tokyo; tabs and semicolons work too" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF for printing on both sides, with cut lines on the fronts" }
+settings:
+  paper: { type: string, enum: [a4, a3, letter], default: a4 }
+  card_width: { type: number, minimum: 30, maximum: 280, default: 90, description: "in millimetres" }
+  card_height: { type: number, minimum: 20, maximum: 280, default: 55, description: "in millimetres" }
+  turn: { type: string, enum: [long-edge, short-edge], default: long-edge, description: "the edge your printer turns the paper over for the second side; it must match the print settings" }
+  text_size: { type: number, minimum: 8, maximum: 72, default: 20, description: "in points; text that does not fit its card is made smaller" }
+  first_row: { type: string, enum: [auto, card, headings], default: auto, description: "auto leaves out a first row of common headings, such as question and answer" }
+  numbers: { type: boolean, default: true, description: "print a small number on both sides, to match them and keep the order" }
+deterministic: true
