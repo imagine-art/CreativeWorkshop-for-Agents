@@ -60,6 +60,7 @@ image.convert.coloring-page: Turn a photo into a coloring page
 image.convert.paint-by-numbers: Turn a photo into a paint-by-numbers page
 image.convert.relief: Turn a photo into a 3D relief or lithophane
 image.enhance.low-light: Brighten a low-light photo
+image.restore.colorize: Colour a black-and-white photo
 image.filter.edge-detect: Detect image edges
 image.filter.vignette: Add a vignette
 image.format.convert: Convert image formats (PNG, JPEG, WebP, TIFF)

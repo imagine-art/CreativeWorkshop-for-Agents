@@ -1,0 +1,43 @@
+machine: ddcolor
+kind: provider
+implements: provider-protocol@1
+summary: DDColor adds natural colour to black-and-white photos on the CPU. A download of about 1.1 GB.
+
+upstream:
+  repo: https://github.com/piddnad/DDColor
+  version: 2adb63f, ddcolor_modelscope weights
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  source:
+    repo: https://github.com/piddnad/DDColor
+    ref: 2adb63f2656ac41cbdf7b894cddd94121a3faf13
+    paths:
+      - LICENSE
+      - ddcolor/model.py
+      - basicsr/archs/ddcolor_arch_utils/convnext.py
+      - basicsr/archs/ddcolor_arch_utils/position_encoding.py
+      - basicsr/archs/ddcolor_arch_utils/transformer_utils.py
+      - basicsr/archs/ddcolor_arch_utils/unet.py
+    entry: "ddcolor/model.py: DDColor"
+  files:
+    # the authors' default model, Apache-2.0
+    - path: model/ddcolor_modelscope.bin
+      url: https://huggingface.co/piddnad/ddcolor_modelscope/resolve/060f67494e31883a4b13cb27f889f3154847ada4/pytorch_model.bin
+      sha256: d81711971ec59200da26d5e8a1afae8dd3778d495ea8ad7a7dadc769f403f7e7
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.restore.colorize@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

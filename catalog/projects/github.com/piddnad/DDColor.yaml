@@ -1,0 +1,24 @@
+source: github.com/piddnad/DDColor
+name: DDColor
+discovered: '2026-12-29'
+via:
+- research:image-ai
+language: Python
+license: Apache-2.0
+weights_license: Apache-2.0 (piddnad/ddcolor_modelscope)
+forms:
+- library
+integration: library
+install: git clone
+activity:
+  stars: 1525
+  last_push: '2026-01-17'
+  latest_release: none
+  archived: false
+status: integrated
+selected_for:
+- image.restore.colorize
+notes: Colours black-and-white photos with ConvNeXt-L and a transformer that picks the colours.
+risks: "The authors' code was limited to non-commercial use until they changed it to Apache-2.0 on 2024-01-13. The copy
+  inside spandrel-extra-arches still carries the old note, so the provider takes the authors' own files instead.
+  The weights are a pickle file, opened with PyTorch's weights-only loader."

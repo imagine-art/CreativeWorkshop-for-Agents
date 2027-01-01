@@ -1,6 +1,6 @@
 capability: image.restore.lens-correction
 version: 1.0.0
-summary: Fix lens distortion in a photo, straightening lines that bulge outward (barrel, wide-angle) or bend inward (pincushion), and remove color fringing (chromatic aberration) along edges.
+summary: Fix lens distortion in a photo, straightening lines that bulge outward (barrel, wide-angle) or bend inward (pincushion), and remove color fringing (chromatic aberration, purple or green fringes) along edges.
 inputs:
   image: { type: Image, primary: true }
 outputs:

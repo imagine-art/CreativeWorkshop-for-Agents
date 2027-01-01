@@ -1,0 +1,10 @@
+capability: image.restore.colorize
+version: 1.0.0
+summary: Colorize a black and white photo (colourise). An AI model gives an old, gray or sepia picture natural colours.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  vividness: { type: number, minimum: 0, maximum: 2, default: 1, description: "how strong the added colours are: lower is more muted, like an old print, higher is richer, 0 stays black and white" }
+deterministic: true
