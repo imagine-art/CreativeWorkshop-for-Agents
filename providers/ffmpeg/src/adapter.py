@@ -3782,11 +3782,15 @@ def video_timeline_reverse(inp, s, out_dir):
                           "[s][u]concat=n=2:v=0:a=1[q]"]
             else:
                 graph.append("[2:a]asetpts=PTS-STARTPTS[q]")
+        # The pictures and the sound come from working files, so the title and other tags are taken from the original.
+        # Its chapters are not: they would no longer be in the right places.
+        args += ["-i", inp]
+        tags = ["-map_metadata", str(args.count("-i") - 1), "-map_chapters", "-1"]
         turn = out if times == 1 else os.path.join(folder, "turn.mkv")
         encode = _video_encode_args("mp4") if times == 1 else ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
                                                                 "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le"]
         _run([*args, "-filter_complex", ";".join(graph), "-map", "[p]", *(["-map", "[q]"] if sound else ["-an"]),
-              "-r", f"{fps:g}", *encode, turn, *(_picture_in_play(2) if sound and boomerang else [])], even_frame=False)
+              "-r", f"{fps:g}", *tags, *encode, turn, *(_picture_in_play(2) if sound and boomerang else [])], even_frame=False)
         if times > 1:
             _run(["-stream_loop", str(times - 1), "-i", turn, *_video_encode_args("mp4"), out], even_frame=False)
     return {"video": _video_out(out, "mp4")}
