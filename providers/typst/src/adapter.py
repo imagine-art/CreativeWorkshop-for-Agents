@@ -177,6 +177,8 @@ def crossword(inp, s, out_dir):
 
 
 def invoke(params):
+    if params["capability"].split("@")[0] == "document.generate.instant-prints":
+        return {"outputs": instant_prints(params)}
     if params["capability"].split("@")[0] == "document.generate.labels":
         return {"outputs": labels(params)}
     if params["capability"].split("@")[0] == "document.generate.photo-calendar":
@@ -200,6 +202,15 @@ def invoke(params):
 def describe(_params):
     return {"provider": PROVIDER, "upstream_version": getattr(typst, "__version__", "0.15.2"),
             "bindings": [f"{k}@1" for k in HANDLERS]}
+
+
+def instant_prints(params):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import instant_prints as prints
+    inputs = params["inputs"]
+    return prints.write(inputs["photos"]["path"], params.get("settings") or {}, params["output_dir"],
+                        (inputs.get("captions") or {}).get("path"), (inputs.get("font") or {}).get("path"),
+                        UNDATED, _language)
 
 
 METHODS = {"describe": describe, "invoke": invoke}

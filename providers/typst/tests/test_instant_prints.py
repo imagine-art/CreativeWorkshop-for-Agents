@@ -1,0 +1,486 @@
+"""Tests for instant prints. They measure the printed PDF in millimetres and read the pixels of the sheets."""
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+
+from PIL import Image, ImageCms, ImageDraw
+
+ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
+sys.path.insert(0, os.path.dirname(ADAPTER))
+import instant_prints  # noqa: E402
+
+RED, GREEN, BLUE, YELLOW = (220, 30, 30), (30, 170, 60), (30, 60, 220), (240, 200, 20)
+MM = 72 / 25.4
+DEFAULTS = {"film": "classic", "paper": "a4", "orientation": "auto", "frame_color": "white", "tone": "none",
+            "caption_text": "", "bleed_mm": 2, "cut_marks": True}
+PT = 25.4 / 72
+
+
+def pdf_objects(path):
+    """The objects of a PDF by number, each as its dictionary and its decoded stream (or None)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    found = {}
+    for m in re.finditer(rb"(?m)^(\d+) 0 obj\n", data):
+        start = m.end()
+        end = data.find(b"endobj", start)
+        stream = data.find(b"\nstream\n", start, end)
+        if stream < 0:
+            found[int(m.group(1))] = (data[start:end], None)
+            continue
+        head = data[start:stream]
+        length = int(re.search(rb"/Length (\d+)", head).group(1))
+        body = data[stream + 8:stream + 8 + length]
+        if b"/FlateDecode" in head:
+            body = zlib.decompress(body)
+        found[int(m.group(1))] = (head, body)
+    return found
+
+
+def pdf_pages(path):
+    """Each page of the PDF: its size in mm, the frame rectangles (x, y, w, h) in mm from the top left, the picture
+    rectangles, the cut marks as lines, and whether the pictures are in sRGB."""
+    objects = pdf_objects(path)
+    srgb = any(body and b"s\x00R\x00G\x00B" in body and b"acsp" in body for _, body in objects.values())
+    pages = []
+    for number in sorted(objects):
+        head = objects[number][0]
+        if not re.search(rb"/Type\s*/Page\b", head):
+            continue
+        box = [float(v) for v in re.search(rb"/MediaBox\s*\[([^\]]*)\]", head).group(1).split()]
+        width, height = (box[2] - box[0]) * PT, (box[3] - box[1]) * PT
+        content = objects[int(re.search(rb"/Contents (\d+) 0 R", head).group(1))][1].decode("latin1")
+        frames = []
+        for m in re.finditer(r"q 1 0 0 -1 ([\d.]+) ([\d.]+) cm/c\d+ cs [\d.]+ [\d.]+ [\d.]+ scn 0 0 m ([\d.]+) 0 l [\d.]+ ([\d.]+) l",
+                             content):
+            x, y, w, h = (float(v) for v in m.groups())
+            frames.append((x * PT, height - y * PT, w * PT, h * PT))   # the cm puts the top edge at y
+        pictures = []
+        for m in re.finditer(r"q ([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm/x\d+ Do", content):
+            w, h, x, y = (float(v) for v in m.groups())
+            pictures.append((x * PT, height - (y + h) * PT, w * PT, h * PT))
+        marks = []
+        for m in re.finditer(r"q 1 0 0 -1 ([\d.]+) ([\d.]+) cm/c\d+ CS [^\n]*? 0 0 m ([\d.]+) ([\d.]+) l\nS", content):
+            x, y, dx, dy = (float(v) * PT for v in m.groups())
+            marks.append((x, y, x + dx, y + dy))
+        order = lambda r: (round(r[1], 1), round(r[0], 1))
+        frames.sort(key=order)
+        pictures.sort(key=order)
+        pages.append({"size": (width, height), "frames": frames, "pictures": pictures, "marks": marks,
+                      "srgb": srgb})
+    return pages
+
+
+def quarters(width, height):
+    """A picture whose top left, top right, bottom left and bottom right quarters are red, green, blue and yellow."""
+    picture = Image.new("RGB", (max(width, 2), max(height, 2)))
+    draw = ImageDraw.Draw(picture)
+    w, h = picture.size
+    for (x, y), colour in zip(((0, 0), (1, 0), (0, 1), (1, 1)), (RED, GREEN, BLUE, YELLOW)):
+        draw.rectangle([x * w // 2, y * h // 2, (x + 1) * w // 2 - 1, (y + 1) * h // 2 - 1], fill=colour)
+    return picture.crop((0, 0, width, height)) if (width, height) != picture.size else picture
+
+
+def near(pixel, colour, slack=40):
+    return all(abs(a - b) <= slack for a, b in zip(pixel[:3], colour))
+
+
+class InstantPrintTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.photos = self.zip([("01.png", quarters(600, 600), {})])
+
+    def save(self, picture, name, **options):
+        path = os.path.join(self.tmp, name)
+        picture.save(path, **options)
+        return path
+
+    def zip(self, items, name=None):
+        path = os.path.join(tempfile.mkdtemp(dir=self.tmp), name or "photos.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            for filename, picture, options in items:
+                data = io.BytesIO()
+                picture.save(data, format=options.pop("format", "PNG"), **options)
+                archive.writestr(filename, data.getvalue())
+        return path
+
+    def run_tool(self, photos=None, captions=None, font=None, **settings):
+        """Both outputs through the protocol, as bin/cw calls it, or the error."""
+        inputs = {"photos": {"path": photos or self.photos}}
+        if captions:
+            inputs["captions"] = {"path": captions}
+        if font:
+            inputs["font"] = {"path": font}
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "document.generate.instant-prints@1", "settings": settings, "inputs": inputs,
+            "output_dir": tempfile.mkdtemp(dir=self.tmp)}}
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                              capture_output=True, text=True, encoding="utf-8")
+        reply = json.loads(done.stdout)
+        if "error" in reply:
+            return reply["error"]
+        return reply["result"]["outputs"]
+
+    def props(self, *args, **settings):
+        done = self.run_tool(*args, **settings)
+        self.assertIn("document", done, done)
+        return done["document"]["props"]
+
+    def drawn(self, done, dpi=144):
+        """The PDF pages as pictures, drawn by pdftoppm."""
+        if not shutil.which("pdftoppm"):
+            self.skipTest("pdftoppm is not installed")
+        folder = tempfile.mkdtemp(dir=self.tmp)
+        subprocess.run(["pdftoppm", "-r", str(dpi), "-png", done["document"]["path"], os.path.join(folder, "page")],
+                       check=True, capture_output=True)
+        return [Image.open(os.path.join(folder, name)).convert("RGB") for name in sorted(os.listdir(folder))]
+
+    def picture_pixels(self, done, dpi=144):
+        page = self.drawn(done, dpi)[0]
+        x, y, w, h = pdf_pages(done["document"]["path"])[0]["pictures"][0]
+        scale = dpi / 25.4
+        return page, [x * scale, y * scale, (x + w) * scale, (y + h) * scale]
+
+    # ---------------------------------------------------------------- sizes
+
+    def test_film_sizes_are_the_published_ones(self):
+        expected = {"classic": ((88.0, 107.0), (79.0, 79.0), 4.5, 23.5),
+                    "mini": ((54.0, 86.0), (46.0, 62.0), 4.0, 20.0),
+                    "wide": ((108.0, 86.0), (99.0, 62.0), 4.5, 19.5)}
+        for film, (outer, picture, side, bottom) in expected.items():
+            found = instant_prints.FILMS[film]
+            self.assertEqual((found["print"], found["picture"]), (outer, picture))
+            self.assertAlmostEqual(found["side"], side)
+            self.assertAlmostEqual(found["top"], side)
+            self.assertAlmostEqual(found["bottom"], bottom)
+            self.assertGreater(found["bottom"], found["top"] * 3)
+
+    def test_prints_and_pictures_have_their_exact_size_in_the_pdf(self):
+        for film, paper in (("classic", "a4"), ("mini", "a4"), ("wide", "letter"), ("classic", "letter")):
+            with self.subTest(film=film, paper=paper):
+                done = self.run_tool(film=film, paper=paper, frame_color="black")
+                self.assertIn("document", done, done)
+                page = pdf_pages(done["document"]["path"])[0]
+                props = done["document"]["props"]
+                self.assertAlmostEqual(page["size"][0], props["sheet_mm"][0], places=1)
+                self.assertAlmostEqual(page["size"][1], props["sheet_mm"][1], places=1)
+                bleed = props["bleed_mm"]
+                self.assertEqual(len(page["frames"]), 1)
+                fx, fy, fw, fh = page["frames"][0]
+                outer = instant_prints.FILMS[film]["print"]
+                self.assertAlmostEqual(fw, outer[0] + 2 * bleed, places=1)
+                self.assertAlmostEqual(fh, outer[1] + 2 * bleed, places=1)
+                px, py, pw, ph = page["pictures"][0]
+                window = instant_prints.FILMS[film]["picture"]
+                self.assertAlmostEqual(pw, window[0], places=1)
+                self.assertAlmostEqual(ph, window[1], places=1)
+                side = instant_prints.FILMS[film]["side"]
+                self.assertAlmostEqual(px - fx, side + bleed, places=1)
+                self.assertAlmostEqual(py - fy, side + bleed, places=1)
+                self.assertAlmostEqual((fy + fh) - (py + ph), instant_prints.FILMS[film]["bottom"] + bleed, places=1)
+
+    def test_sheets_are_a4_or_letter_and_turned_only_when_more_fit(self):
+        counts = {}
+        for film in ("classic", "mini", "wide"):
+            for paper in ("a4", "letter"):
+                props = self.props(film=film, paper=paper)
+                counts[film, paper] = (props["prints_per_page"], props["orientation"], props["sheet_mm"])
+        self.assertEqual(counts["classic", "a4"][:2], (4, "portrait"))
+        self.assertEqual(counts["classic", "letter"][:2], (4, "portrait"))
+        self.assertEqual(counts["mini", "a4"][0], 8)
+        self.assertEqual(counts["wide", "a4"][:2], (4, "landscape"))
+        self.assertEqual(counts["wide", "a4"][2], [297.0, 210.0])
+        self.assertEqual(counts["wide", "letter"][2], [279.4, 215.9])
+        upright = self.props(film="wide", paper="a4", orientation="portrait")
+        self.assertEqual((upright["orientation"], upright["prints_per_page"]), ("portrait", 2))
+        mini_letter = self.props(film="mini", paper="letter", orientation="portrait")
+        self.assertEqual(mini_letter["prints_per_page"], 6)
+
+    def test_more_photos_than_fit_go_on_more_pages(self):
+        photos = self.zip([(f"{n:02d}.png", Image.new("RGB", (300, 300), (n * 20, 80, 160)), {}) for n in range(1, 10)])
+        done = self.run_tool(photos)
+        props = done["document"]["props"]
+        self.assertEqual((props["photos"], props["prints_per_page"], props["pages"]), (9, 4, 3))
+        self.assertEqual(done["preview"]["props"]["pages"], 3)
+        preview = Image.open(done["preview"]["path"])
+        self.assertGreater(preview.height, preview.width * 3)
+        pages = pdf_pages(done["document"]["path"])
+        self.assertEqual(len(pages), 3)
+        self.assertEqual([len(p["pictures"]) for p in pages], [4, 4, 1])
+        # one print: four cut edges, each marked on two sides of the sheet
+        self.assertEqual(len(pages[2]["marks"]), 8)
+
+    def test_cut_marks_sit_in_the_margin_in_line_with_the_cut_edges(self):
+        done = self.run_tool(frame_color="black")
+        page = pdf_pages(done["document"]["path"])[0]
+        fx, fy, fw, fh = page["frames"][0]
+        marks = page["marks"]
+        self.assertEqual(len(marks), 8)
+        trim_left = fx + 2
+        vertical = [m for m in marks if abs(m[0] - m[2]) < 0.01]
+        self.assertEqual(len(vertical), 4)
+        self.assertTrue(any(abs(m[0] - trim_left) < 0.05 for m in vertical))
+        for m in marks:
+            self.assertGreaterEqual(min(m[0], m[1], m[2], m[3]), 4 - 0.05)
+            # marks stay outside the bleed
+            self.assertTrue(max(m[0], m[2]) <= fx + 0.01 or min(m[0], m[2]) >= fx + fw - 0.01
+                            or max(m[1], m[3]) <= fy + 0.01 or min(m[1], m[3]) >= fy + fh - 0.01, m)
+        none = self.run_tool(frame_color="black", cut_marks=False)
+        self.assertEqual(pdf_pages(none["document"]["path"])[0]["marks"], [])
+        no_bleed = self.run_tool(frame_color="black", bleed_mm=0)
+        frame = pdf_pages(no_bleed["document"]["path"])[0]["frames"][0]
+        self.assertAlmostEqual(frame[2], 88.0, places=1)
+
+    # ---------------------------------------------------------------- defaults and settings
+
+    def test_no_settings_and_every_default_make_the_same_prints(self):
+        first, second = self.run_tool(), self.run_tool(**DEFAULTS)
+        for port in ("document", "preview"):
+            with open(first[port]["path"], "rb") as a, open(second[port]["path"], "rb") as b:
+                body = a.read()
+                self.assertEqual(body, b.read())
+            with open(self.run_tool()[port]["path"], "rb") as again:
+                self.assertEqual(again.read(), body)
+        self.assertEqual(first["document"]["props"], second["document"]["props"])
+        self.assertTrue(first["document"]["props"]["bytes"] > 1000)
+        self.assertEqual(sorted(first), ["document", "preview"])
+
+    def test_every_choice_changes_the_prints(self):
+        base = self.run_tool()["preview"]
+        with open(base["path"], "rb") as f:
+            seen = {f.read()}
+        for change in ({"tone": "instant"}, {"tone": "warm"}, {"tone": "mono"}, {"frame_color": "cream"},
+                       {"frame_color": "black"}, {"film": "mini"}, {"film": "wide"}, {"caption_text": "Hello"}):
+            with open(self.run_tool(**change)["preview"]["path"], "rb") as f:
+                data = f.read()
+            self.assertNotIn(data, seen, change)
+            seen.add(data)
+
+    def test_wrong_inputs_and_settings_stop_with_a_message(self):
+        broken = os.path.join(self.tmp, "broken.zip")
+        with zipfile.ZipFile(broken, "w") as archive:
+            archive.writestr("a.jpg", b"not a picture")
+        empty = os.path.join(self.tmp, "empty.zip")
+        with zipfile.ZipFile(empty, "w") as archive:
+            archive.writestr("notes.txt", "nothing")
+        text = os.path.join(self.tmp, "text.txt")
+        with open(text, "w") as f:
+            f.write("hello")
+        for call, words in (
+                (dict(film="square"), "film must be one of classic, mini, wide"),
+                (dict(paper="a3"), "paper must be one of a4, letter"),
+                (dict(orientation="sideways"), "orientation must be one of auto, portrait, landscape"),
+                (dict(tone="sepia"), "tone must be one of none, instant, warm, mono"),
+                (dict(frame_color="orange!"), "frame_color must be one of"),
+                (dict(bleed_mm=6), "bleed_mm must be a number from 0 to 5"),
+                (dict(bleed_mm=True), "bleed_mm must be a number"),
+                (dict(cut_marks="yes"), "cut_marks must be true or false"),
+                                (dict(caption_text="a|b"), "2 captions for 1 photos"),
+                (dict(photos=broken), "broken.zip cannot be read".replace("broken.zip", "a.jpg")),
+                (dict(photos=empty), "the ZIP holds no photos"),
+                (dict(photos=text), "neither a ZIP of photos nor a picture")):
+            with self.subTest(call):
+                photos = call.pop("photos", None)
+                error = self.run_tool(photos, **call)
+                self.assertEqual(error["data"]["code"], "provider.failed")
+                self.assertIn(words, error["message"])
+
+    # ---------------------------------------------------------------- photos
+
+
+    def test_photos_are_cropped_to_the_middle_and_reach_the_window_corners(self):
+        wide = self.zip([("pano.png", quarters(1200, 300), {})])
+        done = self.run_tool(wide, film="mini")
+        page, (x0, y0, x1, y1) = self.picture_pixels(done)
+        w, h = x1 - x0, y1 - y0
+        # a very wide picture loses its sides: the middle keeps all four quarters? No: quarters are left/right halves,
+        # so the centre crop of a wide picture keeps the inner part of each half, top and bottom.
+        for (a, b), colour in (((0.02, 0.02), RED), ((0.98, 0.02), GREEN), ((0.02, 0.98), BLUE), ((0.98, 0.98), YELLOW)):
+            pixel = page.getpixel((int(x0 + a * w), int(y0 + b * h)))
+            self.assertTrue(near(pixel, colour), (a, b, pixel))
+        tall = self.zip([("tall.png", quarters(300, 1200), {})])
+        page, (x0, y0, x1, y1) = self.picture_pixels(self.run_tool(tall, film="wide"))
+        w, h = x1 - x0, y1 - y0
+        for (a, b), colour in (((0.02, 0.02), RED), ((0.98, 0.02), GREEN), ((0.02, 0.98), BLUE), ((0.98, 0.98), YELLOW)):
+            pixel = page.getpixel((int(x0 + a * w), int(y0 + b * h)))
+            self.assertTrue(near(pixel, colour), (a, b, pixel))
+
+    def test_tiny_and_huge_photos(self):
+        one = self.zip([("one.png", Image.new("RGB", (1, 1), RED), {})])
+        props = self.props(one)
+        self.assertEqual(props["photos"], 1)
+        self.assertIn("may look soft", props["warnings"][0])
+        page, (x0, y0, x1, y1) = self.picture_pixels(self.run_tool(one))
+        self.assertTrue(near(page.getpixel((int((x0 + x1) / 2), int((y0 + y1) / 2))), RED))
+        tiny = self.zip([("tiny.png", quarters(3, 2), {})])
+        self.assertEqual(self.props(tiny)["photos"], 1)
+        huge = self.zip([("huge.png", Image.new("RGB", (12000, 9000), BLUE), {})])
+        props = self.props(huge)
+        self.assertEqual((props["photo_dpi"], props["warnings"]), ({"huge.png": 300}, []))
+
+    def test_transparent_parts_show_the_frame_and_translucent_parts_stay_visible(self):
+        clear = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+        ImageDraw.Draw(clear).rectangle([200, 0, 399, 399], fill=RED + (255,))
+        done = self.run_tool(self.zip([("clear.png", clear, {})]), frame_color="blue")
+        page, (x0, y0, x1, y1) = self.picture_pixels(done)
+        w, h = x1 - x0, y1 - y0
+        frame = instant_prints._rgb(instant_prints.FRAME_COLOURS["blue"])
+        self.assertTrue(near(page.getpixel((int(x0 + 0.25 * w), int(y0 + 0.5 * h))), frame, 6))
+        self.assertTrue(near(page.getpixel((int(x0 + 0.75 * w), int(y0 + 0.5 * h))), RED))
+        half = Image.new("RGBA", (400, 400), RED + (102,))
+        ImageDraw.Draw(half).rectangle([200, 0, 399, 399], fill=BLUE + (102,))
+        done = self.run_tool(self.zip([("half.png", half, {})]), frame_color="white")
+        page, (x0, y0, x1, y1) = self.picture_pixels(done)
+        w, h = x1 - x0, y1 - y0
+        left = page.getpixel((int(x0 + 0.25 * w), int(y0 + 0.5 * h)))
+        right = page.getpixel((int(x0 + 0.75 * w), int(y0 + 0.5 * h)))
+        self.assertNotEqual(left, (0, 0, 0))
+        self.assertGreater(sum(abs(a - b) for a, b in zip(left, right)), 60)
+        self.assertGreater(min(left), 80)            # blended with the white frame, not darkened to the colour itself
+
+    def test_deep_grey_cmyk_and_turned_photos(self):
+        deep = self.zip([("deep.png", Image.new("I;16", (300, 300), 32768), {})])
+        page, (x0, y0, x1, y1) = self.picture_pixels(self.run_tool(deep))
+        self.assertTrue(near(page.getpixel((int((x0 + x1) / 2), int((y0 + y1) / 2))), (128, 128, 128), 6))
+        grey = self.zip([("grey.png", Image.new("L", (300, 300), 90), {})])
+        page, (x0, y0, x1, y1) = self.picture_pixels(self.run_tool(grey))
+        pixel = page.getpixel((int((x0 + x1) / 2), int((y0 + y1) / 2)))
+        self.assertTrue(near(pixel, (90, 90, 90), 4) and pixel[0] == pixel[2], pixel)
+        cmyk = self.zip([("cmyk.jpg", Image.new("CMYK", (300, 300), (0, 255, 255, 0)), {"format": "JPEG"})])
+        page, (x0, y0, x1, y1) = self.picture_pixels(self.run_tool(cmyk))
+        self.assertTrue(near(page.getpixel((int((x0 + x1) / 2), int((y0 + y1) / 2))), (255, 0, 0), 60))
+        stored = quarters(300, 400).transpose(Image.Transpose.ROTATE_90)
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        turned = self.zip([("turned.jpg", stored, {"exif": exif.tobytes(), "quality": 95, "format": "JPEG"})])
+        page, (x0, y0, x1, y1) = self.picture_pixels(self.run_tool(turned))
+        w, h = x1 - x0, y1 - y0
+        for (a, b), colour in zip(((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)), (RED, GREEN, BLUE, YELLOW)):
+            self.assertTrue(near(page.getpixel((int(x0 + a * w), int(y0 + b * h))), colour), (a, b))
+
+    def test_mono_tone_uses_luma(self):
+        half = Image.new("RGB", (400, 400), BLUE)
+        ImageDraw.Draw(half).rectangle([200, 0, 399, 399], fill=(255, 255, 255))
+        done = self.run_tool(self.zip([("half.png", half, {})]), tone="mono")
+        page, (x0, y0, x1, y1) = self.picture_pixels(done)
+        w, h = x1 - x0, y1 - y0
+        blue = page.getpixel((int(x0 + 0.25 * w), int(y0 + 0.5 * h)))
+        white = page.getpixel((int(x0 + 0.75 * w), int(y0 + 0.5 * h)))
+        self.assertLessEqual(abs(blue[0] - blue[2]), 2)
+        self.assertGreater(white[0] - blue[0], 100)
+
+    def test_photos_carry_the_srgb_profile(self):
+        adobe = None
+        done = self.run_tool()
+        with Image.open(done["preview"]["path"]) as preview:
+            profile = preview.info.get("icc_profile")
+        self.assertTrue(profile)
+        self.assertIn("sRGB", ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(profile))))
+        self.assertTrue(pdf_pages(done["document"]["path"])[0]["srgb"])
+        warnings = []
+        folder = tempfile.mkdtemp(dir=self.tmp)
+        bad = self.save(Image.new("RGB", (300, 300), RED), "bad.jpg", icc_profile=b"not a profile")
+        instant_prints.prepare(bad, "bad.jpg", instant_prints.FILMS["classic"], instant_prints.settings({}), folder, 0,
+                               warnings)
+        self.assertEqual(sum("colour profile" in w for w in warnings), 1, warnings)
+        del adobe
+
+    def test_preview_mpo_is_printed_and_animations_and_stereo_views_are_refused(self):
+        primary = quarters(300, 400)
+        preview = self.zip([("phone.jpg", primary, {"format": "MPO", "save_all": True,
+                                                    "append_images": [Image.new("RGB", (160, 120), BLUE)]})])
+        props = self.props(preview)
+        self.assertTrue(any("previews" in w for w in props["warnings"]), props["warnings"])
+        page, (x0, y0, x1, y1) = self.picture_pixels(self.run_tool(preview))
+        w, h = x1 - x0, y1 - y0
+        self.assertTrue(near(page.getpixel((int(x0 + 0.25 * w), int(y0 + 0.25 * h))), RED))
+        stereo = self.zip([("stereo.mpo", primary, {"format": "MPO", "save_all": True,
+                                                    "append_images": [Image.new("RGB", (300, 400), BLUE)]})])
+        error = self.run_tool(stereo)
+        self.assertIn("several pictures with 2 frames", error["message"])
+        for fmt, ext in (("GIF", "gif"), ("WEBP", "webp"), ("PNG", "png"), ("TIFF", "tiff")):
+            with self.subTest(format=fmt):
+                moving = self.zip([(f"moving.{ext}", primary, {"format": fmt, "save_all": True,
+                                                               "append_images": [Image.new("RGB", primary.size, BLUE)]})])
+                error = self.run_tool(moving)
+                self.assertEqual(error["data"]["code"], "provider.failed")
+                self.assertIn("2 frames", error["message"])
+                self.assertIn(f"moving.{ext}", error["message"])
+
+    def test_one_photo_on_its_own_and_the_order_of_names(self):
+        single = self.save(quarters(300, 300), "single.png")
+        self.assertEqual(self.props(single)["photos"], 1)
+        photos = self.zip([("10.png", Image.new("RGB", (300, 300), RED), {}),
+                           ("2.png", Image.new("RGB", (300, 300), BLUE), {}),
+                           ("notes.txt", Image.new("RGB", (10, 10)), {})])
+        props = self.props(photos)
+        self.assertEqual(list(props["photo_dpi"]), ["2.png", "10.png"])
+
+    # ---------------------------------------------------------------- captions
+
+    def text(self, done):
+        if not shutil.which("pdftotext"):
+            self.skipTest("pdftotext is not installed")
+        return subprocess.run(["pdftotext", "-layout", done["document"]["path"], "-"], check=True,
+                              capture_output=True, text=True, encoding="utf-8").stdout
+
+    def test_captions_are_printed_as_written_with_their_punctuation(self):
+        photos = self.zip([(f"{n}.png", quarters(300, 300), {}) for n in (1, 2, 3)])
+        done = self.run_tool(photos, caption_text="A kettle.|#1 @mum|Hello, world!")
+        texts = self.text(done)
+        for caption in ("A kettle.", "#1 @mum", "Hello, world!"):
+            self.assertIn(caption, texts)
+        self.assertNotIn(".,", texts)
+        file = os.path.join(self.tmp, "captions.txt")
+        with open(file, "w", encoding="utf-8") as f:
+            f.write("A kettle.\n\nHello, world!\n")
+        texts = self.text(self.run_tool(photos, captions=file))
+        self.assertIn("A kettle.", texts)
+        self.assertIn("Hello, world!", texts)
+
+    def test_captions_csv_can_name_the_photos(self):
+        photos = self.zip([("b.png", quarters(300, 300), {}), ("a.png", quarters(300, 300), {})])
+        file = os.path.join(self.tmp, "captions.csv")
+        with open(file, "w", encoding="utf-8") as f:
+            f.write("photo,caption\nb.png,Bee\na.png,Ay\n")
+        done = self.run_tool(photos, captions=file)
+        texts = self.text(done)
+        self.assertIn("Ay", texts)
+        self.assertLess(texts.index("Ay"), texts.index("Bee"))     # a.png comes before b.png, so Ay is on the left
+        both = self.run_tool(photos, captions=file, caption_text="x")
+        self.assertIn("both", both["message"])
+        with open(file, "w", encoding="utf-8") as f:
+            f.write("photo,caption\nzz.png,Bee\n")
+        self.assertIn("not a photo", self.run_tool(photos, captions=file)["message"])
+
+    def test_long_unicode_and_right_to_left_captions(self):
+        photos = self.zip([(f"{n}.png", quarters(300, 300), {}) for n in (1, 2, 3, 4)])
+        done = self.run_tool(photos, film="mini", caption_text="تولدت مبارک|Grüße aus Köln, 東京|A caption that is long "
+                             "enough to need two lines on a mini print|ok")
+        self.assertIn("document", done, done)
+        spans = self.text(done)
+        texts = spans
+        self.assertIn("Grüße aus Köln", " ".join(texts.split()))
+        self.assertTrue(any("\u0600" <= c <= "\u06ff" for c in texts), texts)
+        self.assertIn("A caption that is long enough", " ".join(texts.split()))
+        too_long = self.run_tool(photos, film="mini", caption_text="|".join(["word " * 80] * 1))
+        self.assertIn("does not fit", too_long["message"])
+        self.assertIn("1.png", too_long["message"])
+
+    def test_nothing_is_left_behind_but_the_two_outputs(self):
+        done = self.run_tool(caption_text="Hi")
+        self.assertEqual(sorted(os.listdir(os.path.dirname(done["document"]["path"]))),
+                         ["instant-prints-preview.png", "instant-prints.pdf"])
+
+
+if __name__ == "__main__":
+    unittest.main()
