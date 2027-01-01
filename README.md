@@ -122,6 +122,26 @@ The [tool catalog](https://imagine-art.github.io/CreativeWorkshop-for-Agents/) a
 [turn a video into a GIF](https://imagine-art.github.io/CreativeWorkshop-for-Agents/jobs/convert-video-to-gif.html)
 and [convert a PDF to Word](https://imagine-art.github.io/CreativeWorkshop-for-Agents/jobs/convert-pdf-to-word.html).
 
+### Run on a whole folder
+
+Give several files and a folder for the results. With `--keep-going`, a damaged or unsupported file
+is reported at the end and the others are still saved. The exit code is 1 if any file failed.
+
+```bash
+bin/cw run image.adjust.invert photos/*.png -o out/ --keep-going
+```
+
+### Free up space
+
+CreativeWorkshop keeps a copy of each input and result under `.cw/`, so that repeated steps are instant.
+Nothing is removed on its own. These commands leave installed tools, downloads and your own files alone.
+
+```bash
+bin/cw cache                          # how much is kept
+bin/cw cache clear --older-than 30    # remove what has not been used for 30 days
+bin/cw cache clear                    # remove all of it
+```
+
 ### Find and preview a recipe
 
 In the terminal, use `search` to find a tool by task, `describe` to check its settings

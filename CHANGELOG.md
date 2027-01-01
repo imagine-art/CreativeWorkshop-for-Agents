@@ -18,6 +18,8 @@
 - Cropping an SVG to its content no longer counts what a `<switch>` leaves out, such as the placeholder that Illustrator puts in the corner.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.
 - Splitting a recording at its pauses keeps 24-bit, 32-bit and floating-point sound. Every take became 16-bit before.
+- `cw cache` shows how much is kept from past runs, and `cw cache clear [--older-than days]` removes it. It refuses while a run is using the files.
+- `cw run --keep-going` (and `keep_going` over MCP) saves the files of a batch that work and lists the ones that fail. Errors now name your file instead of a copy in the store.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Changing the speed or pitch of a short sound keeps all of it, at the right length. The result could be empty, silent or cut short before.
 - Adding a title, author, copyright or description to a sound file keeps its other tags. A WAV or AIFF went on showing the old author in many programs, and its album, date and other tags were no longer read. In FLAC, Ogg and Opus files, accented letters from an older program were lost.

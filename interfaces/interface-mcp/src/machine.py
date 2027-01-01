@@ -63,11 +63,14 @@ TOOLS = [
      "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}},
     {"name": "run", "title": "Run a utility or recipe",
      "description": "Run a block or a recipe file on one or more files. Results are written to output_dir "
-                    "(inside the workspace) and their paths are returned. Repeated runs create numbered files.",
+                    "(inside the workspace) and their paths are returned. Repeated runs create numbered files. "
+                    "With keep_going, files that fail are listed in `failed` and the others are still made.",
      "inputSchema": _obj({
          "target": _TARGET, "files": _FILES, "settings": _SETTINGS, "explain": _EXPLAIN,
          "output_dir": {"type": "string", "default": "cw-out",
-                        "description": "Folder for the results, relative to the workspace. Must stay inside it."}},
+                        "description": "Folder for the results, relative to the workspace. Must stay inside it."},
+         "keep_going": {"type": "boolean", "default": False,
+                        "description": "With several files, carry on when one fails."}},
          ["target", "files"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}},
     {"name": "inspect", "title": "Inspect a file",
@@ -84,8 +87,8 @@ class ToolError(Exception):
 
 
 class MCP:
-    def __init__(self, pipeline, registry, runtime, workspace=None):
-        self.pipeline, self.registry, self.runtime = pipeline, registry, runtime
+    def __init__(self, pipeline, registry, runtime, workspace=None, store=None):
+        self.pipeline, self.registry, self.runtime, self.store = pipeline, registry, runtime, store
         self.workspace = os.path.realpath(os.path.expanduser(workspace or os.environ.get("CW_WORKSPACE") or os.getcwd()))
         self.handlers = {"search": self.search, "describe": self.describe, "plan": self.plan,
                          "run": self.run, "inspect": self.inspect}
@@ -162,7 +165,9 @@ class MCP:
         created = []
         try:
             _check(args, next(t for t in TOOLS if t["name"] == name)["inputSchema"])
-            with contextlib.redirect_stdout(sys.stderr):
+            # Held until results are read back, so that `cw cache clear` cannot take them in between.
+            hold = self.store.running() if self.store and name in ("run", "inspect") else contextlib.nullcontext()
+            with contextlib.redirect_stdout(sys.stderr), hold:
                 data = self.handlers[name](**args, _created=created) if name == "run" else self.handlers[name](**args)
             return _tool_result(data)
         except Exception as exc:
@@ -230,10 +235,23 @@ class MCP:
         plan["will_run"] = sum(not s["cached"] for s in plan["steps"])
         return plan
 
-    def run(self, target, files, settings=None, explain=False, output_dir="cw-out", _created=None):
-        target, files = self._target(target), self._files(files)
+    def run(self, target, files, settings=None, explain=False, output_dir="cw-out", keep_going=False, _created=None):
+        target = self._target(target)
+        # With keep_going a missing file is one failure among the others, so the pipeline reports it.
+        files = [self._resolve(f) for f in files] if keep_going else self._files(files)
         out_dir = self._inside_workspace(output_dir)
-        results = self.pipeline.run(target, files, settings or None, None, {"workspace": self.workspace})
+        failed = []
+
+        def on_error(source, error):
+            failed.append({"input": source, **error})
+
+        results = self.pipeline.run(target, files, settings or None, None, {"workspace": self.workspace},
+                                    **({"on_error": on_error} if keep_going else {}))
+        if failed and not results:      # nothing was made, so this is an error like any other
+            first = failed[0]
+            error = ToolError(first["code"], first["message"], first.get("fix", ""), first.get("where", ""))
+            error.error["failed"] = failed      # every file, so a client does not retry to find the next one
+            raise error
         outputs = []
         for result in results:
             several, made = len(result["outputs"]) > 1, {}
@@ -256,7 +274,7 @@ class MCP:
             if warnings := result.get("warnings", []):
                 item["warnings"] = warnings
             outputs.append(item)
-        return {"target": target, "results": outputs,
+        return {"target": target, "results": outputs, **({"failed": failed} if failed else {}),
                 "steps_run": sum(len(r["steps"]) for r in outputs),
                 "steps_cached": sum(s["cached"] for r in outputs for s in r["steps"])}
 
@@ -398,7 +416,8 @@ def _primary(ports):
 def _tool_result(data, is_error=False):
     if is_error:
         text = f"{data['code']}: {data['message']}" + (f"\nwhere: {data['where']}" if data.get("where") else "") \
-            + (f"\nfix: {data['fix']}" if data.get("fix") else "")
+            + (f"\nfix: {data['fix']}" if data.get("fix") else "") \
+            + "".join(f"\nfailed: {f['input']}: {f['code']}: {f['message']}" for f in data.get("failed", []))
     else:
         text = json.dumps(data, indent=2, ensure_ascii=False, default=str)
     return {"content": [{"type": "text", "text": text}], "structuredContent": json.loads(json.dumps(data, default=str)),
@@ -447,4 +466,4 @@ def _example(rule):
 
 
 def create(config, deps):
-    return MCP(deps["pipeline"], deps["registry"], deps["runtime"])
+    return MCP(deps["pipeline"], deps["registry"], deps["runtime"], store=deps["store"])

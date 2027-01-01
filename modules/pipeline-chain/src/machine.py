@@ -72,6 +72,10 @@ class Pipeline:
         return self._link(recipe, constraints)[0]
 
     def plan(self, target, files, settings=None, constraints=None):
+        with self.store.running():       # planning stores the inputs to find cached steps
+            return self._plan(target, files, settings, constraints)
+
+    def _plan(self, target, files, settings, constraints):
         recipe, steps, outputs, refs, _ = self._prepare(target, files, settings, constraints)
         kinds = {ref["type"] for ref in refs}
         in_type = kinds.pop() if len(kinds) == 1 else "Any"
@@ -91,37 +95,69 @@ class Pipeline:
                 "outputs": {name: types[_origin(wire)] for name, wire in outputs.items()},
                 "files": len(refs), "steps": planned}
 
-    def run(self, target, files, settings=None, on_step=None, constraints=None):
-        _, steps, outputs, refs, warnings = self._prepare(target, files, settings, constraints)
+    def run(self, target, files, settings=None, on_step=None, constraints=None, on_error=None):
+        """Run every file through the recipe.
+
+        The first file that fails stops the run, unless `on_error` is given: then it is told
+        (file, error) for each file that fails, and the other files are still made.
+        """
+        with self.store.running():
+            return self._run_all(target, files, settings, on_step, constraints, on_error)
+
+    def _run_all(self, target, files, settings, on_step, constraints, on_error):
+        # With on_error, each file is read when its turn comes, so a bad one costs only itself.
+        _, steps, outputs, refs, warnings = self._prepare(target, files, settings, constraints,
+                                                          read_inputs=on_error is None)
+        recipe = self.load(target, settings) if on_error else None
         results = []
         try:
-            for source, ref, notes in zip(files, refs, warnings):
-                made, trail = {"input": ref}, []
-                for index, step in enumerate(steps):
-                    inputs = _gather(step, made)
-                    done = self.executor.execute(_for_source(step, source), inputs)
-                    made[index] = done["outputs"]
-                    record = _public(step, inputs[step["in_port"]]["type"])
-                    record.update(index=index + 1, cached=done["cached"], seconds=done["seconds"],
-                                  provider=done["provider"], upstream_version=done["upstream_version"],
-                                  output=done["outputs"][step["out_port"]])
-                    warnings = []
-                    for output in done["outputs"].values():
-                        props = output.get("props")
-                        messages = props.get("warnings") if isinstance(props, dict) else None
-                        if isinstance(messages, list):
-                            warnings.extend(message for message in messages if isinstance(message, str))
-                    if warnings:
-                        record["warnings"] = warnings
-                    trail.append(record)
-                    if on_step:
-                        on_step(source, record)
-                named = {name: _read(wire, made) for name, wire in outputs.items()}
-                results.append({"input": source, "output": next(iter(named.values())), "outputs": named, "steps": trail,
-                                "warnings": notes})
+            for number, source in enumerate(files):
+                ref = None
+                try:
+                    if on_error:
+                        (ref,), (notes,) = self._inputs(recipe, [source])
+                    else:
+                        ref, notes = refs[number], warnings[number]
+                    results.append(self._run_one(source, ref, notes, steps, outputs, on_step))
+                except (RuntimeError, OSError) as exc:
+                    error = getattr(exc, "error", None)
+                    if error is None:
+                        if on_error is None:
+                            raise
+                        error = {"code": "input.unreadable", "message": str(exc), "where": "",
+                                 "fix": "check that the file can be read"}
+                    _name_the_file(error, source, ref, len(files))
+                    if on_error is None:
+                        raise
+                    on_error(source, error)
         finally:
             self.executor.close()
         return results
+
+    def _run_one(self, source, ref, notes, steps, outputs, on_step):
+        made, trail = {"input": ref}, []
+        for index, step in enumerate(steps):
+            inputs = _gather(step, made)
+            done = self.executor.execute(_for_source(step, source), inputs)
+            made[index] = done["outputs"]
+            record = _public(step, inputs[step["in_port"]]["type"])
+            record.update(index=index + 1, cached=done["cached"], seconds=done["seconds"],
+                          provider=done["provider"], upstream_version=done["upstream_version"],
+                          output=done["outputs"][step["out_port"]])
+            warnings = []
+            for output in done["outputs"].values():
+                props = output.get("props")
+                messages = props.get("warnings") if isinstance(props, dict) else None
+                if isinstance(messages, list):
+                    warnings.extend(message for message in messages if isinstance(message, str))
+            if warnings:
+                record["warnings"] = warnings
+            trail.append(record)
+            if on_step:
+                on_step(source, record)
+        named = {name: _read(wire, made) for name, wire in outputs.items()}
+        return {"input": source, "output": next(iter(named.values())), "outputs": named, "steps": trail,
+                "warnings": notes}
 
     # ------------------------------------------------------------ linking
 
@@ -242,10 +278,13 @@ class Pipeline:
 
     # ------------------------------------------------------------ helpers
 
-    def _prepare(self, target, files, settings, constraints):
+    def _prepare(self, target, files, settings, constraints, read_inputs=True):
         recipe = self.load(target, settings)
         steps, outputs = self._link(recipe, constraints)
-        refs, warnings = self._inputs(recipe, files)
+        if read_inputs or not files:       # with no files at all, _inputs says what is missing
+            refs, warnings = self._inputs(recipe, files)
+        else:
+            refs, warnings = [], []
         workspace = (constraints or {}).get("workspace", "")
 
         def locate(path):
@@ -622,6 +661,16 @@ def _css_needs_files(css):
 
 def _title(path):
     return os.path.splitext(os.path.basename(path))[0]
+
+
+def _name_the_file(error, source, ref, count):
+    """Say which of the person's files failed. Tools only know the copy in the store."""
+    name = os.path.basename(source)
+    if ref:
+        message = str(error.get("message", ""))
+        error["message"] = message.replace(ref["path"], name).replace(os.path.basename(ref["path"]), name)
+    if count > 1:
+        error["where"] = f"{name} › {error['where']}" if error.get("where") else name
 
 
 def _for_source(step, source):
