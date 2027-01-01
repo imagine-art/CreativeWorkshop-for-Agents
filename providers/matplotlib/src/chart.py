@@ -80,15 +80,21 @@ class Ticks(ticker.Formatter):
 class Chart:
     def __init__(self, table, settings, font=None):
         self.table, self.unit = table, str(settings.get("unit", "") or table.unit).strip()
-        self.theme = THEMES[settings.get("theme", "light")]
-        self.width, self.height = int(settings.get("width", 960)), int(settings.get("height", 540))
+        self._look(settings)
         self.stack = settings.get("stack", "none")
         self.values = settings.get("values", "auto")
         self.highlight = str(settings.get("highlight", "")).strip()
         self.names, self.series = list(table.series), [np.array([np.nan if v is None else v for v in s], float) for s in table.series.values()]
-        self.size = 9 + min(self.width, self.height) / 100          # letters grow with the picture
         self.kind = self._kind(settings.get("type", "auto"))
         self.colours = self._colours(str(settings.get("colors", "")))
+        self._canvas(font)
+
+    def _look(self, settings):
+        self.theme = THEMES[settings.get("theme", "light")]
+        self.width, self.height = int(settings.get("width", 960)), int(settings.get("height", 540))
+        self.size = 9 + min(self.width, self.height) / 100          # letters grow with the picture
+
+    def _canvas(self, font):
         family = ["DejaVu Sans"]
         if font:
             font_manager.fontManager.addfont(font)
@@ -311,10 +317,16 @@ class Chart:
         if self.kind == "donut" and self.values != "hide":
             self.axes.text(0, 0, self._label(total), ha="center", va="center", fontsize=self.size * 1.7, fontweight="bold")
 
+    def _marks(self):
+        {"bar": lambda: self._bars(True), "column": lambda: self._bars(False), "pie": self._pie, "donut": self._pie}.get(self.kind, self._lines)()
+
+    def _settle(self):
+        """Last changes, when everything is in its place."""
+
     def draw(self, title, note, transparent, out):
         with warnings.catch_warnings(record=True) as heard:
             warnings.simplefilter("always")
-            {"bar": lambda: self._bars(True), "column": lambda: self._bars(False), "pie": self._pie, "donut": self._pie}.get(self.kind, self._lines)()
+            self._marks()
             self.axes.tick_params(length=0)
             for side in self.axes.spines.values():
                 side.set_visible(False)
@@ -327,6 +339,7 @@ class Chart:
                                       fontsize=self.size * 0.8, color=self.theme["soft"])
             if len(self.series) > 1:
                 self._legend()
+            self._settle()
             self.figure.savefig(out, format="svg", transparent=transparent, metadata={"Title": title or "Chart", "Date": None, "Creator": None})
         plt.close(self.figure)
         for warning in heard:
@@ -348,10 +361,7 @@ class Chart:
                          handlelength=1.1, handleheight=0.8, columnspacing=1.6, borderaxespad=0, borderpad=0.3)
 
 
-def write(path, settings, out_dir, font=None):
-    table = Table(path, str(settings.get("columns", "")))
-    chart = Chart(table, settings, font)
-    out = os.path.join(out_dir, "chart.svg")
+def save(chart, settings, out, props):
     title = str(settings.get("title", "")).strip()
     chart.draw(title, str(settings.get("note", "")).strip(), settings.get("background", "solid") == "transparent", out)
     with open(out, encoding="utf-8") as f:
@@ -360,8 +370,14 @@ def write(path, settings, out_dir, font=None):
     svg = re.sub(r'(<svg [^>]*?)width="([\d.]+)pt"', r'\1width="\2"', svg.replace(f'height="{chart.height}pt"', f'height="{chart.height}"', 1), count=1)
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(svg)
-    props = {"width": chart.width, "height": chart.height, "type": chart.kind, "rows": len(table.names), "series": len(chart.series),
+    return {"vector": {"path": out, "format": "svg", "props": {"width": chart.width, "height": chart.height, **props}}}
+
+
+def write(path, settings, out_dir, font=None):
+    table = Table(path, str(settings.get("columns", "")))
+    chart = Chart(table, settings, font)
+    props = {"type": chart.kind, "rows": len(table.names), "series": len(chart.series),
              "skipped_columns": table.skipped}
     if table.unsure:
         props["numbers_to_check"] = [f"{cell} was read as {value:.15g}" for cell, value in table.unsure.items()]
-    return {"vector": {"path": out, "format": "svg", "props": props}}
+    return save(chart, settings, os.path.join(out_dir, "chart.svg"), props)

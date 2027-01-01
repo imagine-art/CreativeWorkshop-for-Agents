@@ -1,0 +1,23 @@
+capability: design.chart.timeline
+version: 1.0.0
+summary: Make a timeline or project plan (Gantt chart) from a table with start and end dates, for schedules, event programmes and histories.
+inputs:
+  table: { type: Document, primary: true, description: "a CSV with a name in the first column, a column for the start and one for the end; a row without an end is a milestone" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words, such as the font of your brand, or one with the letters of your language" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the timeline, with its letters as outlines" }
+settings:
+  title: { type: string, default: "" }
+  note: { type: string, default: "", description: "small words under the timeline" }
+  group: { type: string, default: "", description: "heading of the column that gives the rows their colours, such as Team; empty draws them in one colour" }
+  mark: { type: string, default: "", description: "a date or time to mark with a line, such as today's date 2026-03-10" }
+  order: { type: string, enum: [table, start], default: table, description: "keep the rows as they are in the table, or sort them by their start" }
+  columns: { type: string, default: "", description: "headings of the columns with the start and the end, separated by a comma; empty takes the first two with dates; one heading alone draws milestones" }
+  dates: { type: string, enum: [auto, day-month, month-day], default: auto, description: "how 3/4/2026 is written; auto looks at the other dates of the table and stops if they do not tell" }
+  values: { type: string, enum: [auto, show, hide], default: auto, description: "write the dates next to the bars; auto does so for up to 25 rows" }
+  colors: { type: string, default: "", description: "colours separated by commas, in the order of the groups; empty takes colours that colour-blind people can tell apart" }
+  theme: { type: string, enum: [light, dark], default: light }
+  background: { type: string, enum: [solid, transparent], default: solid }
+  width: { type: integer, minimum: 240, maximum: 4000, default: 960, description: "in pixels" }
+  height: { type: integer, minimum: 0, maximum: 4000, default: 0, description: "in pixels; 0 takes what the rows need" }
+deterministic: true

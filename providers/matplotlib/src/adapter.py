@@ -1,4 +1,4 @@
-"""matplotlib provider: speaks provider-protocol@1 for charts from tables."""
+"""matplotlib provider: speaks provider-protocol@1 for charts and timelines from tables."""
 import json
 import os
 import sys
@@ -12,22 +12,24 @@ if not os.access(sys.prefix, os.W_OK):
 import matplotlib  # noqa: E402
 
 import chart  # noqa: E402
+import timeline  # noqa: E402
 from table import Stop  # noqa: E402
 
 PROVIDER = "matplotlib"
-CAPABILITY = "design.chart.from-table"
+HANDLERS = {"design.chart.from-table": chart.write, "design.chart.timeline": timeline.write}
 
 
 def describe(_params):
-    return {"provider": PROVIDER, "upstream_version": matplotlib.__version__, "bindings": [f"{CAPABILITY}@1"]}
+    return {"provider": PROVIDER, "upstream_version": matplotlib.__version__, "bindings": [f"{name}@1" for name in HANDLERS]}
 
 
 def invoke(params):
-    if params["capability"].split("@")[0] != CAPABILITY:
+    capability = params["capability"].split("@")[0]
+    if capability not in HANDLERS:
         raise LookupError(params["capability"])
     inputs = params["inputs"]
     font = inputs["font"]["path"] if inputs.get("font") else None
-    return {"outputs": chart.write(inputs["table"]["path"], params.get("settings") or {}, params["output_dir"], font)}
+    return {"outputs": HANDLERS[capability](inputs["table"]["path"], params.get("settings") or {}, params["output_dir"], font)}
 
 
 METHODS = {"describe": describe, "invoke": invoke}
@@ -55,7 +57,7 @@ def main():
         except LookupError as exc:
             response = _error(request_id, "provider.unsupported", f"{PROVIDER} does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            response = _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the table is a CSV with numbers")
+            response = _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the table is a CSV")
         out.write(json.dumps(response) + "\n")
         out.flush()
 
