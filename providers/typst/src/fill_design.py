@@ -9,6 +9,7 @@ import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
+from array import array
 
 import typst
 from PIL import Image, ImageCms, ImageOps
@@ -128,12 +129,36 @@ class Photos:
         return self.ready[entry.filename]
 
 
+def _eight_bit(image):
+    """A gray picture of 16 or 32 bits with 8, as it looks. Pillow's own convert() clips the samples instead."""
+    if image.mode == "F":
+        # The same limits as the other picture tools: 0 is black, 1 is white, and decimals may go a little past both.
+        low, high = image.getextrema()
+        # The extrema skip samples that are not a number. One of those is enough to spoil the sum.
+        if not math.isfinite(sum(array("f", image.tobytes()))) or low < -0.125 or high > 2:
+            raise ValueError("its gray values are not between 0 for black and 1 for white. Save it as a 16-bit PNG")
+        return image.point(lambda value: value * 255 + 0.5).convert("L")
+    image = image.convert("I")
+    low, high = image.getextrema()
+    if low < 0 or high > 65535:
+        raise ValueError("its gray values are not between 0 for black and 65535 for white. Save it as a 16-bit PNG")
+    gray = image.point(lambda value: (value + 128) / 257).convert("L")
+    # A PNG transparency key names one 16-bit sample. Adjacent shades can round to the same gray.
+    clear = image.info.get("transparency")
+    if clear is not None:
+        alpha = bytearray([255]) * 65536
+        alpha[clear] = 0
+        gray.info.pop("transparency", None)
+        gray.putalpha(image.point(alpha, "L"))
+    return gray
+
+
 def _data_link(image):
     icc = image.info.get("icc_profile")
     image.draft("RGB", (3000, 3000))
     image = ImageOps.exif_transpose(image)
-    if image.mode.startswith("I;16"):
-        image = image.point(lambda value: value / 256).convert("L")
+    if image.mode.startswith(("I", "F")):
+        image = _eight_bit(image)
     clear = image.has_transparency_data
     if icc and image.mode in ("RGB", "CMYK", "L"):
         try:
