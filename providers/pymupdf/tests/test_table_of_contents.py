@@ -14,6 +14,18 @@ ADAPTER = os.path.join(SRC, "adapter.py")
 
 
 class PdfTableOfContentsTests(unittest.TestCase):
+    def test_heading_spans(self):
+        src = os.path.join(self.tmp, "styled.pdf")
+        with fitz.open() as doc:
+            page = doc.new_page()
+            page.insert_text((72, 90), "Work", fontsize=18)
+            x = 72 + fitz.get_text_length("Work", fontsize=18)
+            page.insert_text((x, 90), "shop guide", fontsize=18, color=(1, 0, 0))
+            doc.save(src)
+        reply = self.invoke(src)
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as made:
+            self.assertIn("Workshop guide", made[0].get_text())
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
 

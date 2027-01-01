@@ -16,7 +16,7 @@ def _fallback_entries(doc):
                 if not spans:
                     continue
                 size = max(float(sp.get("size", 0.0)) for sp in spans)
-                text = " ".join(sp.get("text", "").strip() for sp in spans).strip()
+                text = "".join(sp.get("text", "") for sp in spans).strip()
                 if text and len(text) <= 120 and size > best_size:
                     best_size = size
                     best_text = text
