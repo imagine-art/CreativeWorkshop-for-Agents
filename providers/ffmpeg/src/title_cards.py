@@ -46,7 +46,7 @@ def read_titles(text):
                 said = f"{kind!r} is not a kind of title" if kind else "the kind of title is missing"
                 raise TitleError(f"line {number}: {said}. Write {', '.join(KINDS[:-1])} or {KINDS[-1]} after the time")
             start, end = seconds(found[1]), seconds(found[2]) if found[2] else None
-            if end is not None and end - start < SHORTEST:
+            if end is not None and end - start < SHORTEST - 1e-9:
                 raise TitleError(f"line {number}: a title needs at least {SHORTEST:g} second, and this one runs from {found[1]} to {found[2]}")
             titles.append({"kind": kind, "start": start, "end": end, "lines": [], "line": number})
         elif line and blank and re.match(rf"{CLOCK}(?:\s*(?:-|\u2013|\u2014)|\s+(?:{'|'.join(KINDS)})\b)", line, re.IGNORECASE):
@@ -94,7 +94,7 @@ def set_times(titles, length):
             title["end"] = length
             if asked is not None and asked - length > 0.05:
                 notes.append(f"{what} ends with the video at {clock(length)}, not at {clock(asked)}")
-        if title["end"] - title["start"] < SHORTEST:
+        if title["end"] - title["start"] < SHORTEST - 1e-9:
             raise TitleError(f"{what} would be on screen for less than {SHORTEST:g} second")
     return notes
 

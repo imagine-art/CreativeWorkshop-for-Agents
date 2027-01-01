@@ -78,6 +78,17 @@ def cut_off_jpeg(path, out):
         f.write(data[:tables] + data[size:size + 2 + length] + data[tables:tables + 150])
     return out
 
+class TitleDurationTests(unittest.TestCase):
+    def test_one_second_at_fractional_times(self):
+        cards = adapter.title_cards
+        for stop in ("-0:01.400", ""):
+            titles = cards.read_titles(f"0:00.400{stop} title\nWelcome")
+            cards.set_times(titles, 1.4)
+            self.assertAlmostEqual(titles[0]["end"] - titles[0]["start"], 1)
+        with self.assertRaises(cards.TitleError):
+            cards.read_titles("0:00.400-0:01.399 title\nToo short")
+
+
 class SlideshowPlanTests(unittest.TestCase):
     def test_duplicate_beats_do_not_change_picture_order_or_end_time(self):
         options = dict(fps=10, seconds=1, first=2, every=2)
