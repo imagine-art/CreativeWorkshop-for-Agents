@@ -490,13 +490,13 @@ class _PageLinks(HTMLParser):
             at = found.end()
             if found[2] is not None:
                 quoted = found[2][0] in "\"'"
-                values.setdefault(found[1].lower(), (html.unescape(found[2][1:-1] if quoted else found[2]),
+                values.setdefault(found[1].lower(), (found[2][1:-1] if quoted else found[2],
                                                      start + found.start(2), start + found.end(2)))
         if tag == "base" and "href" in values:
             self.has_base = True
         elif tag == "img" and "src" in values:
             self.links.append(("picture", *values["src"]))
-        elif tag == "link" and "href" in values and "stylesheet" in values.get("rel", ("",))[0].lower().split():
+        elif tag == "link" and "href" in values and "stylesheet" in html.unescape(values.get("rel", ("",))[0]).lower().split():
             self.links.append(("style", *values["href"]))
 
 
@@ -519,7 +519,8 @@ def _embed_page_files(path, folder, encoding):
     changes, known, room = [], {}, ALL_PAGE_BYTES
     for kind, link, first, last in page.links:
         try:
-            link = link.encode("latin-1").decode(encoding).strip()
+            # Decode the bytes first: an entity such as &eacute; is a character, not a byte of the file.
+            link = html.unescape(link.encode("latin-1").decode(encoding)).strip()
         except (UnicodeError, LookupError):
             continue
         if not link or link.startswith("#") or URL.match(link):

@@ -1,4 +1,4 @@
-# RFC 0007: Keep the pictures and style sheets a document links to
+# RFC 0016: Keep the pictures and style sheets a document links to
 
 - **Status:** proposed
 - **Affects:** `pipeline@1` (what `document.convert.html-to-pdf` is given)
@@ -35,4 +35,9 @@ Before `document.convert.html-to-pdf` runs, the pipeline puts the linked files i
 
 ## Acceptance checks
 
-`tests/test_linked_documents.py`.
+`tests/test_linked_documents.py`, including:
+
+- A file name written with HTML entities (`caf&eacute;.png`, `caf&#233;.png`) is decoded and found, as the
+  literal and percent-encoded forms are.
+- After a linked picture changes, `plan` and `run` no longer serve the cached PDF.
+- A style sheet that names another file, through `@import` or `url()`, is not embedded.

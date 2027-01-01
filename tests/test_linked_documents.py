@@ -106,6 +106,13 @@ class LinkedFiles(unittest.TestCase):
             with self.subTest(encoding=encoding):
                 self.assertIn("data:image/png", self.embed('<img src="caf\u00e9.png">', encoding))
 
+    def test_names_written_as_html_entities(self):
+        shutil.copy(FIXTURE, os.path.join(self.folder, "caf\u00e9.png"))
+        shutil.copy(FIXTURE, os.path.join(self.folder, "\u56fe.png"))
+        for link in ("caf&eacute;.png", "caf&#233;.png", "&#x56fe;.png"):
+            with self.subTest(link=link):
+                self.assertIn("data:image/png", self.embed(f'<img src="{link}">') or "")
+
     def test_a_page_with_a_base_address_is_left_alone(self):
         self.assertIsNone(self.embed('<base href="https://example.com/"><img src="pic.png">'))
 
