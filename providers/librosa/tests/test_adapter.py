@@ -11,6 +11,7 @@ import unittest
 import wave
 
 import imageio_ffmpeg
+import librosa
 import numpy as np
 import soundfile
 
@@ -752,6 +753,228 @@ class DynamicRangeTests(unittest.TestCase):
         self.assertIn("error", resp)
         self.assertEqual(resp["error"]["data"]["code"], "setting.invalid")
         self.assertIn("hop_sec", resp["error"]["data"]["fix"])
+
+
+
+class PitchCorrectTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cw-pitch-correct-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write_wav(self, name, samples, rate=22050):
+        path = os.path.join(self.tmp, name)
+        soundfile.write(path, np.asarray(samples, dtype=np.float32), rate, subtype="PCM_24")
+        return path
+
+    def _invoke(self, path, settings=None):
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "invoke",
+            "params": {
+                "capability": "audio.pitch.correct@1",
+                "settings": settings or {},
+                "inputs": {"audio": {"path": path, "format": "wav"}},
+                "output_dir": out_dir,
+            },
+        }
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        proc = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", ADAPTER],
+            input=json.dumps(req) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout.splitlines()[0])
+
+    @staticmethod
+    def _harmonic_tone(freq_hz_array, sr=22050, amp=0.45):
+        phase = 2.0 * np.pi * np.cumsum(freq_hz_array) / sr
+        y = amp * (0.60 * np.sin(phase) + 0.25 * np.sin(2.0 * phase) + 0.15 * np.sin(3.0 * phase))
+        # Short 10ms fade-in/out to avoid synthetic edge clicks
+        fade = min(len(y) // 4, int(0.01 * sr))
+        if fade > 1:
+            ramp = np.linspace(0.0, 1.0, fade)
+            y[:fade] *= ramp
+            y[-fade:] *= ramp[::-1]
+        return y.astype(np.float32)
+
+    def test_detuned_harmonic_sweep_snaps_to_scale_exact_duration_and_no_clicks(self):
+        sr = 22050
+        sil = np.zeros(int(0.3 * sr), dtype=np.float32)
+        seg1 = self._harmonic_tone(np.full(int(0.9 * sr), 440.0 * (2.0 ** (35.0 / 1200.0))), sr)
+        seg2 = self._harmonic_tone(np.full(int(0.9 * sr), 523.2511 * (2.0 ** (-30.0 / 1200.0))), sr)
+        y_in = np.concatenate([sil, seg1, sil, seg2])
+        inp = self._write_wav("detuned.wav", y_in, sr)
+
+        resp = self._invoke(inp, {
+            "key": "C", "scale": "major", "strength": 100.0,
+            "retune_speed": 10.0, "preserve_vibrato": False, "preserve_formants": True,
+        })
+        self.assertIn("result", resp, resp)
+        outputs = resp["result"]["outputs"]
+        audio_path = outputs["audio"]["path"]
+        report_path = outputs["report"]["path"]
+
+        y_out, sr_out = soundfile.read(audio_path, dtype="float32")
+        with open(report_path, encoding="utf-8") as f:
+            report = json.load(f)
+
+        # Exact duration and sample rate
+        self.assertEqual(sr_out, sr)
+        self.assertEqual(len(y_out), len(y_in))
+        self.assertLessEqual(float(np.max(np.abs(y_out))), 1.0)
+
+        # Silence regions untouched
+        self.assertLess(float(np.max(np.abs(y_out[:int(0.25 * sr)]))), 1e-4)
+        mid_start = int(1.22 * sr)
+        mid_end = int(1.48 * sr)
+        self.assertLess(float(np.max(np.abs(y_out[mid_start:mid_end]))), 1e-4)
+
+        # Output pitch lands within 10 cents of A4 (440 Hz) and C5 (523.25 Hz)
+        f0_out, _, _ = librosa.pyin(y_out, fmin=65, fmax=1100, sr=sr)
+        t_out = librosa.times_like(f0_out, sr=sr)
+        s1_hz = f0_out[(t_out > 0.45) & (t_out < 1.05) & np.isfinite(f0_out)]
+        s2_hz = f0_out[(t_out > 1.65) & (t_out < 2.25) & np.isfinite(f0_out)]
+        self.assertGreater(len(s1_hz), 5)
+        self.assertGreater(len(s2_hz), 5)
+        err1 = 1200.0 * np.log2(float(np.median(s1_hz)) / 440.0)
+        err2 = 1200.0 * np.log2(float(np.median(s2_hz)) / 523.2511)
+        self.assertLess(abs(err1), 10.0, f"segment 1 error {err1:.2f} cents")
+        self.assertLess(abs(err2), 10.0, f"segment 2 error {err2:.2f} cents")
+
+        # No clicks: max sample-to-sample jump stays within smooth harmonic bounds
+        in_max_diff = float(np.max(np.abs(np.diff(y_in))))
+        out_max_diff = float(np.max(np.abs(np.diff(y_out))))
+        self.assertLess(out_max_diff, max(0.45, in_max_diff * 2.5))
+
+        # Report structure
+        self.assertEqual(report["key"], "C")
+        self.assertEqual(report["scale"], "major")
+        self.assertGreater(report["voiced_percent"], 50.0)
+        self.assertGreaterEqual(report["segment_count"], 2)
+        self.assertGreater(report["mean_abs_correction_cents"], 15.0)
+
+    def test_preserve_vibrato_vs_flatten_vibrato(self):
+        sr = 22050
+        n = int(1.6 * sr)
+        t = np.arange(n) / sr
+        # A4 sharp by +25 cents with 5.5 Hz vibrato of +/-35 cents
+        cents = 25.0 + 35.0 * np.sin(2.0 * np.pi * 5.5 * t)
+        freq = 440.0 * np.power(2.0, cents / 1200.0)
+        inp = self._write_wav("vibrato.wav", self._harmonic_tone(freq, sr), sr)
+
+        resp_keep = self._invoke(inp, {
+            "key": "A", "scale": "major", "strength": 100.0,
+            "retune_speed": 0.0, "preserve_vibrato": True,
+        })
+        resp_flat = self._invoke(inp, {
+            "key": "A", "scale": "major", "strength": 100.0,
+            "retune_speed": 0.0, "preserve_vibrato": False,
+        })
+
+        y_keep, _ = soundfile.read(resp_keep["result"]["outputs"]["audio"]["path"], dtype="float32")
+        y_flat, _ = soundfile.read(resp_flat["result"]["outputs"]["audio"]["path"], dtype="float32")
+
+        f0_keep, _, _ = librosa.pyin(y_keep, fmin=65, fmax=1100, sr=sr)
+        f0_flat, _, _ = librosa.pyin(y_flat, fmin=65, fmax=1100, sr=sr)
+        tk = librosa.times_like(f0_keep, sr=sr)
+        c_keep = 1200.0 * np.log2(f0_keep[(tk > 0.25) & (tk < 1.35) & np.isfinite(f0_keep)] / 440.0)
+        c_flat = 1200.0 * np.log2(f0_flat[(tk > 0.25) & (tk < 1.35) & np.isfinite(f0_flat)] / 440.0)
+
+        self.assertLess(abs(float(np.median(c_keep))), 12.0)
+        self.assertLess(abs(float(np.median(c_flat))), 12.0)
+        self.assertGreater(float(np.std(c_keep)), float(np.std(c_flat)) * 1.8)
+
+    def test_custom_scale_flac_stereo_and_auto_key(self):
+        sr = 22050
+        n = int(1.2 * sr)
+        # Detuned E4 (+30 cents) in stereo
+        mono = self._harmonic_tone(np.full(n, 329.6276 * (2.0 ** (30.0 / 1200.0))), sr)
+        stereo = np.column_stack([mono, 0.8 * mono])
+        inp = self._write_wav("stereo_e4.wav", stereo, sr)
+
+        resp = self._invoke(inp, {
+            "scale": "custom", "notes": "C,E,G", "strength": 100.0,
+            "retune_speed": 10.0, "preserve_vibrato": False, "format": "flac",
+        })
+        self.assertIn("result", resp, resp)
+        out = resp["result"]["outputs"]
+        self.assertEqual(out["audio"]["format"], "flac")
+        y_out, sr_out = soundfile.read(out["audio"]["path"], dtype="float32")
+        self.assertEqual(sr_out, sr)
+        self.assertEqual(y_out.shape, stereo.shape)
+
+        f0_out, _, _ = librosa.pyin(y_out[:, 0], fmin=65, fmax=1100, sr=sr)
+        valid = f0_out[np.isfinite(f0_out)]
+        err = 1200.0 * np.log2(float(np.median(valid)) / 329.6276)
+        self.assertLess(abs(err), 10.0)
+
+        # Auto key detection on a C-major arpeggio
+        notes_hz = [261.63, 329.63, 392.00, 523.25]
+        arpeggio = np.concatenate([self._harmonic_tone(np.full(int(0.4 * sr), hz), sr) for hz in notes_hz])
+        arp_path = self._write_wav("c_major.wav", arpeggio, sr)
+        resp_auto = self._invoke(arp_path, {"key": "auto", "scale": "auto", "strength": 80.0})
+        self.assertIn("result", resp_auto, resp_auto)
+        with open(resp_auto["result"]["outputs"]["report"]["path"], encoding="utf-8") as f:
+            rep_auto = json.load(f)
+        self.assertTrue(rep_auto["key_auto_detected"])
+        self.assertEqual(rep_auto["key"], "C")
+        self.assertEqual(rep_auto["scale"], "major")
+
+    def test_silence_unvoiced_polyphonic_and_bypass(self):
+        sr = 22050
+        # Silence
+        sil_path = self._write_wav("silent.wav", np.zeros(sr, dtype=np.float32), sr)
+        with open(self._invoke(sil_path)["result"]["outputs"]["report"]["path"], encoding="utf-8") as f:
+            rep_sil = json.load(f)
+        self.assertEqual(rep_sil["voiced_percent"], 0.0)
+        self.assertTrue(any("no voiced" in w.lower() for w in rep_sil["warnings"]))
+
+        # Unvoiced white noise
+        rng = np.random.default_rng(7)
+        noise = (0.15 * rng.standard_normal(sr)).astype(np.float32)
+        noise_path = self._write_wav("noise.wav", noise, sr)
+        resp_noise = self._invoke(noise_path)
+        y_noise_out, _ = soundfile.read(resp_noise["result"]["outputs"]["audio"]["path"], dtype="float32")
+        self.assertEqual(len(y_noise_out), len(noise))
+
+        # Polyphonic 4-note chord should warn
+        t = np.arange(int(1.5 * sr)) / sr
+        chord = (0.2 * np.sin(2 * np.pi * 261.63 * t)
+                 + 0.2 * np.sin(2 * np.pi * 329.63 * t)
+                 + 0.2 * np.sin(2 * np.pi * 392.00 * t)
+                 + 0.2 * np.sin(2 * np.pi * 493.88 * t)).astype(np.float32)
+        chord_path = self._write_wav("chord.wav", chord, sr)
+        with open(self._invoke(chord_path)["result"]["outputs"]["report"]["path"], encoding="utf-8") as f:
+            rep_chord = json.load(f)
+        self.assertTrue(any("polyphonic" in w.lower() for w in rep_chord["warnings"]), rep_chord["warnings"])
+
+        # Strength 0 bypass + determinism
+        tone_path = self._write_wav("tone.wav", self._harmonic_tone(np.full(sr, 445.0), sr), sr)
+        r1 = self._invoke(tone_path, {"key": "C", "scale": "major", "strength": 0.0})
+        r2 = self._invoke(tone_path, {"key": "C", "scale": "major", "strength": 0.0})
+        with open(r1["result"]["outputs"]["audio"]["path"], "rb") as f1, open(r2["result"]["outputs"]["audio"]["path"], "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_invalid_settings_return_actionable_errors(self):
+        resp_key = self._invoke(WAV, {"key": "H#", "scale": "major"})
+        self.assertIn("error", resp_key)
+        self.assertEqual(resp_key["error"]["data"]["code"], "setting.invalid")
+
+        resp_custom = self._invoke(WAV, {"scale": "custom", "notes": ""})
+        self.assertIn("error", resp_custom)
+        self.assertEqual(resp_custom["error"]["data"]["code"], "setting.invalid")
+
+        resp_range = self._invoke(WAV, {"min_hz": 800.0, "max_hz": 400.0})
+        self.assertIn("error", resp_range)
+        self.assertEqual(resp_range["error"]["data"]["code"], "setting.invalid")
 
 
 if __name__ == "__main__":

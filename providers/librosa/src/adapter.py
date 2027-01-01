@@ -26,6 +26,7 @@ import mic_sync  # noqa: E402
 import mix_mics  # noqa: E402
 import multicam  # noqa: E402
 import segments  # noqa: E402
+import pitch_correct  # noqa: E402
 
 PROVIDER = "librosa"
 
@@ -223,6 +224,11 @@ def analyze_chords(inp, s, out_dir):
     return chords.write(y, KEY_RATE, bool(s.get("sevenths", False)), float(s.get("shortest", 0.5)), out_dir)
 
 
+def correct_pitch(inp, s, out_dir):
+    y, sr = _read(inp, out_dir)
+    return pitch_correct.correct(y, sr, s, out_dir)
+
+
 def separate_melody_drums(inp, s, out_dir):
     y, sr = _read(inp, out_dir)
     return melody_drums.write(np.atleast_2d(y), sr, float(s.get("strictness", 1)), str(s.get("format", "wav")), out_dir)
@@ -254,6 +260,7 @@ HANDLERS = {
     "audio.restore.declip": restore_declip,
     "audio.edit.loop": loop.make,
     "audio.restore.de-ess": de_ess.soften,
+    "audio.pitch.correct": correct_pitch,
     "audio.separate.melody-drums": separate_melody_drums,
 }
 RECORDINGS_HANDLERS = {"audio.mix.microphones": mix_mics.mix}
@@ -303,7 +310,7 @@ def main():
                 resp = _error(rid, "protocol.unknown-method", f"unknown method {req.get('method')!r}", "use describe or invoke")
             else:
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
-        except (mic_sync.Stop, fit_music.Stop, declip.Stop, match_room.Stop) as exc:
+        except (mic_sync.Stop, fit_music.Stop, pitch_correct.Stop, declip.Stop, match_room.Stop) as exc:
             resp = _error(rid, exc.code, str(exc), exc.fix)
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"librosa does not implement {exc}", "check machine.yaml bindings")

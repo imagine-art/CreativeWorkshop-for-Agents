@@ -1,0 +1,68 @@
+capability: audio.pitch.correct
+version: 1.0.0
+summary: Correct off-key vocal or melody pitch by snapping notes to a musical scale while keeping timing, natural expression, and unvoiced sounds intact.
+inputs:
+  audio:
+    type: Audio
+    primary: true
+    description: vocal or monophonic melody recording to pitch-correct
+outputs:
+  audio:
+    type: Audio
+    primary: true
+    description: pitch-corrected audio at the original sample rate and exact duration
+  report:
+    type: Data
+    description: JSON report with scale used, per-segment pitch corrections in cents, voiced percentage, and quality warnings
+settings:
+  key:
+    type: string
+    default: auto
+    description: musical root note (C, C#, Db, D, ..., B) or auto to detect the key from the recording
+  scale:
+    type: string
+    enum: [auto, major, minor, chromatic, pentatonic-major, pentatonic-minor, dorian, mixolydian, harmonic-minor, blues, custom]
+    default: auto
+    description: target musical scale; auto chooses major or minor with the detected key, or falls back to chromatic when key is ambiguous
+  notes:
+    type: string
+    default: ""
+    description: comma-separated custom pitch classes (e.g. C,D,Eb,G,A) used when scale is custom
+  strength:
+    type: number
+    minimum: 0.0
+    maximum: 100.0
+    default: 85.0
+    description: correction strength from 0 (no pitch change) to 100 (full snap to target scale notes)
+  retune_speed:
+    type: number
+    minimum: 0.0
+    maximum: 100.0
+    default: 40.0
+    description: transition smoothness from 0 (instant hard snap) to 100 (slow natural glide)
+  preserve_vibrato:
+    type: boolean
+    default: true
+    description: retain natural vocal vibrato modulation (4 to 8 Hz) instead of flattening it
+  preserve_formants:
+    type: boolean
+    default: true
+    description: preserve vocal timbre and formant envelope during pitch shifting
+  min_hz:
+    type: number
+    minimum: 40.0
+    maximum: 1000.0
+    default: 65.0
+    description: lowest expected vocal pitch in Hz
+  max_hz:
+    type: number
+    minimum: 100.0
+    maximum: 4000.0
+    default: 1100.0
+    description: highest expected vocal pitch in Hz
+  format:
+    type: string
+    enum: [wav, flac]
+    default: wav
+    description: output audio format
+deterministic: true
