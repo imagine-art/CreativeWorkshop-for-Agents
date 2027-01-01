@@ -12,6 +12,10 @@ import numpy as np
 from PIL import ExifTags, Image, ImageDraw, ImageOps
 from rapidocr_onnxruntime import RapidOCR
 
+# A phone photo can have 200 million pixels (16320 x 12240). Pillow refuses anything over 179 million as a possible
+# decompression bomb, so such photos failed before any work was done; a real bomb is still refused over 420 million.
+Image.MAX_IMAGE_PIXELS = 210_000_000
+
 _OCR = None
 
 

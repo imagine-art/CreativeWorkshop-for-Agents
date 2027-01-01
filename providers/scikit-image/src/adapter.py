@@ -23,6 +23,10 @@ import screen_print  # noqa: E402
 import string_art  # noqa: E402
 import surface_maker  # noqa: E402
 
+# A phone photo can have 200 million pixels (16320 x 12240). Pillow refuses anything over 179 million as a possible
+# decompression bomb, so such photos failed before any work was done; a real bomb is still refused over 420 million.
+Image.MAX_IMAGE_PIXELS = 210_000_000
+
 
 
 def _find_picture_readers():
