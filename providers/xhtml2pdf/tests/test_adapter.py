@@ -25,6 +25,7 @@ HTML = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html")
 ORIGINAL_FORMAT = textobject.PDFTextObject._formatText
 ORIGINAL_COMPARE = paragraph.sameFrag
 ORIGINAL_SPLIT = reportlab_paragraph.cjkFragSplit
+ORIGINAL_CUT = reportlab_paragraph._split_blParaHard
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
 
@@ -195,6 +196,7 @@ class Xhtml2PdfTests(unittest.TestCase):
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
         self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
         self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
+        self.assertIs(reportlab_paragraph._split_blParaHard, ORIGINAL_CUT)
 
     def test_rejected_glyphs_do_not_leak_into_the_next_file(self):
         src = os.path.join(self.tmp, "text.html")
@@ -211,6 +213,7 @@ class Xhtml2PdfTests(unittest.TestCase):
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
         self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
         self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
+        self.assertIs(reportlab_paragraph._split_blParaHard, ORIGINAL_CUT)
         with open(src, "w", encoding="utf-8") as f:
             f.write(template % "price 25")
         adapter.html_to_pdf(src, {}, self.tmp)
@@ -219,6 +222,7 @@ class Xhtml2PdfTests(unittest.TestCase):
         self.assertIs(textobject.PDFTextObject._formatText, ORIGINAL_FORMAT)
         self.assertIs(paragraph.sameFrag, ORIGINAL_COMPARE)
         self.assertIs(reportlab_paragraph.cjkFragSplit, ORIGINAL_SPLIT)
+        self.assertIs(reportlab_paragraph._split_blParaHard, ORIGINAL_CUT)
 
     def test_characters_the_font_lacks_are_refused(self):
         # Hindi and Thai need their letters put together, which the renderer cannot do.
@@ -229,10 +233,12 @@ class Xhtml2PdfTests(unittest.TestCase):
     def test_embedded_font_is_used(self):
         with open(FONT, "rb") as f:
             font = base64.b64encode(f.read()).decode()
-        style = "<style>@font-face{font-family:Own;src:url(data:font/ttf;base64,%s)} p{font-family:Own}</style>" % font
-        self.assertIn("result", self.convert(style + "<p>Creative</p>"))
-        # Only the letter that it lacks comes from another font.
-        self.assertEqual(self.fonts(self.convert(style + "<p>Caf\u00e9</p>")), {"Workshop-Sample", "NotoSans-Regular"})
+        for name in ("Own", "HelveticaNeue", "TimesFamily", "Symbolic"):       # some begin like a built-in font
+            with self.subTest(name=name):
+                style = "<style>@font-face{font-family:%s;src:url(data:font/ttf;base64,%s)} p{font-family:%s}</style>" % (name, font, name)
+                self.assertIn("result", self.convert(style + "<p>Creative</p>"))
+                # Only the letter that it lacks comes from another font.
+                self.assertEqual(self.fonts(self.convert(style + "<p>Caf\u00e9</p>")), {"Workshop-Sample", "NotoSans-Regular"})
 
     def fonts(self, res):
         """The embedded fonts that write the letters of a converted page."""
@@ -329,6 +335,17 @@ class Xhtml2PdfTests(unittest.TestCase):
                         self.assertEqual(texts[0], before)
                     if after:
                         self.assertEqual(texts[-1], after)
+
+    def test_a_long_paragraph_goes_on_to_the_next_page(self):
+        """The renderer put a space at the end of each line there, and then the text no longer fitted."""
+        chinese, korean = "\u4eba\u4eba\u751f\u800c\u81ea\u7531\uff0c", "\ub300\ud55c\ubbfc\uad6d\ud55c\uae00\ud14c\uc2a4\ud2b8"
+        for page, words in (("<p>%s</p>", chinese * 1600), ("<p>%s</p>", korean * 1000), ("<p>\u6771\u4eac<br/><b>\u5927\u962a</b>%s</p>", chinese * 1600),
+                            ("<ul><li>%s</li></ul>", chinese * 1600), ("<p>%s</p>", "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 " * 1600)):
+            with self.subTest(page=page, words=words[:7]):
+                pages = PdfReader(self.convert(page % words)["result"]["outputs"]["document"]["path"]).pages
+                self.assertGreater(len(pages), 1)
+                seen = re.sub(r"\s|\u2022", "", "".join(part.extract_text() for part in pages))
+                self.assertEqual(seen, re.sub(r"<[^>]+>|\s", "", page % words))
 
     def test_english_words_stay_whole_between_chinese_ones(self):
         rows = self.rows("<p>" + "\u4eba\u4eba\u751f\u800c<b>Website</b> hosting costs 2027 euro " * 9 + "</p>")

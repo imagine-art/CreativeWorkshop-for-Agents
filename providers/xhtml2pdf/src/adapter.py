@@ -24,7 +24,7 @@ from reportlab.platypus import paragraph
 from reportlab.platypus.flowables import Flowable
 from xhtml2pdf import context, files, parser, pisa, reportlab_paragraph, tags, xhtml2pdf_reportlab
 from xhtml2pdf.config.resources import ResourceAccessPolicy
-from xhtml2pdf.default import DEFAULT_CSS
+from xhtml2pdf.default import DEFAULT_CSS, DEFAULT_FONT
 from xhtml2pdf.util import getSize, shape_frag_text
 
 logging.getLogger("xhtml2pdf").setLevel(logging.ERROR)
@@ -84,7 +84,7 @@ _FALLBACK = {
     "cw-cjk": ("DroidSansFallbackFull",) * 4,
     "cw-korean": ("NanumGothic-Regular",) * 4,
 }
-_BUILT_IN = re.compile(r"helvetica|times|symbol|zapfdingbats", re.I)
+_BUILT_IN = {name for name in DEFAULT_FONT.values() if not name.startswith("Courier")}
 
 
 def _load_fallback():
@@ -106,7 +106,7 @@ def _text_methods(more_fonts):
     def fonts(self, wanted):
         """The built-in fonts are replaced for the whole text, or a word like Zażółć would mix two of them.
         The page's own fonts still come first, and so does Courier, which keeps columns of code in line."""
-        return [name for name in find_fonts(self, wanted) if not _BUILT_IN.match(name)] + [*_FALLBACK, "symbol", "zapfdingbats"]
+        return [name for name in find_fonts(self, wanted) if name not in _BUILT_IN] + [*_FALLBACK, "symbol", "zapfdingbats"]
 
     def style(self, first):
         """Chinese, Japanese and Korean lines may end between any two letters. Without spaces, a long one ran off the page."""
@@ -122,6 +122,22 @@ def _text_methods(more_fonts):
         append(self, frag)
 
     return {"toParagraphStyle": style, "_appendFrag": add, **({"getFontNames": fonts} if more_fonts else {})}
+
+
+def _split_pages(split):
+    """The renderer puts a space between the lines of a paragraph that goes on to the next page. Lines that end between
+    any two letters have none there, and the longer text no longer fitted the page."""
+    def pieces(made, start, stop):
+        if not getattr(made, "any_letter", False):
+            return split(made, start, stop)
+        return [word for line in made.lines[start:stop] for word in line.words]
+    return pieces
+
+
+def _break_lines(*args):
+    made = paragraph.cjkFragSplit(*args)
+    made.any_letter = True
+    return made
 
 
 def _require_drawn(missing):
@@ -462,11 +478,12 @@ def _render(html_text, staged, more_fonts=False):
             _load_fallback()
         text = _text_methods(more_fonts)
         plain_text = {name: vars(context.pisaContext)[name] for name in text}
-        split, compare = reportlab_paragraph.cjkFragSplit, paragraph.sameFrag
+        split, compare, cut = reportlab_paragraph.cjkFragSplit, paragraph.sameFrag, reportlab_paragraph._split_blParaHard
         try:
             # ReportLab keeps explicit breaks and whole words. The renderer also
             # compares background colors when deciding which fragments can join.
-            reportlab_paragraph.cjkFragSplit = paragraph.cjkFragSplit
+            reportlab_paragraph.cjkFragSplit = _break_lines
+            reportlab_paragraph._split_blParaHard = _split_pages(cut)
             paragraph.sameFrag = reportlab_paragraph._sameFrag
             for name, method in text.items():
                 setattr(context.pisaContext, name, method)
@@ -479,6 +496,7 @@ def _render(html_text, staged, more_fonts=False):
             status = pisa.CreatePDF(html_text, dest=dst, encoding="utf-8", resource_policy=policy, default_css=CSS)
         finally:
             reportlab_paragraph.cjkFragSplit = split
+            reportlab_paragraph._split_blParaHard = cut
             paragraph.sameFrag = compare
             for name, method in plain_text.items():
                 setattr(context.pisaContext, name, method)
