@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -33,6 +34,26 @@ class AdapterTestCase(unittest.TestCase):
         out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=lines, capture_output=True,
                              text=True, encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
+
+
+class LockedPdfTests(AdapterTestCase):
+    def test_a_password_protected_pdf_is_not_called_invalid(self):
+        path = os.path.join(self.tmp, "locked.pdf")
+        with fitz.open() as doc:
+            doc.new_page()
+            doc.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="open", owner_pw="own")
+        for capability, settings in (("document.pdf.redact", {"terms": "a"}), ("document.pdf.compress", {})):
+            error = self.call({"method": "invoke", "params": {
+                "capability": capability + "@1", "settings": settings, "inputs": {"document": {"path": path}},
+                "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]["error"]["data"]
+            self.assertIn("document.pdf.decrypt", error["fix"], capability)
+
+    def test_a_missing_file_is_not_treated_as_a_locked_pdf_because_of_its_name(self):
+        path = os.path.join(self.tmp, "this PDF is password-protected.pdf")
+        error = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.compress@1", "settings": {}, "inputs": {"document": {"path": path}},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]["error"]["data"]
+        self.assertNotIn("document.pdf.decrypt", error["fix"])
 
 
 class PyMuPdfTests(AdapterTestCase):
@@ -930,6 +951,21 @@ class PreflightTests(AdapterTestCase):
         self.assertEqual(out["props"]["pages"], len(report["pages"]))
         self.assertEqual(out["props"]["pages_with_issues"], len(report["pages_with_issues"]))
         return report
+
+    def test_compare_image_dpi_before_rounding_for_display(self):
+        path = os.path.join(self.tmp, "near-limit.pdf")
+        image = io.BytesIO()
+        Image.new("RGB", (300, 300), "blue").save(image, "PNG")
+        with fitz.open() as doc:
+            for width in (72.001, 72, 71.999):
+                page = doc.new_page()
+                page.insert_image(fitz.Rect(0, 0, width, 72), stream=image.getvalue(), keep_proportion=False)
+            doc.save(path)
+        pages = self.report(path, min_dpi=300)["pages"]
+        failures = [(p["page"], issue["dpi"]) for p in pages for issue in p["issues"]
+                    if issue["code"] == "low_image_dpi"]
+        self.assertEqual([number for number, _ in failures], [1])
+        self.assertLess(failures[0][1][0], 300)
 
     def test_print_proof_flags_only_the_wider_sheet_and_reports_each_reason(self):
         path = os.path.join(os.path.dirname(__file__), "fixtures", "preflight.pdf")
@@ -1868,6 +1904,85 @@ class ScanCleanupTests(AdapterTestCase):
 
 
 class SpreadTests(AdapterTestCase):
+    def test_bookmarks_title_attachments_and_xml_metadata_are_kept(self):
+        path = os.path.join(self.tmp, "annual.pdf")
+        with fitz.open() as book:
+            for _ in range(3):
+                book.new_page(width=800, height=600).insert_text((50, 50), "spread")
+            book.set_toc([[1, "One", 1], [2, "Three", 3]])
+            book.set_metadata({"title": "My Book"})
+            book.set_xml_metadata('<x:xmpmeta xmlns:x="adobe:ns:meta/">kept-marker</x:xmpmeta>')
+            book.embfile_add("notes", b"hi", filename="fallback.txt", ufilename="R\u00e9sum\u00e9.txt",
+                             desc="my notes")
+            book.save(path)
+
+        def split():
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "document.pdf.split-spreads@1", "settings": {},
+                "inputs": {"document": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            return reply["result"]["outputs"]["document"]["path"]
+
+        first = split()
+        time.sleep(1.1)             # dates made anew would differ
+        with open(first, "rb") as one, open(split(), "rb") as two:
+            self.assertEqual(one.read(), two.read())
+        with fitz.open(path) as source, fitz.open(first) as result:
+            self.assertEqual(result.get_toc(), [[1, "One", 1], [2, "Three", 5]])
+            self.assertEqual(result.metadata["title"], "My Book")
+            self.assertEqual(result.get_xml_metadata(), source.get_xml_metadata())
+            self.assertEqual(result.embfile_names(), source.embfile_names())
+            kept, given = result.embfile_info("notes"), source.embfile_info("notes")
+            del kept["length"], given["length"]         # the stored bytes may be compressed on saving
+            self.assertEqual(kept, given)
+            self.assertEqual(result.embfile_get("notes"), b"hi")
+
+    def test_split_preserves_web_bookmarks_but_not_conformance_claims(self):
+        path = os.path.join(self.tmp, "book.pdf")
+        url = "https://example.org/index"
+        with fitz.open() as book:
+            for _ in range(3):
+                book.new_page(width=800, height=400)
+            book.set_toc([[1, "Third", 3], [1, "Index", -1, {"kind": fitz.LINK_URI, "uri": url}]])
+            book.set_xml_metadata(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                '<rdf:Description xmlns:a="http://www.aiim.org/pdfa/ns/id/" xmlns:u="http://www.aiim.org/pdfua/ns/id/" '
+                'xmlns:dc="http://purl.org/dc/elements/1.1/" a:part="3" a:conformance="B">'
+                '<u:part>1</u:part><dc:title>My book</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>')
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {"keep_cover": True, "right_to_left": True},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as result:
+            xml = result.get_xml_metadata()
+            self.assertIn("<dc:title>My book</dc:title>", xml)
+            self.assertNotIn("a:part", xml)
+            self.assertNotIn("a:conformance", xml)
+            self.assertNotIn("u:part", xml)
+            first, site = result.get_toc(simple=False)
+            self.assertEqual(first[:3], [1, "Third", 4])
+            self.assertEqual(site[3].get("uri"), url)
+
+    def test_split_removes_print_claims_but_keeps_custom_press_metadata(self):
+        path = os.path.join(self.tmp, "print.pdf")
+        with fitz.open() as book:
+            sheet = book.new_page(width=800, height=400)
+            book.xref_set_key(sheet.xref, "TrimBox", "[5 5 795 395]")
+            book.xref_set_key(book.pdf_catalog(), "OutputIntents", "[<< /S /GTS_PDFX /OutputConditionIdentifier (FOGRA39) >>]")
+            book.set_xml_metadata(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                '<rdf:Description xmlns:p="http://www.npes.org/pdfx/ns/id/" xmlns:custom="http://ns.adobe.com/pdfx/1.3/" '
+                'p:GTS_PDFXVersion="PDF/X-4" custom:Press="Station 2">'
+                '<custom:GTS_PDFXConformance>PDF/X-4</custom:GTS_PDFXConformance>'
+                '</rdf:Description></rdf:RDF></x:xmpmeta>')
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as result:
+            xml = result.get_xml_metadata()
+            self.assertIn('custom:Press="Station 2"', xml)
+            self.assertNotIn("GTS_PDFX", xml)
+
     def split(self, rotation=0, **settings):
         path = os.path.join(self.tmp, "book.pdf")
         with fitz.open() as book:
@@ -2920,6 +3035,8 @@ class ImagesToPdfTests(AdapterTestCase):
     def test_transparency_is_white_and_deep_or_print_colours_are_right(self):
         cases = {"clear.png": (Image.new("RGBA", (50, 50), (200, 0, 0, 0)), (255, 255, 255)),
                  "deep.png": (Image.new("I;16", (50, 50), 128 * 257), (128, 128, 128)),
+                 "whole.tiff": (Image.new("I", (50, 50), 128 * 257), (128, 128, 128)),
+                 "decimal.tiff": (Image.new("F", (50, 50), 0.5), (128, 128, 128)),
                  "print.tiff": (Image.new("CMYK", (50, 50), (0, 255, 255, 0)), (255, 0, 0)),
                  "print.jpg": (Image.new("CMYK", (50, 50), (0, 255, 255, 0)), (255, 0, 0)),
                  "indexed.gif": (Image.new("RGB", (50, 50), (0, 0, 255)).convert("P"), (0, 0, 255))}
@@ -3010,6 +3127,24 @@ class BlankPageTests(AdapterTestCase):
             page.insert_image(page.rect, stream=data.getvalue())
         return paint
 
+    def test_link_only_page_survives_blank_removal(self):
+        def link(page):
+            page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(40, 40, 160, 80),
+                              "uri": "https://example.org/"})
+
+        for tolerance in (0, 0.002):
+            self.assertEqual(self.cleaned(self.text(), link, None, tolerance=tolerance), [3])
+
+    def test_named_print_action_keeps_its_page_even_without_a_resolved_link(self):
+        def print_link(page):
+            doc = page.parent
+            link = doc.get_new_xref()
+            doc.update_object(link, "<< /Type /Annot /Subtype /Link /Rect [10 10 50 30] /A << /S /Named /N /Print >> >>")
+            doc.xref_set_key(page.xref, "Annots", f"[{link} 0 R]")
+
+        for tolerance in (0, 0.002):
+            self.assertEqual(self.cleaned(self.text(), print_link, None, tolerance=tolerance), [3])
+
     def test_empty_pages_go_and_written_ones_stay(self):
         self.assertEqual(self.cleaned(self.text(), None, self.text("7", 9), None), [2, 4])
         self.assertEqual([title for _, title, page in self.toc if page > 0], ["Page 1", "Page 3"])
@@ -3054,8 +3189,8 @@ class BlankPageTests(AdapterTestCase):
         self.assertIn("every page is empty", self.cleaned(None, None))
 
 class CrossStitchTests(AdapterTestCase):
-    def stitch(self, image, **settings):
-        path = os.path.join(self.tmp, "picture.png")
+    def stitch(self, image, name="picture.png", **settings):
+        path = os.path.join(self.tmp, name)
         image.save(path)
         reply = self.call({"method": "invoke", "params": {"capability": "image.convert.cross-stitch@1", "settings": settings,
                            "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
@@ -3129,9 +3264,20 @@ class CrossStitchTests(AdapterTestCase):
         deep.putdata([x * 257 for _ in range(64) for x in range(256)])
         plain = Image.new("L", (256, 64))
         plain.putdata([x for _ in range(64) for x in range(256)])
-        one, two = (self.stitch(image, width_stitches=40, colors=6)["preview"]["path"] for image in (deep, plain))
-        with Image.open(one) as first, Image.open(two) as second:
-            self.assertEqual(first.tobytes(), second.tobytes())
+        def pattern(image, name):
+            with Image.open(self.stitch(image, name, width_stitches=40, colors=6)["preview"]["path"]) as made:
+                return made.tobytes()
+
+        wanted = pattern(plain, "plain.png")
+        for name, image in (("deep.png", deep), ("whole.tif", deep.convert("I")),
+                            ("decimal.tif", plain.convert("F").point(lambda value: value / 255))):
+            with self.subTest(name):
+                self.assertEqual(pattern(image, name), wanted)
+
+    def test_grays_without_a_known_brightness_are_refused(self):
+        for mode, value in (("I", 70000), ("I", -1), ("F", 200.0), ("F", float("nan"))):
+            with self.subTest(mode=mode, value=value):
+                self.assertIn("for black", self.stitch(Image.new(mode, (40, 40), value), "odd.tif"))
 
     def test_an_animation_is_refused_and_a_phone_photo_is_not(self):
         frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]

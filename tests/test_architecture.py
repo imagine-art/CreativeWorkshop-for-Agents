@@ -156,6 +156,16 @@ class Pyramid(unittest.TestCase):
                 self.assertEqual(self.s["interface"].main(["search", "blur", flag, "notatype"]), 1)
                 self.assertIn("no blocks match", out.getvalue())
 
+    def test_cli_search_names_an_unknown_media_type(self):
+        for args in (["--in", "Imge"], ["--out=Imge"], ["blur", "--in", "Imge"]):
+            with self.subTest(args=args):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(self.s["interface"].main(["search", *args]), 1)
+                self.assertIn("no blocks match", out.getvalue())
+                self.assertIn("there is no media type called Imge", err.getvalue())
+                self.assertIn("Image", err.getvalue())
+
     def test_cli_search_reports_misspelled_filter_flags(self):
         for flag, args in (
             ("--inn", ["blur", "--inn", "Video"]),
