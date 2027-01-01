@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="300mm" height="200mm" viewBox="0 0 300 200">
+<defs><linearGradient id="g"><stop offset="0" stop-color="#ff7a59"/><stop offset="1" stop-color="#ffc857"/></linearGradient></defs>
+<rect width="300" height="200" fill="#fff"/>
+<path id="star" fill="url(#g)" d="M50 8 61 38 93 39 68 59 77 90 50 72 23 90 32 59 7 39 39 38Z"/>
+<g id="g1" inkscape:label="ring"><circle cx="140" cy="45" r="32" fill="#2a9d8f"/><circle cx="140" cy="45" r="18" fill="#fff"/></g>
+<path id="moon" fill="#264653" d="M230 10A40 40 0 1 0 250 85 34 34 0 1 1 230 10Z"/>
+<path id="corner" fill="#8ab17d" d="M10 110H80V128H28V190H10Z"/>
+<g id="leaf"><path fill="#6a994e" d="M100 190C95 140 125 115 165 110 165 155 140 185 100 190Z"/><path d="M103 187 150 125" stroke="#fff" stroke-width="2"/></g>
+<path id="arrow" fill="none" stroke="#6a4ce2" stroke-width="8" stroke-linejoin="round" d="M190 150H250M230 125 255 150 230 175"/>
+</svg>

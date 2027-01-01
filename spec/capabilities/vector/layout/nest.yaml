@@ -1,0 +1,20 @@
+capability: vector.layout.nest
+version: 1.0.0
+summary: Lay the shapes of an SVG out on sheets with as little waste as possible, for laser cutters, vinyl, stickers, paper and fabric. Turns the parts so that they fit into each other, makes copies and keeps a gap.
+inputs:
+  vector: { type: Vector, primary: true, description: "the parts at their real size; shapes that touch or lie inside of one another are one part" }
+outputs:
+  vector: { type: Vector, primary: true, description: "all sheets below each other, in millimetres" }
+  archive: { type: Archive, description: "a ZIP with one SVG for each sheet, without the edge of the sheet" }
+settings:
+  sheet:   { type: string, enum: [a4, a3, letter, 12x12in, 600x400, 1200x600], default: 600x400, description: "size of your material, lying down; 600x400 and 1200x600 are in millimetres" }
+  width:   { type: number, minimum: 0, maximum: 10000, default: 0, description: "your own width of the sheet in millimetres; 0 takes that of sheet" }
+  height:  { type: number, minimum: 0, maximum: 10000, default: 0, description: "your own height of the sheet in millimetres; 0 takes that of sheet" }
+  copies:  { type: string, default: "1", description: "a number for all parts, or name=number such as star=12,leaf=4, with the names of layers or ids in the SVG" }
+  gap:     { type: number, minimum: 0, maximum: 200, default: 2, description: "space between two parts in millimetres" }
+  margin:  { type: number, minimum: 0, maximum: 500, default: 5, description: "space to the edge of the sheet in millimetres" }
+  turning: { type: string, enum: [none, half, quarter, free], default: quarter, description: "how parts may turn: half keeps the grain of wood or fabric, free takes steps of 10 degrees" }
+  parts:   { type: string, enum: [auto, groups, whole], default: auto, description: "auto finds the parts, groups takes each group of the SVG as one, whole lays out the drawing as one piece. In every mode a plain rectangle that fills the page counts as background and is left out" }
+  effort:  { type: string, enum: [fast, normal, best], default: normal, description: "best looks about five times as long as normal for a tighter layout" }
+  edge:    { type: boolean, default: true, description: "draw the edge of each sheet in the SVG with all sheets" }
+deterministic: true

@@ -1,0 +1,64 @@
+machine: spyrrow
+kind: provider
+implements: provider-protocol@1
+summary: Lays shapes out on sheets with little waste, using the sparrow nesting solver. usvg reads the SVG, and Shapely finds the outlines and checks the result.
+
+upstream:
+  repo: https://github.com/PaulDL-RS/spyrrow
+  package: pypi:spyrrow
+  version: "0.10.0"
+  license: MIT
+  forms: [library]
+  also:
+    - repo: https://github.com/JeroenGar/sparrow
+      version: "0.3.0"
+      license: MIT
+    - repo: https://github.com/shapely/shapely
+      version: "2.2.0"
+      license: BSD-3-Clause
+    - repo: https://github.com/linebender/resvg
+      version: "0.51.0"
+      license: Apache-2.0
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  binary:
+    darwin-arm64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-macos-aarch64.zip
+      sha256: 2da57806865b63375a14de0c85efcedbe2a442c3e81038fdf4dd1bd663c839b8
+      extract: usvg
+      executable: usvg
+    darwin-x86_64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-macos-x86_64.zip
+      sha256: a311ab82312d12409e20081492ca0ec1359775454097ccaacaa81e2c5bf05cde
+      extract: usvg
+      executable: usvg
+    linux-x86_64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-linux-x86_64.tar.gz
+      sha256: 8a0e61fb109b12c0599630b2ae1e8f64ec6236aabb66a9829cc38a48458bf30f
+      extract: usvg
+      executable: usvg
+    linux-arm64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-linux-aarch64.tar.gz
+      sha256: 30208324e6bebf0a500eb8b72ae9cb01255471fff94e9e3415689cc042007de2
+      extract: usvg
+      executable: usvg
+    windows-x86_64:
+      url: https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-win-x86_64.zip
+      sha256: 36ab5b8df538d606002cb753f43f20012237601188e9cbd5505a5b7e136bbdea
+      extract: usvg.exe
+      executable: usvg.exe
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - vector.layout.nest@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
