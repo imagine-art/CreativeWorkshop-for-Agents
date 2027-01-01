@@ -163,6 +163,14 @@ def flipbook(inp, s, out_dir):
     return leaves.write(inp, s, out_dir, UNDATED)
 
 
+def storyboard(inp, s, out_dir, shots=None):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import storyboard as boards
+    if shots and os.path.splitext(shots)[1].lower() not in (".csv", ".tsv"):
+        raise boards.Stop("the shot list is not a CSV file", "save the table as CSV")
+    return boards.write(inp, _read_text(shots) if shots else None, s, out_dir)
+
+
 def fill_design(inputs, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import fill_design as cards
@@ -186,6 +194,10 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap == "document.generate.flipbook":
         return {"outputs": flipbook(params["inputs"]["frames"]["path"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "document.generate.storyboard":
+        inputs = params["inputs"]
+        return {"outputs": storyboard(inputs["pictures"]["path"], params.get("settings") or {}, params["output_dir"],
+                                      (inputs.get("shots") or {}).get("path"))}
     if cap == "design.template.render":
         return {"outputs": fill_design(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap == "document.generate.crossword":
@@ -226,7 +238,10 @@ def main():
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"typst does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input markup or JSON is valid")
+            if hasattr(exc, "fix"):
+                resp = _error(rid, exc.code, str(exc), exc.fix)
+            else:
+                resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input markup or JSON is valid")
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 

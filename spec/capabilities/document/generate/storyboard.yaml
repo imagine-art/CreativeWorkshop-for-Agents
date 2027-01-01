@@ -1,0 +1,19 @@
+capability: document.generate.storyboard
+version: 1.0.0
+summary: Make a storyboard PDF from pictures and a shot list, with the scene, notes, dialogue and running time of every shot.
+inputs:
+  pictures: { type: Archive, primary: true, description: "ZIP of JPEG, PNG, WebP or GIF pictures" }
+  shots:    { type: Document, optional: true, description: "CSV with one row for each shot and headings such as scene, shot, picture, action, dialogue, camera, seconds; every other column is printed too. The picture column names a file of the ZIP; without it the pictures are used in the order of their names" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF, ready to print" }
+settings:
+  title:       { type: string, default: "Storyboard", description: "words at the top of each page" }
+  layout:      { type: string, enum: [grid, list], default: grid, description: "grid puts notes below pictures; list puts them beside, for long notes" }
+  columns:     { type: integer, minimum: 0, maximum: 6, default: 0, description: "pictures next to each other in a grid; 0 takes 3 on landscape paper and 2 on portrait" }
+  frame:       { type: string, enum: [auto, "16:9", "9:16", "4:3", "1:1", "4:5", "1.85:1", "2.39:1"], default: auto, description: "shape of the picture frames; auto takes the shape of the first picture" }
+  picture_fit: { type: string, enum: [whole, fill], default: whole, description: "whole shows all of a picture, fill crops it to the frame" }
+  paper:       { type: string, enum: [a4, a3, letter], default: a4 }
+  orientation: { type: string, enum: [landscape, portrait], default: landscape }
+  text_size:   { type: number, minimum: 6, maximum: 16, default: 9, description: "size of the notes in points" }
+  accent:      { type: string, default: "#B3261E", description: "colour of the shot names, as hex" }
+deterministic: true
