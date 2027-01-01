@@ -15,6 +15,24 @@ MOST = 16                       # pictures on one page
 MOST_BYTES = 400_000_000
 
 
+def _eight_bit(image, name):
+    """A gray picture of 16 or 32 bits with 8, as it looks. Pillow's own convert() makes nearly all of it white, or black."""
+    levels = np.asarray(image)
+    if image.mode.startswith("I;16"):
+        gray = Image.fromarray((levels >> 8).astype(np.uint8))
+        # A PNG transparency key names an exact 16-bit sample. Nearby shades can share its high byte.
+        if "transparency" in image.info:
+            opaque = levels != image.info["transparency"]
+            gray.putalpha(Image.fromarray(opaque.astype(np.uint8) * 255))
+        return gray
+    # The same limits as the other picture tools: whole numbers are 16-bit grays, and decimals go a little past black and white.
+    low, high, white = (0, 65535, 65535) if image.mode == "I" else (-0.125, 2.0, 1)
+    if not (levels.min() >= low and levels.max() <= high):          # also when some are not numbers
+        raise Stop("pictures.unknown-brightness", f"the gray values of {name} do not say what is black and what is white",
+                   "save it again as an ordinary PNG with 8 or 16 bits")
+    return Image.fromarray(np.rint(np.clip(levels / white, 0, 1) * 255).astype(np.uint8))
+
+
 def pictures(path):
     """The pictures of a ZIP in the order of their names, 2 before 10."""
     try:
@@ -36,12 +54,16 @@ def pictures(path):
             try:
                 with Image.open(io.BytesIO(archive.read(entry))) as image:
                     image = ImageOps.exif_transpose(image)
+                    if image.mode.startswith(("I", "F")):
+                        image = _eight_bit(image, entry.filename)
                     if image.mode not in ("RGB", "RGBA"):
                         image = image.convert("RGBA" if "transparency" in image.info or "A" in image.mode else "RGB")
                     if image.mode == "RGBA":
                         white = Image.new("RGBA", image.size, "white")
                         image = Image.alpha_composite(white, image).convert("RGB")
                     out.append(image.copy())
+            except Stop:
+                raise
             except Exception as exc:
                 raise Stop("pictures.unreadable", f"{entry.filename} cannot be read as a picture", "save it again as PNG or JPEG") from exc
     return out
