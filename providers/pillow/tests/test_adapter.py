@@ -3076,6 +3076,336 @@ class Adapter(unittest.TestCase):
                 self.assertIn(fragment, reply["error"]["message"])
 
 
+class FramesAlignTest(unittest.TestCase):
+    """animation.frames.align: frames of different sizes share one canvas and one anchor point."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def call(self, capability, path, settings=None):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": capability, "settings": settings or {},
+            "inputs": {"frames": {"path": path}}, "output_dir": self.dir}}
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                             capture_output=True, text=True, encoding="utf-8", env=env).stdout
+        return json.loads(out.splitlines()[0])
+
+    @staticmethod
+    def character(size, feet, color=(200, 60, 40, 255), arm=0, body=(12, 40)):
+        """A small figure standing with its feet at the given point, optionally with an arm to one side."""
+        image = Image.new("RGBA", size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        fx, fy = feet
+        width, height = body
+        draw.rectangle((fx - width // 2, fy - height, fx + width // 2 - 1, fy - 1), fill=color)
+        if arm:
+            draw.line((fx - width // 2, fy - height + 5, fx - width // 2 - arm, fy - height - 5), fill=color, width=2)
+        return image
+
+    def zip_frames(self, frames, name="frames.zip"):
+        path = os.path.join(self.dir, name)
+        with zipfile.ZipFile(path, "w") as archive:
+            for member, image in frames:
+                buffer = io.BytesIO()
+                image.save(buffer, "PNG")
+                archive.writestr(member, buffer.getvalue())
+        return path
+
+    def aligned(self, reply):
+        self.assertNotIn("error", reply, reply.get("error"))
+        outputs = reply["result"]["outputs"]
+        with zipfile.ZipFile(outputs["aligned"]["path"]) as archive:
+            names = archive.namelist()
+            images = [Image.open(io.BytesIO(archive.read(n))).convert("RGBA") for n in names if n.endswith(".png")]
+        with open(outputs["report"]["path"], encoding="utf-8") as handle:
+            report = json.load(handle)
+        return names, images, report
+
+    @staticmethod
+    def feet_of(image, threshold=0):
+        alpha = image.getchannel("A")
+        box = alpha.getbbox()
+        return box
+
+    def test_off_center_feet_report_the_space_on_each_side_of_the_anchor(self):
+        image = Image.new("RGBA", (100, 100))
+        image.paste("red", (0, 0, 100, 70))
+        image.paste("blue", (0, 70, 20, 100))
+        frames = self.zip_frames([("flag.png", image)])
+        settings = {"canvas_width": 100, "canvas_height": 100, "padding": 0}
+        reply = self.call("animation.frames.align@1", frames, settings)
+        self.assertIn("10 pixels left, 90 right", reply["error"]["data"]["fix"])
+        settings["canvas_width"] = 180
+        _, images, _ = self.aligned(self.call("animation.frames.align@1", frames, settings))
+        self.assertEqual(images[0].getchannel("A").getbbox(), (80, 0, 180, 100))
+
+    def test_feet_stay_in_place_across_frames_of_different_sizes(self):
+        frames = self.zip_frames([
+            ("walk_1.png", self.character((40, 60), (10, 50))),
+            ("walk_2.png", self.character((70, 50), (30, 30))),
+            ("walk_3.png", self.character((50, 80), (20, 70))),
+            ("walk_10.png", self.character((30, 45), (15, 25))),
+        ])
+        names, images, report = self.aligned(self.call("animation.frames.align@1", frames))
+        self.assertEqual(names, ["frame_0001.png", "frame_0002.png", "frame_0003.png", "frame_0004.png", "alignment.json"])
+        self.assertEqual(len({image.size for image in images}), 1)
+        bottoms = [self.feet_of(image)[3] for image in images]
+        centers = [(self.feet_of(image)[0] + self.feet_of(image)[2]) / 2 for image in images]
+        self.assertEqual(len(set(bottoms)), 1, bottoms)
+        self.assertEqual(len(set(centers)), 1, centers)
+        self.assertEqual(report["anchor"], "feet")
+        self.assertEqual([f["source"] for f in report["frames"]],
+                         ["walk_1.png", "walk_2.png", "walk_3.png", "walk_10.png"])
+        self.assertEqual(report["canvas"]["width"], images[0].width)
+
+    def test_feet_ignore_an_outstretched_arm_but_bottom_center_follows_it(self):
+        frames = self.zip_frames([
+            ("a.png", self.character((60, 60), (40, 55))),
+            ("b.png", self.character((60, 60), (40, 55), arm=20)),
+        ])
+        _, images, _ = self.aligned(self.call("animation.frames.align@1", frames, {"anchor": "feet"}))
+        body = [self.body_center(image) for image in images]
+        self.assertEqual(body[0], body[1])
+        _, images, _ = self.aligned(self.call("animation.frames.align@1", frames, {"anchor": "bottom-center"}))
+        body = [self.body_center(image) for image in images]
+        self.assertNotEqual(body[0], body[1])
+
+    @staticmethod
+    def body_center(image):
+        # The body is the wide block; find the columns that are opaque on most rows.
+        alpha = image.getchannel("A")
+        box = alpha.getbbox()
+        counts = {}
+        for y in range(box[1], box[3]):
+            for x in range(box[0], box[2]):
+                if alpha.getpixel((x, y)):
+                    counts[x] = counts.get(x, 0) + 1
+        columns = sorted(x for x, n in counts.items() if n > 0.6 * (box[3] - box[1]))
+        return (columns[0] + columns[-1] + 1) / 2
+
+    def test_center_and_top_anchors_line_up_their_own_points(self):
+        frames = self.zip_frames([
+            ("1.png", self.character((40, 60), (20, 50), body=(12, 30))),
+            ("2.png", self.character((50, 50), (25, 45), body=(12, 20))),
+        ])
+        _, images, _ = self.aligned(self.call("animation.frames.align@1", frames, {"anchor": "top-center"}))
+        self.assertEqual(images[0].getchannel("A").getbbox()[1], images[1].getchannel("A").getbbox()[1])
+        _, images, report = self.aligned(self.call("animation.frames.align@1", frames, {"anchor": "center"}))
+        mids = []
+        for image in images:
+            box = image.getchannel("A").getbbox()
+            mids.append(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
+        self.assertEqual(mids[0], mids[1])
+        self.assertEqual(report["anchor_fraction"], {"x": 0.5, "y": 0.5})
+
+    def test_custom_anchor_and_centroid(self):
+        left = Image.new("RGBA", (30, 30), (0, 0, 0, 0))
+        left.paste((255, 0, 0, 255), (5, 5, 25, 25))
+        heavy = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+        heavy.paste((0, 255, 0, 255), (2, 2, 12, 38))
+        heavy.paste((0, 255, 0, 255), (2, 28, 30, 38))
+        frames = self.zip_frames([("1.png", left), ("2.png", heavy)])
+        _, images, report = self.aligned(self.call("animation.frames.align@1", frames,
+                                                   {"anchor": "custom", "anchor_x": 0, "anchor_y": 0}))
+        boxes = [image.getchannel("A").getbbox() for image in images]
+        self.assertEqual(boxes[0][:2], boxes[1][:2])
+        _, images, report = self.aligned(self.call("animation.frames.align@1", frames, {"anchor": "centroid"}))
+        centroids = []
+        for image, entry in zip(images, report["frames"]):
+            centroids.append((entry["anchor"]["x"] + entry["shift"]["x"], entry["anchor"]["y"] + entry["shift"]["y"]))
+        self.assertAlmostEqual(centroids[0][0], centroids[1][0], delta=1)
+        self.assertAlmostEqual(centroids[0][1], centroids[1][1], delta=1)
+        # The L shape is heavier at the bottom left, so its centroid is left of its box center.
+        entry = report["frames"][1]
+        self.assertLess(entry["anchor"]["x"], (entry["content_box"]["x"] * 2 + entry["content_box"]["width"]) / 2)
+
+    def test_pixels_and_soft_edges_are_copied_exactly(self):
+        image = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
+        image.paste((250, 10, 10, 255), (5, 5, 15, 15))
+        for x in range(4, 16):
+            image.putpixel((x, 4), (250, 10, 10, 90))      # soft edge
+            image.putpixel((x, 15), (250, 10, 10, 40))
+        image.putpixel((0, 0), (12, 34, 56, 0))            # color stored under a transparent pixel
+        frames = self.zip_frames([("1.png", image), ("2.png", self.character((40, 40), (20, 30)))])
+        _, images, report = self.aligned(self.call("animation.frames.align@1", frames, {"anchor": "top-left"}))
+        dx, dy = report["frames"][0]["shift"]["x"], report["frames"][0]["shift"]["y"]
+        moved = images[0].crop((dx, dy, dx + 20, dy + 20))
+        self.assertEqual(moved.tobytes(), image.tobytes())
+
+    def test_trim_drops_transparent_borders_and_padding_adds_a_margin(self):
+        frames = self.zip_frames([
+            ("1.png", self.character((40, 60), (10, 50))),
+            ("2.png", self.character((70, 50), (30, 30))),
+        ])
+        _, plain, plain_report = self.aligned(self.call("animation.frames.align@1", frames))
+        _, trimmed, report = self.aligned(self.call("animation.frames.align@1", frames, {"trim": True, "padding": 3}))
+        union = None
+        for image in trimmed:
+            box = image.getchannel("A").getbbox()
+            union = box if union is None else (min(union[0], box[0]), min(union[1], box[1]),
+                                               max(union[2], box[2]), max(union[3], box[3]))
+        self.assertEqual(union, (3, 3, trimmed[0].width - 3, trimmed[0].height - 3))
+        self.assertTrue(report["trim"])
+        self.assertEqual(report["frames"][0]["kept_box"], report["frames"][0]["content_box"])
+        self.assertEqual([image.getchannel("A").getbbox()[3] for image in trimmed][0],
+                         trimmed[0].getchannel("A").getbbox()[3])
+        self.assertEqual(len({image.getchannel("A").getbbox()[3] for image in trimmed}), 1)
+
+    def test_fixed_canvas_places_the_anchor_and_refuses_to_cut_content(self):
+        frames = self.zip_frames([
+            ("1.png", self.character((40, 60), (10, 50))),
+            ("2.png", self.character((70, 50), (30, 30))),
+        ])
+        _, images, report = self.aligned(self.call("animation.frames.align@1", frames,
+                                                   {"canvas_width": 100, "canvas_height": 120}))
+        self.assertEqual({image.size for image in images}, {(100, 120)})
+        for image in images:
+            box = image.getchannel("A").getbbox()
+            self.assertEqual(box[3], 120)
+            self.assertEqual((box[0] + box[2]) / 2, 50)
+        self.assertTrue(report["canvas"]["fixed"])
+        reply = self.call("animation.frames.align@1", frames, {"canvas_width": 20, "canvas_height": 20})
+        self.assertIn("error", reply)
+        self.assertIn("cut off", reply["error"]["message"])
+        self.assertIn("at least", reply["error"]["data"]["fix"])
+        reply = self.call("animation.frames.align@1", frames, {"canvas_width": 100})
+        self.assertIn("both", reply["error"]["message"])
+
+    def test_empty_frames_are_kept_or_refused(self):
+        empty = Image.new("RGBA", (25, 25), (0, 0, 0, 0))
+        frames = self.zip_frames([
+            ("1.png", self.character((40, 60), (10, 50))),
+            ("2.png", empty),
+            ("3.png", self.character((50, 50), (30, 30))),
+        ])
+        names, images, report = self.aligned(self.call("animation.frames.align@1", frames))
+        self.assertEqual(len(images), 3)
+        self.assertIsNone(images[1].getchannel("A").getbbox())
+        self.assertTrue(report["frames"][1]["empty"])
+        self.assertIsNone(report["frames"][1]["anchor"])
+        self.assertEqual(report["empty_frames"], 1)
+        self.assertIn("kept as empty frames: 2.png", " ".join(report["warnings"]))
+        reply = self.call("animation.frames.align@1", frames, {"empty_frames": "error"})
+        self.assertIn("2.png", reply["error"]["message"])
+        # Only empty frames: still a valid, transparent result.
+        only = self.zip_frames([("1.png", empty)], "empty.zip")
+        _, images, report = self.aligned(self.call("animation.frames.align@1", only))
+        self.assertEqual(images[0].size, (25, 25))
+
+    def test_alpha_threshold_ignores_faint_pixels(self):
+        image = self.character((40, 60), (20, 50))
+        image.putpixel((2, 2), (255, 255, 255, 5))
+        frames = self.zip_frames([("1.png", image)])
+        _, _, report = self.aligned(self.call("animation.frames.align@1", frames))
+        self.assertEqual(report["frames"][0]["content_box"]["x"], 2)
+        _, _, report = self.aligned(self.call("animation.frames.align@1", frames, {"alpha_threshold": 10}))
+        self.assertEqual(report["frames"][0]["content_box"]["x"], 14)
+
+    def test_bad_archives_and_animated_members_are_refused(self):
+        text = os.path.join(self.dir, "not.zip")
+        with open(text, "w") as handle:
+            handle.write("hello")
+        self.assertIn("not a ZIP", self.call("animation.frames.align@1", text)["error"]["message"])
+        empty = os.path.join(self.dir, "empty.zip")
+        with zipfile.ZipFile(empty, "w") as archive:
+            archive.writestr("readme.txt", "no pictures")
+        self.assertIn("no image frames", self.call("animation.frames.align@1", empty)["error"]["message"])
+        moving = os.path.join(self.dir, "moving.zip")
+        buffer = io.BytesIO()
+        Image.new("RGBA", (8, 8), "red").save(buffer, "GIF", save_all=True,
+                                              append_images=[Image.new("RGBA", (8, 8), "blue")])
+        with zipfile.ZipFile(moving, "w") as archive:
+            archive.writestr("walk/1.gif", buffer.getvalue())
+        reply = self.call("animation.frames.align@1", moving)
+        self.assertIn("walk/1.gif", reply["error"]["message"])
+        self.assertIn("more than one frame", reply["error"]["message"])
+
+    def test_output_is_deterministic_and_chains_into_sprite_packing(self):
+        frames = self.zip_frames([
+            ("1.png", self.character((40, 60), (10, 50))),
+            ("2.png", self.character((70, 50), (30, 30))),
+        ])
+        first = self.call("animation.frames.align@1", frames)["result"]["outputs"]
+        with open(first["aligned"]["path"], "rb") as handle:
+            data = handle.read()
+        second = self.call("animation.frames.align@1", frames)["result"]["outputs"]
+        with open(second["aligned"]["path"], "rb") as handle:
+            self.assertEqual(handle.read(), data)
+        packed = self.call("animation.sprite.pack@1", first["aligned"]["path"], {"columns": 2, "padding": 0})
+        sheet = packed["result"]["outputs"]["sprite_sheet"]
+        self.assertEqual(sheet["props"]["frames"], 2)
+        self.assertEqual([entry["name"] for entry in sheet["props"]["atlas"]], ["frame_0001.png", "frame_0002.png"])
+
+    def test_16_bit_and_float_grays_are_scaled_and_keep_transparency(self):
+        gray = Image.new("I;16", (4, 2), 1000)
+        for x, value in enumerate((1000, 257 * 64, 257 * 128, 65535)):
+            gray.putpixel((x, 1), value)
+        wide = Image.new("I", (4, 1))
+        wide.putdata([0, 257 * 64, 257 * 128, 65535])
+        floating = Image.new("F", (4, 1))
+        floating.putdata([0.0, 64 / 255, 128 / 255, 1.0])
+        path = os.path.join(self.dir, "deep.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, image, fmt, options in (
+                ("1.png", gray, "PNG", {"transparency": 1000}),
+                ("2.tiff", wide, "TIFF", {}),
+                ("3.tiff", floating, "TIFF", {}),
+            ):
+                buffer = io.BytesIO()
+                image.save(buffer, fmt, **options)
+                archive.writestr(name, buffer.getvalue())
+        _, images, report = self.aligned(self.call("animation.frames.align@1", path, {"anchor": "top-left"}))
+        first = report["frames"][0]
+        self.assertEqual(first["content_box"], {"x": 1, "y": 1, "width": 3, "height": 1})
+        dx, dy = first["shift"]["x"], first["shift"]["y"]
+        self.assertEqual(images[0].getpixel((dx, dy + 1))[3], 0)
+        for index, (name_y, expected) in enumerate((
+            (1, [None, 64, 128, 255]),
+            (0, [0, 64, 128, 255]),
+            (0, [0, 64, 128, 255]),
+        )):
+            entry = report["frames"][index]
+            for x, value in enumerate(expected):
+                if value is not None:
+                    pixel = images[index].getpixel((entry["shift"]["x"] + x, entry["shift"]["y"] + name_y))
+                    self.assertEqual(pixel, (value, value, value, 255), (index, x))
+
+    def test_empty_frames_on_a_fixed_canvas_are_centered(self):
+        small = Image.new("RGBA", (10, 8), (0, 0, 0, 0))
+        large = Image.new("RGBA", (120, 90), (0, 0, 0, 0))
+        frames = self.zip_frames([
+            ("1.png", self.character((40, 60), (20, 50))),
+            ("2.png", small),
+            ("3.png", large),
+        ])
+        settings = {"canvas_width": 80, "canvas_height": 80}
+        _, images, report = self.aligned(self.call("animation.frames.align@1", frames, settings))
+        self.assertEqual({image.size for image in images}, {(80, 80)})
+        self.assertEqual(report["frames"][1]["offset"], {"x": 35, "y": 36})
+        self.assertEqual(report["frames"][2]["offset"], {"x": -20, "y": -5})
+        for image in images[1:]:
+            self.assertIsNone(image.getchannel("A").getbbox())
+        cut = [w for w in report["warnings"] if "cut by the fixed canvas" in w]
+        self.assertEqual(len(cut), 1)
+        self.assertIn("3.png", cut[0])
+        self.assertNotIn("2.png", cut[0])
+        only = self.zip_frames([("1.png", large)], "only-empty.zip")
+        _, images, report = self.aligned(self.call("animation.frames.align@1", only,
+                                                   {**settings, "trim": True}))
+        self.assertEqual(images[0].size, (80, 80))
+        self.assertIsNone(images[0].getchannel("A").getbbox())
+        self.assertEqual(report["empty_frames"], 1)
+
+    def test_describe_lists_the_binding(self):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "describe", "params": {}}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                             capture_output=True, text=True, encoding="utf-8").stdout
+        self.assertIn("animation.frames.align@1", json.loads(out)["result"]["bindings"])
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_dither import DitherTests  # noqa: E402, F401
 

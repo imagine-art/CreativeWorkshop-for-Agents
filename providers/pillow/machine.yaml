@@ -38,6 +38,7 @@ bindings:
   - image.animated.color-adjust@1
   - animation.sprite.pack@1
   - animation.sprite.unpack@1
+  - animation.frames.align@1
   - color.profile.inspect@1
   - image.adjust.invert@1
   - image.adjust.grayscale@1

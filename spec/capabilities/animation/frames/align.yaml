@@ -1,0 +1,23 @@
+capability: animation.frames.align
+version: 1.0.0
+summary: Put animation frames of different sizes onto one shared canvas, lined up by their feet, center or another anchor, so the character does not jump between frames.
+inputs:
+  frames: { type: Archive, primary: true, description: "a ZIP of transparent PNG frames, such as frame_1.png, frame_2.png; numbered names are read in numeric order" }
+outputs:
+  aligned: { type: Archive, primary: true, description: "ZIP of PNG frames named frame_0001.png onward, all the same size, plus alignment.json with the same report" }
+  report:  { type: Data, description: "JSON with the canvas size, the shared anchor point, and each frame's content box, anchor, offset and shift" }
+settings:
+  anchor:
+    type: string
+    enum: [feet, bottom-center, center, top-center, left-center, right-center, bottom-left, bottom-right, top-left, top-right, centroid, custom]
+    default: feet
+    description: "point of each frame's visible content that is lined up; feet holds the lowest part of the character in place even when an arm sticks out, bottom-center uses the middle of the whole content, centroid balances the visible pixels"
+  anchor_x:        { type: number, minimum: 0.0, maximum: 1.0, default: 0.5, description: "custom anchor across the content box, 0 at its left edge and 1 at its right edge" }
+  anchor_y:        { type: number, minimum: 0.0, maximum: 1.0, default: 1.0, description: "custom anchor down the content box, 0 at its top edge and 1 at its bottom edge" }
+  alpha_threshold: { type: integer, minimum: 0, maximum: 254, default: 0, description: "pixels with more opacity than this count as visible content, from 0 to 254" }
+  padding:         { type: integer, minimum: 0, maximum: 512, default: 0, description: "transparent border kept around the content on the shared canvas, in pixels" }
+  canvas_width:    { type: integer, minimum: 0, maximum: 16384, default: 0, description: "fixed canvas width in pixels; 0 fits the canvas to the frames" }
+  canvas_height:   { type: integer, minimum: 0, maximum: 16384, default: 0, description: "fixed canvas height in pixels; 0 fits the canvas to the frames" }
+  trim:            { type: boolean, default: false, description: "drop the transparent border of each frame, keeping only its visible content" }
+  empty_frames:    { type: string, enum: [keep, error], default: keep, description: "keep fully transparent frames as empty output frames, or stop with an error" }
+deterministic: true
