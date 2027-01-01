@@ -143,6 +143,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.effects.hide-areas": {"areas": os.path.join(ROOT, "conformance", "fixtures", "data", "areas.json")},
     "audio.edit.bleep": {"transcript": os.path.join(ROOT, "conformance", "fixtures", "data", "transcript.json")},
     "video.generate.animatic": {"pictures": os.path.join(ROOT, "conformance", "fixtures", "archive", "animatic.zip")},
+    "video.generate.karaoke": {"lyrics": os.path.join(ROOT, "conformance", "fixtures", "text", "lyrics.lrc"), "font": None},
     "video.composite.titles": {"titles": os.path.join(ROOT, "conformance", "fixtures", "text", "titles.txt"), "font": None},      # the tiny sample font lacks these letters
     "video.timeline.slideshow": {"beats": os.path.join(ROOT, "conformance", "fixtures", "data", "beats.json")},
     "video.timeline.apply-edit-blueprint": {

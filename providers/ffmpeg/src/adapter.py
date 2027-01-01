@@ -49,6 +49,7 @@ import fit_size as fitting  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import time_slice as time_slice_mod  # noqa: E402
 import title_cards  # noqa: E402
+import karaoke as singing  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -4422,6 +4423,102 @@ def video_generate_audiogram(inp, s, out_dir, cover=None):
     return {"video": _video_out(out, "mp4")}
 
 
+LYRICS_FIX = "give the lyrics with times, as an LRC, SRT, VTT or ASS file"
+
+
+def _read_lyrics(path):
+    """(lines, facts about the song, whether the words have times) of a lyrics file."""
+    try:
+        text = _read_subtitles(path)
+        if path.lower().endswith((".ass", ".ssa")):
+            lines, timed = singing.read_ass(text)
+            return lines, {}, timed
+        if singing.is_lrc(text):
+            return singing.read_lrc(text)
+        lines, timed = singing.read_cues(_parse_subtitles(path, keep_tags=True))
+    except ValueError as exc:
+        raise Stop("video.bad-lyrics", str(exc), LYRICS_FIX) from exc
+    return lines, {}, timed
+
+
+def video_generate_karaoke(inp, s, out_dir, lyrics=None, background=None, font=None):
+    if not lyrics:
+        raise Stop("video.no-lyrics", "the lyrics are missing", LYRICS_FIX)
+    length = _measure(inp)
+    if length <= 0:
+        raise Stop("video.empty-sound", "this recording is empty", "give the song as an audio file")
+    width = _even(int(s.get("width", 1280)))
+    height = _even(width / _ratio(s.get("aspect", "16:9")))
+    look = {name: _hex(s.get(setting, default), setting) for name, setting, default in
+            (("color", "color", "#FFFFFF"), ("sung", "sung_color", "#FFD400"), ("back", "background_color", "#17132B"))}
+    rows, notes = int(s.get("lines", 3)), []
+    size = min(height * 0.11, width * 0.075, height * 0.75 / 1.55 / (rows + 1)) * float(s.get("size", 1))
+    size = min(size, height / 1.55 / (rows + 1))
+    if background and not _readable_still(background):
+        raise Stop("video.bad-background", "the background picture cannot be read: it may be damaged or cut off",
+                   "save it again as a JPEG or PNG, or leave it out")
+    out = os.path.join(os.path.abspath(out_dir), "karaoke.mp4")
+    with tempfile.TemporaryDirectory(dir=out_dir) as stage:
+        lines, facts, timed = _read_lyrics(lyrics)
+        if not lines:
+            raise Stop("video.bad-lyrics", "no lyrics with times were found in the file", LYRICS_FIX)
+        lines, lost = singing.in_song(lines, length, float(s.get("delay", 0)))
+        if not lines:
+            raise Stop("video.bad-lyrics", f"all lyrics are outside the song, which lasts {title_cards.clock(length)}",
+                       "give the lyrics of this recording, or change the delay")
+        if lost:
+            notes.append(f"{lost} line{'s of the lyrics are' if lost > 1 else ' of the lyrics is'} outside the song and left out")
+        if not timed:
+            notes.append("the lyrics say when lines are sung but not when words are, so the moment of each word is estimated")
+        faces, _ = _title_faces(font, stage)
+
+        def widths(texts, style="Strong", scale=1.0):
+            found = [(box[2] - box[0]) * scale for box in _draw_lines([(style, size / scale, text) for text in texts], faces, stage, width, height)]
+            cut_off = [n for n, wide in enumerate(found) if wide > 1.7 * width * scale]     # the frame they are drawn on ends there
+            if cut_off and size / scale > 4:
+                for n, wide in zip(cut_off, widths([texts[n] for n in cut_off], style, scale * 4)):
+                    found[n] = wide
+            return found
+
+        fitted = singing.fit(lines, widths, width * 0.9)
+        title = (str(s.get("title") or "").strip() or facts.get("ti", ""), str(s.get("artist") or "").strip() or facts.get("ar", ""))
+        first = lines[0][0][1]
+        until = 0.0
+        if any(title):
+            if first >= 2.5:
+                until = min(5.0, max(2.0, first - singing.LEAD))
+            else:
+                notes.append("the singing starts too soon to show the title first")
+        shrink = {"Strong": 1.0, "Light": 1.0}
+        for text, style, scale in zip(title, shrink, (1.25, 0.7)):
+            if until and text:
+                shrink[style] = min(1.0, width * 0.9 / (widths([text], style)[0] * scale))
+        shown, entries = singing.schedule([words for words, _ in fitted], rows, length, until)
+        look.update(width=width, height=height, size=size, rows=rows, countdown=s.get("countdown", True) in (True, "true"),
+                    title=title[0], artist=title[1], title_until=until, shrink=shrink)
+        with open(os.path.join(stage, "karaoke.ass"), "w", encoding="utf-8") as f:
+            f.write(title_cards.script(width, height, faces, singing.events(fitted, shown, entries, look)))
+        if background:
+            source = ["-loop", "1", "-framerate", "30", "-i", os.path.abspath(background)]
+            scene = (f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,format=rgb24,"
+                     "colorchannelmixer=rr=0.45:gg=0.45:bb=0.45,")
+        else:
+            back = look["back"]
+            lighter = "".join(f"{min(255, int(back[i:i + 2], 16) + 30):02X}" for i in (0, 2, 4))
+            source = ["-f", "lavfi", "-i", f"gradients=s={width}x{height}:r=30:c0=0x{lighter}:c1=0x{back}:x0=0:y0=0:x1={width}:y1={height}"
+                                           ":speed=0.00001:n=2:seed=1"]
+            scene = ""
+        # run inside the folder: relative names need no escaping on any system
+        _run(["-i", os.path.abspath(inp), *source, "-map", "1:v:0", "-map", "0:a:0", "-vf",
+              scene + "ass=karaoke.ass:fontsdir=.,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"]
+             + _video_encode_args("mp4", crf=19) + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{length:.3f}", out], cwd=stage)
+    made = _video_out(out, "mp4")
+    made["props"]["lines"] = len(lines)
+    if notes:
+        made["props"]["warnings"] = notes
+    return {"video": made}
+
+
 def _fast_start(path):
     """True when an MP4's index sits before its data, so it plays while it uploads."""
     with open(path, "rb") as f:
@@ -5761,6 +5858,7 @@ HANDLERS = {
     "video.frames.time-slice": ("video", video_frames_time_slice),
     "video.generate.animatic": ("shots", video_generate_animatic),
     "video.generate.audiogram": ("audio", video_generate_audiogram),
+    "video.generate.karaoke": ("audio", video_generate_karaoke),
     "video.generate.chart-race": ("table", video_generate_chart_race),
     "video.stabilize.deshake": ("video", video_stabilize_deshake),
     "video.subtitle.add-track": ("video", video_subtitle_add_track),

@@ -1,0 +1,23 @@
+capability: video.generate.karaoke
+version: 1.0.0
+summary: Make a karaoke, sing along or lyric video from a song and its timed lyrics, with every word filling with colour as it is sung.
+inputs:
+  audio:      { type: Audio, primary: true, description: "the song, or its instrumental to sing along to" }
+  lyrics:     { type: Any, description: "lyrics with times, as LRC, SRT, VTT or ASS; words fill exactly when the file has the time of every word" }
+  background: { type: Image, optional: true, description: "picture behind the words, darkened so they can be read" }
+  font:       { type: Font, optional: true, description: "TTF or OTF font for all words; the built-in font covers Latin and Hindi, and other scripts use a font from the computer" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  title:            { type: string, default: "", description: "name of the song, shown before the singing starts; empty takes it from an LRC file" }
+  artist:           { type: string, default: "", description: "shown below the title; empty takes it from an LRC file" }
+  lines:            { type: integer, minimum: 1, maximum: 6, default: 3, description: "how many lines are on screen at once" }
+  aspect:           { type: string, default: "16:9", description: "shape of the video, such as 16:9, 1:1 or 9:16" }
+  width:            { type: integer, minimum: 240, maximum: 3840, default: 1280, description: "width of the video in pixels" }
+  size:             { type: number, minimum: 0.5, maximum: 2, default: 1, description: "text size; 2 is twice as large" }
+  color:            { type: string, default: "#FFFFFF", description: "colour of words that are not sung yet, as hex" }
+  sung_color:       { type: string, default: "#FFD400", description: "colour that fills a word while it is sung, as hex" }
+  background_color: { type: string, default: "#17132B", description: "used when there is no picture, as hex" }
+  countdown:        { type: boolean, default: true, description: "count down with three dots before the first line and after long pauses" }
+  delay:            { type: number, minimum: -60, maximum: 60, default: 0, description: "seconds to show all words later, or sooner when negative, if the lyrics do not match the song" }
+deterministic: true
