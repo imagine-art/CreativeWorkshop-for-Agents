@@ -31,7 +31,7 @@ def _encode_png(ffmpeg_bin, rgb_bytes, width, height, out_path):
         ffmpeg_bin, "-hide_banner", "-v", "error", "-nostdin", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
         "-i", "pipe:0",
-        "-frames:v", "1",
+        "-frames:v", "1", "-update", "1",
         out_path,
     ]
     proc = subprocess.run(cmd, input=rgb_bytes, capture_output=True)

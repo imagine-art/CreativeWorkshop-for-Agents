@@ -1,4 +1,5 @@
 """verovio provider: speaks provider-protocol@1 and engraves sheet music."""
+import base64
 import contextlib
 import io
 import json
@@ -116,7 +117,10 @@ def engrave(path, font, settings, out_dir):
     else:
         across, down = (side * 10 / (size / 100) for side in PAPER[paper])
     kit = verovio.toolkit(False)
-    kit.setResourcePath(os.path.join(os.path.dirname(verovio.__file__), "data"))
+    # On Windows the library cannot open a path with a name such as José in it. So it finds its data right next to it,
+    # and gets the font itself.
+    with contextlib.chdir(os.path.join(os.path.dirname(verovio.__file__), "data")):
+        kit.setResourcePath(".")
     options = {"pageWidth": round(across), "pageHeight": min(60000, round(down)), "adjustPageHeight": paper == "none", "scale": max(1, round(SCREEN * size)),
                "breaks": "auto" if settings.get("breaks", "auto") == "auto" else "encoded", "header": "auto" if settings.get("title", True) else "none",
                "footer": "none", "svgViewBox": True, "svgTextAsPaths": True, "xmlIdSeed": 1}
@@ -124,7 +128,8 @@ def engrave(path, font, settings, out_dir):
         options["transpose"] = str(int(settings["transpose"]))
     with _remarks() as remarks:
         if font:
-            named = kit.registerTextFontFile(font)
+            with open(font, "rb") as f:
+                named = kit.registerTextFontBase64(base64.b64encode(f.read()).decode())
             if named:
                 options["fontText"] = named
         kit.setOptions(options)

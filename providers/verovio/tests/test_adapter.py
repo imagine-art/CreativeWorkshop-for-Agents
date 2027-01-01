@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 ADAPTER = os.path.join(os.path.dirname(HERE), "src", "adapter.py")
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
+import verovio  # noqa: E402
 
 SONG = os.path.join(ROOT, "conformance", "fixtures", "text", "song.txt")
 SVG = adapter.SVG
@@ -177,6 +179,18 @@ class RefusalTests(Files):
         font = os.path.join(ROOT, "conformance", "fixtures", "font", "sample.ttf")
         self.assertNotEqual(self.draw(tune("CD\nw:a b"), font)[1], self.draw(tune("CD\nw:a b"))[1])
         self.stops("font.unusable", tune("CD"), self.file("no font"))
+
+    def test_draws_from_a_folder_with_another_alphabet_in_its_name(self):
+        site = os.path.join(self.folder, "José 日本")
+        shutil.copytree(os.path.dirname(os.path.dirname(verovio.__file__)), site)
+        font = shutil.copy(os.path.join(ROOT, "conformance", "fixtures", "font", "sample.ttf"), site)
+        script = ("import sys; sys.path[:0] = sys.argv[1:3]; import adapter; "
+                  "assert adapter.verovio.__file__.startswith(sys.argv[1]); "
+                  "print([adapter.engrave(sys.argv[3], font, {}, sys.argv[1])['vector']['props']['notes'] for font in (None, sys.argv[4])])")
+        done = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", script, site, os.path.dirname(ADAPTER),
+                               self.file(tune("CD\nw:a b")), font], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "[2, 2]")
 
 
 class ProtocolTests(Files):

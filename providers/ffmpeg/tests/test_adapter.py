@@ -7090,6 +7090,45 @@ class PercentInFolderNameTests(VideoFixture):
                 made = run(source, settings, out)
                 self.assertTrue(all(os.path.getsize(item["path"]) for item in made.values()))
 
+    def test_single_pictures_work_in_a_folder_with_a_percent_sign(self):
+        video = self.clip("a.mp4", "-f", "lavfi", "-i", "testsrc=s=64x64:d=3:r=10", "-pix_fmt", "yuv420p")
+        sound = self.clip("s.wav", "-f", "lavfi", "-i", "sine=d=3")
+        picture = self.clip("p.png", "-f", "lavfi", "-i", "testsrc=s=64x64", "-frames:v", "1")
+        photo = self.clip("q.jpg", "-i", picture)
+        frames = os.path.join(self.dir, "frames.zip")
+        with zipfile.ZipFile(frames, "w") as pictures:
+            pictures.write(picture, "1.png")
+            pictures.write(photo, "2.jpg")
+        shots = os.path.join(self.dir, "shots.json")
+        with open(shots, "w", encoding="utf-8") as f:
+            json.dump({"shots": [{"seconds": 1, "dialogue": "Hi"}]}, f)
+        for name, run, source, settings in (
+                ("spectrogram", adapter.audio_analyze_spectrogram, sound, {}),
+                ("waveform", adapter.audio_analyze_waveform, sound, {}),
+                ("colour scopes", adapter.video_analyze_color_scopes, video, {}),
+                ("framed screen recording", adapter.video_effects_frame_screen, video, {"width": 128, "height": 72}),
+                ("contact sheet", adapter.video_frames_contact_sheet, video, {}),
+                ("thumbnail", adapter.video_frames_thumbnail, video, {}),
+                ("sprite sheet", adapter.video_frames_to_sprite_sheet, video, {"frames": 4}),
+                ("frames of two kinds", adapter.video_frames_assemble, frames, {}),
+                ("animatic", adapter.video_generate_animatic, shots, {"short_side": 180}),
+                ("time slice", adapter.video_frames_time_slice, video, {}),
+                ("slideshow", adapter.video_timeline_slideshow, picture, {"fps": 10})):
+            out = tempfile.mkdtemp(prefix="50%discount ", dir=self.dir)
+            with self.subTest(name):
+                made = run(source, settings, out)
+                self.assertTrue(all(os.path.getsize(item["path"]) for item in made.values()))
+
+    def test_reverse_works_in_a_folder_with_a_number_sign(self):
+        """In a list of files FFmpeg takes # in the folder's name as the end of the path."""
+        video = self.clip("a.mp4", "-f", "lavfi", "-i", "testsrc=s=64x64:d=1:r=10", "-f", "lavfi", "-i", "sine=d=1",
+                          "-pix_fmt", "yuv420p")
+        for mode in ("reverse", "boomerang"):
+            out = tempfile.mkdtemp(prefix="C# films ", dir=self.dir)
+            with self.subTest(mode):
+                made = adapter.video_timeline_reverse(video, {"mode": mode}, out)
+                self.assertTrue(made["video"]["props"]["has_audio"])
+
     def test_numbered_escapes_folder_percent_only(self):
         path = adapter._numbered(os.path.join("/tmp", "100% done %d"), "frame_%04d.png")
         self.assertEqual(path, os.path.join("/tmp", "100%% done %%d", "frame_%04d.png"))

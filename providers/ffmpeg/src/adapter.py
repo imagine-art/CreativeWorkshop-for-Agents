@@ -96,6 +96,10 @@ def _numbered(folder, name):
     return os.path.join(folder.replace("%", "%%"), name)
 
 
+# For a file with one picture: FFmpeg takes its path as it is, also with a % in the folder's name.
+ONE_PICTURE = ["-frames:v", "1", "-update", "1"]
+
+
 def _run(args, cwd=None, *, even_frame=True):
     if even_frame and "libx264" in args:
         args = _even_frame(args)
@@ -648,7 +652,7 @@ def audio_analyze_spectrogram(inp, s, out_dir):
     legend = 1 if s.get("legend", True) else 0
     out = os.path.join(out_dir, "spectrogram.png")
     vf = f"showspectrumpic=s={w}x{h}:legend={legend},scale={w}:{h}"
-    _run(["-i", inp, "-lavfi", vf, "-frames:v", "1", out])
+    _run(["-i", inp, "-lavfi", vf, *ONE_PICTURE, out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
@@ -656,7 +660,7 @@ def audio_analyze_waveform(inp, s, out_dir):
     w, h = int(s.get("width", 800)), int(s.get("height", 240))
     color = _hex(s.get("color", "#7C5CFF"), "color")
     out = os.path.join(out_dir, "waveform.png")
-    _run(["-i", inp, "-lavfi", f"showwavespic=s={w}x{h}:colors=0x{color}", "-frames:v", "1", out])
+    _run(["-i", inp, "-lavfi", f"showwavespic=s={w}x{h}:colors=0x{color}", *ONE_PICTURE, out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
@@ -1804,9 +1808,9 @@ def video_effects_frame_screen(inp, s, out_dir):
     with tempfile.TemporaryDirectory(dir=out_dir) as stage:
         back, mask, script = (os.path.join(stage, name) for name in ("back.png", "mask.png", "graph.txt"))
         _run(["-filter_complex", framing.backdrop(work_w, work_h, background, place, float(s.get("shadow", 0.5))),
-              "-map", "[out]", "-frames:v", "1", back])
+              "-map", "[out]", *ONE_PICTURE, back])
         _run(["-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:d=1", "-vf",
-              f"format=gray,geq=lum='{framing.rounded(corner)}'", "-frames:v", "1", mask])
+              f"format=gray,geq=lum='{framing.rounded(corner)}'", *ONE_PICTURE, mask])
         with open(script, "w", encoding="utf-8") as f:      # many zooms make a graph longer than Windows allows
             f.write(graph)
         still = ["-framerate", f"{fps:.6f}", "-loop", "1", "-i"]
@@ -2026,7 +2030,7 @@ def video_frames_contact_sheet(inp, s, out_dir):
         dur = 1 / (info["fps"] or 25)
     out = os.path.join(out_dir, "contact-sheet.png")
     vf = f"setpts=PTS-STARTPTS,fps={total_tiles}/{dur},{_sdr(info)}{_square(info)}scale={tw}:-1:flags=lanczos,tile={cols}x{rows}"
-    _run(["-i", inp, "-map", "0:V:0", "-vf", vf, "-frames:v", "1", out])
+    _run(["-i", inp, "-map", "0:V:0", "-vf", vf, *ONE_PICTURE, out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
@@ -2048,7 +2052,7 @@ def video_frames_thumbnail(inp, s, out_dir):
         vf_parts.append(f"scale={width}:-1:flags=lanczos")
     if vf_parts:
         args += ["-vf", ",".join(vf_parts)]
-    args += ["-frames:v", "1", out]
+    args += [*ONE_PICTURE, out]
     _run(args)
     if not os.path.isfile(out) and 0 <= t < info["duration"]:
         # No picture starts at or after this time, but the video has not ended: its last picture is still on screen.
@@ -2372,7 +2376,7 @@ def _slide_picture(picture, path, width, height, fit):
     _run(["-i", picture, "-map", "0:V:0", "-vf",
           "format=rgba,split[under][over];[under]drawbox=color=black:t=fill:replace=1[black];"
           f"[black][over]overlay=format=gbrp,format=rgb24,scale=iw*sar:ih,setsar=1,{shape}",
-          "-frames:v", "1", path])
+          *ONE_PICTURE, path])
 
 
 def video_timeline_slideshow(inp, s, out_dir, audio=None, beats=None):
@@ -2407,7 +2411,7 @@ def video_timeline_slideshow(inp, s, out_dir, audio=None, beats=None):
         if not width or not height:
             # decode the first picture, so that a phone photo that is stored sideways keeps its upright shape
             first = os.path.join(folder, "size.png")
-            _run(["-i", pictures[0], "-vf", "scale=iw*sar:ih", "-frames:v", "1", first])
+            _run(["-i", pictures[0], "-vf", "scale=iw*sar:ih", *ONE_PICTURE, first])
             shown = _png_props(first)
             width, height = slides.dimensions(shown["width"], shown["height"], width, height)
         width, height = max(2, width // 2 * 2), max(2, height // 2 * 2)
@@ -2612,7 +2616,7 @@ def video_generate_animatic(inp, s, out_dir, pictures=None, voice=None, music=No
                     with open(os.path.join(folder, "card.ass"), "w", encoding="utf-8") as f:
                         f.write(_marks_script(wide * 2, high * 2, [(0, 9, "Card", text)], round(min(wide, high) * .14)))
                     _run(["-f", "lavfi", "-i", f"color=0x3A3F47:s={wide * 2}x{high * 2}:r=1",
-                          "-vf", "format=rgb24,ass=card.ass:fontsdir=.", "-frames:v", "1", path], cwd=folder)
+                          "-vf", "format=rgb24,ass=card.ass:fontsdir=.", *ONE_PICTURE, path], cwd=folder)
             return made[key]
 
         def view(number, clock):
@@ -3910,7 +3914,7 @@ def _reversed_sound(inp, length, folder):
             _run(["-i", path, "-af", "areverse", "-c:a", "pcm_f32le", os.path.join(audio, "r" + piece)])
             os.remove(path)
             index.write(f"file 'r{piece}'\n")
-    return listing
+    return os.path.relpath(listing, folder)
 
 
 def video_timeline_reverse(inp, s, out_dir):
@@ -3919,14 +3923,15 @@ def video_timeline_reverse(inp, s, out_dir):
         raise Stop("video.no-picture", "this file has no picture to play backwards", "choose a video")
     boomerang, times = str(s.get("mode", "reverse")) == "boomerang", int(s.get("repeat", 1))
     sound = info["has_audio"] and str(s.get("sound", "reverse")) == "reverse"
-    out = os.path.join(out_dir, "video.mp4")
+    inp, out = os.path.abspath(inp), os.path.abspath(os.path.join(out_dir, "video.mp4"))
     with tempfile.TemporaryDirectory(dir=out_dir) as folder:
         fps = _reversed_picture(inp, info, folder)
+        # A # in the path of a list hides the files next to it. So FFmpeg starts in their folder and gets only names.
         order = ["-f", "concat", "-safe", "0", "-i"]
-        args = [*order, os.path.join(folder, "forward.txt"), *order, os.path.join(folder, "backward.txt")]
+        args = [*order, "forward.txt", *order, "backward.txt"]
         # Both turning points would show twice, so the way back leaves out its first and its last picture.
-        count = int(re.findall(r"frame=\s*(\d+)", _run([*order, os.path.join(folder, "backward.txt"), "-map", "0:v",
-                                                       "-c", "copy", "-f", "null", "-"]))[-1])
+        count = int(re.findall(r"frame=\s*(\d+)", _run([*order, "backward.txt", "-map", "0:v",
+                                                       "-c", "copy", "-f", "null", "-"], cwd=folder))[-1])
         if boomerang and count < 3:
             raise Stop("video.too-short", "a boomerang needs at least three pictures", "choose a longer video")
         length = count / fps
@@ -3950,7 +3955,7 @@ def video_timeline_reverse(inp, s, out_dir):
         encode = _video_encode_args("mp4") if times == 1 else ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
                                                                 "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le"]
         _run([*args, "-filter_complex", ";".join(graph), "-map", "[p]", *(["-map", "[q]"] if sound else ["-an"]),
-              "-r", f"{fps:g}", *encode, turn, *(_picture_in_play(2) if sound and boomerang else [])], even_frame=False)
+              "-r", f"{fps:g}", *encode, turn, *(_picture_in_play(2) if sound and boomerang else [])], cwd=folder, even_frame=False)
         if times > 1:
             _run(["-stream_loop", str(times - 1), "-i", turn, *_video_encode_args("mp4"), out], even_frame=False)
     return {"video": _video_out(out, "mp4")}
@@ -4565,7 +4570,7 @@ def video_analyze_color_scopes(inp, s, out_dir):
             stream.write(color_scopes.chart(rgb, width, height))
         _run(["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size",
               f"{color_scopes.WIDTH}x{color_scopes.HEIGHT}", "-i", "plots.rgb",
-              "-vf", color_scopes.titles(at), "-frames:v", "1", out], cwd=stage)
+              "-vf", color_scopes.titles(at), *ONE_PICTURE, out], cwd=stage)
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
@@ -4746,7 +4751,7 @@ def image_effects_before_after(inp, s, out_dir, after):
                            "choose a still picture, or convert both to video and use video.composite.before-after")
             # FFmpeg turns a phone photo only while decoding, so its size is known after that.
             upright.append(os.path.join(stage, f"{name}.png"))
-            _run(["-i", path, "-map", "0:V:0", "-frames:v", "1", "-update", "1", upright[-1]])
+            _run(["-i", path, "-map", "0:V:0", *ONE_PICTURE, upright[-1]])
         return _comparison(*upright, s, out_dir, True)
 
 
@@ -4846,7 +4851,7 @@ def video_frames_assemble(zip_path, s, out_dir):
                     f.write(zf.read(entry))
                 if src != dst:
                     try:
-                        _run(["-i", src, "-frames:v", "1", dst])
+                        _run(["-i", src, *ONE_PICTURE, dst])
                     except RuntimeError:
                         raise ValueError(UNREADABLE.format(entry.filename)) from None
         pattern = _numbered(stage, f"frame_%06d{ext}")
@@ -5339,7 +5344,7 @@ def video_frames_to_sprite_sheet(inp, s, out_dir):
                 "-framerate", "1",
                 "-i", _numbered(sheet_dir, "tile_%03d.png"),
                 "-vf", f"format=rgba,{tile}",
-                "-frames:v", "1",
+                *ONE_PICTURE,
                 out_png,
             ], even_frame=False)
             if not os.path.isfile(out_png):
