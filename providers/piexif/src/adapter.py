@@ -1,6 +1,8 @@
 """Read image, audio, video and PDF metadata, and edit supported tags."""
 import base64
 import heapq
+import io
+import itertools
 import json
 import os
 import re
@@ -22,11 +24,13 @@ from mutagen.flac import FLAC
 from mutagen.id3 import COMM, TALB, TCON, TCOP, TDRC, TENC, TIT2, TPE1, TRCK, TSSE, TXXX
 from mutagen.ogg import OggPage
 from mutagen.wave import WAVE, RiffFile
-from PIL import ExifTags, Image, ImageOps, JpegImagePlugin, PngImagePlugin
+from PIL import ExifTags, Image, ImageOps, JpegImagePlugin, PngImagePlugin, TiffImagePlugin, TiffTags
 
 EasyID3.RegisterTXXXKey("description", "Description")
 
 _IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"}
+# The tags it takes to show a TIFF: its size, colours, compression, inks, print size, and sample layout.
+_TIFF_PICTURE = {256, 257, 258, 259, 262, 266, 277, 278, 282, 283, 284, 296, 317, 322, 323, 332, 338, 339}
 _AUDIO_EXTS = {"mp3", "flac", "ogg", "m4a", "mp4", "opus", "wav", "aiff"}
 _VIDEO_EXTS = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "ts"}
 
@@ -410,6 +414,124 @@ def _strip_pdf(src, out):
         return len(doc.pages)
 
 
+_TIFF_TURN_ERROR = ("This 16-bit TIFF layout cannot be turned without loss, so turn it in a photo editor first "
+                    "or switch keep_orientation off.")
+
+
+def _half_of_tiff(src, low):
+    """The high or the low byte of every 16-bit number, already turned: Pillow does that as it loads a TIFF."""
+    other = {";16L": ";16B", ";16B": ";16L", ";16N": ";16B" if sys.byteorder == "little" else ";16L"}
+    with Image.open(src) as im:
+        # A list can have a strip too many. Only the first one for a place counts, but Pillow would show the last one.
+        starts = im.tag_v2.get(TiffImagePlugin.STRIPOFFSETS) or im.tag_v2[TiffImagePlugin.TILEOFFSETS]
+        tiles = {}
+        for tile, start in zip(im.tile, starts):
+            raw = tile.args[0] if isinstance(tile.args, tuple) else tile.args
+            raw = raw.replace("RGBa", "RGBA")           # the stored numbers, not divided by the transparency
+            if raw[-4:] not in other:
+                raise ValueError(_TIFF_TURN_ERROR)
+            raw = raw[:-4] + other[raw[-4:]] if low else raw
+            args = (raw, *tile.args[1:]) if isinstance(tile.args, tuple) else raw
+            tiles.setdefault(tile.extents, tile._replace(offset=start, args=args))
+        im.tile = list(tiles.values())
+        im.load()
+        return im.tobytes()
+
+
+def _bare_part(part, compression, row_size, rows):
+    """A compressed strip or tile without what stands behind it. Only unpacking shows where it ends."""
+    if compression in (8, 32946):
+        unpacker = zlib.decompressobj()
+        unpacker.decompress(part, row_size * rows)
+        if unpacker.eof:                                # no more rows than the picture has
+            return part[:len(part) - len(unpacker.unused_data)]
+    # Otherwise Pillow reads it as a gray picture with a pixel for each byte, and packs just that again.
+    tags = TiffImagePlugin.ImageFileDirectory_v2()
+    tags.update({256: row_size, 257: rows, 258: 8, 259: compression, 262: 1, 273: 0, 277: 1, 278: rows, 279: len(part)})
+    stored, bare = io.BytesIO(), io.BytesIO()
+    tags.save(stored)
+    stored.write(part)
+    limit, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, None        # the picture itself passed this check
+    try:
+        with Image.open(stored) as im:
+            im.save(bare, "TIFF", compression=im.info["compression"], tiffinfo={278: rows})
+        with Image.open(bare) as im:
+            start, size = im.tag_v2[273][0], im.tag_v2[279][0]
+    finally:
+        Image.MAX_IMAGE_PIXELS = limit
+    return bare.getvalue()[start:start + size]
+
+
+def _tiff_parts(src, tags, starts, sizes):
+    """The strips or tiles of a 16-bit TIFF. Their sizes in the file can be missing or wrong, so they are only a hint."""
+    wide, tall = tags[256], tags[257]
+    if 322 in tags:
+        width, height = tags[322], tags[323]
+        heights = [height] * len(range(0, wide, width)) * len(range(0, tall, height))
+    else:
+        width, height = wide, tags.get(278) or tall
+        heights = [min(height, tall - top) for top in range(0, tall, height)]
+    bands, planes = (1, tags[277]) if tags.get(284) == 2 else (tags[277], 1)
+    row_size, parts = 2 * bands * width, []
+    with open(src, "rb") as f:
+        for start, rows, size in zip(starts, heights * planes, itertools.chain(sizes, itertools.repeat(0))):
+            f.seek(start)
+            if tags.get(259, 1) == 1:
+                parts.append(f.read(row_size * rows))
+            else:
+                parts.append(_bare_part(f.read(size or -1), tags[259], row_size, rows))
+    return parts
+
+
+def _copy_tiff_picture(src, out, keep_icc, turn):
+    """Write a new TIFF with all 16 bits and only the tags to show them. Pillow opens 16-bit colours as 8-bit."""
+    with Image.open(src) as im:
+        old, bands = im.tag_v2, len(im.getbands())
+        stored = {tag: old[tag] for tag in _TIFF_PICTURE | ({TiffImagePlugin.ICCPROFILE} if keep_icc else set()) if tag in old}
+        note, types, prefix = old.get(ExifTags.Base.Orientation, 1), dict(old.tagtype), old.prefix
+        tiled = TiffImagePlugin.TILEOFFSETS in old
+        starts = old[TiffImagePlugin.TILEOFFSETS if tiled else TiffImagePlugin.STRIPOFFSETS]
+        sizes = old.get(TiffImagePlugin.TILEBYTECOUNTS if tiled else TiffImagePlugin.STRIPBYTECOUNTS, ())
+        if not (turn and 2 <= note <= 8):
+            im.load()                       # validate even when copying compressed parts
+    if turn and 2 <= note <= 8:
+        if stored.get(284, 1) != 1:
+            raise ValueError("Separate colour planes: " + _TIFF_TURN_ERROR)
+        if stored.get(277) != bands:
+            raise ValueError("Unnamed extra channel: " + _TIFF_TURN_ERROR)
+        high, low = _half_of_tiff(src, False), _half_of_tiff(src, True)
+        pixels = bytearray(2 * len(high))
+        pixels[0::2], pixels[1::2] = (low, high) if prefix == b"II" else (high, low)
+        if stored.get(259, 1) != 1:
+            pixels, stored[259] = zlib.compress(pixels), 8
+        for tag in (266, 317, 322, 323):    # how the old strips or tiles were cut and packed
+            stored.pop(tag, None)
+        if note >= 5:                       # lying on its side: width and height change places, and so does the print size
+            stored[256], stored[257] = stored[257], stored[256]
+            if 282 in stored and 283 in stored:
+                stored[282], stored[283] = stored[283], stored[282]
+        stored[278], types[278], tiled = stored[257], TiffTags.LONG, False
+        parts = [bytes(pixels)]
+    else:
+        parts = _tiff_parts(src, stored, starts, sizes)
+    size = TiffImagePlugin.TILEBYTECOUNTS if tiled else TiffImagePlugin.STRIPBYTECOUNTS
+    stored[size], types[size] = tuple(map(len, parts)), TiffTags.LONG
+    tags = TiffImagePlugin.ImageFileDirectory_v2(prefix=prefix)
+    for tag, value in stored.items():
+        tags.tagtype[tag] = TiffTags.LONG if types[tag] == TiffTags.LONG8 else types[tag]
+        tags[tag] = value
+    place = TiffImagePlugin.TILEOFFSETS if tiled else TiffImagePlugin.STRIPOFFSETS
+    places = list(itertools.accumulate(map(len, parts[:-1]), initial=0))
+    tags.tagtype[place], tags[place] = TiffTags.LONG, tuple(places)
+    if tiled:                               # Pillow counts strips from the end of the tags, but tiles from the start of the file
+        start = 8 + len(tags.tobytes(8))
+        tags[place] = tuple(start + position for position in places)
+    with open(out, "wb") as copy:
+        tags.save(copy)
+        copy.writelines(parts)
+    return stored[256], stored[257]
+
+
 def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     ext = os.path.splitext(src)[1].lower().lstrip(".") or "bin"
     out = os.path.join(out_dir, f"stripped.{ext}")
@@ -417,6 +539,9 @@ def _strip_metadata(src, out_dir, keep_icc, keep_orientation):
     if ext in _IMAGE_EXTS:
         with Image.open(src) as im:
             _require_single_frame(im)
+            if im.format == "TIFF" and ext in ("tif", "tiff") and im.mode in ("RGB", "RGBA", "CMYK") and max(im.tag_v2.get(258, (8,))) > 8:
+                width, height = _copy_tiff_picture(src, out, keep_icc, keep_orientation)
+                return out, ext, {"width": width, "height": height, "mode": im.mode}
             icc = im.info.get("icc_profile") if keep_icc else None
             # Read this first: Pillow turns a TIFF, and drops its tag, as soon as the pixels load.
             turned = im.getexif().get(ExifTags.Base.Orientation, 1) >= 5 and (keep_orientation or im.format == "TIFF")
