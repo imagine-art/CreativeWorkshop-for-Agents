@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import imageio_ffmpeg
 
@@ -97,6 +98,25 @@ class VideoGridTests(unittest.TestCase):
         at = self.picture(self.grid(wide, wide, gap=0, fit="contain", background="white"))
         self.near(at(8, 45), BLUE)
         self.near(at(80, 8), WHITE)
+
+    def test_labels_with_different_fonts_keep_both_copies(self):
+        own = os.path.join(self.tmp, "Poppins-Medium.ttf")
+        fallback = os.path.join(self.tmp, "other.ttf")
+        for font, data in ((own, b"bundled"), (fallback, b"fallback")):
+            with open(font, "wb") as f:
+                f.write(data)
+
+        def check(text, font):
+            if not text.isascii() and font == own:
+                raise ValueError("missing character")
+
+        kit = SimpleNamespace(FILES=self.tmp, _system_font=lambda: fallback, _require_font_chars=check)
+        for labels in (("Model A", "Модель Б"), ("Модель Б", "Model A")):
+            with tempfile.TemporaryDirectory() as folder:
+                copies = [video_grid._label_font(kit, label, folder) for label in labels]
+                for original, name in copies:
+                    with open(original, "rb") as source, open(os.path.join(folder, name), "rb") as copy:
+                        self.assertEqual(copy.read(), source.read())
 
     def test_labels_are_written_where_they_are_asked(self):
         red, blue = self.clip("red", "red"), self.clip("blue", "blue")

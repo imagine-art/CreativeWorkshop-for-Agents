@@ -85,7 +85,8 @@ def _label_font(kit, text, folder):
     except ValueError:
         path = kit._system_font() or path
         kit._require_font_chars(text, path)
-    copy = os.path.join(folder, "label" + os.path.splitext(path)[1].lower())
+    stem = "label" if path == own else "fallback"
+    copy = os.path.join(folder, stem + os.path.splitext(path)[1].lower())
     if not os.path.exists(copy):
         shutil.copyfile(path, copy)
     return path, os.path.basename(copy)
