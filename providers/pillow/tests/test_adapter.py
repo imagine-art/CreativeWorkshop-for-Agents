@@ -601,6 +601,50 @@ class Adapter(unittest.TestCase):
                 image = _open_copy(res["result"]["outputs"]["image"]["path"])
                 self.assertEqual(image.getpixel((1, 1)), pixel)
 
+    def test_padding_and_border_keep_grays_gray_and_16_bits_deep(self):
+        calls = (("image.geometry.pad@1", "padding"), ("image.composite.border@1", "width"))
+        deep = Image.new("I;16", (2, 1))
+        deep.putdata([20000, 20001])
+        for source, color, mode, edge, pixels in (
+                (deep, "#ffffff", "I;16", 65535, [20000, 20001]),
+                (deep, "#000000", "I;16", 0, [20000, 20001]),
+                (deep, "#ff0000", "RGB", (255, 0, 0), [(78, 78, 78)] * 2),         # a colour needs 8 bits
+                (deep, "transparent", "LA", (0, 0), [(78, 255)] * 2),
+                (Image.new("1", (2, 1), 1), "#808080", "L", 128, [255] * 2),
+                (Image.new("L", (2, 1), 90), "#808080", "L", 128, [90] * 2),
+                (Image.new("LA", (2, 1), (90, 128)), "transparent", "LA", (0, 0), [(90, 128)] * 2),
+                (Image.new("L", (2, 1), 90), "#ff0000", "RGB", (255, 0, 0), [(90, 90, 90)] * 2)):
+            path = self.png("gray.png", source)
+            for capability, amount in calls:
+                with self.subTest(capability=capability, mode=source.mode, color=color):
+                    out = self.invoke(capability, {amount: 3, "color": color}, path)["result"]["outputs"]["image"]
+                    image = _open_copy(out["path"])
+                    self.assertEqual((image.mode, image.size, image.getpixel((0, 0))), (mode, (8, 7), edge))
+                    self.assertEqual([image.getpixel((x, 3)) for x in (3, 4)], pixels)
+
+    def test_rounded_border_keeps_grays(self):
+        for source, gray in ((Image.new("1", (40, 40), 1), 255), (Image.new("L", (40, 40), 78), 78),
+                             (Image.new("I;16", (40, 40), 20000), 78)):
+            path = self.png("gray.png", source)
+            for width in (0, 8):
+                with self.subTest(mode=source.mode, width=width):
+                    out = self.invoke("image.composite.border@1", {"width": width, "radius": 16, "color": "#ffffff"}, path)
+                    image = _open_copy(out["result"]["outputs"]["image"]["path"])
+                    self.assertEqual((image.mode, image.getpixel((0, 0))[1]), ("LA", 0))
+                    self.assertEqual(image.getpixel((image.width // 2, image.height // 2)), (gray, 255))
+
+    def test_padding_and_border_keep_only_a_gray_profile_on_grays(self):
+        rgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        gray = rgb[:16] + b"GRAY" + rgb[20:]
+        path = os.path.join(self.dir, "gray.png")
+        for mode in ("L", "I;16"):
+            for profile, kept in ((gray, gray), (rgb, None)):
+                Image.new(mode, (4, 4), 90).save(path, icc_profile=profile)
+                for capability in ("image.geometry.pad@1", "image.composite.border@1"):
+                    with self.subTest(capability=capability, mode=mode, kept=bool(kept)):
+                        out = self.invoke(capability, {}, path)["result"]["outputs"]["image"]
+                        self.assertEqual(_open_copy(out["path"]).info.get("icc_profile"), kept)
+
     def test_rounded_border_rounds_the_outer_corners(self):
         path = self.png("square.png", Image.new("RGB", (40, 40), (10, 20, 30)))
         res = self.invoke("image.composite.border@1", {"width": 8, "radius": 16, "color": "#ffffff"}, path)
@@ -1239,6 +1283,8 @@ class Adapter(unittest.TestCase):
             with self.subTest(channels=channels, packed=packed):
                 for capability, settings in (("image.geometry.flip@1", {"direction": "horizontal"}),
                                              ("image.geometry.scale@1", {"factor": 0.5}),
+                                             ("image.geometry.pad@1", {}),
+                                             ("image.composite.border@1", {}),
                                              ("image.format.convert@1", {"format": "png", "quality": 90}),
                                              ("image.format.convert@1", {"format": "tiff", "quality": 90})):
                     response = self.invoke(capability, settings, path=path)
