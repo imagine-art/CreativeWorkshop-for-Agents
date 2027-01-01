@@ -16,6 +16,7 @@ sys.path.insert(0, SRC)
 import adapter  # noqa: E402,F401  sets up the folder for the font list
 import chart  # noqa: E402
 import numpy as np  # noqa: E402
+from fontTools.ttLib import TTFont  # noqa: E402
 from matplotlib import colors  # noqa: E402
 from table import Stop, Table, number  # noqa: E402
 
@@ -241,6 +242,13 @@ class ChartTests(Files):
 
     def test_names_a_letter_the_font_does_not_have(self):
         self.assertIn("東", self.stops("font.missing-letter", self.chart, "a,b\n東京,1\n"))
+
+    def test_says_how_to_use_a_web_font(self):
+        path = os.path.join(self.folder, "brand.woff")
+        with TTFont(os.path.join(SRC, *[".."] * 3, "conformance", "fixtures", "font", "sample.ttf")) as font:
+            font.flavor = "woff"
+            font.save(path)
+        self.assertIn("font.convert.desktop", self.stops("font.unreadable", chart.write, self.file(SALES), {}, self.folder, path))
 
     def test_nothing_leaves_the_picture_or_lies_on_the_title(self):
         long = "Name that goes on and on without an end"

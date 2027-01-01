@@ -91,7 +91,11 @@ class Chart:
         self.colours = self._colours(str(settings.get("colors", "")))
         family = ["DejaVu Sans"]
         if font:
-            font_manager.fontManager.addfont(font)
+            try:
+                font_manager.fontManager.addfont(font)
+            except RuntimeError:
+                raise Stop("font.unreadable", "the font cannot be read",
+                           "give a TTF or OTF font; font.convert.desktop makes one from a WOFF or WOFF2") from None
             family.insert(0, font_manager.FontProperties(fname=font).get_name())
         plt.rcdefaults()
         plt.rcParams.update({
