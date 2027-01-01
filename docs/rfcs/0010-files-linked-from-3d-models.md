@@ -33,7 +33,8 @@ Windows programs may write `\` in a path, as in `mtllib mats\skin.mtl`, which on
 - A model with them now works, or keeps its look. Editing a linked file gives a new result instead of a cached one.
 - `3d.mesh.decimate` refuses models with a picture, because it would lose it. That now includes an `.obj`, whose picture was dropped without a word before.
 - Utilities that take `Any`, such as `media.hash.checksum`, still get the original file.
-- Another implementation of `store@1` has to add `put_folder`.
+- `store@1` keeps its version, and `put_folder` is an optional method of it. An older store keeps working for everything it can do today: models without links, and a `.gltf`, whose files go inside it.
+- Only an `.obj` with files to keep needs the method. If the store does not have it, the run stops before any tool starts, with the error `store.unsupported`. Its `fix` says to update the store, or to use a `.glb` of the model. The model is never stored without its materials instead.
 
 ## Not covered
 
@@ -45,6 +46,7 @@ Windows programs may write `\` in a path, as in `mtllib mats\skin.mtl`, which on
 - **Pass the original folder to the tools.** Tools could read outside the store, and the cache would miss edits to a picture.
 - **Keep the files of a glTF beside it too.** Some tools only take a glTF that holds everything.
 - **Only warn about an `.obj`.** This is honest, but the files are right there.
+- **Make it `store@2`.** Every store would have to change at once, for a method that only one kind of file needs.
 
 ## Acceptance checks
 
@@ -54,3 +56,4 @@ The pull request that implements this adds `tests/test_linked_models.py`, which 
 - an `.obj` keeps its colours and pictures, also when its materials are in a folder below it and when its paths are written with `\`
 - an edit to a linked file gives a new result, and a model without links keeps its hash
 - a link that leaves the folder, a web address and a file of the wrong kind are left out, and the run names each with the reason
+- with a store that has no `put_folder`, a model without links and a `.gltf` with a `.bin` still work, and an `.obj` with an `.mtl` stops with `store.unsupported` and stores nothing
