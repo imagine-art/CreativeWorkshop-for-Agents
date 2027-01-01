@@ -150,7 +150,7 @@ class MCP:
         asked = params.get("protocolVersion")
         return {"protocolVersion": asked if asked in SUPPORTED else LATEST,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "creative-workshop", "title": "CreativeWorkshop", "version": "0.2.0"},
+                "serverInfo": {"name": "creative-workshop", "title": "CreativeWorkshop", "version": "0.3.0"},
                 "instructions": INSTRUCTIONS}
 
     def _call(self, params):

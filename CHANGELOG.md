@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+## 0.3.0 (2027-01-01)
+
+This release adds 79 tools and four workflows. CreativeWorkshop now includes 413 tools and 72 ready-made workflows.
+
+**New tools**
+
+- Make a photo mosaic, stack photographs for deeper focus, stitch a long screenshot or print a jigsaw.
+- Create an animatic, draw a travel route on a map or repair damaged video frames.
+- Find chords in a recording, soften sharp s sounds and match the sound of a room.
+- Add page labels, make an eight-page zine, split spreads and prepare PDFs for print.
+- Build charts from tables, compare fonts, prepare web font subsets and convert palettes.
+- Edit Lottie animations and hollow, remesh or voxelize a 3D model.
+
+**New workflows**
+
+- Prepare a cleaned lecture recording, transcript and timed subtitles while keeping pauses. `audio.lecture.study-kit`
+- Turn a scan into a searchable PDF with a text file and first-page preview. `document.scan.searchable-copy`
+- Arrange six 35 × 45 mm photos on a white 10 × 15 cm sheet with cut marks. `image.photo.passport-sheet`
+- Prepare one logo for cutting, embroidery and 3D printing. `vector.craft.maker-kit`
+
+**Finding and running tools**
+
+- Use `--help` after a command to see its options and examples.
+- To see counts by area alongside the first 50 results, call MCP search without a query, filters or an explicit limit.
+- The runner checks that each promised output exists in its working folder. It retries incomplete cache entries.
+- Palette files can use the ASE, ACO and CSS extensions.
+
+**Upgrading from the previous release**
+
+- Recheck saved PDF redaction boxes on rotated pages. Measure coordinates in points from the top left of the displayed page. Remove any manual rotation correction before reusing a box.
+- For still-image operations, select a single frame or page first. Extract individual frames before zipping an animation for assembly. A small phone preview can stay with its photo.
+- For sideways, uncompressed grayscale TIFF scans, run `image.geometry.auto-orient` before making a PDF or a cross-stitch pattern. Those conversions can still miss the rotation.
+- Embed pictures in SVG files or keep them beside the drawing with relative links. For 3D models with linked files, use a self-contained GLB.
+- Before working offline, prepare the tools you use while connected. To refresh all changed dependencies and assets, run `bin/cw add ffmpeg fonttools opencv pillow resvg typst`.
+- Scripts using CLI search should handle exit code 1 for unknown media filters.
+- For remote-only Content Credentials, check for `status=remote_manifest` and the returned URL. The tool reports `has_manifest=false` because the file has no embedded manifest. It makes no remote request.
+
+**Fixes**
+
+- Read rotated and CMYK photos in SVG drawings and keep right-to-left text in view when cropping.
+- Use a fallback font for accented letters in image captions. Keep numbers together around invisible characters in right-to-left video titles.
+- See an estimated contrast ratio for each line recognized by `image.analyze.text`. Check the result visually, especially on textured backgrounds.
+- Keep print resolution when enlarging a photo or compressing it with `image.compress.visually-lossless`, including when camera orientation swaps the axes.
+- Check contrast against the displayed colours and get clearer advice for font collections.
+- Centre meshes after rotation and scaling. An empty recording now reports silence when fitting music to a duration.
+- Preserve table cells and metadata during Markdown conversion.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
 - Splitting a recording into MP3 parts gives parts without a gap at the start, and no broken last file. WAV, FLAC and MP3 parts are cut at the exact sample, where they could be up to a tenth of a second off.
@@ -11,7 +57,7 @@
 - Moving surround sound to the left or right keeps every speaker. It became stereo before, and could get so loud that it was cut off flat.
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - Softening sharp s sounds leaves the peaks of 32-bit float recordings above full scale as they are. They were cut off flat before.
-- The scikit-image utilities work when the CreativeWorkshop folder has square brackets in its path. Before, none of them could read a picture.
+- The scikit-image reader now handles square brackets in its search path. For installation, use a folder without square brackets.
 - Sounds shorter than 0.4 seconds, such as a notification, get the loudness that was asked for. They became far too loud before.
 - Cropping an SVG to its content no longer counts what a `<switch>` leaves out, such as the placeholder that Illustrator puts in the corner.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.
@@ -19,7 +65,7 @@
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Changing the speed or pitch of a short sound keeps all of it, at the right length. The result could be empty, silent or cut short before.
 - Adding a title, author, copyright or description to a sound file keeps its other tags. A WAV or AIFF went on showing the old author in many programs, and its album, date and other tags were no longer read. In FLAC, Ogg and Opus files, accented letters from an older program were lost.
-- Compressing, converting, trimming, resizing and other changes to the picture of a video keep all its sound tracks and subtitles. Tools that leave one out now say so.
+- Compressing, converting and trimming video keep the supported audio and subtitle tracks that the output format can carry. For example, MP4 leaves out bitmap subtitles.
 - `document.convert.markup` keeps every column of CSV files that use semicolons or tabs, as Excel saves them in many countries. It used to drop part of the table.
 - Mixing loud tracks no longer cuts their peaks off flat, which crackles. Mixes that fit are the same as before.
 - Setup works from PowerShell 7 on Windows.
