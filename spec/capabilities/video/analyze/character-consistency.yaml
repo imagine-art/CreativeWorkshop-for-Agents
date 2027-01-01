@@ -1,0 +1,65 @@
+capability: video.analyze.character-consistency
+version: 1.0.0
+summary: Check whether an animated or filmed character stays visually consistent across a video compared to one or more reference images.
+inputs:
+  video:
+    type: Video
+    primary: true
+    description: the video clip to inspect for character appearance drift
+  reference:
+    type: Image
+    description: primary reference image of the character
+  extra_references:
+    type: Archive
+    optional: true
+    description: optional ZIP archive of additional reference images showing other angles or poses of the same character
+outputs:
+  report:
+    type: Data
+    primary: true
+    description: JSON report with overall consistency score, per-sampled-frame visual and color similarity scores, drift time ranges, missing-character frames, and warnings
+  contact_sheet:
+    type: Image
+    description: contact sheet PNG showing the reference image, similarity timeline, and lowest-scoring sampled frames
+settings:
+  sample_rate:
+    type: number
+    minimum: 0.25
+    maximum: 15
+    default: 2
+    description: how many frames per second to inspect
+  threshold:
+    type: number
+    minimum: 0.1
+    maximum: 0.99
+    default: 0.78
+    description: minimum combined similarity score (0 to 1) for a frame to count as consistent with the reference
+  presence_threshold:
+    type: number
+    minimum: 0.05
+    maximum: 0.95
+    default: 0.55
+    description: minimum visual similarity score (0 to 1) required to consider the character present; frames below this are flagged as character not found
+  color_weight:
+    type: number
+    minimum: 0
+    maximum: 0.7
+    default: 0.35
+    description: weight (0 to 0.7) given to color-palette matching alongside visual feature similarity
+  min_drift_frames:
+    type: integer
+    minimum: 1
+    maximum: 30
+    default: 1
+    description: minimum number of consecutive low-scoring sampled frames required to report a drift range
+  region:
+    type: string
+    default: ""
+    description: optional normalized crop box 'x,y,w,h' (values 0 to 1) to focus analysis on a specific area; leave empty to search the full frame
+  max_contact_frames:
+    type: integer
+    minimum: 1
+    maximum: 16
+    default: 6
+    description: maximum number of lowest-scoring sampled frames to show on the contact sheet
+deterministic: true

@@ -1,4 +1,4 @@
-"""Transformers provider: CPU relative-depth estimation with Depth Anything V2 Small."""
+"""Transformers provider: CPU relative-depth estimation and character consistency analysis."""
 import json
 import math
 import os
@@ -8,9 +8,17 @@ from array import array
 import numpy as np
 from PIL import Image, ImageOps
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import character_consistency  # noqa: E402
+
 PROVIDER = "transformers"
 UPSTREAM_VERSION = "5.27.1"
 CAPABILITY = "image.analyze.depth@1"
+CONSISTENCY_CAPABILITY = "video.analyze.character-consistency@1"
+BINDINGS = [CAPABILITY, CONSISTENCY_CAPABILITY]
 MODEL_FILES = "depth-anything-v2-small"
 _PROCESSOR = None
 _MODEL = None
@@ -77,6 +85,7 @@ def _load_estimator():
 
     return _PROCESSOR, _MODEL
 
+
 def _normalise_depth(prediction):
     """Convert a 2-D prediction to an 8-bit grayscale image."""
     values = np.asarray(prediction, dtype=np.float32)
@@ -139,11 +148,7 @@ def _to_8bit(image):
     return image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
 
 
-def invoke(params):
-    capability = params["capability"]
-    if capability != CAPABILITY:
-        raise LookupError(f"{PROVIDER} does not implement {capability}")
-
+def _invoke_depth(params):
     source = params["inputs"]["image"]["path"]
     output_dir = params["output_dir"]
     os.makedirs(output_dir, exist_ok=True)
@@ -168,6 +173,29 @@ def invoke(params):
     }}}
 
 
+def _invoke_character_consistency(params):
+    inputs = params.get("inputs") or {}
+    video_info = inputs.get("video") or {}
+    ref_info = inputs.get("reference") or {}
+    extra_info = inputs.get("extra_references") or {}
+    return character_consistency.analyze_character_consistency(
+        video_path=video_info.get("path", ""),
+        reference_path=ref_info.get("path", ""),
+        output_dir=params["output_dir"],
+        settings_raw=params.get("settings") or {},
+        extra_references_path=extra_info.get("path") if extra_info else None,
+    )
+
+
+def invoke(params):
+    capability = params["capability"]
+    if capability == CAPABILITY:
+        return _invoke_depth(params)
+    if capability == CONSISTENCY_CAPABILITY:
+        return _invoke_character_consistency(params)
+    raise LookupError(f"{PROVIDER} does not implement {capability}")
+
+
 def main():
     for line in sys.stdin:
         if not line.strip():
@@ -178,7 +206,7 @@ def main():
             method = request.get("method")
             if method == "describe":
                 result = {"provider": PROVIDER, "upstream_version": UPSTREAM_VERSION,
-                          "bindings": [CAPABILITY]}
+                          "bindings": list(BINDINGS)}
             elif method == "invoke":
                 result = invoke(request.get("params") or {})
             elif method == "shutdown":
@@ -189,10 +217,20 @@ def main():
             else:
                 raise ValueError(f"unknown method: {method}")
             response = {"jsonrpc": "2.0", "id": request_id, "result": result}
+        except character_consistency.ConsistencyError as exc:
+            response = {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {
+                    "code": -32000,
+                    "message": exc.message,
+                    "data": {"code": exc.code, "message": exc.message, "fix": exc.fix},
+                },
+            }
         except Exception as exc:
             response = {"jsonrpc": "2.0", "id": request_id,
                         "error": {"code": -32000, "message": str(exc),
-                                  "data": {"code": "transformers.failed", "message": str(exc), "fix": "check the input image and provider installation"}}}
+                                  "data": {"code": "transformers.failed", "message": str(exc), "fix": "check the input files and provider installation"}}}
         sys.stdout.write(json.dumps(response) + "\n")
         sys.stdout.flush()
 

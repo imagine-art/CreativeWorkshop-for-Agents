@@ -1,7 +1,7 @@
 machine: transformers
 kind: provider
 implements: provider-protocol@1
-summary: Image understanding and relative depth estimation using pinned Transformers models.
+summary: Image understanding, relative depth estimation, and video character consistency analysis using pinned Transformers models on the CPU.
 
 upstream:
   repo: https://github.com/huggingface/transformers
@@ -9,6 +9,13 @@ upstream:
   version: "5.27.1"
   license: Apache-2.0
   forms: [library]
+  also:
+    - repo: https://github.com/facebookresearch/dinov2
+      version: DINOv2-Small weights
+      license: Apache-2.0
+    - repo: https://github.com/PyAV-Org/PyAV
+      version: "16.1.0"
+      license: BSD-3-Clause
 integration: library
 
 runtime:
@@ -26,13 +33,23 @@ runtime:
     - path: depth-anything-v2-small/preprocessor_config.json
       url: https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf/resolve/32d03942121d29edb49de4e2cc15831558af3f36/preprocessor_config.json
       sha256: d41175c0d889477ca8fc67191e540faef14baf6275157b3fdecf78469e6bbf84
+    - path: dinov2-small/config.json
+      url: https://huggingface.co/facebook/dinov2-small/resolve/ed25f3a31f01632728cabb09d1542f84ab7b0056/config.json
+      sha256: 1809f83e3bdb1609a501a610ad4a742f4fd8ae44d72ca4aa0df52d1f2ac8628d
+    - path: dinov2-small/model.safetensors
+      url: https://huggingface.co/facebook/dinov2-small/resolve/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors
+      sha256: ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1
+    - path: dinov2-small/preprocessor_config.json
+      url: https://huggingface.co/facebook/dinov2-small/resolve/ed25f3a31f01632728cabb09d1542f84ab7b0056/preprocessor_config.json
+      sha256: 14e780d86fa1861f8751f868d7f45425b5feb55c38ca26f152ca5097ab30f828
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - image.analyze.depth@1
+  - video.analyze.character-consistency@1
 
-version: 0.1.1
+version: 0.2.0
 status: experimental
 license: Apache-2.0
 maintainers: []

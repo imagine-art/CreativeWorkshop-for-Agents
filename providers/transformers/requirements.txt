@@ -7,3 +7,4 @@ transformers==5.27.1
 safetensors==0.8.0
 numpy==2.5.5
 Pillow==13.0.0
+av==16.1.0
