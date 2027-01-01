@@ -531,6 +531,8 @@ def _frame(pieces):
         if not all(on) or (len(piece) == 2 and not along):
             return None
         sides |= along
+    if any(len(piece) > 2 for piece in pieces):
+        return fitz.Rect(frame) if len(sides) == 4 else None    # curves only round off its corners
     return fitz.Rect(frame) if len(pieces) == 1 or len(sides) > 2 else None
 
 

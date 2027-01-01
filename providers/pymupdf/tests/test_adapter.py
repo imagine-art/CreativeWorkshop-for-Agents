@@ -343,6 +343,31 @@ class PyMuPdfTests(AdapterTestCase):
                     below = fitz.Rect(195, 155, 240, 175)
                     self.assertEqual(before[0].get_pixmap(clip=below).samples, after[0].get_pixmap(clip=below).samples)
 
+    def test_box_removes_curves_that_reach_all_sides_of_their_frame(self):
+        """The points of a curve can all lie on the sides of its frame, as those of a frame with round corners do."""
+        for name, curve, box, middle in (
+            ("arch", b"110.25 130 m 110.25 195 270 195 270 130 c S", "165,100,215,145", (190, 121)),
+            ("oval", b"110.25 150 m 110.25 200 270 200 270 150 c 270 100 110.25 100 110.25 150 c S", "165,95,215,130", (190, 112)),
+            ("tab", b"110.25 100 m 110.25 200 l 270 200 l 270 100 l 270 60 110.25 60 110.25 100 c S", "165,220,215,240", (190, 230)),
+        ):
+            with self.subTest(shape=name):
+                source = os.path.join(self.tmp, "curve.pdf")
+                with fitz.open() as doc:
+                    page = doc.new_page(width=400, height=300)
+                    page.draw_line((0, 0), (1, 1))
+                    doc.update_stream(page.get_contents()[0], b"q 1 0 0 RG 3 w " + curve + b" Q")
+                    self.assertEqual(page.get_pixmap().pixel(*middle), (255, 0, 0))
+                    doc.save(source)
+                res = self.call({"method": "invoke", "params": {
+                    "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": box},
+                    "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                }})[0]["result"]["outputs"]["document"]
+                with fitz.open(res["path"]) as doc:
+                    self.assertEqual(doc[0].get_pixmap().pixel(*middle), (0, 0, 0))
+                    self.assertNotIn((1.0, 0.0, 0.0), [drawing["color"] for drawing in doc[0].get_drawings()])
+                    streams = b"".join(doc.xref_stream(x) or b"" for x in range(1, doc.xref_length()) if doc.xref_is_stream(x))
+                    self.assertNotIn(b"110.25", streams)
+
     def test_says_when_words_may_be_left(self):
         source, masked = (os.path.join(self.tmp, name) for name in ("outlines.pdf", "masked.pdf"))
         with fitz.open() as doc:
