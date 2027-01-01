@@ -48,6 +48,7 @@ def _compose_vertical(frames, w, h, feather, reverse):
 
     col_map = []
     slice_w = w / n
+    feather = min(feather, slice_w)  # adjacent blends must not overlap
     half_f = feather / 2.0
     for x in range(w):
         pos = (x + 0.5) / slice_w
@@ -106,6 +107,7 @@ def _compose_horizontal(frames, w, h, feather, reverse):
     out = bytearray(w * h * 3)
     stride = w * 3
     slice_h = h / n
+    feather = min(feather, slice_h)
     half_f = feather / 2.0
 
     for y in range(h):
@@ -138,7 +140,7 @@ def _compose_diagonal(frames, w, h, feather):
     out = bytearray(w * h * 3)
     stride = w * 3
     denom = float(max(1, (w - 1) + (h - 1)))
-    f_norm = (feather / denom) * n if feather > 0 else 0.0
+    f_norm = min(1.0, feather * n / denom) if feather > 0 else 0.0
 
     for y in range(h):
         row_off = y * stride
