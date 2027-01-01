@@ -3857,6 +3857,7 @@ class GrayscaleTests(AdapterTestCase):
         self.assertEqual(made[0], made[1])
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_hidden_text import HiddenTextTests  # noqa: E402,F401
 from test_text_compare import TextCompareTests  # noqa: E402,F401
 
 class MiniZineTests(AdapterTestCase):

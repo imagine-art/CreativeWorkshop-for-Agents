@@ -1,0 +1,13 @@
+capability: document.pdf.hidden-text
+version: 1.0.0
+summary: Find text in a PDF that a person cannot see but a program or AI agent reads, such as white, covered, tiny or off-page words and hidden instructions (prompt injection).
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  report: { type: Data, primary: true, description: "JSON report with every piece of hidden text, its page, its place and why it cannot be seen" }
+settings:
+  pages:
+    type: string
+    default: ''
+    description: optional pages or ranges like 1, 1-3, 4-, odd or l for the last (blank checks all pages)
+deterministic: true
