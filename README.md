@@ -231,7 +231,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/microsoft"><img src="https://github.com/microsoft.png?size=52" width="26" height="26" alt="microsoft" title="microsoft: markitdown · powers 2 utilities"></a>
 <a href="https://github.com/mikedh"><img src="https://github.com/mikedh.png?size=52" width="26" height="26" alt="mikedh" title="mikedh: trimesh · powers 13 utilities"></a>
 <a href="https://github.com/mozman"><img src="https://github.com/mozman.png?size=52" width="26" height="26" alt="mozman" title="mozman: ezdxf · powers 2 utilities"></a>
-<a href="https://github.com/notofonts"><img src="https://github.com/notofonts.png?size=52" width="26" height="26" alt="notofonts" title="notofonts: latin-greek-cyrillic, latin-greek-cyrillic, latin-greek-cyrillic, latin-greek-cyrillic, devanagari · powers 63 utilities"></a>
+<a href="https://github.com/notofonts"><img src="https://github.com/notofonts.png?size=52" width="26" height="26" alt="notofonts" title="notofonts: latin-greek-cyrillic, latin-greek-cyrillic, latin-greek-cyrillic, latin-greek-cyrillic, devanagari · powers 64 utilities"></a>
 <a href="https://github.com/nvkelso"><img src="https://github.com/nvkelso.png?size=52" width="26" height="26" alt="nvkelso" title="nvkelso: natural-earth-vector, natural-earth-vector · powers 2 utilities"></a>
 <a href="https://github.com/ocrmypdf"><img src="https://github.com/ocrmypdf.png?size=52" width="26" height="26" alt="ocrmypdf" title="ocrmypdf: OCRmyPDF · powers 1 utility"></a>
 <a href="https://github.com/open-mmlab"><img src="https://github.com/open-mmlab.png?size=52" width="26" height="26" alt="open-mmlab" title="open-mmlab: mmpose · powers 1 utility"></a>
@@ -245,7 +245,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/PyAV-Org"><img src="https://github.com/PyAV-Org.png?size=52" width="26" height="26" alt="PyAV-Org" title="PyAV-Org: PyAV · powers 21 utilities"></a>
 <a href="https://github.com/pymupdf"><img src="https://github.com/pymupdf.png?size=52" width="26" height="26" alt="pymupdf" title="pymupdf: PyMuPDF · powers 25 utilities"></a>
 <a href="https://github.com/pypdfium2-team"><img src="https://github.com/pypdfium2-team.png?size=52" width="26" height="26" alt="pypdfium2-team" title="pypdfium2-team: pypdfium2 · powers 2 utilities"></a>
-<a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 57 utilities"></a>
+<a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 58 utilities"></a>
 <a href="https://github.com/pyvista"><img src="https://github.com/pyvista.png?size=52" width="26" height="26" alt="pyvista" title="pyvista: fast-simplification · powers 13 utilities"></a>
 <a href="https://github.com/qpdf"><img src="https://github.com/qpdf.png?size=52" width="26" height="26" alt="qpdf" title="qpdf: qpdf · powers 9 utilities"></a>
 <a href="https://github.com/RapidAI"><img src="https://github.com/RapidAI.png?size=52" width="26" height="26" alt="RapidAI" title="RapidAI: RapidOCR · powers 2 utilities"></a>

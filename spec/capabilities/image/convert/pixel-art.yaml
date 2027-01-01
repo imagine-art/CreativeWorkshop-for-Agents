@@ -1,0 +1,50 @@
+capability: image.convert.pixel-art
+version: 1.0.0
+summary: Turn a photo into a retro pixel sprite with a limited palette, optional dithering and crisp outlines.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  pixel_size:
+    type: integer
+    minimum: 2
+    maximum: 64
+    default: 6
+    description: "size of each pixel block in input pixels when width is 0"
+  width:
+    type: integer
+    minimum: 0
+    maximum: 512
+    default: 0
+    description: "optional target pixel-art grid width in pixels (0 uses pixel_size instead)"
+  palette:
+    type: string
+    enum: [auto, gameboy, pico8, nes, c64, cga, sepia, grayscale, custom]
+    default: auto
+    description: "colour palette: auto picks the best colours from the picture, or choose a retro hardware palette or custom"
+  colors:
+    type: integer
+    minimum: 2
+    maximum: 256
+    default: 16
+    description: "number of colours to extract when palette is auto"
+  custom_palette:
+    type: string
+    default: ""
+    description: "comma-separated hex colours (at least 2) used when palette is custom, such as #0f380f,#306230,#8bac0f,#9bbc0f"
+  dither:
+    type: string
+    enum: [none, ordered, floyd-steinberg]
+    default: ordered
+    description: "shading pattern between palette colours: none for flat clusters, ordered for retro crosshatch, or floyd-steinberg for smooth gradients"
+  outline:
+    type: string
+    enum: [none, dark, black]
+    default: none
+    description: "optional 1-pixel sprite outline drawn around opaque shapes on transparent images"
+  keep_size:
+    type: boolean
+    default: true
+    description: "scale the pixel grid back up with crisp edges to the original dimensions (false returns the native small pixel grid)"
+deterministic: true

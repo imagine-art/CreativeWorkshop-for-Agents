@@ -36,6 +36,7 @@ bindings:
   - image.geometry.flip@1
   - image.geometry.trim@1
   - image.convert.jigsaw@1
+  - image.convert.pixel-art@1
   - image.geometry.auto-orient@1
   - image.geometry.pad@1
   - image.geometry.slice@1

@@ -35,6 +35,7 @@ from PIL import (
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dither as dither_mod  # noqa: E402
 import duotone as duotone_mod  # noqa: E402
+import pixel_art as pixel_art_mod  # noqa: E402
 from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 import jigsaw  # noqa: E402
@@ -2203,6 +2204,7 @@ IMAGE_TO_IMAGE = {
     "image.filter.tilt-shift": tilt_shift,
     "image.filter.vignette": vignette,
     "image.filter.dither": dither_mod.apply_dither,
+    "image.convert.pixel-art": pixel_art_mod.convert_pixel_art,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
     "image.composite.blend": composite_blend,
@@ -2237,6 +2239,7 @@ NEEDS_PIXELS = (
     "image.filter.tilt-shift",
     "image.filter.dither",
     "image.adjust.duotone",
+    "image.convert.pixel-art",
 )
 
 SPECIAL = (
