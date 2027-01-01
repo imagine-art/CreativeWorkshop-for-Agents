@@ -65,6 +65,36 @@ class DarkModePaletteTests(unittest.TestCase):
         self.assertGreaterEqual(by_name["ink"]["contrast"], 4.5)
         self.assertGreaterEqual(by_name["brand"]["contrast"], 4.5)
 
+    def test_saved_hex_codes_reach_the_contrast(self):
+        colors = [{"hex": c} for c in ("#e8e87d", "#99ffcc", "#ccff33", "#2e6b3d", "#21570f", "#336600")]
+        for direction in ("to-dark", "to-light"):
+            for wanted in (4.5, 7.0):
+                reply = self.run_cap(colors, {"direction": direction, "min_contrast": wanted})
+                out = reply["result"]["outputs"]["palette"]
+                with open(out["path"], encoding="utf-8") as f:
+                    swatches = json.load(f)["colors"]
+                for swatch in swatches:
+                    with self.subTest(direction=direction, wanted=wanted, source=swatch["source_hex"]):
+                        self.assertGreaterEqual(Color(swatch["hex"]).contrast(Color(out["props"]["surface"])), wanted)
+
+    def test_see_through_colours_are_judged_as_displayed(self):
+        for direction, color, reachable in (("to-dark", "#2e6b3d80", True), ("to-light", "#2e6b3dc0", True),
+                                            ("to-dark", "#2e6b3d40", False), ("to-light", "#2e6b3d80", False)):
+            with self.subTest(direction=direction, color=color):
+                reply = self.run_cap([{"hex": color}], {"direction": direction, "min_contrast": 4.5})
+                out = reply["result"]["outputs"]["palette"]
+                with open(out["path"], encoding="utf-8") as f:
+                    swatch = json.load(f)["colors"][0]
+                surface = Color(out["props"]["surface"])
+                shown = Color(Color.layer([Color(swatch["hex"]), surface]).to_string(hex=True)).contrast(surface)
+                self.assertEqual(shown >= 4.5, reachable)
+                self.assertAlmostEqual(swatch["contrast"], shown, delta=0.0101)
+                self.assertAlmostEqual(swatch["alpha"], Color(color).alpha(), places=3)
+                warnings = out["props"].get("warnings", [])
+                self.assertEqual(len(warnings), 0 if reachable else 1)
+                if not reachable:
+                    self.assertIn(swatch["hex"], warnings[0])
+
     def test_hue_is_preserved_for_accents(self):
         colors = [{"hex": "#0066ff", "name": "blue"}, {"hex": "#ff6600", "name": "orange"}]
         reply = self.run_cap(colors)

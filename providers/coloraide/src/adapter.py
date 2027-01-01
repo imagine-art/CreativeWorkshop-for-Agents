@@ -772,7 +772,7 @@ def accessibility_contrast_grid(params):
 def palette_dark_mode(params):
     settings = params.get("settings") or {}
     entries = _load_palette(params["inputs"]["palette"]["path"])
-    swatches, surface_hex = dark_mode.convert_palette(
+    swatches, surface_hex, warnings = dark_mode.convert_palette(
         entries,
         direction=str(settings.get("direction", "to-dark")),
         surface_lightness=float(settings.get("surface_lightness", 0.16)),
@@ -781,7 +781,8 @@ def palette_dark_mode(params):
         preserve_names=bool(settings.get("preserve_names", True)),
     )
     return {"outputs": {"palette": _write_palette(
-        params["output_dir"], swatches, {"direction": str(settings.get("direction", "to-dark")), "surface": surface_hex}
+        params["output_dir"], swatches, {"direction": str(settings.get("direction", "to-dark")), "surface": surface_hex,
+                                         **({"warnings": warnings} if warnings else {})}
     )}}
 
 CAPABILITIES = {
