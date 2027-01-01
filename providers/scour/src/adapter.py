@@ -1764,10 +1764,11 @@ def _optimize_svg(svg_text, options):
     if links or boxed:
         svg_text = doc.toxml()
     # Scour does not rename #id{...} or url("#id") in a style sheet, nor timings and labels. Keep the names when one is used there.
+    # Beyond ASCII, every sign can be part of a name. \w alone misses the vowel signs of Hindi or Thai.
     used = {name for elem in elems if elem.localName == "style" for child in elem.childNodes
-            for name in re.findall(r"(?<!url\()#([\w.-]+)", child.nodeValue or "")}
+            for name in re.findall(r"(?<!url\()#([\w.\x80-\U0010ffff-]+)", child.nodeValue or "")}
     used.update(name for elem in elems for attr in ("begin", "end", "aria-labelledby", "aria-describedby")
-                for name in re.findall(r"[\w-]+", elem.getAttribute(attr)))
+                for name in re.findall(r"[\w\x80-\U0010ffff-]+", elem.getAttribute(attr)))
     if used & named:
         options.shorten_ids = False
     # Scour drops fill="#000" and the like, because a shape has them anyway, unless a group around the shape sets

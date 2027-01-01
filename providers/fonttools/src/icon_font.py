@@ -43,9 +43,19 @@ JOINS = {"miter": pathops.LineJoin.MITER_JOIN, "round": pathops.LineJoin.ROUND_J
 UNION, CUT, SHARED = pathops.PathOp.UNION, pathops.PathOp.DIFFERENCE, pathops.PathOp.INTERSECTION
 
 
+def _words(text, also):
+    """The text, cut at every sign that is no letter or digit. Vowel signs and joiners, as in Hindi, stay with their letter."""
+    kept, letter = "", False
+    for c in text:
+        letter = c.isalpha() or letter and (unicodedata.category(c)[0] == "M" or c in "\u200c\u200d")
+        kept += c if letter or c.isalnum() or c in also else " "
+    return kept.split()
+
+
 def slug(text):
     """A name that is safe in a file name and a CSS class. Letters of any language are kept."""
-    text = re.sub(r"[^\w]+", "-", unicodedata.normalize("NFC", text).lower())
+    text = unicodedata.normalize("NFC", text).lower().replace("i\u0307", "i")      # lower() takes the Turkish İ apart
+    text = "-".join(_words(text, "_"))
     return re.sub(r"-*_[-_]*", "_", text).strip("-_")
 
 
@@ -564,7 +574,7 @@ def _few(names):
 
 
 def convert(icons, known, settings, out_dir, set_names):
-    family = re.sub(r"[^\w -]+", " ", str(settings.get("name", "icons"))).strip()
+    family = " ".join(_words(str(settings.get("name", "icons")), "_-"))
     stem, prefix = slug(family), slug(str(settings.get("prefix", "icon")))
     if not stem:
         raise ValueError("name needs a letter or a digit")

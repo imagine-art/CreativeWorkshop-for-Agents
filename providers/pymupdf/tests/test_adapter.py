@@ -1369,6 +1369,13 @@ class ChapterTests(AdapterTestCase):
             chapters = json.loads(bundle.read("manifest.json"))["chapters"]
             self.assertEqual([c["first_page"] for c in chapters], [1, 4, 6])
 
+    def test_file_names_keep_vowel_signs(self):
+        titles = ["हिन्दी की किताब", "หนังสือภาษาไทย", "ශ්\u200dරී ලංකා", "\u2764\ufe0f"]
+        result = self.split(self.book([[1, title, page] for page, title in enumerate(titles, 1)]))["result"]["outputs"]["archive"]
+        with zipfile.ZipFile(result["path"]) as bundle:
+            self.assertEqual(bundle.namelist(), [*(f"{page:04d} - {title}.pdf" for page, title in enumerate(titles[:3], 1)),
+                                                 "0004 - Chapter.pdf", "manifest.json"])
+
     def test_no_useful_break_and_invalid_depth_leave_no_archive(self):
         for outline, depth in [([], 1), ([[1, "Only", 1]], 1), ([[1, "First", 1]], 0)]:
             reply = self.split(self.book(outline), depth)

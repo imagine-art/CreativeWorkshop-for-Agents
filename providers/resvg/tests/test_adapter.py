@@ -165,6 +165,7 @@ class ResvgTests(unittest.TestCase):
             '<g style="--c:red">' + box.format('style="--d:var(--c);fill:var(--d)"') + "</g>": '"#ff0000"',
             box.format('style="--a:var(--b);--b:var(--a, blue);fill:var(--a, lime)"'): '"#00ff00"',
             '<g style="--c:lime"><g style="--c:navy">' + box.format('style="fill:VAR(--c)"') + "</g></g>": '"#000080"',
+            "<style>:root{--नीला:navy;--สีแดง:red}</style>" + box.format('fill="var(--नीला)" stroke="var(--สีแดง)"'): 'fill="#000080" stroke="#ff0000"',
             # Not sure or no value: as before
             "<style>rect{fill:blue}.b{fill:var(--missing)}</style>" + box.format('class="b"'): '"#000000"',
             "<style>:root{--c:blue}.a{--c:red}</style>" + box.format('class="a" fill="var(--c, lime)"'): '"#000000"',

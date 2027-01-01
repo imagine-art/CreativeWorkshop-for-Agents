@@ -244,7 +244,7 @@ def _find_missing_linked_images(svg_path, base_dir):
 STYLE_ATTRIBUTES = {
     "color", "fill", "fill-opacity", "flood-color", "flood-opacity", "font-family", "font-size", "font-weight", "lighting-color", "opacity",
     "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-opacity", "stroke-width", "style"}
-DEFINITION = re.compile(r"(?:^|(?<=;))\s*(--[\w-]+)\s*:([^;{}]*);?")
+DEFINITION = re.compile(r"(?:^|(?<=;))\s*(--[\w\x80-\U0010ffff-]+)\s*:([^;{}]*);?")     # beyond ASCII, CSS allows every sign in a name
 
 
 def _fill_in(css, find, depth=0):

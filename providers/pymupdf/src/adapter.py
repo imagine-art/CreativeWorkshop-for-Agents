@@ -1849,12 +1849,20 @@ def _heading_outline(doc, minimum):
     return outline
 
 
+def _words(text, also):
+    """The text, cut at every sign that is no letter or digit. Vowel signs and joiners, as in Hindi, stay with their letter."""
+    kept, letter = "", False
+    for c in text:
+        letter = c.isalpha() or letter and (unicodedata.category(c)[0] == "M" or c in "\u200c\u200d")
+        kept += c if letter or c.isalnum() or c in also else " "
+    return kept.split()
+
+
 def _chapter_filename(index, digits, titles):
     # Keep the original title in the manifest. The numeric prefix also disambiguates repeats.
     title = titles[0] if titles else "Front matter"
     title = unicodedata.normalize("NFC", title)
-    words = re.sub(r"[^\w -]+", " ", title).split()
-    label = " ".join(words).encode("utf-8")[:120].decode("utf-8", "ignore").strip()
+    label = " ".join(_words(title, "_-")).encode("utf-8")[:120].decode("utf-8", "ignore").strip()
     return f"{index:0{digits}d} - {label or 'Chapter'}.pdf"
 
 

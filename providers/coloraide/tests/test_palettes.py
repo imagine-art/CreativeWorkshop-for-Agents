@@ -214,6 +214,15 @@ class PaletteTests(unittest.TestCase):
         data, _ = self.convert(self.json({"hex": "#111111", "name": "Ink"}, {"hex": "#222222", "name": "500"}), "palette", "css", prefix="")
         self.assertIn("  --ink: #111111;\n  --color-500: #222222;\n", data.decode())
 
+    def test_css_names_keep_vowel_signs(self):
+        names = ("हिन्दी नीला", "สีแดง", "ශ්\u200dරී", "\u2764\ufe0f", "İstanbul")
+        data, _ = self.convert(self.json(*({"hex": f"#11223{n}", "name": name} for n, name in enumerate(names))), "palette", "css")
+        written = ["color-हिन्दी-नीला", "color-สีแดง", "color-ශ්\u200dරී", "color-4", "color-istanbul"]
+        self.assertEqual([line.split(":")[0] for line in data.decode().splitlines() if ":" in line[3:]], [f"  --{name}" for name in written])
+        colors, _ = self.convert(data + ".नीला--हरा:hover {} a { --हरा: var(--color-สีแดง) }".encode(), "css")
+        self.assertEqual([(color["name"], color["hex"]) for color in colors],
+                         [*((name, f"#11223{n}") for n, name in enumerate(written)), ("हरा", "#112231")])
+
     def test_css_read_and_written_again_stays_the_same(self):
         first, _ = self.convert(self.json(*self.MIXED), "palette", "css")
         self.assertEqual([line for line in first.decode().splitlines() if "/*" not in line], self.convert(first, "css", "css")[0].decode().splitlines())

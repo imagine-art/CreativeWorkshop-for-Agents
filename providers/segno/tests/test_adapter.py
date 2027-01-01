@@ -171,6 +171,10 @@ class BatchTests(unittest.TestCase):
         self.codes("name,url\nA/B,x\na b,y\na-b,y\ncon,z\nMüller,q\n,r\n")
         self.assertEqual(first, self.files)
 
+    def test_file_names_keep_vowel_signs(self):
+        listed, _ = self.codes("name,url\nहिन्दी की किताब,x\nหนังสือ,x\nශ්\u200dරී ලංකා,x\n\u2764\ufe0f,x\n")
+        self.assertEqual([row["file"] for row in listed], ["हिन्दी-की-किताब.svg", "หนังสือ.svg", "ශ්\u200dරී-ලංකා.svg", "0004.svg"])
+
     def test_codes_nobody_could_see_are_refused(self):
         for dark, light in (("white", "#ffffff"), ("#fff", "white"), ("#224488", "224488")):
             with self.subTest(dark=dark, light=light):

@@ -12,6 +12,7 @@ import json
 import math
 import re
 import struct
+import unicodedata
 
 from coloraide import Color
 
@@ -190,11 +191,14 @@ def read_gpl(text):
              **({"alpha": round(int(row[4]) / 255, 4)} if row[4] and int(row[4]) < 255 else {})} for row in rows if row]
 
 
+IN_NAME = r"[\w\x80-\U0010ffff-]"              # beyond ASCII, CSS allows every sign, also the vowel signs of Hindi or Thai
+
+
 def _read_css(text):
     """Every variable that holds a colour. When a dark theme sets one again, the first value counts."""
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
     values, again = {}, []
-    for name, value in re.findall(r"(?<![\w-])--([\w-]+)\s*:\s*((?:\"[^\"]*\"|'[^']*'|[^;}\"'])*)", text):
+    for name, value in re.findall(rf"(?<!{IN_NAME})--({IN_NAME}+)\s*:\s*((?:\"[^\"]*\"|'[^']*'|[^;}}\"'])*)", text):
         value = re.sub(r"\s*!important\s*$", "", value).strip()
         if name not in values:
             values[name] = value
@@ -211,7 +215,7 @@ def _read_css(text):
 
 def _css_color(name, values, behind):
     value = values[name]
-    link = re.fullmatch(r"var\(\s*--([\w-]+)\s*(?:,\s*(.+))?\)", value, re.DOTALL)
+    link = re.fullmatch(rf"var\(\s*--({IN_NAME}+)\s*(?:,\s*(.+))?\)", value, re.DOTALL)
     if link:
         if link[1] in values and link[1] not in (*behind, name):
             return _css_color(link[1], values, (*behind, name))
@@ -278,8 +282,17 @@ def write_gpl(entries, title):
     return "\n".join(["GIMP Palette", f"Name: {line(title) or 'Palette'}", "Columns: 0", "#", *rows, ""]).encode()
 
 
+def _words(text, also):
+    """The text, cut at every sign that is no letter or digit. Vowel signs and joiners, as in Hindi, stay with their letter."""
+    kept, letter = "", False
+    for c in text:
+        letter = c.isalpha() or letter and (unicodedata.category(c)[0] == "M" or c in "\u200c\u200d")
+        kept += c if letter or c.isalnum() or c in also else " "
+    return kept.split()
+
+
 def _slug(text):
-    return re.sub(r"[\W_]+", "-", text.lower()).strip("-")
+    return "-".join(_words(text.lower().replace("i\u0307", "i"), ""))       # lower() takes the Turkish İ apart
 
 
 def write_css(entries, prefix):

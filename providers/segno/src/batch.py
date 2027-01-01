@@ -70,8 +70,17 @@ def _fill(pattern, row, number):
     return re.sub(r"\{([^{}]+)\}", value, pattern)
 
 
+def _words(text, also):
+    """The text, cut at every sign that is no letter or digit. Vowel signs and joiners, as in Hindi, stay with their letter."""
+    kept, letter = "", False
+    for c in text:
+        letter = c.isalpha() or letter and (unicodedata.category(c)[0] == "M" or c in "\u200c\u200d")
+        kept += c if letter or c.isalnum() or c in also else " "
+    return kept.split()
+
+
 def _file_name(text, number, used):
-    name = re.sub(r"[^\w.-]+", "-", unicodedata.normalize("NFC", text)).strip("-._")[:80] or f"{number:04d}"
+    name = "-".join(_words(unicodedata.normalize("NFC", text), "_.-")).strip("-._")[:80] or f"{number:04d}"
     if name.lower().split(".")[0] in RESERVED:
         name = f"code-{name}"
     base, turn = name, 2

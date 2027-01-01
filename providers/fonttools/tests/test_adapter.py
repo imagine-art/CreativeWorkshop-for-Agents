@@ -961,6 +961,13 @@ class FontToolsTests(unittest.TestCase):
                 self.assertEqual(made, made[:1] * 4)
                 self.assertIn("cannot be read as an SVG", refused["error"]["message"])
 
+    def test_names_keep_vowel_signs(self):
+        files, _ = self.files({"दान.svg": SQUARE, "दिन.svg": SQUARE, "İndir.svg": SQUARE, "ශ්\u200dරී.svg": SQUARE, "1\ufe0f\u20e3.svg": SQUARE},
+                              {"name": "मेरे आइकन", "prefix": "चिह्न"})
+        self.assertEqual(set(json.loads(files["icons.json"])["icons"]), {"दान", "दिन", "indir", "ශ්\u200dරී", "1"})
+        self.assertIn(".चिह्न-दिन::before", files["मेरे-आइकन.css"].decode())
+        self.assertIn('font-family: "मेरे आइकन";', files["मेरे-आइकन.css"].decode())
+
     def test_unusable_icons_are_named(self):
         message = self.error({"good.svg": SQUARE, "empty.svg": SVG.format(""), "broken.svg": "<svg"})
         self.assertIn("2 of 3", message)

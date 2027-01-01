@@ -950,8 +950,9 @@ class TestScourAdapter(unittest.TestCase):
         for body in (f"<style>#square{{fill:red}}</style>{square}", f'{square}<circle r="2"><set attributeName="r" to="3" begin="square.click"/></circle>',
                      f'<g aria-labelledby="square">{square}</g>',
                      '<style>.a{fill:url("#square")}</style><defs><linearGradient id="square"><stop/></linearGradient></defs><path class="a" d="M0 0h3v3"/>'):
-            with self.subTest(body=body):
-                self.assertIn('id="square"', self.optimize(body, shorten_ids=True))
+            for name in ("square", "दिल"):
+                with self.subTest(body=body, name=name):
+                    self.assertIn(f'id="{name}"', self.optimize(body.replace("square", name), shorten_ids=True))
         self.assertIn('id="a"', self.optimize('<style>.a{fill:url(#square)}</style><defs><linearGradient id="square"><stop/></linearGradient></defs>'
                                               '<path class="a" d="M0 0h3v3"/>', shorten_ids=True))
 
