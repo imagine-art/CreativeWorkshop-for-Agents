@@ -16,7 +16,7 @@ import unittest
 import zipfile
 import zlib
 
-from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageSequence, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_sheet_panels import SheetPanelsTest  # noqa: E402,F401
@@ -2084,6 +2084,39 @@ class Adapter(unittest.TestCase):
                 played, loop = self._playback(out["path"])
                 self.assertEqual([time for time, _ in played], times)
                 self.assertEqual(loop, 3)
+
+    def test_animated_contrast_leaves_a_still_background_steady(self):
+        frames = []
+        for width in (0, 40, 80, 120):          # a white card slides over a wall that never changes
+            frame = Image.new("RGB", (160, 40), (70, 90, 120))
+            frame.paste((255, 255, 255), (160 - width, 0, 160, 40))
+            frames.append(frame)
+        for fmt, off in (("png", 0), ("gif", 3), ("webp", 6)):      # the last two save fewer colours
+            path = os.path.join(self.dir, f"slide.{fmt}")
+            frames[0].save(path, save_all=True, append_images=frames[1:], duration=100, **{"lossless": True} if fmt == "webp" else {})
+            for contrast in (40, -40):
+                with self.subTest(fmt=fmt, contrast=contrast):
+                    out = self.invoke("image.animated.color-adjust", {"contrast": contrast}, path)["result"]["outputs"]["image"]
+                    with Image.open(out["path"]) as im:
+                        walls = [frame.convert("RGB").getpixel((5, 5)) for frame in ImageSequence.Iterator(im)]
+                    self.assertEqual(len(walls), 4)
+                    for channel in zip(*walls):
+                        self.assertLessEqual(max(channel) - min(channel), off, walls)
+
+    def test_animated_contrast_leaves_hidden_pixels_out(self):
+        still, moving = os.path.join(self.dir, "sticker.png"), os.path.join(self.dir, "sticker-moves.png")
+        frames = []
+        for at in (10, 20):
+            frame = Image.new("RGBA", (60, 60), (0, 0, 0, 0))
+            frame.paste((240, 150, 60, 255), (at, 20, at + 20, 40))
+            frames.append(frame)
+        frames[0].save(still)
+        frames[0].save(moving, save_all=True, append_images=frames[1:], duration=100)
+        colors = []
+        for capability, path, contrast in (("image.adjust.brightness-contrast", still, 1.4), ("image.animated.color-adjust", moving, 40)):
+            with Image.open(self.invoke(capability, {"contrast": contrast}, path)["result"]["outputs"]["image"]["path"]) as im:
+                colors.append(im.convert("RGBA").getpixel((25, 30)))
+        self.assertEqual(*colors)
 
     def test_animated_color_adjust_keeps_the_gif_loop_count(self):
         path = os.path.join(self.dir, "loops.gif")

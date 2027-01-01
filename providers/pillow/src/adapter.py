@@ -1803,7 +1803,7 @@ def _gif_frame(frame):
     return indexed
 
 
-def _apply_color_adjustments(rgb, temperature, tint_val, brightness, contrast, saturation):
+def _apply_light(rgb, temperature, tint_val, brightness):
     if temperature != 0.0 or tint_val != 0.0:
         t = max(-100.0, min(100.0, temperature)) / 100.0
         m = max(-100.0, min(100.0, tint_val)) / 100.0
@@ -1819,8 +1819,12 @@ def _apply_color_adjustments(rgb, temperature, tint_val, brightness, contrast, s
         rgb = Image.merge("RGB", bands)
     if brightness != 0.0:
         rgb = ImageEnhance.Brightness(rgb).enhance(max(0.0, 1.0 + brightness / 100.0))
+    return rgb
+
+
+def _apply_contrast_saturation(rgb, middle, contrast, saturation):
     if contrast != 0.0:
-        rgb = ImageEnhance.Contrast(rgb).enhance(max(0.0, 1.0 + contrast / 100.0))
+        rgb = Image.blend(Image.new("RGB", rgb.size, (middle,) * 3), rgb, max(0.0, 1.0 + contrast / 100.0))
     if saturation != 0.0:
         rgb = ImageEnhance.Color(rgb).enhance(max(0.0, 1.0 + saturation / 100.0))
     return rgb
@@ -1832,7 +1836,7 @@ def animated_color_adjust(inp_path, s, output_dir):
     brightness = float(s.get("brightness", 0.0))
     contrast = float(s.get("contrast", 0.0))
     saturation = float(s.get("saturation", 0.0))
-    frames, durations = [], []
+    frames, durations, shades = [], [], [0] * 256
     with _reading(inp_path) as im:
         src_fmt = (im.format or "").lower()
         fmt = src_fmt if src_fmt in ("webp", "png") else "gif"    # an animated PNG has colours a GIF cannot hold
@@ -1841,10 +1845,17 @@ def animated_color_adjust(inp_path, s, output_dir):
             rgba = _to_8bit(ImageOps.exif_transpose(source)).convert("RGBA")
             # Read the time after the pixels: WebP only knows it once the frame is loaded.
             durations.append(max(10 if fmt == "gif" else 1, int(im.info.get("duration", 100))))
-            rgb = _apply_color_adjustments(rgba.convert("RGB"), temperature, tint_val, brightness, contrast, saturation)
+            rgb = _apply_light(rgba.convert("RGB"), temperature, tint_val, brightness)
+            shades = [sum(pair) for pair in zip(shades, rgb.convert("L").histogram(_visible(rgba)))]
             out_frame = rgb.convert("RGBA")
             out_frame.putalpha(rgba.getchannel("A"))
             frames.append(out_frame)
+    # Contrast turns around the average brightness of all that is seen in the whole animation. With an average for
+    # every frame, a background that stays the same gets brighter and darker when something else moves.
+    middle = int(sum(shade * count for shade, count in enumerate(shades)) / max(1, sum(shades)) + 0.5)
+    for index, frame in enumerate(frames):
+        frames[index] = _apply_contrast_saturation(frame.convert("RGB"), middle, contrast, saturation).convert("RGBA")
+        frames[index].putalpha(frame.getchannel("A"))
     w, h = frames[0].size
     out = os.path.join(output_dir, f"animation.{fmt}")
     transparent = any(f.getchannel("A").getextrema()[0] < 255 for f in frames)
