@@ -5909,6 +5909,15 @@ class AssDrawingTests(unittest.TestCase):
 
 
 class SubtitleClockTests(unittest.TestCase):
+    def test_ass_comments_move_but_do_not_count_as_speech(self):
+        note = "Comment: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,Editor note"
+        said = "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Hello"
+        text = note + "\n" + said
+        self.assertEqual(subtitle_sync.read_cues(text), [(3, 4)])
+        shifted = subtitle_sync.shift_text(text, 1, 1)
+        self.assertIn("Comment: 0,0:00:02.00,0:00:10.00", shifted)
+        self.assertEqual(subtitle_sync.read_cues(shifted), [(4, 5)])
+
     def test_shift_preserves_indentation_and_byte_order_mark(self):
         for prefix in ["\u00a0", "\u2003", " \ufeff", "\ufeff  ", "\t"]:
             with self.subTest(prefix=prefix):

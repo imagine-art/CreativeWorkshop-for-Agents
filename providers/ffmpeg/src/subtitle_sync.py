@@ -127,7 +127,8 @@ def read_cues(text):
             if end > start:
                 cues.append((start, end))
             continue
-        if ASS_LINE.match(stripped):
+        event = ASS_LINE.match(stripped)
+        if event and event["kind"].lower() == "dialogue":
             times = ASS_TIME.findall(stripped)
             if len(times) >= 2:
                 start = clock_seconds(times[0])
