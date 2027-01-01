@@ -163,11 +163,14 @@ def segments(points, easing, duration, count):
     for t, _ in points:
         if 0 < t < duration:
             edges.add(t)
-    ordered = sorted(edges)
+    # Merge nearly coincident boundaries instead of dropping source time.
+    ordered = [0.0]
+    for edge in sorted(edges):
+        if edge - ordered[-1] >= 1e-4 and duration - edge >= 1e-4:
+            ordered.append(edge)
+    ordered.append(float(duration))
     pieces = []
     for a, b in zip(ordered, ordered[1:]):
-        if b - a < 1e-4:
-            continue
         samples = 6
         acc = 0.0
         for i in range(samples):

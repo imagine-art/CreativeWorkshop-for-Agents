@@ -5201,6 +5201,15 @@ class SpriteSheetTests(unittest.TestCase):
         for setting in ("frames", "columns", "tile_width", "padding", "max_rows"):
             self.assertIn(setting + ":", text)
 
+class RampCoverageTests(unittest.TestCase):
+    def test_speed_keys_near_grid_lines_leave_no_gaps(self):
+        for key in (0.00005, 0.49995, 0.50005, 0.99995):
+            pieces = speed_ramp.segments([(0, 1), (key, 1), (1, 1)], "linear", 1, 8)
+            self.assertEqual((pieces[0][0], pieces[-1][1]), (0, 1))
+            self.assertTrue(all(a[1] == b[0] for a, b in zip(pieces, pieces[1:])))
+            self.assertAlmostEqual(sum(piece[3] for piece in pieces), 1)
+
+
 class SpeedRampTests(unittest.TestCase):
     """Speed ramps on a two-second clip with a 440 Hz tone."""
 
