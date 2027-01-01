@@ -26,6 +26,7 @@ bindings:
   - document.generate.photo-calendar@1
   - document.generate.labels@1
   - document.generate.flipbook@1
+  - document.generate.paper-box@1
   - design.template.render@1
 
 version: 0.3.1

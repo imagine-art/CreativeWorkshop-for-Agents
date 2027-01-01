@@ -1,0 +1,18 @@
+capability: document.generate.paper-box
+version: 1.0.0
+summary: Make a gift or product box of any size with a picture on it, as a PDF to print, cut out, fold and glue.
+inputs:
+  image: { type: Image, primary: true, description: "JPEG or PNG for the outside of the box, such as a photo, a pattern or a logo" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with cut lines and fold lines, printed on one side" }
+settings:
+  style: { type: string, enum: [carton, lid], default: carton, description: "carton is one piece that opens at the top like a soap box; lid is a flat box and a lid that goes over it" }
+  width: { type: number, minimum: 15, maximum: 400, default: 60, description: "inside width in millimetres, from left to right" }
+  depth: { type: number, minimum: 15, maximum: 400, default: 35, description: "inside depth in millimetres, from front to back" }
+  height: { type: number, minimum: 10, maximum: 400, default: 90, description: "inside height in millimetres" }
+  paper: { type: string, enum: [auto, a4, a3, letter], default: auto, description: "auto takes A4, or A3 when the box needs it" }
+  picture: { type: string, enum: [wrap, front], default: wrap, description: "wrap lays the picture around the whole box, or over the whole lid; front puts it on the front and the back, or on the top of the lid" }
+  picture_fit: { type: string, enum: [fill, whole], default: fill, description: "fill covers the place and may crop the picture; whole shows all of it, which suits a logo" }
+  color: { type: string, default: "#ffffff", description: "colour of the parts without a picture" }
+  thickness: { type: number, minimum: 0.1, maximum: 1.5, default: 0.3, description: "thickness of the paper in millimetres; 0.3 is card of about 250 g/m2" }
+deterministic: true

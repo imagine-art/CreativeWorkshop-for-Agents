@@ -615,6 +615,105 @@ class FlipbookTests(unittest.TestCase):
         return self.run_it({})
 
 
+class PaperBoxTests(unittest.TestCase):
+    SIZES = [(60, 35, 90), (15, 15, 10), (15, 100, 40), (120, 15, 60), (80, 80, 80), (200, 150, 12), (30, 60, 150)]
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def make(self, data=None, **settings):
+        path = os.path.join(self.tmp, "art.png")
+        with open(path, "wb") as f:
+            f.write(data or FlipbookTests.png(self, 120, 30, 20))
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"capability": "document.generate.paper-box@1",
+                           "settings": settings, "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}}) + "\n"
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True, text=True, encoding="utf-8")
+        reply = json.loads(done.stdout)
+        return reply["error"]["message"] if "error" in reply else reply["result"]["outputs"]["document"]
+
+    @staticmethod
+    def crossings(line):
+        """Pairs of sides that cut through each other, which would cut a flap off."""
+        def turn(a, b, c):
+            value = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            return (value > 1e-9) - (value < -1e-9)
+        sides = list(zip(line, line[1:] + line[:1]))
+        return [(one, two) for n, one in enumerate(sides) for two in sides[n + 1:]
+                if turn(*one, two[0]) * turn(*one, two[1]) < 0 and turn(*two, one[0]) * turn(*two, one[1]) < 0]
+
+    def test_the_parts_of_every_box_fit_together(self):
+        import paper_box
+        for wide, deep, high in self.SIZES:
+            for thick in (0.1, 0.3, 1.5):
+                with self.subTest(size=(wide, deep, high), thick=thick):
+                    net = paper_box.carton(wide, deep, high, thick)
+                    self.assertEqual(self.crossings(net["cut"]), [])
+                    self.assertEqual((min(x for x, _ in net["cut"]), min(y for _, y in net["cut"])), (0, 0))
+                    for side, points in zip(net["size"], zip(*net["cut"])):
+                        self.assertAlmostEqual(max(points), side)
+                    faces = net["faces"]
+                    self.assertEqual(faces["front"][2:], faces["back"][2:])
+                    self.assertGreaterEqual(faces["other side"][2], deep)                   # what goes in still fits
+                    lid = min(net["folds"], key=lambda fold: fold[1])                         # the fold of the tuck flap
+                    top = faces["back"][1]
+                    self.assertAlmostEqual(top - lid[1], deep + thick)
+                    self.assertLess(lid[2] - lid[0], faces["front"][2])
+                    x, _, size, _ = faces["side"]
+                    dust = top - min(y for px, y in net["cut"] if x + 1 < px < x + size - 1 and y <= top)
+                    self.assertLess(dust, wide / 2)                                           # both side flaps lie flat
+                    base = paper_box.tray(wide, deep, high, thick)
+                    self.assertEqual(self.crossings(base["cut"]), [])
+                    for points in net["glue"] + base["glue"]:
+                        self.assertEqual(self.crossings(points), [])
+
+    def test_carton_tucks_fit_shallow_walls(self):
+        import paper_box
+        for height, thick in ((12, 0.3), (10, 1.5), (60, 0.3)):
+            with self.subTest(height=height, thick=thick):
+                net = paper_box.carton(80, 40, height, thick)
+                tuck = net["faces"]["front"][1] - (40 + thick)
+                self.assertGreaterEqual(tuck, 8)
+                self.assertLessEqual(tuck, height - thick + 1e-6)
+                if height == 60:
+                    self.assertAlmostEqual(tuck, 15)
+                self.assertEqual(self.crossings(net["cut"]), [])
+
+    def test_the_default_box_fits_a4_and_repeats(self):
+        made = self.make()
+        self.assertEqual((made["props"]["paper"], made["props"]["pages"]), ("a4", 1))
+        self.assertTrue(all(side <= room for side, room in zip(made["props"]["flat_mm"][0], (281, 194))))
+        with open(made["path"], "rb") as one, open(self.make()["path"], "rb") as two:
+            self.assertEqual(one.read(), two.read())
+
+    def test_the_lid_goes_over_the_box(self):
+        made = self.make(style="lid", width=90, depth=60, height=30, thickness=0.5)["props"]
+        self.assertEqual(made["pages"], 2)
+        lid, base = made["flat_mm"]
+        walls = [2 * (height + 0.25) for height in (12, 30)]
+        self.assertGreater(lid[0] - walls[0], base[0] - walls[1] + 4 * 0.5)
+
+    def test_the_picture_goes_around_and_meets_at_the_back(self):
+        import paper_box
+        net = paper_box.carton(60, 35, 90, 0.3)
+        (shown, one), (_, two) = paper_box._pictures(net, "carton", "wrap")
+        self.assertAlmostEqual(one[0] + one[2], two[0])
+        back, front = net["faces"]["back"], net["faces"]["front"]
+        self.assertAlmostEqual(two[0] + two[2] / 2, front[0] + front[2] / 2)
+        self.assertAlmostEqual(two[0], back[0] + back[2] / 2, delta=0.2)
+        self.assertLessEqual(one[0], back[0])
+        self.assertGreaterEqual(two[0] + two[2], net["size"][0] - front[2])
+        self.assertGreaterEqual(shown[0] + shown[2], net["size"][0])
+
+    def test_settings_and_mistakes(self):
+        for settings in ({"picture": "front", "picture_fit": "whole", "color": "#aabbcc"}, {"style": "lid", "picture": "front"}, {"paper": "letter"}):
+            self.assertIn("path", self.make(**settings))
+        self.assertEqual(self.make(width=100, depth=60)["props"]["paper"], "a3")
+        self.assertRegex(self.make(width=100, depth=60, paper="a4"), r"needs a sheet of \d+ by \d+ mm, and A4 is smaller")
+        self.assertIn("six digits", self.make(color="red"))
+        self.assertIn("image.format.convert", self.make(data=b"BM not a picture for this"))
+
+
 class FillDesignTests(unittest.TestCase):
     """The pages are drawn and looked at. They are 200 x 100 pixels."""
 
