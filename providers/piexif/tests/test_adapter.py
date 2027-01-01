@@ -851,6 +851,99 @@ class TestPiexifAdapter(unittest.TestCase):
         path.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
         self.assertEqual(adapter._read_metadata(str(path))["tags"]["artist"], "Artist!")
 
+    def test_read_titles_from_before_utf8(self):
+        """Older cameras and Windows programs wrote names in Windows-1252."""
+        codecs = {"wav": "pcm_s16le", "flac": "flac", "ogg": "libvorbis", "opus": "libopus"}
+
+        def song(kind, written, stored):
+            path = Path(self.tmp.name, "song." + kind)
+            with av.open(str(path), "w") as file:
+                sound = file.add_stream(codecs.get(kind, "aac"), rate=48000)
+                file.metadata.update(title=written, artist="Zoe", album_artist="Zoe")
+                frame = av.AudioFrame(format="s16", layout="mono", samples=4096)
+                frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+                frame.sample_rate = 48000
+                for part in (frame, None):
+                    file.mux(sound.encode(part))
+            data = path.read_bytes()
+            self.assertIn(written.encode(), data)
+            data = data.replace(written.encode(), stored)
+            if kind in ("ogg", "opus"):
+                data = self.with_page_sums(data)
+            path.write_bytes(data)
+            return path
+
+        def read(path):
+            info = adapter._read_metadata(str(path))
+            self.assertEqual(info["sample_rate"], 48000)
+            json.dumps(info).encode("ascii")
+            return {name.lower(): value for name, value in info["tags"].items()}
+
+        urdu = "\u0633\u0644\u0627\u0645"
+        cases = (("Cafe -- 5", b"Caf\xe9 \x96\x96 5", "Caf\xe9 \u2013\u2013 5"), ("Cafe", b"Caf\xe9", "Caf\xe9"),
+                 (urdu + "x", urdu.encode() + b"\xd9", urdu + "\ufffd"))
+        for kind in ("wav", "mkv", "mp4", "m4a", "flac", "ogg", "opus"):
+            for written, stored, shown in cases:
+                with self.subTest(kind, shown=ascii(shown)):
+                    usual = read(song(kind, written, written.encode()))
+                    old = read(song(kind, written, stored))
+                    listed = isinstance(usual["title"], list)
+                    self.assertEqual(old, {**usual, "title": [shown] if listed else shown})
+
+    @staticmethod
+    def with_page_sums(data):
+        """An Ogg file whose pages have the right checksum again after a change."""
+        table = []
+        for n in range(256):
+            value = n << 24
+            for _ in range(8):
+                value = (value << 1 ^ (0x04C11DB7 if value & 0x80000000 else 0)) & 0xFFFFFFFF
+            table.append(value)
+        data, at = bytearray(data), 0
+        while at < len(data):
+            count = data[at + 26]
+            size = 27 + count + sum(data[at + 27:at + 27 + count])
+            data[at + 22:at + 26] = bytes(4)
+            total = 0
+            for byte in data[at:at + size]:
+                total = (total << 8 & 0xFFFFFFFF) ^ table[total >> 24 ^ byte]
+            data[at + 22:at + 26] = struct.pack("<I", total)
+            at += size
+        return bytes(data)
+
+    def test_read_the_punctuation_of_an_old_mp3(self):
+        path = Path(self.tmp.name, "old.mp3")
+        frame = b"\xff\xfb\x90\x00" + bytes(413)
+        path.write_bytes(frame * 20 + b"TAG" + b"Don\x92t stop".ljust(30, b"\0") + b"Zo\xe9".ljust(30, b"\0") + bytes(64) + b"\xff")
+        tags = adapter._read_metadata(str(path))["tags"]
+        self.assertEqual((tags["title"], tags["artist"]), (["Don\u2019t stop"], ["Zo\xe9"]))
+
+    def test_mp4_comment_and_description_are_independent(self):
+        path = Path(self.tmp.name, "two.m4a")
+        with av.open(str(path), "w") as file:
+            audio = file.add_stream("aac", rate=48000)
+            file.metadata.update(comment="Cafe", description="Good")
+            frame = av.AudioFrame(format="s16", layout="mono", samples=4096)
+            frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+            frame.sample_rate = 48000
+            for part in (frame, None):
+                file.mux(audio.encode(part))
+        path.write_bytes(path.read_bytes().replace(b"Cafe", b"Caf\xe9"))
+        tags = adapter._read_metadata(str(path))["tags"]
+        self.assertEqual(tags["description"], ["Good"])
+        self.assertEqual(tags.get("comment"), ["Café"])
+        self.assertEqual(adapter._with_old_tags({"description": ["Good"]}, {"comment": "Old"}, {}, vorbis=True),
+                         {"description": ["Good"]})
+
+    def test_old_tags_fill_in_for_what_is_missing_or_damaged_only(self):
+        fix = adapter._with_old_tags
+        self.assertEqual(fix({"title": ["Good"]}, {"title": "Old"}, {}), {"title": ["Good"]})
+        self.assertEqual(fix({"TIT2": "Good"}, {"title": "Old"}, {}), {"TIT2": "Good"})
+        self.assertEqual(fix({"artist": ["A\ufffd", "B"]}, {"artist": "A\xe9;B"}, {}), {"artist": ["A\xe9", "B"]})
+        self.assertEqual(fix({"artist": ["A\ufffd", "B"]}, {"artist": "A\xe9"}, {}), {"artist": ["A\ufffd", "B"]})
+        self.assertEqual(fix({"albumartist": ["Z\ufffd"]}, {"album_artist": "Z\xe9"}, {}), {"albumartist": ["Z\xe9"]})
+        self.assertEqual(fix({"artist": ["A"]}, {"album_artist": "Z\xe9"}, {}), {"artist": ["A"], "albumartist": ["Z\xe9"]})
+        self.assertEqual(fix({"artist": ["A"]}, {}, {"title": "a name of the track"}), {"artist": ["A"]})
 
     def test_write_read_strip(self):
         out_dir = os.path.join(self.tmp.name, "out")

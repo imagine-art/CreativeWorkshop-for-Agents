@@ -64,7 +64,7 @@ class Source:
     def __init__(self, path):
         self.path = path
         try:
-            with av.open(path) as file:
+            with av.open(path, metadata_errors="replace") as file:      # an old title may not be UTF-8
                 if not file.streams.video:
                     raise DecodeError("this file has no video in it")
                 stream = file.streams.video[0]
@@ -88,7 +88,7 @@ class Source:
     def __iter__(self):
         previous = None
         try:
-            with av.open(self.path) as file:
+            with av.open(self.path, metadata_errors="replace") as file:
                 stream = file.streams.video[0]
                 stream.thread_type = "AUTO"
                 for frame in file.decode(stream):

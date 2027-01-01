@@ -46,16 +46,64 @@ def _json_safe(val):
     return str(val)
 
 
+# What FFmpeg calls a tag, and what Mutagen calls it
+_TAG_NAMES = {"title": ("TIT2",), "artist": ("TPE1",), "album": ("TALB",), "genre": ("TCON",),
+              "album_artist": ("albumartist",), "track": ("tracknumber",), "disc": ("discnumber",)}
+
+
+def _tag_text(text):
+    """A tag as it was typed. One that is not UTF-8 was written by an older program, mostly as Windows-1252."""
+    raw = text.encode("utf-8", "surrogateescape")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        # Letters of several bytes that are all right up to the last one: UTF-8 that was cut to fit.
+        cut = exc.reason == "unexpected end of data" and not raw[:exc.start].isascii()
+        return raw.decode("utf-8" if cut else "cp1252", "replace")
+
+
+def _old_tags(tags):
+    return {_tag_text(key): _tag_text(value) for key, value in tags.items() if _tag_text(value) != value}
+
+
+def _damaged(value):
+    """Text that Mutagen read in another alphabet than it was written in."""
+    return isinstance(value, str) and any(letter == "\ufffd" or "\x80" <= letter <= "\x9f" for letter in value)
+
+
+def _with_old_tags(found, in_file, in_sound, *, vorbis=False):
+    """Mutagen's tags, with those that are not UTF-8 put right. It leaves them out of an MP4 and damages them elsewhere."""
+    names = {name.lower(): name for name in found}
+    for key, text in {**in_sound, **in_file}.items():
+        # A Vorbis comment may be exposed as description. MP4 has separate fields for both.
+        aliases = ("description",) if vorbis and key.lower() == "comment" else _TAG_NAMES.get(key.lower(), ())
+        name = next((names[other.lower()] for other in (key, *aliases) if other.lower() in names), None)
+        if name is None:
+            if key in in_file:
+                usual = _TAG_NAMES.get(key.lower(), (key,))[0] if key.lower() == "album_artist" else key
+                found[usual] = [text] if any(isinstance(value, list) for value in found.values()) else text
+        elif _damaged(found[name]):
+            found[name] = text
+        elif isinstance(found[name], list) and any(map(_damaged, found[name])):
+            parts = [text] if len(found[name]) == 1 else text.split(";")        # FFmpeg joins several values
+            if len(parts) == len(found[name]):
+                found[name] = parts
+    return found
+
+
 def _container_properties(src):
     # Read local stream headers only. A cover image is not a video track.
     # Keep protocol restrictions on the container. Passing them to codecs too
     # can crash PyAV when the demuxer discovers streams during probing (FLV).
-    with open(src, "rb") as f, av.open(f, container_options={"protocol_whitelist": ""}) as media:
+    with open(src, "rb") as f, av.open(f, container_options={"protocol_whitelist": ""},
+                                       metadata_errors="surrogateescape") as media:
         video = next((s for s in media.streams.video if not s.disposition & av.stream.Disposition.attached_pic), None)
         audio = next(iter(media.streams.audio), None)
         if video is None and audio is None:
             raise ValueError("no audio or video track found")
-        props = {"kind": "video" if video is not None else "audio", "tags": dict(media.metadata)}
+        props = {"kind": "video" if video is not None else "audio",
+                 "tags": {_tag_text(key): _tag_text(value) for key, value in media.metadata.items()}}
+        old = _old_tags(media.metadata), _old_tags(audio.metadata) if audio is not None else {}
         if media.duration is not None:
             props["duration_sec"] = round(media.duration / av.time_base, 3)
         if video is not None:
@@ -64,7 +112,7 @@ def _container_properties(src):
                 props["fps"] = float(video.average_rate)
         if audio is not None:
             props.update(sample_rate=audio.sample_rate, audio_codec=audio.codec_context.codec.canonical_name)
-        return props
+        return props, old
 
 
 def _media_metadata(src, ext):
@@ -75,17 +123,19 @@ def _media_metadata(src, ext):
         except mutagen.MutagenError:
             pass  # Some containers have no tags that Mutagen can read.
     try:
-        props = _container_properties(src)
+        props, old = _container_properties(src)
     except av.FFmpegError:
         # An invalid optional chunk can leave the audio header perfectly readable.
         if ext in _VIDEO_EXTS or tagged is None or not tagged.info:
             raise
         props = {"kind": "audio", "tags": {}, "duration_sec": round(tagged.info.length, 3)}
+        old = {}, {}
         if hasattr(tagged.info, "sample_rate"):
             props["sample_rate"] = tagged.info.sample_rate
     if tagged is not None and tagged.tags:
         # Keep existing tag keys without returning a second copy under different names.
-        props["tags"] = {str(k): _json_safe(v) for k, v in tagged.tags.items()}
+        tags = {str(k): _json_safe(v) for k, v in tagged.tags.items()}
+        props["tags"] = _with_old_tags(tags, *old, vorbis=ext in ("flac", "ogg", "opus"))
     return props
 
 

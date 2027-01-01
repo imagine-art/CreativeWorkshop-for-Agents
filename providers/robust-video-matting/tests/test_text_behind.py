@@ -439,6 +439,14 @@ class TextBehind(unittest.TestCase):
             first = next(clip.decode(video=0))
             self.assertAlmostEqual(first.time, .4, delta=.05)
 
+    def test_a_title_in_an_old_alphabet_does_not_stop_a_clip(self):
+        path = self.folder / "titled.mp4"
+        self.ffmpeg("-i", FACE, "-t", "0.2", "-metadata", "title=Cafe holiday", path)
+        data = path.read_bytes()
+        self.assertIn(b"Cafe holiday", data)
+        path.write_bytes(data.replace(b"Cafe holiday", b"Caf\xe9 holiday"))
+        self.assertTrue(Path(self.run_title(path)["video"]["path"]).is_file())
+
     def test_a_clip_cut_without_encoding_is_accepted(self):
         path = self.folder / "cut.mp4"
         self.ffmpeg("-ss", "0.6", "-i", FACE, "-t", "0.4", "-c", "copy", path)

@@ -181,7 +181,8 @@ def run(path, settings, out_dir, font=None):
         raise ValueError("Invalid times. Start at zero or later and end after start.")
     color = matting.plain(settings["color"])
     output = Path(out_dir)
-    with tempfile.TemporaryDirectory(dir=out_dir) as folder, av.open(path) as source:
+    # A title written by an old camera or program may not be UTF-8, and is not used here.
+    with tempfile.TemporaryDirectory(dir=out_dir) as folder, av.open(path, metadata_errors="replace") as source:
         tmp = Path(folder).resolve()
         clip = TimedClip(path, source)
         ink, names = title.render(settings["text"], font, settings["size"], settings["position"], clip.size)
