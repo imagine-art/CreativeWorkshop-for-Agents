@@ -3,6 +3,7 @@ import base64
 import codecs
 import contextlib
 import gzip
+import html
 import io
 import json
 import os
@@ -461,11 +462,27 @@ def render_raster(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": props}}
 
 
+def _keep_description(drawing, out):
+    """usvg leaves out the title and description, which screen readers read out for a drawing."""
+    notes = ""
+    for child in _read_svg(drawing):
+        for name in ("title", "desc"):
+            text = "".join(child.itertext()).strip()
+            if child.tag in (name, "{http://www.w3.org/2000/svg}" + name) and text:
+                notes += f"\n    <{name}>{html.escape(text, quote=False)}</{name}>"
+    if notes:
+        with open(out, encoding="utf-8") as f:
+            svg = f.read()
+        with open(out, "w", encoding="utf-8", newline="") as f:
+            f.write(re.sub(r"<svg\b[^>]*(?<!/)>", lambda root: root[0] + notes, svg, count=1))
+
+
 def svg_normalize(inp, s, out_dir):
     indent = int(s.get("indent", 2))
     out = os.path.join(out_dir, "normalized.svg")
     with _readable(inp, out_dir) as readable, _contained(readable, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
         warnings += _outline_text(drawing, out, [*_resources(inp), "--indent", str(indent) if indent > 0 else "none"])
+        _keep_description(drawing, out)
     with open(out, encoding="utf-8") as f:
         svg = f.read()
     props = {"paths": svg.count("<path"), "bytes": os.path.getsize(out), "format": "svg"}
@@ -479,6 +496,7 @@ def text_to_path(inp, s, out_dir):
     out = os.path.join(out_dir, "outlined.svg")
     with _readable(inp, out_dir) as readable, _contained(readable, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
         warnings += _outline_text(drawing, out, _resources(inp), default_font)
+        _keep_description(drawing, out)
     with open(out, encoding="utf-8") as f:
         svg = f.read()
     props = {"paths": svg.count("<path"), "remaining_text_nodes": svg.count("<text"),

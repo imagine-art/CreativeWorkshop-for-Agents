@@ -118,6 +118,7 @@ def write(source, s, out_dir):
     if whole and s.get("keep_drawing", True):
         group = ET.SubElement(result, f"{SVG}g", {"id": "drawing", **({"transform": f"scale({1 / unit:.8g})"} if unit != 1 else {})})
         group.extend(list(root))
+    result[0:0] = icon_font.description(data)
     ET.register_namespace("", SVG[1:-1])
     ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
     out = os.path.join(out_dir, "offset.svg")
