@@ -442,6 +442,17 @@ class FFmpegAdapterTests(unittest.TestCase):
             "output_dir": out_dir,
         }})[0]
 
+    def test_converting_audio_keeps_its_cover(self):
+        cover, song = os.path.join(self.tmp, "cover.png"), os.path.join(self.tmp, "covered.mp3")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=32x32", "-frames:v", "1", cover], check=True)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.audio, "-i", cover, "-map", "0", "-map", "1", "-c:v", "copy",
+                        "-disposition:v", "attached_pic", song], check=True)
+        for fmt in ("mp3", "m4a", "flac", "wav", "ogg"):
+            reply = self.invoke("audio.format.convert@1", "audio", song, {"format": fmt})
+            made = reply["result"]["outputs"]["audio"]["path"]
+            streams = subprocess.run([FFMPEG, "-hide_banner", "-i", made], capture_output=True, text=True).stderr
+            self.assertEqual("(attached pic)" in streams, fmt in ("mp3", "m4a", "flac"), fmt)
+
     def test_split_pauses_refuses_silence(self):
         source = os.path.join(self.tmp, "quiet.wav")
         with wave.open(source, "wb") as f:

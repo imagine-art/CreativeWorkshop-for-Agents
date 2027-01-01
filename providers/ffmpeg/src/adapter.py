@@ -912,7 +912,10 @@ def audio_format_convert(inp, s, out_dir):
     bitrate = str(s.get("bitrate", "192k"))
     codec, lossy = _audio_codec(fmt, inp)
     out = os.path.join(out_dir, f"audio.{fmt}")
-    args = ["-i", inp, "-vn"] + (OPUS_SOUND if codec == "libopus" else ["-c:a", codec]) + _ogg_rate(inp, codec)
+    picture = ["-vn"]
+    if fmt in ("mp3", "m4a", "flac") and _probe(inp)["has_video"] and not _probe(inp, exclude_cover_art=True)["has_video"]:
+        picture = ["-map", "0:a:0", "-map", "0:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]      # the cover
+    args = ["-i", inp, *picture] + (OPUS_SOUND if codec == "libopus" else ["-c:a", codec]) + _ogg_rate(inp, codec)
     if lossy:
         _encode_lossy(args, codec, bitrate, out)
     else:
