@@ -3615,7 +3615,10 @@ CUE_STYLE = re.compile(r"\{\\[^}]*\}")          # {\an8}, which players obey and
 
 
 def _parse_subtitles(path, keep_tags=False):
-    """Cues as (start, end, text). A cue starts at its times, however the file separates it from the one before."""
+    """Cues as (start, end, text). A cue starts at its times, however the file separates it from the one before.
+
+    With keep_tags, the text also keeps its line breaks.
+    """
     lines = [line.strip() for line in _read_subtitles(path).split("\n")]
     starts = []
     in_note = False
@@ -3641,7 +3644,8 @@ def _parse_subtitles(path, keep_tags=False):
             # Only discard a number between numbered cues. A number can itself be a caption.
             body.pop()
         body = [CUE_STYLE.sub("", line) for line in body]
-        text = " ".join(line if keep_tags else CUE_TAG.sub("", line) for line in body).strip()
+        body = body if keep_tags else [CUE_TAG.sub("", line) for line in body]
+        text = ("\n" if keep_tags else " ").join(line.strip() for line in body if line.strip())
         if text:
             cues.append((start, end, text))
     return cues
@@ -4064,20 +4068,54 @@ def _ass_text(text):
 
 
 def _timed_words(start, end, raw):
-    """A caption's words with their times: from inline <00:00:01.000> stamps, or spread by length."""
+    """A caption's words with their times: from inline <00:00:01.000> stamps, or spread by length.
+
+    A word that starts a new line has a line break before it.
+    """
     pieces = re.split(r"<((?:\d+:)?\d+:\d+[.,]\d+)>", raw)
     clean = [CUE_TAG.sub("", p) for p in pieces[0::2]]
     if len(pieces) > 1:
-        times = [start] + [_parse_srt_time(t) for t in pieces[1::2]]
-        words = [(w.strip(), t) for w, t in zip(clean, times) if w.strip()]
+        words, gap = [], ""
+        for piece, t in zip(clean, [start] + [_parse_srt_time(t) for t in pieces[1::2]]):
+            word = piece.strip()
+            gap += piece[:len(piece) - len(piece.lstrip())]
+            if word:
+                words.append(("\n" * ("\n" in gap and bool(words)) + re.sub(r"\s*\n\s*", "\n", word), t))
+                gap = piece[len(piece.rstrip()):]
     else:
-        plain, seen, words = clean[0].split(), 0, []
-        total = sum(len(w) + 1 for w in plain)
-        for w in plain:
-            words.append((w, start + (end - start) * seen / total))
-            seen += len(w) + 1
+        lines, seen, words = [line.split() for line in clean[0].split("\n") if line.strip()], 0, []
+        total = sum(len(w) + 1 for line in lines for w in line)
+        for line in lines:
+            for n, w in enumerate(line):
+                words.append(("\n" * (not n and bool(words)) + w, start + (end - start) * seen / total))
+                seen += len(w) + 1
     ends = [t for _, t in words[1:]] + [end]
     return [(w, t, max(t, e)) for (w, t), e in zip(words, ends)]
+
+
+def _caption_ruler(size):
+    """Measures how wide libass draws a line at this size, in pixels. Letters of other fonts are estimated."""
+    with TTFont(os.path.join(FILES, "Poppins-ExtraBold.ttf")) as face:
+        letters, advances = face.getBestCmap(), face["hmtx"]
+        tall = face["OS/2"].usWinAscent + face["OS/2"].usWinDescent      # libass sizes a font by its whole height
+        known = {char: advances[name][0] / tall for char, name in letters.items()}
+
+    def width(line):
+        return size * sum(known.get(ord(c), 0 if unicodedata.category(c) in ("Mn", "Me", "Cf") else
+                                    1 if unicodedata.east_asian_width(c) in "WF" else 0.5) for c in html.unescape(line))
+    return width
+
+
+def _with_lines(words, width, room):
+    """The words with the line breaks that fit the picture.
+
+    If a line is too wide, libass breaks it too, and that would leave single words on lines of their own. Then only
+    another speaker, after a dash, starts on a new line.
+    """
+    text = " ".join(w for w, _, _ in words)
+    if all(width(line.strip()) <= room for line in text.split("\n")):
+        return words
+    return [(re.sub(r"\n(?![-\u2010-\u2015])", " ", w).lstrip(" "), t, e) for w, t, e in words]
 
 
 def _ass_script(cues, s, width, height):
@@ -4098,14 +4136,18 @@ def _ass_script(cues, s, width, height):
              f"Style: Caption,{CAPTION_FONT},{size},{_ass_color(color)},{_ass_color(color)},{edge_color},&H80000000,"
              f"0,0,0,0,100,100,0,0,{border},{outline:.1f},{shadow:.1f},{align},{round(width * .07)},{round(width * .07)},{edge},-1",
              "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
-    shown = []
+    shown, ruler = [], _caption_ruler(size)
+    measure = (lambda line: ruler(html.unescape(line).upper())) if upper else ruler
     for start, end, raw in cues:
         words = _timed_words(start, end, raw)
+        # a few words at a time have no lines of their own
+        words = [(w.replace("\n", " ").strip(), t, e) for w, t, e in words] if count else \
+            _with_lines(words, measure, width - 2 * round(width * .07))
         parts = -(-len(words) // count) if count else 1       # shared out evenly, never one word left over
         cuts = [round(i * len(words) / parts) for i in range(parts + 1)] if words else [0]
         shown += [words[a:b] for a, b in zip(cuts, cuts[1:])]
     for n, words in enumerate(shown):
-        texts = [_ass_text(w.upper() if upper else w) for w, _, _ in words]
+        texts = [_ass_text(w.upper() if upper else w).replace("\n", "\\N") for w, _, _ in words]
         last = words[-1][2]
         if n + 1 < len(shown) and 0 <= shown[n + 1][0][1] - last < 0.3:
             last = shown[n + 1][0][1]       # no flicker between captions that follow each other
@@ -4118,6 +4160,7 @@ def _ass_script(cues, s, width, height):
                 continue
             text = " ".join(f"{{\\c{_ass_color(lit)}&}}{t}{{\\c{_ass_color(color)}&}}" if i == active else t
                             for i, t in enumerate(texts))
+            text = re.sub(r" (\{\\c[^}]*\})?\\N", r"\\N\1", text)        # the line break takes the place of the space
             lines.append(f"Dialogue: 0,{_ass_time(begin)},{_ass_time(finish)},Caption,,0,0,0,,{text}")
     return "\n".join(lines) + "\n"
 
