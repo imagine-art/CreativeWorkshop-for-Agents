@@ -344,7 +344,8 @@ def inspect_coverage(inp, s, out_dir):
     with TTFont(inp, recalcTimestamp=False) as font:
         cmap = _characters(font)
         codepoints = sorted(cmap.keys())
-        missing = sorted({ch for ch in sample if ord(ch) not in cmap})
+        # a line break or a tab is never drawn, so no font needs it
+        missing = sorted({ch for ch in sample if ord(ch) not in cmap and ch not in "\t\r\n"})
         covered = sorted({ch for ch in sample if ord(ch) in cmap})
     report = {
         "codepoint_count": len(codepoints),

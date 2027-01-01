@@ -59,6 +59,22 @@ class HarfBuzzTests(unittest.TestCase):
                     with open(output["path"], encoding="utf-8") as f:
                         self.assertEqual(json.load(f)["missing_characters"], missing)
 
+    def test_line_breaks_and_tabs_are_not_missing_letters(self):
+        def run(cap, text):
+            reply = self.call({"method": "invoke", "params": {
+                "capability": cap, "settings": {"text": text},
+                "inputs": {"font": {"path": FONT}}, "output_dir": self.tmp}})[0]
+            (output,) = reply["result"]["outputs"].values()
+            with open(output["path"], encoding="utf-8") as f:
+                return json.load(f)
+
+        for cap in ("font.shape.measure@1", "font.shape.text@1"):
+            with self.subTest(cap=cap):
+                broken, spaced = run(cap, "AB\r\nC\tA"), run(cap, "AB  C A")
+                self.assertEqual(broken["missing_characters"], spaced["missing_characters"])
+                self.assertEqual(broken["width"], spaced["width"])
+                self.assertEqual(broken["text"], "AB\r\nC\tA")
+
     def test_collections_are_not_measured_by_their_first_font(self):
         path = os.path.join(self.tmp, "family.ttc")
         with open(FONT, "rb") as f, open(path, "wb") as out:

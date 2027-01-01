@@ -16,6 +16,23 @@ ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SAMPLE_PDF = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf")
 
 
+class PosterTitleTests(unittest.TestCase):
+    def test_a_poster_keeps_the_title_of_the_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "plan.pdf")
+            with pikepdf.new() as pdf:
+                pdf.add_blank_page(page_size=(200, 200))
+                pdf.docinfo["/Title"] = "Garden plan"
+                pdf.save(path)
+            request = {"jsonrpc": "2.0", "id": 0, "method": "invoke", "params": {
+                "capability": "document.pdf.poster@1", "settings": {},
+                "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": folder}}
+            reply = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                   capture_output=True, text=True, encoding="utf-8").stdout
+            with pikepdf.open(json.loads(reply)["result"]["outputs"]["document"]["path"]) as poster:
+                self.assertEqual(str(poster.docinfo.get("/Title", "")), "Garden plan")
+
+
 class QpdfTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

@@ -11,10 +11,78 @@ import unittest
 import zipfile
 
 import pikepdf
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 SAMPLE_PDF = os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf")
+
+
+class TransparencyTests(unittest.TestCase):
+    def test_an_extracted_picture_keeps_its_see_through_parts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "logo.pdf")
+            with pikepdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(100, 100))
+                kind = {"Type": pikepdf.Name.XObject, "Subtype": pikepdf.Name.Image, "Width": 2, "Height": 1,
+                        "BitsPerComponent": 8}
+                mask = pikepdf.Stream(pdf, bytes([0b01000000]), ColorSpace=pikepdf.Name.DeviceGray,
+                                      **{**kind, "BitsPerComponent": 1})      # hidden, then shown
+                image = pikepdf.Stream(pdf, bytes([0, 0, 0, 0, 0, 255]), ColorSpace=pikepdf.Name.DeviceRGB,
+                                       SMask=mask, **kind)
+                page.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=image))
+                page.obj.Contents = pikepdf.Stream(pdf, b"q 100 0 0 50 0 0 cm /Im0 Do Q")
+                pdf.save(path)
+            request = {"jsonrpc": "2.0", "id": 0, "method": "invoke", "params": {
+                "capability": "document.extract.images@1", "settings": {},
+                "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": folder}}
+            env = {**os.environ, "CW_BIN_DIR": os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "bin")}
+            reply = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                                   capture_output=True, text=True, encoding="utf-8", env=env).stdout
+            with zipfile.ZipFile(json.loads(reply)["result"]["outputs"]["archive"]["path"]) as archive:
+                picture, = [name for name in archive.namelist() if name.endswith(".png")]
+                with Image.open(io.BytesIO(archive.read(picture))) as opened:
+                    colours = opened.convert("RGBA")
+        self.assertEqual([colours.getpixel((0, 0))[3], colours.getpixel((1, 0))], [0, (0, 0, 255, 255)])
+
+
+    def test_a_mask_belongs_to_its_page_and_picture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "sheet_11.pdf")
+            originals = {}
+            with pikepdf.new() as pdf:
+                kind = dict(Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image, Width=2, Height=1)
+                for number in range(1, 12):
+                    page = pdf.add_blank_page(page_size=(100, 100))
+                    if number not in (1, 11):
+                        continue
+                    token = f"{number:02d}"
+                    bits = 0x40 if number == 1 else 0x80
+                    mask = pdf.make_stream(bytes([bits]), ColorSpace=pikepdf.Name.DeviceGray, BitsPerComponent=1, **kind)
+                    rgb = dict(kind, ColorSpace=pikepdf.Name.DeviceRGB, BitsPerComponent=8)
+                    pic = pdf.make_stream(bytes([number, 0, 0, 0, 0, 255]), SMask=mask, **rgb)
+                    other = pdf.make_stream(bytes([0, number, 0, 255, 0, 0]), **rgb)
+                    buf = io.BytesIO()
+                    Image.new("RGB", (2, 1), (number, 41, 190)).save(buf, "JPEG")
+                    originals[token] = buf.getvalue()
+                    photo = pdf.make_stream(originals[token], SMask=mask, Filter=pikepdf.Name.DCTDecode, **rgb)
+                    page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary({"/Pic": pic, "/1_Pic": other, "/Photo": photo}))
+                    page.Contents = pdf.make_stream(b"q 20 0 0 20 0 0 cm /Pic Do Q q 20 0 0 20 25 0 cm /1_Pic Do Q "
+                                                    b"q 20 0 0 20 50 0 cm /Photo Do Q")
+                pdf.save(path)
+            request = {"jsonrpc": "2.0", "id": 0, "method": "invoke", "params": {
+                "capability": "document.extract.images@1", "settings": {},
+                "inputs": {"document": {"path": path, "format": "pdf"}}, "output_dir": folder}}
+            env = {**os.environ, "CW_BIN_DIR": os.path.join(os.path.dirname(sys.executable))}
+            reply = subprocess.run([sys.executable, "-I", ADAPTER], input=json.dumps(request) + "\n", check=True,
+                                   capture_output=True, text=True, encoding="utf-8", env=env).stdout
+            with zipfile.ZipFile(json.loads(reply)["result"]["outputs"]["archive"]["path"]) as archive:
+                for token, pair in (("01", [0, 255]), ("11", [255, 0])):
+                    self.assertEqual(archive.read(f"sheet_11_{token}_Photo.jpg"), originals[token])
+                    for name, want in (("Pic", pair), ("1_Pic", [255, 255])):
+                        with Image.open(io.BytesIO(archive.read(f"sheet_11_{token}_{name}.png"))) as picture:
+                            alpha = picture.convert("RGBA").getchannel("A")
+                            self.assertEqual([alpha.getpixel((x, 0)) for x in range(2)], want)
 
 
 class PdfcpuTests(unittest.TestCase):

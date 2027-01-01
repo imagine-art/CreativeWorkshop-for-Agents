@@ -10,6 +10,7 @@ import tempfile
 import zipfile
 
 import pikepdf
+from PIL import Image
 
 PROVIDER = "pdfcpu"
 
@@ -694,6 +695,31 @@ def pdf_split(inp, s, out_dir):
                                   "bytes": os.path.getsize(out)}}}
 
 
+def _restore_transparency(inp, stage):
+    """Restore PNG alpha. JPEG streams are kept byte for byte, without their separate PDF masks."""
+    # The page token can be padded, depending on the selected pages. The resource name can contain underscores.
+    prefix = os.path.splitext(os.path.basename(inp))[0] + "_"
+    pictures = {}
+    for file in os.listdir(stage):
+        if file.startswith(prefix) and file.endswith(".png"):
+            page, _, name = file[len(prefix):-4].partition("_")
+            if page.isascii() and page.isdigit():
+                pictures[page.lstrip("0"), name] = os.path.join(stage, file)
+    with pikepdf.open(inp) as pdf:
+        for number, page in enumerate(pdf.pages, 1):
+            for name, image in page.images.items():
+                mask = image.get("/SMask")
+                if mask is None:
+                    continue
+                path = pictures.get((str(number), str(name)[1:]))
+                if path is None:
+                    continue
+                with Image.open(path) as picture:
+                    whole = picture.convert("L" if picture.mode in ("L", "LA") else "RGB")
+                whole.putalpha(pikepdf.PdfImage(mask).as_pil_image().convert("L").resize(whole.size))
+                whole.save(path)
+
+
 def extract_images(inp, s, out_dir):
     pages = _pages(s.get("pages"))
     if pages:
@@ -706,6 +732,7 @@ def extract_images(inp, s, out_dir):
         args += ["--", inp, stage]
         _run(args, out_dir)
         out = os.path.join(out_dir, "extracted-images.zip")
+        _restore_transparency(inp, stage)
         files = _pack_zip(stage, out, inp, {"pages": pages or "all"})
     finally:
         shutil.rmtree(stage, ignore_errors=True)
