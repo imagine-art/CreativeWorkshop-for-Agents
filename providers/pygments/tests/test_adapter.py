@@ -177,6 +177,12 @@ class LetterTests(Files):
         self.assertEqual([adapter.cells_of(letter) for letter in "a東\u0301é"], [1, 2, 0, 1])
         self.draw("a = 'e\u0301 é ñ Ж Ω → ─'\n")
 
+    def test_signs_that_choose_a_form_are_not_missing_letters(self):
+        for selector in "\ufe0e\ufe0f\U000e0100":
+            self.assertEqual(adapter.cells_of(selector), 0)
+            self.assertEqual(self.draw(f"print('©{selector} 1{selector}')\n")[1], self.draw("print('© 1')\n")[1])
+        self.assertIn("東", self.stops("font.missing-letter", "a = '東\ufe00'\n"))
+
     def test_files_that_are_not_code(self):
         for code, content in (("code.not-text", b"\x89PNG\r\n\x1a\n\0"), ("code.not-text", b"a\0b"), ("code.empty", ""), ("code.empty", "\n \n")):
             with self.subTest(content):

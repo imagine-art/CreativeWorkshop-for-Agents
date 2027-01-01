@@ -157,6 +157,11 @@ def _light(colour):
     return sum(int(colour[i:i + 2], 16) * weight for i, weight in ((1, 0.299), (3, 0.587), (5, 0.114))) > 140
 
 
+def _selector(letter):
+    """Whether this only chooses a form of the letter before it, such as an emoji or a plain sign. It shows nothing itself."""
+    return letter in "\u180b\u180c\u180d\u180f" or "\ufe00" <= letter <= "\ufe0f" or "\U000e0100" <= letter <= "\U000e01ef"
+
+
 class Picture:
     def __init__(self, extra, size):
         folder = os.path.join(os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files"), "font")
@@ -181,7 +186,7 @@ class Picture:
                 pens[colour] = SVGPathPen(None, ntos=lambda n: f"{n:.2f}".rstrip("0").rstrip("."))
                 order.append(colour)
             pen = pens[colour]
-            if letter.strip() and unicodedata.category(letter) != "Cf":
+            if letter.strip() and unicodedata.category(letter) != "Cf" and not _selector(letter):
                 if unicodedata.bidirectional(letter) in ("R", "AL"):
                     raise Stop("code.right-to-left", f"{where} has letters that run from right to left ({letter!r})", "write them in another script for the picture")
                 chosen = [self.face("bold" if bold else "italic" if italic else "regular"), self.face("regular"), self.extra]
