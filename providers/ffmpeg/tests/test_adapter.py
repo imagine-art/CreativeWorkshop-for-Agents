@@ -391,6 +391,15 @@ class LongRecording(io.RawIOBase):
         return bytes(data)
 
 
+class EditGeometryTests(unittest.TestCase):
+    def test_odd_reference_height_keeps_display_shape(self):
+        for height in (100, 101):
+            video = {"width": height * 4, "height": height,
+                     "fps": {"numerator": 24, "denominator": 1},
+                     "aspect_ratio": {"numerator": 4, "denominator": 1}}
+            self.assertEqual(edits.render_geometry(video)[2:], (400, 100))
+
+
 class FFmpegAdapterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

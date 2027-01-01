@@ -80,10 +80,11 @@ def render_geometry(video):
         raise ValueError("Unsupported frame rate: the blueprint can render at most 240 frames per second")
     if not Fraction(1, 100) <= aspect <= 100:
         raise ValueError("Unsupported aspect ratio")
-    out_width = max(2, round(height * aspect) // 2 * 2)
+    out_height = max(2, height // 2 * 2)
+    out_width = max(2, round(out_height * aspect) // 2 * 2)
     if out_width > MAX_DIMENSION:
         raise ValueError(f"Unsupported output frame size: display width exceeds {MAX_DIMENSION} pixels")
-    return rate, aspect, out_width, max(2, height // 2 * 2)
+    return rate, aspect, out_width, out_height
 
 
 def _frame(time, rate):
