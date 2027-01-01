@@ -3,6 +3,8 @@
 ## Unreleased
 
 - 3MF models saved in inches, centimetres or another unit keep their real size, and are measured in millimetres. The unit was ignored before, so an inch model came out 25.4 times too small.
+- Joining, cutting and overlapping 3D models works for models with a plain colour and no texture. It stopped with an error before.
+- Collada models (`.dae`) open. They were listed as a 3D file, but every 3D tool refused them. They stand upright in the result, and a picture that is missing is named.
 - Checking Content Credentials says when they are no longer valid, for example because the file was changed after it was signed. Before, such a file got the same status as an untouched one. The report also names the signer.
 - The name you give in `claim_by` is now saved in the Content Credentials. It used to be left out.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
