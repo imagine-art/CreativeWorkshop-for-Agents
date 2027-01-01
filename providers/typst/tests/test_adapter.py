@@ -43,7 +43,17 @@ class TypstTests(unittest.TestCase):
                              encoding="utf-8", env=env).stdout
         return [json.loads(line) for line in out.splitlines()]
 
-    def test_typeset_and_from_template(self):
+    def test_an_office_file_is_not_read_as_text(self):
+        for start in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            path = os.path.join(self.tmp, "list.xlsx")
+            with open(path, "wb") as f:
+                f.write(start + bytes(range(256)))
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "document.generate.labels@1", "settings": {},
+                "inputs": {"list": {"path": path}}, "output_dir": self.tmp}})[0]
+            self.assertIn("Save a sheet as CSV", reply["error"]["message"])
+
+
         pdf1 = self.call({"method": "invoke", "params": {
             "capability": "document.generate.typeset@1", "settings": {"margin_mm": 20, "paper": "a4"},
             "inputs": {"text": {"path": self.txt, "format": "txt"}}, "output_dir": self.tmp,
