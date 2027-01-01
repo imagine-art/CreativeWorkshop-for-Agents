@@ -1,0 +1,38 @@
+machine: fastnoiselite
+kind: provider
+implements: provider-protocol@1
+summary: Makes moving backgrounds that loop. FastNoiseLite draws the hills and clouds that they are made of. Nothing is downloaded besides the packages.
+
+upstream:
+  repo: https://github.com/Auburn/FastNoiseLite
+  package: pypi:pyfastnoiselite
+  version: "1.1.1"
+  license: MIT
+  forms: [library]
+  also:
+    - repo: https://github.com/tizilogic/PyFastNoiseLite
+      version: "0.0.7"
+      license: MIT
+    - repo: https://github.com/python-pillow/Pillow
+      version: "13.0.0"
+      license: MIT-CMU
+    - repo: https://github.com/FFmpeg/FFmpeg
+      version: "9.0"
+      license: LGPL-2.1-or-later
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - video.generate.background@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
