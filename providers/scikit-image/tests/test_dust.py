@@ -93,6 +93,14 @@ class DustTests(unittest.TestCase):
         _, result, _ = self.cleaned(self.save(picture))
         self.assertLess(np.abs(result.astype(float) - scene())[added].mean(), 20)
 
+    def test_a_wide_straight_mark_needs_a_size_of_half_its_length(self):
+        for length, size in ((30, 15), (48, 25)):
+            picture = np.full((128, 128, 3), 128, np.uint8)
+            picture[40:40 + length, 60:66] = 0
+            path = self.save(Image.fromarray(picture), f"wide{length}.png")
+            self.assertFalse(self.cleaned(path)[2].any())
+            self.assertTrue(self.cleaned(path, size=size)[2][40:40 + length, 60:66].all())
+
     def test_a_large_picture_has_no_seams(self):
         wide = np.tile(scene(), (4, 4, 1))
         for x in range(500, 530):
