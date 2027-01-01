@@ -24,6 +24,7 @@ class TestFindJoints(unittest.TestCase):
         r = adapter.invoke({"capability": "animation.rig-2d.find-joints@1", "inputs": {"rig": {"path": RIG}},
                             "settings": settings, "output_dir": self.tmp.name})
         with zipfile.ZipFile(r["outputs"]["rig"]["path"]) as z:
+            self.assertEqual(z.getinfo("rig.json").date_time, (1980, 1, 1, 0, 0, 0))     # not the time of the run
             return r["outputs"]["rig"]["props"], json.loads(z.read("rig.json")), len(z.namelist())
 
     def test_joints_move_onto_the_art_and_drawn_pivots_stay(self):

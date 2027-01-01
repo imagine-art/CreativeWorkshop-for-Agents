@@ -340,6 +340,14 @@ class PdfTableOfContentsTests(unittest.TestCase):
         finally:
             doc.close()
 
+    def test_the_same_pdf_gives_the_same_file(self):
+        path = self._make_pdf("same.pdf", 3)
+        made = []
+        for _ in range(2):
+            with open(self.invoke(path)["result"]["outputs"]["document"]["path"], "rb") as f:
+                made.append(f.read())
+        self.assertEqual(*made)
+
     def test_unbookmarked_pdf_falls_back_to_headings(self):
         src = self._make_pdf("plain.pdf", 2, toc=None)
         reply = self.invoke(src)

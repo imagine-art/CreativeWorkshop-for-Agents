@@ -44,7 +44,7 @@ def edit_metrics(inp_path, settings, out_dir):
     fmt = ext.lstrip(".") if ext in (".ttf", ".otf", ".woff", ".woff2") else "ttf"
     out_path = os.path.join(out_dir, f"metrics.{fmt}")
 
-    font = TTFont(inp_path)
+    font = TTFont(inp_path, recalcTimestamp=False)
     try:
         upm = int(font["head"].unitsPerEm) if "head" in font else 1000
 

@@ -190,7 +190,8 @@ def find_joints(inp, settings, out_dir):
             for item in z.infolist():
                 if item.filename != "rig.json":
                     o.writestr(item, z.read(item.filename))
-            o.writestr("rig.json", json.dumps(doc, indent=2))
+            with o.open("rig.json", "w") as f:          # writestr would put in the time of the run
+                f.write(json.dumps(doc, indent=2).encode())
     return {"rig": {"path": out, "format": "rig",
                     "props": {"name": doc.get("name"), "width": doc["canvas"]["width"],
                               "height": doc["canvas"]["height"], "layers": len(doc["layers"]),

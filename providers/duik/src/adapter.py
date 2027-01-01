@@ -201,7 +201,8 @@ def after_effects(inp, settings, out_dir):
         for folder, _, files in os.walk(root):
             for name in sorted(files):
                 path = os.path.join(folder, name)
-                z.write(path, os.path.relpath(path, out_dir))
+                with open(path, "rb") as f, z.open(os.path.relpath(path, out_dir), "w") as entry:
+                    shutil.copyfileobj(f, entry)            # write would put in the time of the run
     shutil.rmtree(root, ignore_errors=True)
     limbs = sum(1 for _ in _iter_limbs(armature))
     return {"bundle": {"path": out, "format": "zip",

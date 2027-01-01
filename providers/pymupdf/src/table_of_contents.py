@@ -240,7 +240,7 @@ def build(inp, settings, out_dir):
         _add_contents_bookmark(doc, title, raw_toc, toc_pages)
 
         out_path = os.path.join(out_dir, "table-of-contents.pdf")
-        doc.save(out_path, deflate=True, garbage=3)
+        doc.save(out_path, deflate=True, garbage=3, no_new_id=True)
         props = {
             "pages": len(doc),
             "toc_pages": toc_pages,

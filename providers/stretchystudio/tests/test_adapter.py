@@ -52,6 +52,12 @@ class StretchyStudioTests(unittest.TestCase):
         self.assertEqual(parts["Foot L"], "foot_l")
         self.assertEqual(doc["warnings"], [])
 
+    def test_the_same_character_gives_the_same_file(self):
+        """No file in the rig carries the time of the run."""
+        rig = self.invoke(CHARACTER)["result"]["outputs"]["rig"]
+        with zipfile.ZipFile(rig["path"]) as z:
+            self.assertEqual({entry.date_time for entry in z.infolist()}, {(1980, 1, 1, 0, 0, 0)})
+
     def test_joints_sit_where_pieces_meet(self):
         rig = self.invoke(CHARACTER)["result"]["outputs"]["rig"]
         with zipfile.ZipFile(rig["path"]) as z:

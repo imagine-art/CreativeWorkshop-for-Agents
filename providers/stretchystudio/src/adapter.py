@@ -448,7 +448,8 @@ def rig_from_layers(inp, settings, out_dir):
                "warnings": warnings,
                "made_with": {"repo": "https://github.com/MangoLion/stretchystudio",
                              "file": "src/io/armatureOrganizer.js", "license": "MIT"}}
-        z.writestr("rig.json", json.dumps(doc, indent=2))
+        with z.open("rig.json", "w") as f:              # writestr would put in the time of the run
+            f.write(json.dumps(doc, indent=2).encode())
     return {"rig": {"path": out, "format": "rig",
                     "props": {"name": name, "width": W, "height": H, "layers": len(layers),
                               "bones": len(bones), "warnings": warnings}}}

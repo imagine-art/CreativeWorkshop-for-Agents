@@ -52,6 +52,11 @@ class DuikTests(unittest.TestCase):
         self.assertNotIn("\r\n", script)
         self.assertEqual(oco["resolution"], [600, 900])
 
+    def test_the_same_rig_gives_the_same_file(self):
+        """No file in the bundle carries the time of the run."""
+        with zipfile.ZipFile(self.invoke()["path"]) as z:
+            self.assertEqual({entry.date_time for entry in z.infolist()}, {(1980, 1, 1, 0, 0, 0)})
+
     def test_armature_lands_on_the_rig_joints(self):
         bundle = self.invoke()
         with zipfile.ZipFile(bundle["path"]) as z:

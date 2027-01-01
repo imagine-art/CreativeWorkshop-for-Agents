@@ -63,6 +63,12 @@ class FontMetricsTests(unittest.TestCase):
                 self.assertTrue(bool(mod["OS/2"].fsSelection & (1 << 7)))
                 self.assertGreaterEqual(mod["OS/2"].version, 4)
 
+    def test_the_same_font_gives_the_same_file(self):
+        """The font keeps its own date. A new one would make another file of every run."""
+        out = self._invoke({"tracking": 20})["result"]["outputs"]["font"]
+        with TTFont(FONT) as before, TTFont(out["path"]) as after:
+            self.assertEqual(after["head"].modified, before["head"].modified)
+
     def _bounds(self, font, glyph):
         glyphs = font.getGlyphSet()
         pen = BoundsPen(glyphs)
