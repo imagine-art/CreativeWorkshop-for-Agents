@@ -4598,12 +4598,18 @@ def video_color_apply_lut(inp, s, out_dir):
     # Escape once for the option value, then again for the filtergraph; quotes can't hold an apostrophe.
     ff_lut = re.sub(r"([\\':])", r"\\\1", lut_path.replace("\\", "/"))
     ff_lut = re.sub(r"([\\'\[\],;])", r"\\\1", ff_lut)
+    # A .cube file holds either a 3D table or a curve for each channel, and FFmpeg reads each with its own filter.
+    grade = "lut3d"
+    if lut_path.lower().endswith(".cube"):
+        with open(lut_path, encoding="utf-8-sig", errors="replace") as f:
+            if any(line.lstrip().startswith("LUT_1D_SIZE") for line in f):
+                grade = "lut1d"
     out = os.path.join(out_dir, "graded.mp4")
     if intensity >= 0.999:
-        vf = f"lut3d=file={ff_lut}"
+        vf = f"{grade}=file={ff_lut}"
         _run(["-i", inp, "-vf", vf] + _video_encode_args("mp4") + _keep_tracks(inp) + [out])
     else:
-        fc = f"[0:v]split[orig][grade];[grade]lut3d=file={ff_lut}[graded];[graded][orig]blend=all_expr='A*{intensity:.3f}+B*{1.0 - intensity:.3f}'[v]"
+        fc = f"[0:v]split[orig][grade];[grade]{grade}=file={ff_lut}[graded];[graded][orig]blend=all_expr='A*{intensity:.3f}+B*{1.0 - intensity:.3f}'[v]"
         args = ["-i", inp, "-filter_complex", fc, "-map", "[v]"]
         args += _video_encode_args("mp4") + _keep_tracks(inp, picture=False) + [out]
         _run(args)
