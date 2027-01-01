@@ -21,6 +21,7 @@ from urllib.parse import unquote, unquote_plus
 import fitz
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deep_gray  # noqa: E402
+import ink_coverage  # noqa: E402
 import table_of_contents  # noqa: E402
 from fitz import mupdf
 from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence, ImageStat
@@ -2350,6 +2351,14 @@ def _print_images(page, min_dpi, issues):
     return len(images)
 
 
+def pdf_ink_coverage(inp, s, out_dir):
+    with fitz.open(inp) as doc:
+        _require_unlocked(doc)
+        if not doc.is_pdf or not len(doc):
+            raise ValueError("supply a PDF with at least one page")
+        return ink_coverage.write(doc, s, out_dir)
+
+
 def pdf_preflight(inp, s, out_dir):
     min_dpi, min_bleed = s.get("min_dpi", 300), s.get("min_bleed_mm", 0)
     if type(min_dpi) is not int or not 1 <= min_dpi <= 9600:
@@ -2528,6 +2537,7 @@ HANDLERS = {
     "document.pdf.compare": pdf_compare,
     "document.compare.text": pdf_compare_text,
     "document.pdf.preflight": pdf_preflight,
+    "document.pdf.ink-coverage": pdf_ink_coverage,
     "document.pdf.print-marks": pdf_print_marks,
     "document.pdf.booklet": pdf_booklet,
     "document.pdf.trim-margins": pdf_trim_margins,

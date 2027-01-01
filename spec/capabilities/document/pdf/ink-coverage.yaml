@@ -1,0 +1,22 @@
+capability: document.pdf.ink-coverage
+version: 1.0.0
+summary: Estimate total CMYK ink coverage on PDF pages and highlight areas above a printer's limit.
+inputs:
+  document: { type: Document, primary: true, description: "The PDF to check before printing." }
+outputs:
+  document: { type: Document, primary: true, description: "A grayscale PDF preview with excess ink highlighted in pink." }
+  report: { type: Data, description: "JSON with each page's peak total ink percentage and the share of its area above the limit." }
+settings:
+  limit_percent:
+    type: integer
+    minimum: 1
+    maximum: 400
+    default: 300
+    description: Highlight pixels whose combined cyan, magenta, yellow and black coverage exceeds this percentage.
+  dpi:
+    type: integer
+    minimum: 36
+    maximum: 300
+    default: 144
+    description: Sampling resolution in dots per inch. Higher values can reveal finer details.
+deterministic: true
