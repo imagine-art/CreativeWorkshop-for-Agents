@@ -6927,6 +6927,22 @@ class SubtitleExtractTests(VideoFixture):
         for code in ("ger", "deu", "de"):
             self.assertEqual(self.take(path, language=code)[1]["track"], 1)
 
+    def test_every_language_code_finds_its_track_in_a_real_file(self):
+        self.assertEqual(sum(len(code) == 2 for code in adapter.LANGUAGES), 183)        # all that ISO 639-1 has
+        names = sorted(set(adapter.LANGUAGES.values()))
+        other = {main: code for code, main in adapter.LANGUAGES.items() if len(code) == 3}      # such as ger for deu
+        words = os.path.join(self.dir, "words.srt")
+        with open(words, "w", encoding="utf-8") as f:
+            f.write(self.WORDS)
+        for name, codec, stored in (("a.mkv", "srt", names), ("b.mkv", "srt", [other.get(main, main) for main in names]), ("a.mp4", "mov_text", names)):
+            marks = [arg for n, code in enumerate(stored) for arg in ("-map", "1", f"-metadata:s:s:{n}", f"language={code}")]
+            path = self.clip(name, "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=3", "-i", words, "-map", "0", *marks, "-c:s", codec)
+            tracks = adapter._tracks(path)["subtitles"]
+            self.assertEqual([track["language"] for track in tracks], stored)
+            for code, main in adapter.LANGUAGES.items():
+                with self.subTest(file=name, code=code):
+                    self.assertEqual(adapter._pick_subtitles(tracks, code, 0)[0], names.index(main) + 1)
+
     def test_times_fit_a_video_whose_clock_starts_late(self):
         words = "".join(f"{n}\n00:00:0{a},000 --> 00:00:0{b},500\n{word}\n\n" for n, a, b, word in ((1, 0, 0, "gone"), (2, 1, 2, "cut"), (3, 3, 4, "whole")))
         path = self.video("a.mkv", ("srt", words, {}), late=2)
