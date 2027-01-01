@@ -18,6 +18,10 @@ FIRST = {
     "photo too dark": "image.enhance.low-light",
     "convert nef to png": "image.format.develop-raw",
     "develop raw photo": "image.format.develop-raw",
+    "ask a question about a picture": "image.analyze.ask",
+    "question about a photo": "image.analyze.ask",
+    "describe a photo": "image.analyze.ask",
+    "describe a picture": "image.analyze.ask",
     "make a crossword": "document.generate.crossword",
     "make image smaller": ("image.geometry.resize", "image.compress.optimize", "image.compress.lossy",
                            "image.web.hero-compress", "image.compress.web-budget"),
@@ -125,6 +129,7 @@ NEAR_THE_TOP = {
     "kids coloring sheet": "image.convert.coloring-page",
     "print address labels": "document.generate.labels",
     "name badges from a list": "document.generate.labels",
+    "caption an image": "image.analyze.ask",
 }
 NOT_BUILT = ("translate a pdf", "convert docx to pdf")
 

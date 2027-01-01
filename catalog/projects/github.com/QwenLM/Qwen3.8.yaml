@@ -1,0 +1,21 @@
+source: github.com/QwenLM/Qwen3.8
+name: Qwen3.8
+discovered: '2027-01-01'
+via:
+- research:image
+language: null
+license: Apache-2.0
+weights_license: Apache-2.0 (Qwen3.5-2B)
+forms:
+- library
+integration: library
+install: ONNX build of Qwen/Qwen3.5-2B with onnxruntime
+activity:
+  stars: 4585
+  last_push: '2026-08-17'
+  archived: false
+status: integrated
+selected_for:
+- image.analyze.ask
+notes: 'Home of the Qwen3.5 to Qwen3.8 models, which read text and pictures; formerly named Qwen3.5. The ONNX build of the 2B model comes
+  from onnx-community on Hugging Face, is about 2.2 GB and runs on a CPU.'

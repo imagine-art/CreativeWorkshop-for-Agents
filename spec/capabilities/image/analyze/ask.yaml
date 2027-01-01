@@ -1,0 +1,12 @@
+capability: image.analyze.ask
+version: 1.0.0
+summary: Ask a question about a picture or photo, such as what colour the car is, what the sign says or what is in it, and get the answer as text. It can also describe an image in a sentence, as a caption.
+inputs:
+  image: { type: Image, primary: true, description: "one photo, drawing or screenshot" }
+outputs:
+  answer: { type: Text, primary: true }
+settings:
+  question: { type: string, default: "What is in this picture?", minLength: 1, maxLength: 2000, description: "what you want to know about the picture" }
+  length:   { type: string, enum: [short, full], default: short, description: "short gives a few words or a sentence; full gives a few sentences and takes longer" }
+  detail:   { type: string, enum: [normal, fine], default: normal, description: "fine looks closer, for small print and small things, and takes longer" }
+deterministic: true

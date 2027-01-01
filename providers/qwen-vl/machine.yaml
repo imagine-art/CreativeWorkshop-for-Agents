@@ -1,0 +1,49 @@
+machine: qwen-vl
+kind: provider
+implements: provider-protocol@1
+summary: Answers questions about a picture with Qwen3.5, a small open model that sees pictures, on the CPU. A download of about 2.2 GB.
+
+upstream:
+  repo: https://github.com/QwenLM/Qwen3.8
+  version: "Qwen3.5-2B"
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # Qwen3.5-2B, the words in 4 bits and the eyes in 16: in 4 bits they see white as pink. The .onnx_data files keep the names that the .onnx files ask for.
+    - path: model/picture.onnx
+      url: https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX-OPT/resolve/ed446636739bf426e73c5a00714fd8e010d36c21/onnx/vision_encoder_fp16.onnx
+      sha256: b4e8366cfa40715e12021c682e7d629a9be1d39187d08939c91bb4037366440f
+    - path: model/vision_encoder_fp16.onnx_data
+      url: https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX-OPT/resolve/ed446636739bf426e73c5a00714fd8e010d36c21/onnx/vision_encoder_fp16.onnx_data
+      sha256: ce9c4352f07aedb7daebdfdb9a723fa2ca3017b56e609a512f65318ceb052563
+    - path: model/words.onnx
+      url: https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX-OPT/resolve/ed446636739bf426e73c5a00714fd8e010d36c21/onnx/embed_tokens_q4.onnx
+      sha256: 0255dd844858758f452d9678f1e2c91db178f21b7da254d29b12e7fe3d23e305
+    - path: model/embed_tokens_q4.onnx_data
+      url: https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX-OPT/resolve/ed446636739bf426e73c5a00714fd8e010d36c21/onnx/embed_tokens_q4.onnx_data
+      sha256: 9a6404d9b1c79ffc038d5c28deec04d419efb4594125453c991be38b4522ecb6
+    - path: model/text.onnx
+      url: https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX-OPT/resolve/ed446636739bf426e73c5a00714fd8e010d36c21/onnx/decoder_model_merged_q4.onnx
+      sha256: 8207fcf67d692e251eec7f24868be5b753f402fb84a259eb4578253692701405
+    - path: model/decoder_model_merged_q4.onnx_data
+      url: https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX-OPT/resolve/ed446636739bf426e73c5a00714fd8e010d36c21/onnx/decoder_model_merged_q4.onnx_data
+      sha256: 0c0f71175574f0060ed441acb1896825234ef27fcf008822c490dbfa6b0c90fe
+    - path: model/tokenizer.json
+      url: https://huggingface.co/onnx-community/Qwen3.5-2B-ONNX-OPT/resolve/ed446636739bf426e73c5a00714fd8e010d36c21/tokenizer.json
+      sha256: 89da80cc6689bef4d90cc1028249436975ffb0814618f1d93c65310e05801a9b
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - image.analyze.ask@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
