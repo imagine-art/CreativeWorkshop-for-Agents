@@ -203,7 +203,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/facelessuser"><img src="https://github.com/facelessuser.png?size=52" width="26" height="26" alt="facelessuser" title="facelessuser: coloraide · powers 12 utilities"></a>
 <a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg, FFmpeg · powers 109 utilities"></a>
 <a href="https://github.com/fgnt"><img src="https://github.com/fgnt.png?size=52" width="26" height="26" alt="fgnt" title="fgnt: nara_wpe · powers 1 utility"></a>
-<a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, fonttools, skia-pathops, skia-pathops, fonttools · powers 45 utilities"></a>
+<a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, fonttools, skia-pathops, fonttools, skia-pathops, fonttools · powers 46 utilities"></a>
 <a href="https://github.com/geographiclib"><img src="https://github.com/geographiclib.png?size=52" width="26" height="26" alt="geographiclib" title="geographiclib: geographiclib-python · powers 1 utility"></a>
 <a href="https://github.com/googlefonts"><img src="https://github.com/googlefonts.png?size=52" width="26" height="26" alt="googlefonts" title="googlefonts: comicneue, bangers · powers 2 utilities"></a>
 <a href="https://github.com/h2non"><img src="https://github.com/h2non.png?size=52" width="26" height="26" alt="h2non" title="h2non: filetype.py · powers 2 utilities"></a>
@@ -214,6 +214,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/huggingface"><img src="https://github.com/huggingface.png?size=52" width="26" height="26" alt="huggingface" title="huggingface: transformers · powers 1 utility"></a>
 <a href="https://github.com/inkstitch"><img src="https://github.com/inkstitch.png?size=52" width="26" height="26" alt="inkstitch" title="inkstitch: pystitch · powers 2 utilities"></a>
 <a href="https://github.com/itfoundry"><img src="https://github.com/itfoundry.png?size=52" width="26" height="26" alt="itfoundry" title="itfoundry: Poppins · powers 108 utilities"></a>
+<a href="https://github.com/JetBrains"><img src="https://github.com/JetBrains.png?size=52" width="26" height="26" alt="JetBrains" title="JetBrains: JetBrainsMono · powers 1 utility"></a>
 <a href="https://github.com/jgm"><img src="https://github.com/jgm.png?size=52" width="26" height="26" alt="jgm" title="jgm: pandoc · powers 1 utility"></a>
 <a href="https://github.com/JohannesBuchner"><img src="https://github.com/JohannesBuchner.png?size=52" width="26" height="26" alt="JohannesBuchner" title="JohannesBuchner: imagehash · powers 4 utilities"></a>
 <a href="https://github.com/jsvine"><img src="https://github.com/jsvine.png?size=52" width="26" height="26" alt="jsvine" title="jsvine: pdfplumber · powers 1 utility"></a>
@@ -243,6 +244,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/PeterL1n"><img src="https://github.com/PeterL1n.png?size=52" width="26" height="26" alt="PeterL1n" title="PeterL1n: RobustVideoMatting · powers 2 utilities"></a>
 <a href="https://github.com/psd-tools"><img src="https://github.com/psd-tools.png?size=52" width="26" height="26" alt="psd-tools" title="psd-tools: psd-tools · powers 1 utility"></a>
 <a href="https://github.com/PyAV-Org"><img src="https://github.com/PyAV-Org.png?size=52" width="26" height="26" alt="PyAV-Org" title="PyAV-Org: PyAV · powers 21 utilities"></a>
+<a href="https://github.com/pygments"><img src="https://github.com/pygments.png?size=52" width="26" height="26" alt="pygments" title="pygments: pygments · powers 1 utility"></a>
 <a href="https://github.com/pymupdf"><img src="https://github.com/pymupdf.png?size=52" width="26" height="26" alt="pymupdf" title="pymupdf: PyMuPDF · powers 25 utilities"></a>
 <a href="https://github.com/pypdfium2-team"><img src="https://github.com/pypdfium2-team.png?size=52" width="26" height="26" alt="pypdfium2-team" title="pypdfium2-team: pypdfium2 · powers 2 utilities"></a>
 <a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 57 utilities"></a>
@@ -273,7 +275,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>83 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>85 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License
