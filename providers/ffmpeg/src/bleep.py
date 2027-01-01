@@ -13,6 +13,7 @@ import struct
 import sys
 import unicodedata
 
+MOST = 0xFFFFFFFF       # bytes that fit in the size fields of a WAV file, about 4 GB. FFmpeg writes this number when more follow
 RAMP = 0.005            # seconds in which the voice goes and the beep comes, so that neither clicks
 JOIN = 0.1              # a shorter rest between two hidden moments is hidden as well
 QUIET_PEAK = 0.1        # the beep where nothing was heard and there is no loudness to follow
@@ -144,7 +145,7 @@ class Wav:
                 _, self.channels, self.rate, _, self.block = struct.unpack("<HHIIH", file.read(14))
             elif name == b"data":
                 self.start = at
-                self.frames = min(size, end - at) // self.block     # a long file says 0xFFFFFFFF here
+                self.frames = (end - at if size == MOST else min(size, end - at)) // self.block
                 return
             file.seek(at + size + size % 2)
 
@@ -155,7 +156,28 @@ class Wav:
 
     def read(self, first, count):
         self.file.seek(self.start + first * self.block)
-        return self.file.read(count * self.block)
+        data = self.file.read(count * self.block)
+        if len(data) != count * self.block:
+            raise ValueError("the recording ended before all of its sound was read")
+        return data
+
+    def fits(self, frames):
+        """Whether one file can hold this many frames of the same kind of sound."""
+        size = frames * self.block
+        return self.start - 8 + size + size % 2 <= MOST
+
+    def header(self, frames):
+        """The start of a file with this many frames of the same kind of sound."""
+        if not self.fits(frames):
+            raise ValueError("this is too long for a WAV file, which holds 4 GB at most")
+        self.file.seek(0)
+        head, size = bytearray(self.file.read(self.start)), frames * self.block
+        struct.pack_into("<I", head, 4, self.start - 8 + size + size % 2)
+        struct.pack_into("<I", head, self.start - 4, size)
+        fact = head.find(b"fact", 12)
+        if fact > 0:
+            struct.pack_into("<I", head, fact + 8, frames)      # floating point also stores its length here
+        return bytes(head)
 
     def write(self, first, data):
         self.file.seek(self.start + first * self.block)
