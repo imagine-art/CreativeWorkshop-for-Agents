@@ -27,6 +27,7 @@ bindings:
   - animation.render.frames@1
   - animation.lottie.convert@1
   - animation.lottie.edit@1
+  - animation.lottie.optimize@1
 
 version: 0.3.0
 status: experimental

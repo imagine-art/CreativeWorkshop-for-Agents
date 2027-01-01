@@ -1,0 +1,15 @@
+capability: animation.lottie.optimize
+version: 1.0.0
+summary: Shrink a Lottie animation (JSON or .lottie) by rounding long numbers, dropping editor names and metadata, and removing hidden layers and unused assets, without changing what it shows.
+inputs:
+  animation: { type: Animation, primary: true, description: "the Lottie animation to shrink, as Lottie JSON or a .lottie package" }
+outputs:
+  animation: { type: Animation, primary: true, description: "the smaller animation, as Lottie JSON" }
+settings:
+  precision:         { type: integer, minimum: 0, maximum: 6, default: 3, description: "decimal places kept for positions, sizes, colours and curve handles" }
+  strip_names:       { type: boolean, default: true, description: "remove layer, shape and asset names left by the editor" }
+  strip_metadata:    { type: boolean, default: true, description: "remove editor metadata" }
+  strip_markers:     { type: boolean, default: false, description: "remove named markers, which some players use to jump to a part" }
+  remove_hidden:     { type: boolean, default: true, description: "remove layers and shapes marked as hidden" }
+  recompress_images: { type: boolean, default: true, description: "save embedded PNG pictures again with stronger lossless compression" }
+deterministic: true

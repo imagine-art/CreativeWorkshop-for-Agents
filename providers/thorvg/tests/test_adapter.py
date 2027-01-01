@@ -113,8 +113,7 @@ class FramesTests(unittest.TestCase):
         replies = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual([reply["id"] for reply in replies], [1, None, None, 2, 3, 4])
         self.assertEqual([reply["error"]["code"] for reply in replies[1:5]], [-32700, -32600, -32600, -32601])
-        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1", "animation.lottie.convert@1",
-                                                           "animation.lottie.edit@1"])
+        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1", "animation.lottie.convert@1", "animation.lottie.edit@1", "animation.lottie.optimize@1"])
         self.assertRegex(replies[-1]["result"]["upstream_version"], r"^\d+\.\d+")
 
     def test_an_icon_that_is_not_in_the_file_is_reported(self):
@@ -464,6 +463,211 @@ class ConvertTests(unittest.TestCase):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_lottie_edit import LottieEditTests  # noqa: E402,F401
+
+
+DEFAULTS = {"precision": 3, "strip_names": True, "strip_metadata": True, "strip_markers": False,
+            "remove_hidden": True, "recompress_images": True}
+SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                      "conformance", "fixtures", "animation", "sample.json")
+
+
+def _png(color, size=(40, 40), compress_level=1):
+    data = io.BytesIO()
+    Image.new("RGB", size, color).save(data, "PNG", compress_level=compress_level)
+    return data.getvalue()
+
+
+def _data_uri(data):
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+
+class OptimizeTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = folder.name
+        self.runs = 0
+
+    def ask(self, animation, name="in.json", **settings):
+        self.runs += 1
+        path = animation if isinstance(animation, str) else os.path.join(self.tmp, name)
+        if not isinstance(animation, str):
+            with open(path, "wb") as f:
+                f.write(animation if isinstance(animation, bytes) else json.dumps(animation, indent=2).encode())
+        out_dir = os.path.join(self.tmp, f"out{self.runs}")
+        os.mkdir(out_dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "animation.lottie.optimize@1", "settings": {**DEFAULTS, **settings},
+            "inputs": {"animation": {"path": path, "format": "json"}}, "output_dir": out_dir}}
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                              capture_output=True, text=True, encoding="utf-8", check=True)
+        return json.loads(done.stdout), path
+
+    def optimize(self, animation, **settings):
+        reply, path = self.ask(animation, **settings)
+        self.assertNotIn("error", reply, reply.get("error"))
+        output = reply["result"]["outputs"]["animation"]
+        with open(output["path"], "rb") as f:
+            data = f.read()
+        return json.loads(data), data, output, path
+
+    def frames(self, path):
+        self.runs += 1
+        out_dir = os.path.join(self.tmp, f"frames{self.runs}")
+        os.mkdir(out_dir)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "animation.render.frames@1", "settings": {"fps": 10.0, "width": 0, "background": "transparent"},
+            "inputs": {"animation": {"path": path, "format": "json"}}, "output_dir": out_dir}}
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                              capture_output=True, text=True, encoding="utf-8", check=True)
+        reply = json.loads(done.stdout)
+        self.assertNotIn("error", reply, reply.get("error"))
+        with zipfile.ZipFile(reply["result"]["outputs"]["frames"]["path"]) as archive:
+            return [archive.read(name) for name in archive.namelist()]
+
+    def test_the_sample_gets_smaller_and_draws_exactly_the_same_frames(self):
+        lottie, data, output, path = self.optimize(SAMPLE)
+        props = output["props"]
+        self.assertEqual(output["format"], "json")
+        self.assertLess(len(data), os.path.getsize(SAMPLE))
+        self.assertEqual(props["input_bytes"], os.path.getsize(SAMPLE))
+        self.assertEqual(props["output_bytes"], len(data))
+        self.assertEqual(props["saved_bytes"], props["input_bytes"] - props["output_bytes"])
+        self.assertGreater(props["saved_percent"], 0)
+        self.assertEqual((props["width"], props["height"], props["frame_rate"]), (320, 240, 30))
+        self.assertNotIn(b" ", data)
+        self.assertEqual(len(lottie["layers"]), 3)
+        self.assertEqual(self.frames(path), self.frames(output["path"]))
+
+    def test_long_decimals_are_rounded_but_whole_number_fields_stay_whole(self):
+        square = _square(_still([50.123456, 25.987654]))
+        square["shapes"][0]["it"][1]["c"] = _still([0.123456, 0.987654, 0.5])
+        square["ind"] = 3
+        lottie = _lottie(square, fr=29.97002997)
+        lottie["layers"][0]["op"] = 20
+        rounded, data, _, _ = self.optimize(lottie, strip_names=False)
+        self.assertEqual(rounded["layers"][0]["ks"]["p"]["k"], [50.123, 25.988])
+        self.assertEqual(rounded["layers"][0]["shapes"][0]["it"][1]["c"]["k"], [0.123, 0.988, 0.5])
+        self.assertEqual(rounded["fr"], 29.97)
+        for key in ("ip", "op", "w", "h"):
+            self.assertIsInstance(rounded[key], int, key)
+        for key in ("ty", "ind", "ip", "op"):
+            self.assertIsInstance(rounded["layers"][0][key], int, key)
+        self.assertNotIn(b".0,", data)
+        coarse, _, _, _ = self.optimize(lottie, precision=1)
+        self.assertEqual(coarse["layers"][0]["ks"]["p"]["k"], [50.1, 26])
+        self.assertIsInstance(coarse["layers"][0]["ks"]["p"]["k"][1], int)
+
+    def test_hidden_parents_still_position_a_visible_child(self):
+        grandparent = _layer(3, _still([20, 0]), ind=1, hd=True)
+        parent = _layer(3, _still([10, 0]), ind=2, parent=1, hd=True)
+        child = dict(_square(_still([20, 25])), ind=3, parent=2)
+        unused = _layer(3, ind=4, hd=True)
+        result, _, output, path = self.optimize(_lottie(grandparent, parent, child, unused))
+        self.assertEqual([layer["ind"] for layer in result["layers"]], [1, 2, 3])
+        self.assertEqual(self.frames(path), self.frames(output["path"]))
+
+    def test_hidden_layers_and_the_assets_only_they_used_are_removed(self):
+        shown_picture = {"id": "shown", "w": 40, "h": 40, "p": _data_uri(_png((0, 0, 255))), "e": 1}
+        hidden_picture = {"id": "hidden-pic", "w": 40, "h": 40, "p": _data_uri(_png((0, 255, 0))), "e": 1}
+        spare = {"id": "spare", "w": 40, "h": 40, "p": _data_uri(_png((9, 9, 9))), "e": 1}
+        inner_picture = {"id": "inner", "w": 40, "h": 40, "p": _data_uri(_png((255, 255, 0))), "e": 1}
+        scene = {"id": "scene", "layers": [_layer(2, _still([20, 20]), refId="inner"),
+                                          {**_square(_still([80, 25])), "hd": True}]}
+        unused_scene = {"id": "unused-scene", "layers": [_square(_still([10, 10]))]}
+        hidden = {**_square(_still([10, 10])), "hd": True}
+        lottie = _lottie(_square(_still([50, 25])), hidden, _layer(2, _still([20, 20]), refId="shown"),
+                         _layer(0, refId="scene", w=100, h=50),
+                         assets=[shown_picture, hidden_picture, spare, inner_picture, scene, unused_scene])
+        result, _, output, path = self.optimize(lottie)
+        self.assertEqual(len(result["layers"]), 3)
+        self.assertFalse(any(layer.get("hd") for layer in result["layers"]))
+        self.assertEqual(sorted(asset["id"] for asset in result["assets"]), ["inner", "scene", "shown"])
+        self.assertEqual(len(result["assets"][2]["layers"]), 1)
+        self.assertEqual(output["props"]["layers_removed"], 3)   # the hidden layer, the hidden one in the scene, and the one in the unused scene
+        self.assertEqual(output["props"]["assets_removed"], 3)
+
+        kept, _, kept_output, _ = self.optimize(lottie, remove_hidden=False)
+        self.assertEqual(len(kept["layers"]), 4)
+        self.assertEqual(kept_output["props"]["layers_removed"], 1)   # only the layer of the unused scene
+        self.assertTrue(any(layer.get("hd") for layer in kept["layers"]))
+
+    def test_names_and_metadata_are_removed_only_when_asked(self):
+        square = {**_square(_still([50, 25])), "nm": "Square", "mn": "match"}
+        square["shapes"][0]["nm"] = "Group"
+        lottie = _lottie(square, nm="Title", meta={"g": "editor"}, markers=[{"tm": 0, "cm": "start", "dr": 5}])
+        stripped, _, _, _ = self.optimize(lottie)
+        text = json.dumps(stripped)
+        for gone in ('"nm"', '"mn"', '"meta"'):
+            self.assertNotIn(gone, text)
+        self.assertIn("markers", stripped)
+        named, _, _, _ = self.optimize(lottie, strip_names=False, strip_metadata=False)
+        self.assertEqual(named["nm"], "Title")
+        self.assertEqual(named["layers"][0]["nm"], "Square")
+        self.assertEqual(named["layers"][0]["shapes"][0]["nm"], "Group")
+        self.assertIn("meta", named)
+        bare, _, _, _ = self.optimize(lottie, strip_markers=True)
+        self.assertNotIn("markers", bare)
+
+    def test_default_transform_parts_go_but_changed_ones_stay(self):
+        square = _square(_still([50, 25]))
+        square["ks"]["r"] = _still(45)
+        square["ks"]["s"] = _still([50, 50])
+        result, _, _, path = self.optimize(_lottie(square))
+        ks = result["layers"][0]["ks"]
+        self.assertEqual(sorted(ks), ["p", "r", "s"])
+        self.assertEqual(ks["r"]["k"], 45)
+        _, data, output, _ = self.optimize(_lottie(square))
+        self.assertEqual(self.frames(path), self.frames(output["path"]))
+
+    def test_embedded_png_pictures_are_recompressed_without_changing_pixels(self):
+        picture = _png((0, 0, 255), (64, 64), compress_level=0)
+        lottie = _lottie(_layer(2, _still([50, 25]), refId="pic"),
+                         assets=[{"id": "pic", "w": 64, "h": 64, "p": _data_uri(picture), "e": 1}])
+        result, _, _, path = self.optimize(lottie)
+        smaller = base64.b64decode(result["assets"][0]["p"].split(",", 1)[1])
+        self.assertLess(len(smaller), len(picture))
+        self.assertEqual(Image.open(io.BytesIO(smaller)).tobytes(), Image.open(io.BytesIO(picture)).tobytes())
+        same, _, _, _ = self.optimize(lottie, recompress_images=False)
+        self.assertEqual(base64.b64decode(same["assets"][0]["p"].split(",", 1)[1]), picture)
+        self.assertEqual(self.frames(path), self.frames(self.optimize(lottie)[2]["path"]))
+
+    def test_a_packed_animation_comes_out_as_json_with_its_pictures_inside(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("manifest.json", json.dumps({"version": "2", "animations": [{"id": "first"}]}))
+            archive.writestr("a/first.json", json.dumps(_lottie(_layer(2, _still([50, 25]), refId="pic"),
+                                                               assets=[{"id": "pic", "w": 40, "h": 40, "u": "i/", "p": "pic.png", "e": 0}])))
+            archive.writestr("i/pic.png", _picture())
+        result, _, output, path = self.optimize(data.getvalue(), name="in.lottie")
+        self.assertTrue(result["assets"][0]["p"].startswith("data:image/png;base64,"))
+        self.assertEqual(result["assets"][0]["e"], 1)
+        self.assertEqual(self.frames(path), self.frames(output["path"]))
+
+    def test_the_same_animation_gives_the_same_bytes(self):
+        first = self.optimize(SAMPLE)[1]
+        second = self.optimize(SAMPLE)[1]
+        self.assertEqual(first, second)
+        again = self.optimize(first)[1]
+        self.assertEqual(json.loads(again), json.loads(first))
+
+    def test_broken_json_and_other_json_are_refused_with_a_reason(self):
+        cases = ((b'{"v": "5.7.0", "layers": [', "animation.unreadable"),
+                 (b"\xff\xfe\x00 not text", "animation.unreadable"),
+                 (b'{"hello": "world"}', "animation.not-lottie"),
+                 (b"[1, 2, 3]", "animation.not-lottie"),
+                 (json.dumps({**_lottie(_square(_still([50, 25]))), "fr": "fast"}).encode(), "animation.not-lottie"),
+                 (json.dumps(_lottie(_square(_still([50, 25])), op=0)).encode(), "animation.not-lottie"))
+        for content, code in cases:
+            with self.subTest(content[:20]):
+                reply, _ = self.ask(content)
+                error = reply["error"]["data"]
+                self.assertEqual(error["code"], code, error)
+                self.assertTrue(error["fix"])
+        no_layers = _lottie()
+        del no_layers["layers"]
+        reply, _ = self.ask(no_layers)
+        self.assertIn("layers", reply["error"]["data"]["message"])
 
 
 if __name__ == "__main__":
