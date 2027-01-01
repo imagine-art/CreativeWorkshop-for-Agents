@@ -38,6 +38,8 @@ class Part:
 
 
 class Model:
+    packed = PACKED         # what keeps the data from being read
+
     def __init__(self, path):
         with open(path, "rb") as f:
             data = f.read()
@@ -52,7 +54,7 @@ class Model:
         self.json = json.loads(data)
         if not isinstance(self.json, dict):
             raise Unreadable("this file does not describe a model")
-        if any(name in self.json.get("extensionsUsed", []) for name in PACKED):
+        if any(name in self.json.get("extensionsUsed", []) for name in self.packed):
             raise Unreadable("this model is packed with mesh compression, which cannot be opened here", "model.compressed",
                              "export it again without mesh compression")
         self.buffers = [block if "uri" not in buffer else self._inside(buffer["uri"]) for buffer in self.json.get("buffers", [])]

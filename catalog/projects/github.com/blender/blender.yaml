@@ -19,9 +19,11 @@ status: integrated
 selected_for:
 - 3d.format.convert
 - 3d.mesh.remesh
+- 3d.render.animation
 - 3d.render.frames
 - 3d.render.still
 - 3d.render.turntable
+- 3d.render.video
 - 3d.texture.bake
 - 3d.uv.unwrap
 could_add:

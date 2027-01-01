@@ -1,0 +1,20 @@
+capability: 3d.render.animation
+version: 1.0.0
+summary: Film the animation inside a 3D model, such as a walk cycle or a product that opens, as numbered PNG frames in a ZIP archive.
+inputs:
+  mesh: { type: Mesh, primary: true }
+outputs:
+  frames: { type: Archive, primary: true }
+settings:
+  animation:  { type: string, default: "", description: "name or number of the animation in the file; empty takes the first, or all of them if each moves something else" }
+  fps:        { type: number, minimum: 1.0, maximum: 60.0, default: 24.0, description: "frames for each second of the animation; its speed stays the same" }
+  start:      { type: number, minimum: 0.0, maximum: 3600.0, default: 0.0, description: "seconds into the animation at which the film begins" }
+  seconds:    { type: number, minimum: 0.0, maximum: 600.0, default: 0.0, description: "length of the film; an animation that ends earlier starts again (0 films it once)" }
+  view:       { type: string, enum: [three-quarter, front, back, left, right, top], default: three-quarter, description: "the side of the model to look at" }
+  turn:       { type: number, minimum: -3600.0, maximum: 3600.0, default: 0.0, description: "degrees that the model turns around during the film, 360 for once around" }
+  framing:    { type: string, enum: [all, start, end, follow], default: all, description: "what fills the picture: all of the movement, the model as it is at the start or at the end, or the model wherever it goes" }
+  width:      { type: integer, minimum: 16, maximum: 2048, default: 512, description: "width in pixels" }
+  height:     { type: integer, minimum: 16, maximum: 2048, default: 512, description: "height in pixels" }
+  background: { type: string, default: "#ffffff", description: "background hex colour or transparent" }
+  shadow:     { type: boolean, default: true, description: "a soft shadow on the ground under the model" }
+deterministic: true

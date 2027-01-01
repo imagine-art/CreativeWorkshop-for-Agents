@@ -1,0 +1,8 @@
+recipe: 3d.render.video
+version: 1.0.0
+summary: Turn the animation inside a 3D model, such as an animated GLB, into an MP4 video in soft studio light.
+input: Mesh
+output: Video
+steps:
+  - 3d.render.animation@1: { fps: 24, background: "#ffffff" }
+  - video.frames.assemble@1: { fps: 24 }

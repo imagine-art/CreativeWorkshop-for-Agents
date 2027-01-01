@@ -19,9 +19,10 @@ from PIL import Image, ImageColor, ImageOps  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 
 PROVIDER, VERSION = "blender", "5.3.1"
-SAMPLES = {"still": 32, "frame": 8}      # rays for each pixel; with denoising, more is hardly visible
+SAMPLES = {"still": 32, "frame": 8, "film": 16}      # rays for each pixel; with denoising, more is hardly visible
 MOST_PIXELS = 4096 * 4096
 MOST_FACES = 1_000_000
+MOST_FRAMES = 3600
 MOST_TRIANGLES = 5_000_000
 # Degrees around the model from its front, and above the ground.
 VIEWS = {"three-quarter": (35, 20), "front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (270, 0), "top": (0, 90), "bottom": (0, -90)}
@@ -72,15 +73,96 @@ def render_frames(path, settings, out_dir):
         else:
             raise Stop("model.nothing-visible", "nothing of this model can be seen from any side", "make its surfaces less see-through and export it again")
         staged = os.path.join(work, "frames.zip")
-        with zipfile.ZipFile(staged, "w") as archive:       # PNG is compressed already
-            for number in range(count):
-                turntable.rotation_euler.z = math.radians(-turn) + 2 * math.pi * number / count
-                data = io.BytesIO()
-                _shoot(scene, work, background).save(data, "PNG", compress_level=3)
-                archive.writestr(zipfile.ZipInfo(f"frame_{number + 1:05d}.png"), data.getvalue())
+
+        def turn_to(number):
+            turntable.rotation_euler.z = math.radians(-turn) + 2 * math.pi * number / count
+
+        _film(scene, work, background, staged, count, turn_to)
         out = os.path.join(out_dir, "frames.zip")
         os.replace(staged, out)
     return {"frames": {"path": out, "format": "zip", "props": {"frames": count, "width": size[0], "height": size[1]}}}
+
+
+def render_animation(path, settings, out_dir):
+    background, size, fps = _background(settings["background"]), _size(settings), settings["fps"]
+    _load_blender()
+    import glb
+    import movement
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        moments = os.path.join(work, "moments.glb")
+        try:
+            film = movement.plan(path, settings, moments, MOST_FRAMES)
+        except glb.Unreadable as exc:
+            raise Stop(exc.code, str(exc), exc.fix) from None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError) as exc:
+            raise Stop("model.unreadable", f"this model is damaged: {type(exc).__name__}: {exc}", "download or export it again") from exc
+        count, framing, way = len(film.times), settings["framing"], np.zeros((len(film.times), 3))
+
+        def find():
+            """The outermost points of the model in each frame. If the camera follows it, they stay where they are and the way is kept."""
+            corners = _over_time(count)
+            if framing == "follow":
+                way[:, :2] = movement.calm((corners.min(1) + corners.max(1))[:, :2] / 2, film.rounds, fps / 2)
+            return (corners - way[:, None]).reshape(-1, 3)
+
+        scene, corners, ground, turntable = _stage(moments, {**settings, "up": "auto"}, size, SAMPLES["film"], find)
+        scene.cycles.use_light_tree, scene.cycles.denoising_prefilter = False, "NONE"      # leaves time for twice as many rays
+        side, height = VIEWS[settings["view"]]
+        angles = np.radians(settings["turn"] * np.arange(count) / count - side)
+        shown = corners.reshape(count, -1, 3)
+        if framing in ("start", "end"):
+            only = shown[[0 if framing == "start" else -1]]
+            shown = only if np.ptp(only, 1).max() > 0.01 else shown         # not if there is nothing yet
+        x, y = shown[..., 0], shown[..., 1]
+        cos, sin = np.cos(angles)[:, None], np.sin(angles)[:, None]
+        _aim(scene, np.stack([x * cos - y * sin, x * sin + y * cos, np.broadcast_to(shown[..., 2], (count, shown.shape[1]))], -1).reshape(-1, 3), 0, height)
+        model, = turntable.children
+        stand = np.array(model.location)
+        way *= model.scale[0]
+
+        def move_to(number):
+            scene.frame_set(number)
+            turntable.rotation_euler.z = angles[number]
+            model.location = stand - way[number]
+
+        for number in np.unique(np.linspace(0, count - 1, 8).round().astype(int)).tolist():
+            move_to(number)
+            if _visible(scene, ground, work):
+                break
+        else:
+            raise Stop("model.nothing-visible", "nothing of this model can be seen from this side",
+                       "choose another view; if every view is empty, its surfaces are fully see-through")
+        staged = os.path.join(work, "frames.zip")
+        _film(scene, work, background, staged, count, move_to)
+        out = os.path.join(out_dir, "frames.zip")
+        os.replace(staged, out)
+    return {"frames": {"path": out, "format": "zip", "props": {
+        "frames": count, "width": size[0], "height": size[1], "fps": fps, **({"warnings": film.notes} if film.notes else {})}}}
+
+
+def _over_time(count):
+    """The outermost points of the model in each frame, as many for each."""
+    around, up = np.arange(200) * math.pi * (3 - math.sqrt(5)), np.linspace(1, -1, 200)         # spread evenly in all directions
+    wide = np.sqrt(1 - up ** 2)
+    outwards = np.concatenate([np.stack([np.cos(around) * wide, np.sin(around) * wide, up], 1), np.eye(3), -np.eye(3)])
+    corners = np.empty((count, len(outwards), 3))
+    for number in range(count):
+        bpy.context.scene.frame_set(number)
+        points = _corners(dot=True)
+        corners[number] = points[(points @ outwards.T).argmax(0)]
+    if not np.ptp(corners.reshape(-1, 3), 0).max() > 0:
+        _corners()          # says what is wrong
+    bpy.context.scene.frame_set(int(np.ptp(corners, 1).max(1).argmax()))        # its surfaces are clearest where it is largest
+    return corners
+
+
+def _film(scene, work, background, path, count, move_to):
+    with zipfile.ZipFile(path, "w") as archive:       # PNG is compressed already
+        for number in range(count):
+            move_to(number)
+            data = io.BytesIO()
+            _shoot(scene, work, background).save(data, "PNG", compress_level=3)
+            archive.writestr(zipfile.ZipInfo(f"frame_{number + 1:05d}.png"), data.getvalue())
 
 
 def unwrap_model(path, settings, out_dir, painting=None):
@@ -223,7 +305,7 @@ def _size(settings):
     return size
 
 
-def _stage(path, settings, size, samples):
+def _stage(path, settings, size, samples, find=None):
     """An empty studio with the model on a turntable, one unit in size, and the outermost points of it."""
     _load_blender()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -238,7 +320,7 @@ def _stage(path, settings, size, samples):
     turned = _hold(list(scene.objects), "turned")
     if lying:
         turned.matrix_world = mathutils.Matrix.Rotation(math.radians(-90), 4, "X")
-    corners = _corners()
+    corners = (find or _corners)()
     low, high = corners.min(0), corners.max(0)
     scale = 1 / (high - low).max()
     middle = (low + high) / 2
@@ -378,7 +460,7 @@ def _open(path, up):
 
 
 def _open_gltf(path):
-    """Blender leaves out a packed part that is damaged, and only its log says so."""
+    """Blender leaves out a packed part that is damaged, and only its log says so. It also stops shapes that go beyond their first strength."""
     log, said = logging.getLogger("glTFImporter_errors"), logging.handlers.BufferingHandler(10 ** 6)
     log.addHandler(said)
     try:
@@ -387,6 +469,9 @@ def _open_gltf(path):
         log.removeHandler(said)
     if any("Skipping primitive" in line.getMessage() for line in said.buffer):
         raise Stop("model.unreadable", "a part of this model is damaged", "download or export it again")
+    for shapes in bpy.data.shape_keys:
+        for shape in shapes.key_blocks:
+            shape.slider_min, shape.slider_max = -10, 10        # as far as Blender goes
 
 
 def _check_triangles(path):
@@ -534,13 +619,13 @@ def _mend():
         link(mix.outputs[0], exit.inputs["Surface"])
 
 
-def _corners():
-    """The outermost points of the model are among these."""
+def _corners(dot=False):
+    """The outermost points of the model are among these. Before something grows out of nothing, they can all be one dot."""
     found = [points for _, points in _surfaces()]
     corners = np.concatenate(found) if found else np.zeros((0, 3))
     if not len(corners):
         raise Stop("model.nothing-to-draw", "there are no surfaces in this model, only points, lines or nothing at all", "export it again as a mesh")
-    if not np.isfinite(corners).all() or not np.ptp(corners, 0).max() > 0:
+    if not np.isfinite(corners).all() or not (dot or np.ptp(corners, 0).max() > 0):
         raise Stop("model.unreadable", "the shape of this model is damaged", "export it again")
     return corners
 
@@ -606,8 +691,8 @@ def _visible(scene, ground, work):
         ground.hide_render, cycles.samples, cycles.use_denoising = before
 
 
-HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
-            "3d.uv.unwrap": unwrap_model}
+HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.animation": render_animation, "3d.render.frames": render_frames,
+            "3d.render.still": render_still, "3d.uv.unwrap": unwrap_model}
 
 
 def invoke(params):

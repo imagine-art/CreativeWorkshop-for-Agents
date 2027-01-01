@@ -44,6 +44,8 @@ FIXTURES = {
 }
 CAPABILITY_FIXTURES = {
     "design.template.render": os.path.join(ROOT, "docs", "guides", "fill-a-design", "badge.svg"),
+    "3d.render.animation": os.path.join(ROOT, "conformance", "fixtures", "mesh", "hopping-cube.glb"),
+    "3d.render.video": os.path.join(ROOT, "conformance", "fixtures", "mesh", "hopping-cube.glb"),
     "video.restore.color-drift": os.path.join(ROOT, "conformance", "fixtures", "video", "color-drift.mkv"),
     "audio.analyze.chords": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "video.frames.action-photo": os.path.join(ROOT, "conformance", "fixtures", "video", "thrown-ball.mp4"),

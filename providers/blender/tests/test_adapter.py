@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
 
 sys.path.insert(0, HERE)
+from test_animation import AnimationTests  # noqa: E402,F401
 from test_remesh import RemeshTests  # noqa: E402,F401
 
 SIZE = 96
