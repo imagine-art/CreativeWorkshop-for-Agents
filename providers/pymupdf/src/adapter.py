@@ -521,22 +521,66 @@ def _pair(boxes, drawings):
     return verdicts if next(left, None) is None else None
 
 
+def _frame(pieces):
+    """The rectangle that a shape draws, also as a straight line or with round corners, or None for any other shape."""
+    xs, ys = zip(*(point for piece in pieces for point in piece))
+    frame, sides = (min(xs), min(ys), max(xs), max(ys)), set()
+    for piece in pieces:
+        on = [{side for side in range(4) if abs(point[side % 2] - frame[side]) < 0.01} for point in piece]
+        along = set.intersection(*on)
+        if not all(on) or (len(piece) == 2 and not along):
+            return None
+        sides |= along
+    return fitz.Rect(frame) if len(pieces) == 1 or len(sides) > 2 else None
+
+
+def _hides_end(frame, near, others, contents, visible):
+    """Whether the box hides where a rectangle or a straight line ends. Returns "told" when the rest does not show it,
+    "kept" when it must stay all the same, because it is the ground of what is next to the box, and None if nothing is hidden."""
+    left, right = (near.x0 <= x <= near.x1 for x in (frame.x0, frame.x1))
+    top, bottom = (near.y0 <= y <= near.y1 for y in (frame.y0, frame.y1))
+    if (left + right) * (top + bottom) < 2:
+        return None         # two sides that are still seen point at a hidden corner
+    if left and right and top and bottom:
+        return "told"
+    if frame.width > 0.95 * visible.width or frame.height > 0.95 * visible.height:
+        return None         # the ground or a band of the whole page
+    across = 0 if left + right == 1 else 1      # the hidden end is at this x or y
+    end = frame[across + 2 * (right if across == 0 else bottom)]
+    low, high = frame[1 - across], frame[3 - across]
+    for other in others:    # a line of a table ends at another line, which goes on outside the box
+        if other is not frame and min(abs(other[across] - end), abs(other[across + 2] - end)) < 1.5 \
+                and other[1 - across] < low + 1.5 and other[3 - across] > high - 1.5 \
+                and (other[1 - across] < near[1 - across] or other[3 - across] > near[3 - across]):
+            return None
+    return "kept" if any((frame + (-1, -1, 1, 1)).contains(content) and not near.intersects(content) for content in contents) else "told"
+
+
 def _remove_cut_shapes(page, area):
     """Remove the drawings that go on outside the area of an unturned page, such as a signature: a redaction only removes those inside it.
 
     What a line that passes through does below the box, or a background around it, can be seen from the rest. So
-    these stay, and with them the tables and coloured pages. Returns whether a mask with a shape of its own stays below the box.
+    these stay, and with them the tables, frames and coloured pages. Returns whether a mask with a shape of its own stays
+    below the box, and whether the end of a frame does.
     """
     shown = mupdf.FzMatrix()
     mupdf.pdf_page_transform(page._pdf_page(), mupdf.FzRect(), shown)
     # From the page as PyMuPDF counts it to the file's own places. page.transformation_matrix forgets a cropped page.
     stored = ~fitz.Matrix(shown)
-    drawings, masked = [], False
-    for kind, width, shapes in _shapes(page):
+    found = [(kind, width, [(pieces, plain, _frame(pieces)) for pieces, plain in shapes]) for kind, width, shapes in _shapes(page)]
+    frames = [frame for kind, _, shapes in found if kind != "clip" for _, _, frame in shapes if frame]
+    contents = [fitz.Rect(block[:4]) for block in page.get_text("words")] + [fitz.Rect(image["bbox"]) for image in page.get_image_info()]
+    contents += [frame for frame in frames if min(frame.width, frame.height) > 0]
+    drawings, masked, ended = [], False, False
+    for kind, width, shapes in found:
         near, placed = area + (-width / 2, -width / 2, width / 2, width / 2), []
-        for pieces, plain in shapes:
+        for pieces, plain, frame in shapes:
             points = [point for piece in pieces for point in piece]
-            if plain:
+            if frame:
+                end = _hides_end(frame, near, frames, contents, page.rect)
+                told = end == "told"
+                ended |= end == "kept" and kind != "clip"
+            elif plain:
                 told = any(near.x0 <= x <= near.x1 and near.y0 <= y <= near.y1 for x, y in points)
             else:
                 told = any(_enters(piece, near) for piece in pieces)
@@ -547,18 +591,22 @@ def _remove_cut_shapes(page, area):
             placed.append(((fitz.Rect(min(xs), min(ys), max(xs), max(ys)) * stored).normalize(), told))
         drawings.append((kind, width, placed))
     if not any(told for _, _, shapes in drawings for _, told in shapes):
-        return masked
+        return masked, ended
     boxes = []
     _filter_shapes(page, boxes.append, no_update=1)
     verdicts = _pair(boxes, drawings)
-    if verdicts is None:        # Go by size. When two shapes reach equally far, or one is unknown, remove it.
+    if verdicts is None:        # go by size
         near, verdicts = (area * stored).normalize(), []
         for box, _ in boxes:
             found = {told for _, width, shapes in drawings for shape, told in shapes if _same(box, shape, math.inf if told else 0.1 + 10 * width)}
-            verdicts.append(found != {False} and box.x0 <= near.x1 and box.x1 >= near.x0 and box.y0 <= near.y1 and box.y1 >= near.y0)
+            below = box.x0 <= near.x1 and box.x1 >= near.x0 and box.y0 <= near.y1 and box.y1 >= near.y0
+            if below and len(found) != 1:
+                raise ValueError(f"page {page.number + 1} has drawings below the box that cannot be told from those around it. "
+                                 "Turn the page into a picture first, and redact that")
+            verdicts.append(below and found == {True})
     verdict = iter(verdicts)
     _filter_shapes(page, lambda _: next(verdict))
-    return masked
+    return masked, ended
 
 
 def pdf_redact(inp, s, out_dir):
@@ -580,7 +628,7 @@ def pdf_redact(inp, s, out_dir):
         return any(plain.search(text) for text in (_plain_text(str(v)) for v in values if v) for plain in plain_terms)
 
     out = os.path.join(out_dir, "redacted.pdf")
-    redactions, unseen, drawn, masked = 0, list(terms), [], []
+    redactions, unseen, drawn, masked, ended = 0, list(terms), [], [], []
     with fitz.open(inp) as doc:
         _require_unlocked(doc)
         page_count = len(doc)
@@ -634,8 +682,9 @@ def pdf_redact(inp, s, out_dir):
                 for flags in (fitz.TEXTFLAGS_WORDS, fitz.TEXTFLAGS_WORDS | fitz.TEXT_IGNORE_ACTUALTEXT):
                     spoken_terms.extend(word[4] for word in page.get_text("words", flags=flags)
                                         if area.intersects(fitz.Rect(word[:4])))
-                if _remove_cut_shapes(page, area):
-                    masked.append(idx)
+                for left, pages in zip(_remove_cut_shapes(page, area), (masked, ended)):
+                    if left:
+                        pages.append(idx)
                 page.add_redact_annot(area, fill=fill)
                 page.apply_redactions()
                 redactions += 1
@@ -691,6 +740,8 @@ def pdf_redact(inp, s, out_dir):
                  "cover them with box" for n in drawn]
     warnings += [f"A shape that cuts out a drawing on page {n} is still in the file below the box. If that shape is "
                  "private, turn the page into a picture first" for n in masked]
+    warnings += [f"A frame or coloured area on page {n} ends below the box and holds other things, so it was kept. Where it ends "
+                 "can still be read from the file. If that is private, turn the page into a picture first" for n in ended]
     if warnings:
         props["warnings"] = warnings
     return {"document": {"path": out, "format": "pdf", "props": props}}

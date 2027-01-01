@@ -288,6 +288,61 @@ class PyMuPdfTests(AdapterTestCase):
                             self.assertNotEqual(now.pixel(*place), (255, 255, 255))
                         self.assertNotIn((1.0, 0.0, 0.0), [drawing["color"] for drawing in after[0].get_drawings()])
 
+    def test_box_keeps_backgrounds_and_frames_that_it_cuts(self):
+        """Two sides of a frame show where its corner is, so nothing is gained by removing it with all that it holds."""
+        blue = (0, 0, 1)
+
+        def ground(page):
+            page.draw_rect(page.rect, color=None, fill=(0.2, 0.4, 0.8))
+
+        def frame(page):
+            page.draw_rect((50, 50, 350, 250), color=blue)
+
+        def round_frame(page):
+            page.draw_rect((50, 50, 350, 250), color=blue, radius=0.1)
+
+        def table(page):
+            for y in (50, 150, 250):
+                page.draw_line((50, y), (350, y), color=blue)
+            for x in (50, 160, 350):
+                page.draw_line((x, 50), (x, 250), color=blue)
+
+        def bar(page):
+            page.draw_rect((60, 60, 213.25, 80), color=None, fill=blue)
+
+        for draw, box, places, stays, notes in (
+            (ground, (0, 0, 120, 80), [(200, 150), (300, 20)], True, 0),
+            (ground, (0, 0, 400, 80), [(200, 200)], True, 0),
+            (frame, (40, 40, 120, 80), [(250, 50), (50, 150)], True, 0),
+            (frame, (40, 40, 360, 80), [(50, 150), (200, 250)], True, 1),
+            (round_frame, (40, 40, 120, 80), [(250, 50), (50, 150)], True, 0),
+            (table, (40, 40, 120, 80), [(250, 50), (50, 150)], True, 0),
+            (bar, (50, 50, 150, 90), [(200, 70)], False, 0),
+        ):
+            with self.subTest(drawing=draw.__name__, box=box):
+                source = os.path.join(self.tmp, "cut.pdf")
+                with fitz.open() as doc:
+                    page = doc.new_page(width=400, height=300)
+                    draw(page)
+                    page.insert_text((65, 72), "PRIVATE", fontsize=8)
+                    page.insert_text((200, 170), "public", color=(1, 1, 1) if draw is ground else (0, 0, 0))
+                    doc.save(source)
+                res = self.call({"method": "invoke", "params": {
+                    "capability": "document.pdf.redact@1", "settings": {"terms": "", "box": ",".join(map(str, box))},
+                    "inputs": {"document": {"path": source}}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
+                }})[0]["result"]["outputs"]["document"]
+                self.assertEqual(len(res["props"].get("warnings", [])), notes)
+                with fitz.open(source) as before, fitz.open(res["path"]) as after:
+                    self.assertEqual(after[0].get_text().split(), ["public"])
+                    streams = b"".join(after.xref_stream(x) or b"" for x in range(1, after.xref_length()) if after.xref_is_stream(x))
+                    self.assertNotIn(b"PRIVATE", streams)
+                    self.assertNotIn(b"PRIVATE".hex().encode(), streams.lower())
+                    was, now = before[0].get_pixmap(), after[0].get_pixmap()
+                    for place in places:
+                        self.assertEqual(now.pixel(*place) == was.pixel(*place), stays)
+                    below = fitz.Rect(195, 155, 240, 175)
+                    self.assertEqual(before[0].get_pixmap(clip=below).samples, after[0].get_pixmap(clip=below).samples)
+
     def test_says_when_words_may_be_left(self):
         source, masked = (os.path.join(self.tmp, name) for name in ("outlines.pdf", "masked.pdf"))
         with fitz.open() as doc:
