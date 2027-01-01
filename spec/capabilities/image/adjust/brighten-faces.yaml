@@ -1,0 +1,41 @@
+capability: image.adjust.brighten-faces
+version: 1.0.0
+summary: Brighten faces in a portrait photo while keeping the background, eyes, lips and highlights natural.
+inputs:
+  image: { type: Image, primary: true, description: "portrait or group photo to brighten" }
+outputs:
+  image: { type: Image, primary: true, description: "photo with softly brightened faces, or unchanged if no faces are found" }
+settings:
+  amount:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.45
+    description: "how much to lift face brightness; 0 leaves the photo unchanged, 0.35 to 0.55 looks natural, 1 is strong fill light"
+  warmth:
+    type: number
+    minimum: -1
+    maximum: 1
+    default: 0.0
+    description: "subtle skin warmth on brightened faces; negative cools, positive warms, 0 keeps the original tone"
+  feather:
+    type: number
+    minimum: 0.05
+    maximum: 1
+    default: 0.35
+    description: "how softly the brightening fades into hair, neck and background"
+  protect_features:
+    type: boolean
+    default: true
+    description: "keep eyes, eyebrows and lips from looking washed out while brightening the skin around them"
+  face:
+    type: string
+    default: all
+    description: "which face to brighten: all, largest, or a 1-based index ordered left to right (for example 1 or 2)"
+  confidence:
+    type: number
+    minimum: 0.1
+    maximum: 0.99
+    default: 0.65
+    description: "how sure to be that a region is a face; lower finds darker or smaller faces and may make more mistakes"
+deterministic: true

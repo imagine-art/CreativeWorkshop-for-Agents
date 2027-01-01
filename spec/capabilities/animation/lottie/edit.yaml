@@ -1,0 +1,14 @@
+capability: animation.lottie.edit
+version: 1.0.0
+summary: Recolour a Lottie animation, change its words or its speed, and list the colours and words it has.
+inputs:
+  animation: { type: Animation, primary: true }
+outputs:
+  animation: { type: Animation, primary: true }
+  report: { type: Data, description: "every colour and text in the result, its speed and length, and what was changed" }
+settings:
+  colors:    { type: string, default: "", description: "colours to replace, such as #e84d3d=#1d4ed8, #ffffff=#111111" }
+  text:      { type: string, default: "", description: "words to replace in text layers, such as Hello=Welcome; 2025=2026" }
+  speed:     { type: number, minimum: 0.1, maximum: 10.0, default: 1.0, description: "2 plays twice as fast, 0.5 half as fast" }
+  tolerance: { type: integer, minimum: 0, maximum: 64, default: 2, description: "how far, in each channel from 0 to 255, a colour may be from one named" }
+deterministic: true

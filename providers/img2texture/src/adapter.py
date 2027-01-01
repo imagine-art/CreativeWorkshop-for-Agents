@@ -2,8 +2,10 @@
 import importlib.metadata
 import io
 import json
+import math
 import os
 import sys
+from array import array
 
 from PIL import Image, ImageCms, ImageOps
 from img2texture import image_to_seamless
@@ -11,8 +13,25 @@ from img2texture import image_to_seamless
 PROVIDER = "img2texture"
 
 
+def _from_32bit(image):
+    """32-bit grays as 16-bit ones: whole numbers 0 to 65535, or decimals from 0 (black) to 1 (white)."""
+    low, high = image.getextrema()
+    if image.mode == "I":
+        if low < 0 or high > 65535:
+            raise ValueError("this picture has whole-number values outside 0 to 65535, so it cannot be read as a "
+                             "16-bit gray. Save it as an unsigned 16-bit TIFF")
+        return image.convert("I;16")
+    # The extrema skip values that are not a number; one of those spoils the sum.
+    if not (math.isfinite(sum(array("f", image.tobytes()))) and low >= -0.125 and high <= 2.0):
+        raise ValueError("this picture's float values are not all between -0.125 and 2: 0 is black and 1 is white. "
+                         "Save it with values from 0 to 1, or as a 16-bit TIFF")
+    return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")     # both conversions clip
+
+
 def _to_8bit(image):
     """Scale 16-bit grays to 8-bit; Pillow's own convert() clips them to white."""
+    if image.mode in ("I", "F"):
+        image = _from_32bit(image)
     if not image.mode.startswith("I;16"):
         return image
     samples = image.convert("I")
@@ -44,12 +63,45 @@ def _to_rgb(image, icc):
     return image, icc
 
 
+def _several_frames(image):
+    """Whether using only the first picture would lose a frame, a page or a view.
+
+    Phones and cameras add previews, depth maps and gain maps to a photo. Pillow calls such a JPEG an MPO, but so it
+    does the two views of a stereo photo. An extra picture is only a companion of the photo if the file calls it a
+    preview, or says nothing about it and it is smaller than the photo on both sides. When in doubt, it is a view.
+    """
+    if getattr(image, "n_frames", 1) == 1:
+        return False
+    if image.format != "MPO":
+        return True
+    width, height = image.size
+    kinds = [entry["Attribute"]["MPType"] for entry in image.mpinfo.get(0xB002, ())]
+    try:
+        for n in range(1, image.n_frames):
+            try:
+                image.seek(n)
+            except (OSError, ValueError, SyntaxError, EOFError):
+                continue                    # listed, but cut off: there is nothing to lose
+            smaller = image.width < width and image.height < height
+            kind = kinds[n] if n < len(kinds) else "Unknown"
+            if not (kind.startswith("Large Thumbnail") or kind == "Undefined" and smaller):
+                return True
+        return False
+    finally:
+        image.seek(0)
+
+
 def make_tileable(inp, s, out_dir):
     overlap = float(s.get("overlap", 0.2))
     with Image.open(inp) as im:
+        if _several_frames(im):
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         im.load()
         src, icc = _to_rgb(_to_8bit(ImageOps.exif_transpose(im)), im.info.get("icc_profile"))
         dpi = im.info.get("dpi")
+    if int(min(src.size) * overlap) < 1:        # the library blends a strip this wide, and fails on an empty one
+        raise ValueError(f"the picture is {src.width} x {src.height} pixels, too small to blend with an overlap of "
+                         f"{overlap:g}: each side needs at least {math.ceil(1 / overlap)} pixels at this overlap")
     if src.has_transparency_data:
         # the library returns RGB only, so blend premultiplied colour and alpha separately
         pre = src.convert("RGBA").convert("RGBa")

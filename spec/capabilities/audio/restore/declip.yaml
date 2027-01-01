@@ -1,0 +1,11 @@
+capability: audio.restore.declip
+version: 1.0.0
+summary: Rebuild the peaks that were cut off flat because a recording was too loud, so clipped speech and music stop crackling.
+inputs:
+  audio: { type: Audio, primary: true, description: "a recording up to 30 minutes long" }
+outputs:
+  audio:  { type: Audio, primary: true, description: "the same length and channels; everything that was not cut stays the same, apart from one volume change to make room for the new peaks" }
+  report: { type: Data, description: "JSON with how much was rebuilt, where, and the volume change" }
+settings:
+  limit: { type: number, minimum: -40, maximum: 0, default: 0, description: "level in dB at which the sound was cut, such as -3; 0 finds it by itself, which needs flat peaks and may not work after MP3 or AAC" }
+deterministic: true

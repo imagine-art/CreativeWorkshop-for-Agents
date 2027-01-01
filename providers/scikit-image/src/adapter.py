@@ -1,10 +1,12 @@
 """scikit-image provider: speaks provider-protocol@1 for classical vision filters & metrics."""
 import io as memory
+import glob
 import json
 import math
 import os
 import re
 import sys
+import warnings
 
 import numpy as np
 import skimage
@@ -13,7 +15,36 @@ from scipy import ndimage
 from skimage import color, exposure, feature, filters, io, measure, metrics, restoration, transform, util
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # it runs isolated: name our own folder
+import coloring_page  # noqa: E402
+import depth  # noqa: E402
+import connect_dots  # noqa: E402
+import low_light  # noqa: E402
 import screen_print  # noqa: E402
+import string_art  # noqa: E402
+import surface_maker  # noqa: E402
+
+
+
+def _find_picture_readers():
+    """skimage.io looks its readers up with glob and does not escape its own folder, so a [ in the path,
+    as in "Projects [old]", hides every one of them and no picture can be read. Look again, escaped."""
+    plugins = getattr(io, "manage_plugins", None)          # scikit-image 0.27 has no plugins to look for
+    if plugins is None or plugins.plugin_meta_data:
+        return
+    search = plugins.glob
+    plugins.glob = lambda pattern: glob.glob(os.path.join(glob.escape(os.path.dirname(os.path.dirname(pattern))),
+                                                          "_plugins", os.path.basename(pattern)))
+    try:
+        plugins._scan_plugins()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)  # the plugin calls are deprecated
+            plugins._available_plugins = plugins.find_available_plugins()
+            plugins.reset_plugins()                        # register the readers just found
+    finally:
+        plugins.glob = search
+
+
+_find_picture_readers()
 
 PROVIDER = "scikit-image"
 # Phones often store a photo sideways with an EXIF orientation tag; these turn it the way viewers show it.
@@ -35,7 +66,19 @@ def _read(path):
             if im.mode in ("P", "PA") or "transparency" in im.info:
                 im = im.convert("RGBA" if im.has_transparency_data else "RGB")
             return np.asarray(im), True
-    arr = io.imread(path)
+    try:
+        arr = io.imread(path)
+    except ValueError:
+        # The TIFF reader needs an extra package for LZW and JPEG compression. Pillow reads both by itself.
+        with Image.open(path) as im:
+            if im.format != "TIFF":
+                raise
+            turn = im.getexif().get(ExifTags.Base.Orientation)      # read first: Pillow turns a TIFF as it loads
+            if im.mode in ("P", "PA"):
+                im = im.convert("RGBA" if im.has_transparency_data else "RGB")
+            arr = np.asarray(im)
+        if turn in UPRIGHT:        # _load_rgb turns every picture itself, so hand this one back as it is stored
+            arr = {5: UPRIGHT[5], 6: UPRIGHT[8], 7: UPRIGHT[7], 8: UPRIGHT[6]}.get(turn, UPRIGHT[turn])(arr)
     return (arr[0] if arr.ndim == 4 else arr), False     # every GIF comes as a stack of frames, even with one
 
 
@@ -66,7 +109,7 @@ def _load_rgb(path):
         rgb = arr[:, :, :3]
     if turn:
         rgb, alpha = turn(rgb), None if alpha is None else turn(alpha)
-    return util.img_as_float(rgb), None if alpha is None else util.img_as_float(alpha)
+    return depth.unit(rgb), None if alpha is None else depth.unit(alpha)
 
 
 def _spread(rgb, alpha):
@@ -403,6 +446,37 @@ def color_match(inp, s, out_dir, reference):
     return made
 
 
+def enhance_low_light(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    if alpha is not None and not alpha.any():
+        made = _save_png(rgb, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
+        made["image"]["props"].update(changed=False, brightness_before=0.0, brightness_after=0.0)
+        return made
+    seen = hidden = None
+    if alpha is not None and alpha.min() < 1:
+        # Use nearby colours for filtering, but leave the original hidden pixels in the file.
+        if alpha.min() == 0:
+            hidden = rgb[alpha == 0]
+            rgb = _spread(rgb, alpha)
+        seen = alpha > (0.5 if alpha.max() > 0.5 else 0)
+    # The photo stays in its own colour space, as sRGB cannot hold all colours of a phone or a camera.
+    rgb = rgb.astype(np.float32)
+    result = low_light.brighten(rgb, seen, float(s.get("strength", 1)), float(s.get("clean", 0.5)))
+    if hidden is not None:
+        rgb[alpha == 0] = hidden
+        if result is not None:
+            result[alpha == 0] = hidden
+    changed = result is not None and float(np.abs(result - rgb).max()) >= 0.5 / 255
+    result = result if changed else rgb
+    made = _save_png(result, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
+    # The average of the pixels that show, from 0 for black to 100 for white.
+    for name, picture in (("brightness_before", rgb), ("brightness_after", result)):
+        shown = (picture @ low_light.LUMA) if seen is None else (picture @ low_light.LUMA)[seen]
+        made["image"]["props"][name] = round(100 * float(shown.mean(dtype=np.float64)), 1)
+    made["image"]["props"]["changed"] = changed
+    return made
+
+
 def analyze_compare(inp, s, out_dir):
     rgb1, alpha1 = _load_rgb(inp)
     ref_path = str(s.get("reference") or "").strip()
@@ -467,6 +541,38 @@ def _plate_strip(a, b, c, tolerance):
     return np.where(exact_pair[..., None], center, total / count[..., None])
 
 
+class SingleFrameRequired(ValueError):
+    """A still-image operation would discard other frames, pages or views."""
+
+
+def _several_frames(image):
+    """Whether using only the first picture would lose a frame, a page or a view.
+
+    Many phones add previews and depth maps to a JPEG, which Pillow then calls an MPO. So it does the two views of a
+    stereo photo. An extra picture only belongs to the photo if the file calls it a preview, or says nothing about it
+    and it is smaller on both sides.
+    """
+    if getattr(image, "n_frames", 1) == 1:
+        return False
+    if image.format != "MPO":
+        return True
+    width, height = image.size
+    kinds = [entry["Attribute"]["MPType"] for entry in image.mpinfo.get(0xB002, ())]
+    try:
+        for n in range(1, image.n_frames):
+            try:
+                image.seek(n)
+            except (OSError, ValueError, SyntaxError, EOFError):
+                continue                    # listed, but cut off: there is nothing to lose
+            kind = kinds[n] if n < len(kinds) else "Unknown"
+            smaller = image.width < width and image.height < height
+            if not (kind.startswith("Large Thumbnail") or kind == "Undefined" and smaller):
+                return True
+        return False
+    finally:
+        image.seek(0)
+
+
 def composite_clean_plate(inp, s, out_dir, middle, last):
     """Build a still plate where each background pixel is clear in at least two frames."""
     tolerance = s.get("tolerance", 0.035)
@@ -474,7 +580,7 @@ def composite_clean_plate(inp, s, out_dir, middle, last):
 
     def read(path, shape=None):
         with Image.open(path) as frame:
-            if getattr(frame, "n_frames", 1) > 1:
+            if _several_frames(frame):
                 raise ValueError("Choose one still image from each moment")
         rgb, alpha = _load_rgb(path)
         if alpha is not None and alpha.min() < 1:
@@ -503,18 +609,78 @@ def restore_deblur(inp, s, out_dir):
     return _save_png(result, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
 
 
+def geometry_straighten(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import straighten
+    rgb, alpha = _load_rgb(inp)
+    corners = str(s.get("corners", "crop"))
+    found = straighten.lean(color.rgb2gray(_spread(rgb, alpha)), float(s.get("max_tilt", 15)), str(s.get("lines", "both")))
+    turned = round(found, 2) if found is not None else 0.0
+    if turned:
+        rgb, opacity = straighten.level(rgb, alpha, found, corners)
+        alpha = opacity if alpha is not None or corners == "transparent" else None
+    result = _save_png(rgb, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
+    # Counter-clockwise, as image.geometry.rotate counts, so the same number repeats the turn by hand.
+    result["image"]["props"].update({"turned": turned + 0.0, "lines_found": found is not None})
+    if found is None:
+        result["image"]["props"]["warnings"] = ["No clear level or upright lines were found, so the picture was left as it is."]
+    return result
+
+
+def convert_paint_by_numbers(inp, s, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
+    import paint_by_numbers
+    rgb, alpha = _load_rgb(inp)
+    # Turned into bytes in strips, as copies of a large photo in decimal numbers would take gigabytes.
+    picture = Image.fromarray(np.concatenate(
+        [util.img_as_ubyte(np.clip(strip, 0, 1)) for strip in np.array_split(rgb, min(64, len(rgb)))]))
+    del rgb
+    if alpha is not None:
+        paper = Image.new("RGB", picture.size, "white")
+        paper.paste(picture, mask=Image.fromarray(util.img_as_ubyte(np.clip(alpha, 0, 1))))
+        picture = paper
+    icc = _profile(inp)
+    if icc:
+        try:
+            picture = ImageCms.profileToProfile(picture, memory.BytesIO(icc), ImageCms.createProfile("sRGB"))
+        except ImageCms.PyCMSError:
+            pass            # a damaged profile: viewers show the colours as they are
+    return {"vector": paint_by_numbers.draw(picture, s, out_dir)}
+
+
+def convert_coloring_page(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    page, dpi, notes, details = coloring_page.draw(rgb, alpha, s)
+    out = os.path.join(out_dir, "page.png")
+    dpi = dpi or _resolution(inp)
+    Image.fromarray(page, "L").save(out, **({"dpi": dpi} if dpi else {}))
+    h, w = page.shape
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 HANDLERS = {
     "image.composite.clean-plate": composite_clean_plate,
+    "image.convert.connect-the-dots": connect_dots.make,
     "image.analyze.compare": analyze_compare,
     "image.analyze.sharpness": analyze_sharpness,
     "image.color.match": color_match,
     "image.composite.mockup": composite_mockup,
+    "image.convert.coloring-page": convert_coloring_page,
+    "image.convert.paint-by-numbers": convert_paint_by_numbers,
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
+    "image.convert.string-art": string_art.make,
     "image.filter.edge-detect": filter_edge_detect,
     "image.geometry.perspective": geometry_perspective,
+    "image.geometry.straighten": geometry_straighten,
     "material.texture.maps": texture_maps,
+    "material.generate.procedural": surface_maker.make,
+    "image.enhance.low-light": enhance_low_light,
 }
 
 
@@ -522,8 +688,19 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise LookupError(cap)
-    others = {name: item["path"] for name, item in params["inputs"].items() if name != "image"}
-    return {"outputs": HANDLERS[cap](params["inputs"]["image"]["path"],
+    first = "palette" if cap == "material.generate.procedural" else "image"
+    # Measurements deliberately read the first picture. Clean-plate already checks its three
+    # moments, and procedural material generation takes a palette rather than an image.
+    if cap not in ("image.analyze.compare", "image.analyze.sharpness",
+                   "image.composite.clean-plate", "material.generate.procedural"):
+        # Check every input, including references and artwork, before a handler writes anything.
+        for name, item in params["inputs"].items():
+            with Image.open(item["path"]) as im:
+                if _several_frames(im):
+                    raise SingleFrameRequired(
+                        f"This operation requires a single-frame image for {name!r} to avoid losing pages, frames or views")
+    others = {name: item["path"] for name, item in params["inputs"].items() if name != first}
+    return {"outputs": HANDLERS[cap](params["inputs"][first]["path"],
                                      params.get("settings") or {}, params["output_dir"], **others)}
 
 
@@ -555,6 +732,8 @@ def main():
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"scikit-image does not implement {exc}", "check machine.yaml bindings")
+        except SingleFrameRequired as exc:
+            resp = _error(rid, "provider.failed", str(exc), "choose one still frame, page or view for the indicated input")
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid image")
         sys.stdout.write(json.dumps(resp) + "\n")

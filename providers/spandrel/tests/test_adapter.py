@@ -69,6 +69,15 @@ class SpandrelTests(unittest.TestCase):
                 props = self.upscale(path, scale=scale)["result"]["outputs"]["image"]["props"]
                 self.assertEqual((props["width"], props["height"], props["scale"]), (30 * scale, 20 * scale, scale))
 
+    def test_a_phone_photo_with_a_second_picture_is_a_photo(self):
+        photo = Image.open(TEXT).convert("RGB").crop((0, 0, 30, 20))
+        path = self.save("phone.jpg", photo, format="MPO", save_all=True, append_images=[photo.resize((9, 6))])
+        result = self.upscale(path, scale=2)["result"]["outputs"]["image"]
+        with Image.open(result["path"]) as upscaled:
+            self.assertEqual((upscaled.format, upscaled.size), ("JPEG", (60, 40)))
+        stereo = self.save("stereo.jpg", photo, format="MPO", save_all=True, append_images=[photo.rotate(180)])
+        self.assertIn("several views", self.upscale(stereo, scale=2)["error"]["message"])
+
     def test_tiles_join_without_seams(self):
         rng = np.random.default_rng(7)
         picture = np.asarray(Image.open(TEXT).convert("RGB").crop((0, 0, 96, 64)), dtype=np.float32) / 255
@@ -128,6 +137,22 @@ class SpandrelTests(unittest.TestCase):
             self.assertEqual(upscaled.format, "JPEG")
             self.assertNotEqual(upscaled.getexif().get(0x0112), 6)
         self.assertEqual(self.upscale(webp, scale=2)["result"]["outputs"]["image"]["format"], "webp")
+
+    def test_rotated_uncompressed_gray_tiff_keeps_its_print_shape(self):
+        gray = Image.fromarray(np.tile(np.linspace(0, 65535, 20), (12, 1)).astype(np.uint16))
+        exif = Image.Exif()
+        exif[274] = 6
+        path = self.save("gray.tif", gray, exif=exif, dpi=(300, 150))
+        with Image.open(self.upscale(path, scale=2)["result"]["outputs"]["image"]["path"]) as im:
+            self.assertEqual(im.size, (24, 40))
+            self.assertEqual([round(float(n)) for n in im.info["dpi"]], [150, 300])
+
+    def test_keeps_the_print_resolution(self):
+        photo = Image.open(TEXT).convert("RGB").crop((0, 0, 20, 10))
+        for name in ("photo.jpg", "photo.png", "photo.tif"):
+            path = self.save(name, photo, dpi=(300, 300))
+            with Image.open(self.upscale(path, scale=2)["result"]["outputs"]["image"]["path"]) as upscaled:
+                self.assertEqual([round(float(n)) for n in upscaled.info["dpi"]], [300, 300], name)
 
     def test_the_same_picture_gives_the_same_file(self):
         path = self.save("photo.png", Image.open(TEXT).convert("RGB").crop((40, 20, 72, 44)))

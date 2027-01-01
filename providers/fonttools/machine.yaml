@@ -16,6 +16,12 @@ upstream:
     - repo: https://github.com/fonttools/skia-pathops
       version: "0.9.2"
       license: BSD-3-Clause
+    - repo: https://github.com/harfbuzz/uharfbuzz
+      version: "0.57.0"
+      license: Apache-2.0
+    - repo: https://github.com/MeirKriheli/python-bidi
+      version: "0.6.12"
+      license: LGPL-3.0-or-later
 integration: library
 
 runtime:
@@ -58,14 +64,21 @@ bindings:
   - font.convert.outlines@1
   - font.convert.glyphs-to-svg@1
   - font.edit.rename@1
+  - font.edit.metrics@1
   - font.inspect.coverage@1
+  - font.inspect.kerning@1
   - font.inspect.metadata@1
+  - font.inspect.compare@1
+  - font.inspect.glyph-sheet@1
   - font.instance.static@1
   - font.merge.combine@1
   - font.subset.characters@1
+  - font.subset.web-ranges@1
   - vector.convert.icon-font@1
+  - vector.path.simplify@1
+  - vector.path.offset@1
 
-version: 0.4.1
+version: 0.5.0
 status: experimental
 license: Apache-2.0
 maintainers: []

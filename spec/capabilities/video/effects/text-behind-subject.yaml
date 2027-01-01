@@ -1,0 +1,20 @@
+capability: video.effects.text-behind-subject
+version: 1.0.0
+summary: Place a title behind people and follow the camera through one shot.
+inputs:
+  video: { type: Video, primary: true, description: "up to five minutes" }
+  font: { type: Font, optional: true, description: "one outline font with all the letters in your title" }
+outputs:
+  video: { type: Video, primary: true, description: "MP4 with the original timing and sound" }
+  report: { type: Data, description: "JSON with tracking, title visibility, fonts and warnings" }
+settings:
+  text: { type: string, default: "TITLE", description: "one or more lines of visible text" }
+  size: { type: number, minimum: 0.1, maximum: 100, default: 14, description: "letter height as a percentage of picture height" }
+  color: { type: string, default: "#FFFFFF", description: "three or six hex digits, such as #FFCC00" }
+  position: { type: string, enum: [center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right], default: center, description: "where the title starts in the picture" }
+  follow_camera: { type: boolean, default: true, description: "follow the scenery as the camera moves, or stay fixed on screen" }
+  start: { type: number, minimum: 0, maximum: 300, default: 0, description: "second when the title appears" }
+  end: { type: number, minimum: 0, maximum: 300, default: 0, description: "second when the title disappears, zero for the end of the video" }
+  enter: { type: string, enum: [none, fade, rise], default: none, description: "appear at once, fade in or rise into place" }
+  edge_softness: { type: number, minimum: 0, maximum: 12, default: 1, description: "soften the person's outline by this many pixels" }
+deterministic: true

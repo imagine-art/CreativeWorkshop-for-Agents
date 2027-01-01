@@ -18,24 +18,40 @@ PAPERS = {"a4": (210, 297), "letter": (215.9, 279.4)}
 
 def _rows(text, templates):
     """The list as dictionaries. A plain list of links has one column without a heading."""
-    lines = [line for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if line.strip()]
-    if not lines:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    first = next((line for line in text.split("\n") if line.strip()), None)
+    if first is None:
         raise ValueError("the list is empty")
-    first = lines[0]
+    text = text[text.index(first):]
     mark = max(",;\t", key=first.count)
-    if not first.count(mark) or re.match(r"\s*(https?://|WIFI:|mailto:|tel:)", first, re.I):
-        lone = first.strip().strip('"').lower()
+    plain = not first.count(mark) or re.match(r"\s*(https?://|WIFI:|mailto:|tel:)", first, re.I)
+    if plain:
+        mark = "\t"
+    reader = csv.reader(io.StringIO(text), delimiter=mark, strict=True)
+    head = [name.strip() for name in next(reader)]
+    if plain or len(head) == 1:
+        # Read the complete first record, including quoted commas and line breaks.
+        # Plain lists can contain unquoted commas in the following links.
+        reader = csv.reader(io.StringIO(text), delimiter="\t", strict=True)
+        values = []
+        for number, row in enumerate(reader, 1):
+            if not any(cell.strip() for cell in row):
+                continue
+            if row[0].strip() and any(cell.strip() for cell in row[1:]):
+                raise ValueError(f"row {number} has several cells, but the list has only one column")
+            values.append(row[0].strip())
+        if not values:
+            raise ValueError("the list is empty")
+        lone = values[0].lower()
         named = lone in ("text", "url", "link", "code", "number", "id") or "{" + lone + "}" in templates.lower()
         column = lone if named else "text"
-        # Use a single field, even when a bare URL contains commas.
-        values = csv.reader(lines[int(named):], delimiter="\t", strict=True)
-        return [column], [{column: row[0].strip()} for row in values]
-    reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=mark, strict=True)
-    head = [name.strip() for name in next(reader)]
+        return [column], [{column: value} for value in values[int(named):]]
     if len(set(head)) < len(head) or not all(head):
         raise ValueError("every column needs a heading of its own in the first row")
     rows = []
     for number, cells in enumerate(reader, 2):
+        if not any(cell.strip() for cell in cells):
+            continue            # spreadsheets leave rows of nothing but commas behind
         if len(cells) > len(head) and any(cell.strip() for cell in cells[len(head):]):
             raise ValueError(f"row {number} has {len(cells)} cells, but there are {len(head)} headings")
         rows.append({name: cell.strip() for name, cell in zip(head, cells + [""] * len(head))})
@@ -69,6 +85,19 @@ def _column(head, *wanted):
     return next((name for want in wanted for name in head if name.lower() == want), None)
 
 
+def colours(s):
+    dark = str(s.get("dark", "#000000"))
+    light = str(s.get("light", "#ffffff"))
+    if light.strip().lower() in ("transparent", "none"):
+        light = None
+    # Compare the colours as Segno interprets them, including the opacity omitted from SVG colour attributes.
+    ink = segno.writers._color_to_rgba(dark, alpha_float=False)
+    paper = segno.writers._color_to_rgba(light, alpha_float=False) if light is not None else None
+    if not ink[3] or ink == paper or (paper and paper[3] == 255 and ink[:3] == paper[:3]):
+        raise ValueError("choose visible, distinct dark and light colours to avoid a blank square")
+    return dark, light
+
+
 def write(text, s, out_dir):
     head, rows = _rows(text, str(s.get("content", "")) + " " + str(s.get("label", "")))
     if not rows:
@@ -79,8 +108,8 @@ def write(text, s, out_dir):
     content = str(s.get("content", "")).strip() or "{" + source + "}"
     title = _column(head, "name", "title", "label", "id", "number") or (head[0] if len(head) > 1 else None)
     label = str(s.get("label", "")).strip() or ("{" + title + "}" if title else "")
-    err, dark, light = str(s.get("error_correction", "M")), str(s.get("dark", "#000000")), str(s.get("light", "#ffffff"))
-    light = None if light.lower() in ("transparent", "none") else light
+    err = str(s.get("error_correction", "M"))
+    dark, light = colours(s)
     fmt, border = str(s.get("format", "svg")), int(s.get("border", 4))
     codes, used, seen, twice = [], set(), {}, []
     for number, row in enumerate(rows, 1):

@@ -29,6 +29,16 @@ _MIME_MAP = {
 }
 
 
+# A file can name a web address for its credentials or for a certificate check. Opening it would tell a
+# stranger who looked at the file and when, and could reach addresses inside the person's own network.
+_OFFLINE = {"verify": {"remote_manifest_fetch": False, "ocsp_fetch": False}}
+_REMOTE = "Remote: must fetch remote manifests from url "
+
+
+def _offline():
+    return c2pa.Context.builder().with_settings(c2pa.Settings.from_dict(_OFFLINE)).build()
+
+
 def _mime_for(path):
     ext = os.path.splitext(path)[1].lower().lstrip(".")
     if ext in _MIME_MAP:
@@ -119,6 +129,37 @@ def _ephemeral_cert_and_key():
     return cert_chain, key_pem
 
 
+def _made_with(manifest):
+    """Who made the claim. Version 2 of the C2PA claim keeps this in a list, version 1 in one text."""
+    names = [str(entry["name"]) for entry in manifest.get("claim_generator_info") or [] if entry.get("name")]
+    return ", ".join(names) or manifest.get("claim_generator")
+
+
+def _verdict(raw, manifest):
+    """Whether the credentials hold, who signed them and what is wrong. Anyone can make a valid
+    signature with a certificate of their own, so `valid` never says that the signer is known."""
+    state = raw.get("validation_state")
+    signature = manifest.get("signature_info") or {}
+    problems = []
+    for item in raw.get("validation_status") or []:
+        code = str(item.get("code"))
+        if code == "signingCredential.untrusted":
+            continue
+        # assertion.dataHash, bmffHash and boxesHash are fingerprints of the file itself
+        changed = code.startswith("assertion.") and code.endswith("Hash.mismatch")
+        problem = "the file was changed after it was signed" if changed else str(item.get("explanation") or code)
+        if problem not in problems:
+            problems.append(problem)
+    return {
+        "status": "present" if state in ("Valid", "Trusted") else "invalid",
+        "valid": state in ("Valid", "Trusted"),
+        "trusted": state == "Trusted",
+        "signer_name": signature.get("common_name"),
+        "organization": signature.get("issuer"),
+        "problems": problems,
+    }
+
+
 def _png_props(path):
     with open(path, "rb") as f:
         head = f.read(24)
@@ -136,29 +177,39 @@ def invoke(params):
     mime, ext = _mime_for(src)
 
     if cap == "media.provenance.verify@1":
-        payload = {"has_manifest": False, "status": "no_manifest", "active_manifest": None, "validation_status": []}
+        payload = {"has_manifest": False, "status": "no_manifest", "valid": False, "trusted": False,
+                   "active_manifest": None, "validation_status": []}
         try:
             with open(src, "rb") as stream:
-                with c2pa.Reader(mime, stream) as reader:
+                with c2pa.Reader(mime, stream, context=_offline()) as reader:
                     raw = json.loads(reader.json())
             active_id = raw.get("active_manifest")
             active = (raw.get("manifests") or {}).get(active_id) if active_id else None
-            payload = {
-                "has_manifest": bool(active),
-                "status": "present" if active else "no_manifest",
-                "active_manifest": active_id,
-                "title": active.get("title") if active else None,
-                "claim_generator": active.get("claim_generator") if active else None,
-                "assertions": [a.get("label") for a in (active.get("assertions") or [])] if active else [],
-                "validation_status": raw.get("validation_status") or [],
-            }
+            if active:
+                payload = {
+                    "has_manifest": True,
+                    **_verdict(raw, active),
+                    "active_manifest": active_id,
+                    "title": active.get("title"),
+                    "claim_generator": _made_with(active),
+                    "assertions": [a.get("label") for a in active.get("assertions") or []],
+                    "validation_status": raw.get("validation_status") or [],
+                }
         except c2pa.C2paError.ManifestNotFound:
             pass
+        except c2pa.C2paError as exc:
+            if not str(exc).startswith(_REMOTE):
+                raise
+            # Say where the credentials are, so the person can decide whether to open the address.
+            payload.update(status="remote_manifest", remote_manifest_url=str(exc)[len(_REMOTE):].strip())
         out = os.path.join(out_dir, "provenance.json")
         with open(out, "w", encoding="utf-8", newline="\n") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
-        return {"outputs": {"report": {"path": out, "format": "json",
-                                       "props": {"has_manifest": payload["has_manifest"]}}}}
+        props = {key: payload[key] for key in ("has_manifest", "status", "valid", "trusted")}
+        if payload["status"] == "invalid":
+            reason = "; ".join(payload["problems"]) or "the credentials could not be validated"
+            props["warnings"] = [f"Do not rely on these Content Credentials, they did not pass validation: {reason}"]
+        return {"outputs": {"report": {"path": out, "format": "json", "props": props}}}
 
     if cap == "media.provenance.sign@1":
         actual = _actual_ext(src)
@@ -190,7 +241,7 @@ def invoke(params):
         else:
             actions = [created_action, {"action": act}]
         manifest_def = {
-            "claim_generator": str(s.get("claim_by", "CreativeWorkshop")),
+            "claim_generator_info": [{"name": str(s.get("claim_by") or "").strip() or "CreativeWorkshop"}],
             "title": str(s.get("title", "Signed Asset")),
             "format": mime,
             "assertions": [
@@ -208,7 +259,7 @@ def invoke(params):
         )
         out = os.path.join(out_dir, f"signed.{ext}")
         with c2pa.Signer.from_info(signer_info) as signer:
-            with c2pa.Builder(manifest_def) as builder:
+            with c2pa.Builder(manifest_def, context=_offline()) as builder:
                 if act == "c2pa.opened":  # must point at the file that was opened
                     ingredient = {"relationship": "parentOf", "label": "source", "title": os.path.basename(src)}
                     with open(src, "rb") as parent:

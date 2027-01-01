@@ -16,6 +16,10 @@ ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import adapter  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_palettes import PaletteTests  # noqa: E402,F401
+from test_palette_title import PaletteTitleTests  # noqa: E402,F401
+
 
 class Adapter(unittest.TestCase):
     def setUp(self):
@@ -225,7 +229,51 @@ class Adapter(unittest.TestCase):
         payload = self.read(ref)
         self.assertEqual(payload["count"], 7)
         self.assertEqual([c["hex"] for c in payload["colors"]],
-                         ["#1f1814", "#472f1f", "#7a431f", "#b85614", "#ff6600", "#f19c63", "#f1cfb8"])
+                         ["#1f1814", "#472f1f", "#7a431f", "#b85614", "#ff6600", "#ff9955", "#ffccaa"])
+
+    def mono(self, color, space, count=5):
+        path = self.write("color.json", {"color": color})
+        ref = self.output("color.palette.harmony@1", {"harmony": "mono", "space": space, "count": count},
+                          path, "color", "palette")
+        return self.read(ref)["colors"]
+
+    def test_a_grey_has_only_greys_beside_it(self):
+        # In HSL the tints of a grey came out pink, and in HSV and HWB one channel of a grey could round apart.
+        for space in ("oklch", "lch", "hsl", "hsv", "hwb"):
+            for color in ("#808080", "#000000", "#ffffff", "#d3d3d3", "rgb(128 128 128 / 0.5)"):
+                with self.subTest(space=space, color=color):
+                    swatches = self.mono(color, space)
+                    self.assertEqual([swatch["hex"] for swatch in swatches if len(set(swatch["rgb"])) > 1], [])
+                    levels = [swatch["rgb"][0] for swatch in swatches]
+                    self.assertEqual(levels, sorted(set(levels)))           # five greys, from dark to light
+                    self.assertEqual((len(levels), levels[0]), (5, 0))
+        self.assertEqual([swatch["hex"] for swatch in self.mono("#808080", "hsl", 7)],
+                         ["#000000", "#2b2b2b", "#555555", "#808080", "#aaaaaa", "#d5d5d5", "#ffffff"])
+        self.assertEqual([swatch["hex"] for swatch in self.mono("000", "hsl")],
+                         ["#000000", "#404040", "#7f7f7f", "#bfbfbf", "#ffffff"])
+        self.assertEqual([swatch.get("alpha") for swatch in self.mono("rgb(128 128 128 / 0.5)", "hsl", 3)], [0.5] * 3)
+
+    def test_an_hsl_tint_is_its_colour_mixed_with_white(self):
+        # The tints drifted towards a saturation of one half: a pale or nearly grey colour got strong tints.
+        for color, own in (("#3366cc", [51, 102, 204]), ("#ff6600", [255, 102, 0]), ("#7f8080", [127, 128, 128]),
+                           ("#d8e4f0", [216, 228, 240]), ("#e8e0d0", [232, 224, 208])):
+            swatches = self.mono(color, "hsl", 7)
+            at = [swatch["hex"] for swatch in swatches].index(color)
+            self.assertLess(at, 6, color)
+            for tint in swatches[at + 1:]:
+                with self.subTest(color=color, tint=tint["hex"]):
+                    left = [255 - value for value in tint["rgb"]]           # how far each channel is from white
+                    share = max(left) / max(255 - value for value in own)
+                    self.assertTrue(0 < share < 1, share)
+                    for still, was in zip(left, own):
+                        self.assertAlmostEqual(still, share * (255 - was), delta=1.01)
+        self.assertEqual([swatch["hex"] for swatch in self.mono("#3366cc", "hsl")],
+                         ["#222833", "#334a77", "#3366cc", "#7799dd", "#bbccee"])
+        # The other spaces had no such fault and give what they gave.
+        self.assertEqual([swatch["hex"] for swatch in self.mono("#3366cc", "oklch")],
+                         ["#040f29", "#193875", "#3366cc", "#759ae0", "#b8cdf1"])
+        self.assertEqual([swatch["hex"] for swatch in self.mono("#3366cc", "hsv")],
+                         ["#333944", "#445b88", "#3366cc", "#6e93dd", "#b2c6ee"])
 
     # ------------------------------------------------------------ palette.scale
 
@@ -507,6 +555,37 @@ class Adapter(unittest.TestCase):
         self.assertEqual(len(tiles), 30)
         self.assertIn("Navy", [text.text for text in svg.iter("{http://www.w3.org/2000/svg}text")])
 
+    def test_contrast_grid_blends_see_through_text_with_each_background(self):
+        svg, report = self.grid(["#ffffff1a", "#000000"])
+        found = {(pair["text"], pair["background"]): pair for pair in report["pairs"]}
+        faint = found["#ffffff1a", "#000000"]
+        self.assertEqual((faint["ratio"], faint["use"]), (1.2, "none"))
+        self.assertEqual(found["#ffffff1a", "#ffffff"]["ratio"], 1.0)
+        tile = next(group for group in svg.iter("{http://www.w3.org/2000/svg}g") if group.get("id") == "pair-1-2")
+        self.assertEqual((tile[1].get("fill"), tile[0].get("fill")), ("#1a1a1a", "#000000"))
+
+    def test_contrast_verdict_does_not_depend_on_which_duplicate_came_first(self):
+        # Both swatches round to the same eight-bit alpha. Using the original
+        # fraction for blending would put the two scores on opposite sides of 4.5.
+        fractional = {"hex": "#000000", "alpha": 136.5 / 255}
+        for palette in ([fractional, "#00000088"], ["#00000088", fractional]):
+            with self.subTest(palette=palette):
+                _, report = self.grid(palette + [{"hex": "#000000", "alpha": 0.999}, "#000000"])
+                pair = next(p for p in report["pairs"]
+                            if p["text"] == "#00000088" and p["background"] == "#ffffff")
+                self.assertEqual((pair["ratio"], pair["use"]), (4.47, "large-text"))
+                self.assertEqual([color["hex"] for color in report["colors"]], ["#00000088", "#000000", "#ffffff"])
+
+    def test_contrast_grid_grades_the_rounded_colours_drawn_in_the_tile(self):
+        svg, report = self.grid(["#444444ba", "#777777"])
+        pairs = {(pair["text"], pair["background"]): pair for pair in report["pairs"]}
+        # The blend on white is just above 4.5 before it is painted as #777777.
+        for code in ("#444444ba", "#777777"):
+            pair = pairs[code, "#ffffff"]
+            self.assertEqual((pair["ratio"], pair["use"]), (4.47, "large-text"))
+        tile = next(group for group in svg.iter("{http://www.w3.org/2000/svg}g") if group.get("id") == "pair-1-3")
+        self.assertEqual((tile[1].get("fill"), tile[0].get("fill")), ("#777777", "#ffffff"))
+
     def test_contrast_grid_samples_use_the_right_colours(self):
         svg, _ = self.grid(["#123456", "#fedcba"], add_black_and_white=False)
         legend = [node for node in svg if node.tag.endswith("text") and float(node.get("y")) > 288]
@@ -517,7 +596,7 @@ class Adapter(unittest.TestCase):
 
     def test_contrast_grid_with_doubles_see_through_and_too_many_colours(self):
         _, report = self.grid(["#fff", "#FFFFFF", "#000000", "#00000080"])
-        self.assertEqual([color["hex"] for color in report["colors"]], ["#ffffff", "#000000", "#7f7f7f"])
+        self.assertEqual([color["hex"] for color in report["colors"]], ["#ffffff", "#000000", "#00000080"])
         self.assertIn("2 to 40", self.grid(["#123456"], add_black_and_white=False)[0])
         self.assertIn("this palette has 41", self.grid([f"#0000{n:02x}" for n in range(1, 40)])[0])
         svg, _ = self.grid([{"hex": "#123456", "name": "A <very> long & unusual name for one colour"}])
@@ -632,6 +711,9 @@ class Patterns(unittest.TestCase):
     def test_a_bad_palette_says_so(self):
         self.assertEqual(self.make(colors=[])["data"]["code"], "provider.failed")
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_dark_mode import DarkModePaletteTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()

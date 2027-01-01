@@ -1,0 +1,21 @@
+capability: document.pdf.print-marks
+version: 1.0.0
+summary: Add vector cutting marks to every PDF page at its finished trim size, adding paper around the existing page without scaling its artwork.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  document: { type: Document, primary: true }
+settings:
+  length_mm:
+    type: number
+    minimum: 1
+    maximum: 30
+    default: 5
+    description: Length of each cutting mark in millimetres.
+  gap_mm:
+    type: number
+    minimum: 0.5
+    maximum: 30
+    default: 2
+    description: Clear space between the original visible page edge and the start of each mark, in millimetres.
+deterministic: true

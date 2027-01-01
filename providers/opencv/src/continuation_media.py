@@ -190,7 +190,7 @@ def encode(clip, pictures, output):
         raise Refused("the first clip has an odd picture dimension", "export it with even dimensions for H.264")
     args = [ffmpeg(), "-y", "-v", "error", "-xerror", "-filter_threads", "1",
             "-f", "rawvideo", "-pix_fmt", "bgr24", "-video_size", size, "-framerate", str(clip.fps),
-            "-i", "-", *EXACT, "-vf", filters, "-c:v", "libx264", "-threads", "4",
+            "-i", "-", *EXACT, "-vf", filters, "-c:v", "libx264", "-threads", "1",
             "-crf", "15", "-pix_fmt", "yuv420p", *tags, "-movflags", "+faststart", str(output)]
     with tempfile.TemporaryFile() as log, subprocess.Popen(args, stdin=subprocess.PIPE, stderr=log) as proc:
         with closing(pictures):

@@ -18,6 +18,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 CUBE = os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj")
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_papercraft import PapercraftTests, PatternTests  # noqa: E402,F401
+from test_voxelize import VoxelizeTests  # noqa: E402,F401
+
 
 class TrimeshTests(unittest.TestCase):
     def setUp(self):
@@ -338,6 +342,16 @@ class TrimeshTests(unittest.TestCase):
             f.write("v 0 0 0\nv 1 0 0\nv 0 1 0\n")
         for cap in ("3d.format.convert@1", "3d.analyze.inspect@1"):
             self.assertIn("no faces", self.invoke(cap, mesh_path=path)["error"]["message"])
+
+    def test_transform_centres_the_model_after_rotating(self):
+        path=os.path.join(self.tmp,"lopsided.obj")
+        with open(path,"w",encoding="utf-8") as f:
+            f.write("v 0 0 0\nv 4 0 0\nv 0 1 0\nv 0 0 2\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4")
+        out=self.invoke("3d.mesh.transform@1", {"center": True, "rotate_x": 45, "format": "obj"}, path)["result"]["outputs"]["mesh"]["path"]
+        mesh=trimesh.load(out,force="mesh")
+        low, high=mesh.bounds
+        for axis in range(3):
+            self.assertAlmostEqual(low[axis]+high[axis], 0, places=4)
 
     def sphere(self, name="sphere.ply", colors=None):
         mesh = trimesh.creation.icosphere(subdivisions=4)     # 5120 triangles
@@ -916,6 +930,9 @@ class ReliefTests(unittest.TestCase):
         self.assertAlmostEqual(self.height(mesh, 0.2, 0.8), 1, delta=0.02)
         self.assertIn("even brightness", self.relief(self.saved(Image.new("RGB", (50, 50), "gray"), "flat.png"))[0])
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_hollow import MeshHollowTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()

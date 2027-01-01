@@ -1,0 +1,12 @@
+capability: image.layers.export
+version: 1.0.0
+summary: Save every layer of a Photoshop PSD file as its own transparent PNG, named after the layer and sorted into folders like its groups.
+inputs:
+  layered: { type: LayeredImage, primary: true, description: "a layered PSD; bring an Illustrator file to PSD first" }
+outputs:
+  archive: { type: Archive, primary: true, description: "one PNG per layer, and layers.json with each layer's place, size, opacity and blend mode, from the top of the stack down" }
+settings:
+  groups: { type: string, enum: [separate, merged], default: separate, description: "separate saves every layer, in folders named after its groups; merged turns each outermost group into one picture" }
+  size:   { type: string, enum: [layer, canvas], default: layer, description: "layer trims each picture to what is on it; canvas keeps the size of the whole design, so that the pictures stack in place" }
+  hidden: { type: boolean, default: false, description: "also save layers and groups that are switched off" }
+deterministic: true

@@ -8,8 +8,11 @@ exactly what to touch, and what to leave alone.
 
 ## Pull request guidelines
 
-On a busy day, **5–10 focused PRs** is a guideline. There is no daily submission
-limit. We review each PR on its merits, including the eleventh and beyond.
+On a busy day, **5–10 focused PRs** is plenty. This is a guideline, not a limit, and it is
+the same for everyone. Start with the ones people need most.
+
+We merge each PR on its own. If we ever ship yours inside a combined commit, GitHub shows
+it as closed. We label it `batch-merged` and it earns the same points as a separate merge.
 
 Keep related work in one PR. Include a test or a reproducible example. For a
 recipe, explain what it produces and show how to check the output. Maintainers

@@ -24,6 +24,7 @@ selected_for:
 - audio.analyze.silence
 - audio.analyze.spectrogram
 - audio.analyze.waveform
+- audio.edit.bleep
 - audio.edit.concat
 - audio.edit.fade
 - audio.edit.pitch-shift
@@ -62,9 +63,11 @@ selected_for:
 - video.composite.stack
 - video.composite.text-overlay
 - video.effects.camera-move
+- video.effects.frame-screen
 - video.effects.fade
 - video.encode.change-frame-rate
 - video.encode.compress
+- video.encode.fit-size
 - video.encode.package-stream
 - video.format.convert
 - video.format.to-animation
@@ -73,6 +76,7 @@ selected_for:
 - video.frames.extract
 - video.frames.thumbnail
 - video.frames.to-sprite-sheet
+- video.generate.animatic
 - video.stabilize.deshake
 - video.subtitle.add-track
 - video.subtitle.burn-in
@@ -82,6 +86,7 @@ selected_for:
 - video.timeline.change-speed
 - video.timeline.loop
 - video.timeline.slideshow
+- video.generate.chart-race
 - video.timeline.speed-ramp
 - video.timeline.concat
 - video.timeline.cut-out

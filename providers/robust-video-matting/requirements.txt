@@ -1,3 +1,7 @@
 onnxruntime==1.32.0
 numpy==2.3.5
 imageio-ffmpeg==0.8.2
+opencv-python-headless==4.11.0.86
+uharfbuzz==0.57.0
+python-bidi==0.6.12
+av==16.1.0

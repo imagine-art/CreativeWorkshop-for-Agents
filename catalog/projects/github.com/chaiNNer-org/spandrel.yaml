@@ -18,7 +18,6 @@ activity:
   archived: false
 status: integrated
 selected_for:
-- image.enhance.low-light
 - image.enhance.upscale
 - image.restore.colorize
 - image.restore.compression-artifacts

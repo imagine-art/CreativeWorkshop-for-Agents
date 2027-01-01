@@ -1,6 +1,6 @@
 capability: video.timeline.export-edit
 version: 1.0.0
-summary: Turn a cut list and its original media into an editable timeline for a video editor.
+summary: Open a cut list and its original media as an editable timeline in a video editor, such as Premiere or DaVinci Resolve.
 inputs:
   cut_list:
     type: Data

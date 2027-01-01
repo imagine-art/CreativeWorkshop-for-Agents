@@ -1,0 +1,8 @@
+recipe: image.photo.paint-by-numbers
+version: 1.0.0
+summary: Turn a photo into a paint-by-numbers page as a PDF, ready to print.
+input: Image
+output: Document
+steps:
+  - convert.paint-by-numbers   # Image → Vector: outlines, numbers and the colour key
+  - vector.convert.pdf         # Vector → Document: one page in the same size

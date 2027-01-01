@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageCms, ImageOps
 from scipy import ndimage
 
+import depth
 import films
 import inks
 
@@ -40,8 +41,7 @@ def _load(path):
         if im.mode.startswith("I;16"):
             im = Image.fromarray((np.asarray(im) >> 8).astype(np.uint8), "L")
         elif im.mode in ("I", "F"):
-            values = np.asarray(im, dtype=np.float64)
-            im = Image.fromarray((values / (257 if values.max() > 255 else 1)).clip(0, 255).astype(np.uint8), "L")
+            im = Image.fromarray(np.rint(depth.unit(np.asarray(im)) * 255).astype(np.uint8), "L")
         alpha = im.convert("RGBA").getchannel("A") if im.has_transparency_data else Image.new("L", im.size, 255)
         if profile and im.mode in ("RGB", "RGBA", "CMYK", "L"):
             try:

@@ -1,0 +1,58 @@
+capability: video.timeline.multicam
+version: 1.0.0
+summary: Edit several cameras of the same take into one video (multicam), lined up by their sound.
+inputs:
+  cameras:
+    type: Archive
+    primary: true
+    description: ZIP with at least two camera angles from one take. An optional cameras.json groups clips, orders angles, assigns speaker audio, and sets sound delay adjustments.
+  audio:
+    type: Audio
+    optional: true
+    description: Separate recording of the same take. It can supply the main sound, speaker channels, or both.
+  edit:
+    type: Data
+    optional: true
+    description: JSON with cut times or named angles. A cut list returned in cut layout can be used again with the default settings.
+outputs:
+  video:
+    type: Video
+    primary: true
+    description: Constant-frame-rate MP4 fitted to the first angle's display shape, up to 1080p, with continuous main sound.
+  cut_list:
+    type: Data
+    description: Editable JSON with cuts, source times, clock corrections and uncertainty, speaker separation, coverage, trims, and largest picture timing error.
+settings:
+  main_sound:
+    type: string
+    default: auto
+    description: Choose auto, external, or an exact angle ID of 1 to 240 characters. Auto uses the external recording if supplied, otherwise the first angle with continuous sound in the output range.
+  switch:
+    type: string
+    enum: [auto, speaker, fixed-times, list]
+    default: auto
+    description: Auto uses named cuts or cut times when supplied. Otherwise it follows clearly separated speakers or cycles angles. Speaker requires separated tracks. Fixed-times cycles angles, and list uses named cuts. Side-by-side requires auto and no edit file.
+  minimum_shot:
+    type: number
+    minimum: 0.5
+    maximum: 30
+    default: 3
+    description: Minimum planned shot length in seconds for automatic cuts. Supplied cuts keep their requested times.
+  reaction_shots:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0
+    description: Fraction of eligible reaction opportunities to use when following speakers. Zero turns reaction cuts off.
+  layout:
+    type: string
+    enum: [cut, side-by-side]
+    default: cut
+    description: Show one angle at a time, or keep the first two angles on fixed sides. If both sides lose coverage, show an available angle full frame and report the fallback.
+  fps:
+    type: number
+    minimum: 0
+    maximum: 120
+    default: 0
+    description: Output frames per second. Zero keeps the first angle's nominal rate. Positive rates must be at least 1. Common fractional rates are kept exact.
+deterministic: true

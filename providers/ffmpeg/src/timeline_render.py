@@ -208,16 +208,10 @@ def render_edit(video_path, settings, out_dir, timeline=None, audio=None, **_ext
         if not isinstance(raw_a, dict):
             raise ValueError(f"audio_track #{idx} must be a JSON object")
         declared = str(raw_a.get("input", "")).strip()
-        if declared:
-            if declared != "audio" or not audio or not os.path.isfile(audio):
-                raise ValueError(f"audio_track #{idx} needs the declared audio input")
-            ap = audio
-        else:
-            ap = str(raw_a.get("path", "")).strip()
-            if not ap or not os.path.isfile(ap):
-                raise ValueError(f"audio_track #{idx} file not found: {ap!r}")
+        if "path" in raw_a or declared != "audio" or not audio or not os.path.isfile(audio):
+            raise ValueError(f'audio_track #{idx} needs the declared audio input. Remove "path", set "input": "audio" and supply the audio file.')
         audio_tracks.append({
-            "path": ap,
+            "path": audio,
             "start": max(0.0, float(raw_a.get("start", 0.0))),
             "volume": max(0.0, min(4.0, float(raw_a.get("volume", 0.5)))),
             "fade_in": max(0.0, float(raw_a.get("fade_in", 0.0))),

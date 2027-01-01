@@ -17,6 +17,7 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- video.effects.text-behind-subject
 - video.segment.remove-background
 notes: 'video: Best known video matting model; GPL-3.0 and inactive since 2024.'
 risks: GPL, unmaintained
