@@ -258,6 +258,19 @@ def add_motion_blur(path, settings, out_dir):
         raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
 
 
+def film_look(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import film_stock
+    import surface
+    try:
+        return {"video": film_stock.shoot(path, settings, out_dir)}
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except film_stock.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), "export the video as standard range (SDR, BT.709) first") from exc
+
+
 def lens_look(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -429,6 +442,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),
+            "video.color.film-stock": ("video", film_look),
             "video.composite.replace-surface": ("video", replace_surface),
             "video.effects.motion-blur": ("video", add_motion_blur),
             "video.composite.twin-takes": ("video", twin_takes),

@@ -1,0 +1,17 @@
+capability: video.color.film-stock
+version: 1.0.0
+summary: Make a digital video look like film, with film colours, moving grain, a red glow around bright lights, a slightly unsteady picture and dust.
+inputs:
+  video: { type: Video, primary: true, description: "a standard-range video; HDR is refused" }
+outputs:
+  video: { type: Video, primary: true, description: "the same length, size, frame rate and sound, as MP4" }
+settings:
+  stock:         { type: string, enum: [warm-daylight, cool-night, faded-print, vivid-slide, black-and-white], default: warm-daylight, description: "the colours and contrast of the film" }
+  strength:      { type: number, minimum: 0, maximum: 1, default: 1, description: "how much of the film's colour and contrast to use; 0 keeps the original colours" }
+  grain:         { type: number, minimum: 0, maximum: 2, default: 0.4, description: "amount of grain; 0 is none" }
+  grain_size:    { type: number, minimum: 0.5, maximum: 4, default: 1, description: "size of the grain; 2 and more looks like small-format home movies" }
+  glow:          { type: number, minimum: 0, maximum: 2, default: 0.5, description: "red glow around bright lights; 0 is none" }
+  gate_movement: { type: number, minimum: 0, maximum: 3, default: 0.3, description: "how much the picture wanders, as in an old projector; 0 holds it still" }
+  dust:          { type: number, minimum: 0, maximum: 5, default: 0, description: "specks and hairs that flash up for one frame; 1 is one or two per frame" }
+  seed:          { type: integer, minimum: 0, maximum: 2147483647, default: 1, description: "another number gives other grain and dust; the same number repeats them" }
+deterministic: true
