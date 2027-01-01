@@ -1,0 +1,14 @@
+capability: video.analyze.temporal-glitches
+version: 1.0.0
+summary: Find glitches in a generated or edited video where something pops in, vanishes, flashes, jumps or changes shape from one frame to the next, with the time and place of each.
+inputs:
+  video: { type: Video, primary: true, description: "a clip of 2 frames to 10 minutes" }
+outputs:
+  report:   { type: Data, primary: true, description: "JSON with findings, worst first. Each has its kind, severity from 1 to 100, time in seconds, frame counted from 0, and box [x, y, width, height] in picture fractions. until is when it goes away again, or null if it stays. Cuts are listed apart" }
+  overview: { type: Image, description: "PNG of the 12 worst findings, each with its place marked and seen before, during and after" }
+settings:
+  sensitivity:  { type: number, minimum: 0, maximum: 1, default: 0.5, description: "higher finds fainter changes and makes more mistakes, most of all with fast movement" }
+  minimum_area: { type: number, minimum: 0.0005, maximum: 0.5, default: 0.003, description: "smallest change to report, as a share of the picture; 0.003 is a square 7% as high as a 16:9 picture" }
+  ignore_cuts:  { type: boolean, default: true, description: "true lists cuts between shots only under cuts; false also reports them as findings, for a clip that should be one shot" }
+  max_results:  { type: integer, minimum: 1, maximum: 100, default: 20, description: "how many findings to list; found still counts all of them" }
+deterministic: true
