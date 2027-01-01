@@ -801,6 +801,27 @@ def _keep_attachments(path, sources):
             pdf.save(path)
 
 
+def _keep_merged_labels(path, sources, divider):
+    """pdfcpu keeps the page numbering of the first PDF and runs it on over the others. Number every page as its own
+    PDF did. The pages of a PDF without a numbering count from 1, and a divider page has no number."""
+    numbering = []
+    for source in sources:
+        with pikepdf.open(source) as pdf:
+            numbering.append((_page_labels(pdf), len(pdf.pages)))
+    if not any(labels for labels, _ in numbering):
+        return
+    merged = []
+    for labels, count in numbering:
+        if merged and divider:
+            merged.append((("", b""), 1))
+        merged.extend(labels or [(("/D", b""), number) for number in range(1, count + 1)])
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        if len(merged) != len(pdf.pages):
+            raise ValueError("the merged document does not have the pages of its input files")
+        _number_pages(pdf, merged)
+        pdf.save(path)
+
+
 def pdf_merge(inp, s, out_dir):
     extras = _split_paths(str(s.get("extra_pdfs") or ""))
     sources = [inp] + extras
@@ -818,6 +839,7 @@ def pdf_merge(inp, s, out_dir):
     args += ["--", out] + sources
     _run(args, out_dir)
     _keep_attachments(out, sources)
+    _keep_merged_labels(out, sources, bool(s.get("divider", False)))
     titles = None
     if s.get("bookmarks", True):
         titles = s.get("_bookmark_titles") or [os.path.splitext(os.path.basename(p))[0] for p in sources]
