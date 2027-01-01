@@ -216,6 +216,41 @@ def _site_packages(env):
     return matches[0] if matches else None
 
 
+def _still_works(env):
+    """False when a built environment points at things that are gone, as after the folder is moved
+    or the Python it was made from is removed. It is then built again."""
+    if not os.path.isfile(_python(env)):              # deleted, or a link to a base Python that is gone
+        return False
+    config = os.path.join(env, "pyvenv.cfg")
+    if os.path.isfile(config):                        # on Windows python.exe stays, but cannot start
+        with open(config, encoding="utf-8") as f:
+            settings = dict(line.split("=", 1) for line in f if "=" in line)
+        home = next((value.strip() for key, value in settings.items() if key.strip() == "home"), "")
+        if not os.path.isdir(home):
+            return False
+    site_dir = _site_packages(env)
+    pth = os.path.join(site_dir, "_cw_source.pth") if site_dir else ""
+    if not os.path.isfile(pth):
+        return True
+    with open(pth, encoding="utf-8") as f:            # fetched source code is found by its full path
+        return all(os.path.isdir(line.strip()) for line in f if line.strip())
+
+
+def _same_place(env):
+    """Installed scripts name their Python by full path, so a moved environment must be built again."""
+    record = os.path.join(env, ".cw-location")
+    if not os.path.isfile(record):                    # built before places were recorded
+        _record_place(env)
+        return True
+    with open(record, encoding="utf-8") as f:
+        return f.read() == os.path.realpath(env)
+
+
+def _record_place(env):
+    with open(os.path.join(env, ".cw-location"), "w", encoding="utf-8") as f:
+        f.write(os.path.realpath(env))
+
+
 def _write_source_pth(env, source_dir, subdirs):
     site_dir = _site_packages(env)
     if not site_dir:
@@ -278,7 +313,7 @@ class VenvRuntime:
             if not os.path.exists(stamp_file):
                 return False
             with open(stamp_file, encoding="utf-8") as f:
-                return f.read() == stamp
+                return f.read() == stamp and _still_works(env) and _same_place(env)
 
         if ready():
             return env
@@ -307,6 +342,7 @@ class VenvRuntime:
             for spec in files:
                 self._install_file(spec, os.path.join(env, "files"))
 
+            _record_place(env)
             with open(stamp_file, "w", encoding="utf-8") as f:
                 f.write(stamp)
         return env

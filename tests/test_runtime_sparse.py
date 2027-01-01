@@ -275,7 +275,9 @@ class SparseSourceTests(unittest.TestCase):
 
         def slow_run(command):
             builds.append(command)
-            os.makedirs(os.path.join(rt.envs, "shared"), exist_ok=True)
+            python = self.mod._python(os.path.join(rt.envs, "shared"))
+            os.makedirs(os.path.dirname(python), exist_ok=True)     # a built environment has a python
+            open(python, "a").close()
             time.sleep(0.2)
 
         with mock.patch.object(self.mod, "_run", side_effect=slow_run):
