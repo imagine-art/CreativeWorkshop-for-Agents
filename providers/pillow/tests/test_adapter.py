@@ -3215,5 +3215,19 @@ from test_dither import DitherTests  # noqa: E402, F401
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_duotone import DuotoneTests  # noqa: E402,F401
 
+
+class LargePhotoTests(unittest.TestCase):
+    def test_a_200_megapixel_phone_photo_is_not_taken_for_a_bomb(self):
+        # 16320 x 12240 is what 200 MP phone cameras save; Pillow alone refuses it as a possible decompression bomb
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "phone.png")
+            Image.new("1", (16320, 12240)).save(path)
+            src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+            script = ("import sys; sys.path.insert(0, sys.argv[1]); import adapter; from PIL import Image; "
+                      "print(*Image.open(sys.argv[2]).size)")
+            done = subprocess.run([sys.executable, "-I", "-c", script, src, path], capture_output=True, text=True)
+            self.assertEqual(done.stdout.split(), ["16320", "12240"], done.stderr[-2000:])
+
+
 if __name__ == "__main__":
     unittest.main()
