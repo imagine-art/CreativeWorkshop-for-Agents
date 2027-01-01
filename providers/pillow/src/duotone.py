@@ -61,7 +61,7 @@ def _build_lut(shadow, midtone, highlight, mid_pos, contrast):
     return lut_r, lut_g, lut_b
 
 
-def apply_duotone(image, settings):
+def apply_duotone(image, settings, in_image_colors):
     preset = str(settings.get("preset", "cyber-cobalt")).strip().lower()
     if preset != "custom":
         if preset not in PRESETS:
@@ -92,7 +92,7 @@ def apply_duotone(image, settings):
     lum = Image.merge("RGB", (r_ch, g_ch, b_ch)).convert("L")
 
     lut_r, lut_g, lut_b = _build_lut(shadow, midtone, highlight, mid_pos, contrast)
-    out_rgb = Image.merge("RGB", (lum.point(lut_r), lum.point(lut_g), lum.point(lut_b)))
+    out_rgb = in_image_colors(Image.merge("RGB", (lum.point(lut_r), lum.point(lut_g), lum.point(lut_b))))
 
     if strength < 1.0:
         out_rgb = Image.blend(src_rgb, out_rgb, strength)

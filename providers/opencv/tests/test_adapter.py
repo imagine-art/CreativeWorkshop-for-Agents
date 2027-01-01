@@ -1933,11 +1933,17 @@ class LiftSignature(unittest.TestCase):
                 self.assertBox(self.lift(self.save(f"table-{name}.jpg", table))["props"]["box"], left, top)
 
     def test_one_clean_colour_or_the_whole_photo(self):
+        import photos
         for asked, wanted in (("black", (0, 0, 0)), ("blue", (0x93, 0x3a, 0x1f)), ("#C81E1E", (0x1e, 0x1e, 0xc8))):
             with self.subTest(color=asked):
                 pixels = self.lift(self.photo, color=asked)["pixels"]
                 painted = pixels[pixels[..., 3] > 0][:, :3]
                 self.assertTrue((painted == wanted).all())
+        icc, tagged = b"\0" * 16 + b"RGB " + b"\0" * 108, os.path.join(self.dir, "tagged.png")
+        photos.write(tagged, cv2.imread(self.photo), icc)
+        for asked, wanted in (("keep", icc), ("#1e8c3c", None)):      # a chosen colour is sRGB, whatever the photo is
+            with self.subTest(color=asked), open(self.lift(tagged, color=asked)["path"], "rb") as f:
+                self.assertEqual(photos.profile(f.read()), wanted)
         whole = self.lift(self.photo, crop=False, margin=0)
         self.assertEqual(whole["props"]["box"], [0, 0, 900, 600])
         self.assertEqual(whole["pixels"].shape, (600, 900, 4))

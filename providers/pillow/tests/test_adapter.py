@@ -186,6 +186,62 @@ class Adapter(unittest.TestCase):
         out = self.invoke("image.composite.grid@1", {"extra_images": other}, path)["result"]["outputs"]["image"]
         self.assertNotIn("icc_profile", _open_copy(out["path"]).info)
 
+    def test_chosen_colours_look_the_same_whatever_profile_the_picture_has(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        turned = srgb.replace(b"rXYZ", b"????", 1).replace(b"gXYZ", b"rXYZ", 1).replace(b"????", b"gXYZ", 1)     # its red is our green
+        damaged = srgb[:40] + b"\0" * 60
+        grays = Image.linear_gradient("L").resize((160, 90)).convert("RGB")         # grays look the same with each of them
+        for top, gray in ((0, "black"), (35, "#7f7f7f"), (70, "white")):
+            grays.paste(gray, (0, top, 160, top + 20))
+        paths = {}
+        for name, profile in (("plain", None), ("srgb", srgb), ("turned", turned), ("damaged", damaged)):
+            paths[name] = os.path.join(self.dir, name + ".png")
+            grays.save(paths[name], **({"icc_profile": profile} if profile else {}))
+
+        def shown(path):
+            image = _open_copy(path)
+            look = image.convert("RGB")
+            if image.info.get("icc_profile", damaged) != damaged:
+                look = ImageCms.profileToProfile(look, io.BytesIO(image.info["icc_profile"]), ImageCms.createProfile("sRGB"))
+            look.putalpha(image.convert("RGBA").getchannel("A"))
+            return look
+
+        green, brown = (30, 140, 60, 255), (90, 50, 20, 255)
+        for capability, settings, colors in (
+            ("image.geometry.pad", {"color": "#1e8c3c"}, [green]),
+            ("image.composite.border", {"color": "#1e8c3c80", "radius": 8}, [(30, 140, 60, 128)]),
+            ("image.composite.grid", {"background": "#1e8c3c"}, [green]),
+            ("image.composite.text", {"text": "MM", "size": 60, "color": "#1e8c3c", "stroke_color": "#5a3214", "stroke_width": 6}, [green, brown]),
+            ("image.composite.watermark", {"text": "MM", "size": 60, "color": "#1e8c3c", "opacity": 1}, [green]),
+            ("image.adjust.tint", {"preset": "custom", "black": "#5a3214", "mid": "#c81e28", "white": "#1e8c3c"}, [green, brown]),
+            ("image.adjust.duotone", {"preset": "custom", "shadow_color": "#5a3214", "midtone_color": "#c81e28",
+                                      "highlight_color": "#1e8c3c"}, [green, brown]),
+            ("image.adjust.duotone", {"preset": "cyber-cobalt", "strength": 0.5}, []),
+            ("image.filter.dither", {"palette": "custom", "colors": "#1e8c3c,#5a3214"}, [green, brown]),
+            ("image.filter.bloom", {"tint": "#1e8c3c", "threshold": 0.2}, []),
+        ):
+            replies = self.call(*({"method": "invoke", "params": {
+                "capability": f"{capability}@1", "settings": settings, "inputs": {"image": {"path": path}},
+                "output_dir": tempfile.mkdtemp(dir=self.dir)}} for path in paths.values()))
+            looks = {name: shown(reply["result"]["outputs"]["image"]["path"]) for name, reply in zip(paths, replies)}
+            for color in colors:
+                self.assertIn(color, [color for _, color in looks["plain"].getcolors(1 << 24)], capability)
+            for name, look in looks.items():
+                with self.subTest(capability=capability, settings=settings, profile=name):
+                    apart = ImageChops.difference(look, looks["plain"]).getextrema()
+                    self.assertLessEqual(max(most for _, most in apart), 1)
+
+        # Some numbers stay as they are: a grid of mixed profiles keeps none, a dithered picture becomes sRGB, and a photo is not touched.
+        red = os.path.join(self.dir, "red.png")
+        Image.new("RGB", (40, 40), "red").save(red, icc_profile=turned)
+        for capability, path, settings, color in (
+            ("image.composite.grid@1", paths["turned"], {"extra_images": paths["plain"], "background": "#1e8c3c"}, green),
+            ("image.filter.dither@1", paths["turned"], {"palette": "gameboy"}, (15, 56, 15, 255)),
+            ("image.adjust.duotone@1", red, {"strength": 0}, (255, 0, 0, 255)),
+        ):
+            out = _open_copy(self.invoke(capability, settings, path)["result"]["outputs"]["image"]["path"])
+            self.assertIn(color, [color for _, color in out.convert("RGBA").getcolors(1 << 24)], capability)
+
     def test_grid_accepts_commas_in_file_names(self):
         paths = [self.png(name, Image.new("RGB", (40, 20), colour))
                  for name, colour in (("a, b.png", (0, 0, 255)), ("c,d,e.png", (0, 255, 0)))]

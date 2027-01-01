@@ -240,7 +240,7 @@ def lift(path, settings, out_dir):
     lifted = np.dstack([np.rint(tint).astype(np.uint8), np.rint(alpha * 255).astype(np.uint8)])
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, "signature.png")
-    photos.write(out, lifted, icc)
+    photos.write(out, lifted, icc if paint is None else None)       # a chosen colour is sRGB, whatever the photo is
     blue, green, red = (int(round(float(c))) for c in np.clip(overall, 0, 255))
     return {"path": out, "format": "png", "props": {
         "format": "png", "width": int(lifted.shape[1]), "height": int(lifted.shape[0]),

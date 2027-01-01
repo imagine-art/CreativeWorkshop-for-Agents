@@ -301,7 +301,7 @@ def pad(image, s):
         target_h = max(h, target_h or h)
     else:
         target_w, target_h = w + padding * 2, h + padding * 2
-    rgba_color = _parse_color(s.get("color", "#ffffff"))
+    rgba_color = _color_on(image, _parse_color(s.get("color", "#ffffff")))
     return _on_canvas(image, (target_w, target_h), rgba_color)
 
 
@@ -482,9 +482,14 @@ def tint(image, s):
 
     def _op(rgb):
         gray = ImageOps.grayscale(rgb)
-        return ImageOps.colorize(gray, black=black, white=white, mid=mid)
+        toned = ImageOps.colorize(gray, black=black, white=white, mid=mid)
+        return _toned_on(image, toned)
 
     return _on_rgb(image, _op)
+
+
+def duotone(image, s):
+    return duotone_mod.apply_duotone(image, s, lambda toned: _toned_on(image, toned))
 
 
 def white_balance(image, s):
@@ -767,7 +772,7 @@ def tilt_shift(image, s):
 _SRGB_TO_LINEAR_LUT = [(v / 255.0) ** 2.2 for v in range(256)]
 
 
-def _parse_bloom_tint(raw):
+def _parse_bloom_tint(raw, image):
     text = str(raw or "").strip()
     if not text:
         return None
@@ -777,6 +782,7 @@ def _parse_bloom_tint(raw):
         rgb = ImageColor.getrgb(text)
     except ValueError as exc:
         raise ValueError(f"tint must be a valid colour (e.g. #ffaa66), got {text!r}") from exc
+    rgb = _color_on(image, rgb)
     return ((rgb[0] / 255.0) ** 2.2, (rgb[1] / 255.0) ** 2.2, (rgb[2] / 255.0) ** 2.2)
 
 
@@ -856,7 +862,7 @@ def bloom(image, s):
     radius = float(s.get("radius", 18.0))
     intensity = float(s.get("intensity", 0.8))
     halation = float(s.get("halation", 0.0))
-    tint_rgb = _parse_bloom_tint(s.get("tint", ""))
+    tint_rgb = _parse_bloom_tint(s.get("tint", ""), image)
 
     if not (0.0 <= threshold <= 1.0):
         raise ValueError("threshold must be between 0 and 1")
@@ -1219,7 +1225,7 @@ def _round_corners(image, radius):
 def border(image, s):
     bw = int(s.get("width", 16))
     radius = int(s.get("radius", 0))
-    rgba_color = _parse_color(s.get("color", "#ffffff"))
+    rgba_color = _color_on(image, _parse_color(s.get("color", "#ffffff")))
     src = image
     if radius > 0:
         src = _round_corners(src, radius)
@@ -1295,9 +1301,9 @@ def _text_room(side, margin):
 def composite_text(image, s):
     text = _plain_text(str(s.get("text", "Sample text")))
     size = int(s.get("size", 32))
-    fill = _parse_color(s.get("color", "#ffffff"))
+    fill = _color_on(image, _parse_color(s.get("color", "#ffffff")))
     stroke_w = int(s.get("stroke_width", 2))
-    stroke_fill = _parse_color(s.get("stroke_color", "#000000"))
+    stroke_fill = _color_on(image, _parse_color(s.get("stroke_color", "#000000")))
     margin = int(s.get("margin", 20))
     gx, gy = GRAVITY[s.get("position", "bottom")]
 
@@ -1317,7 +1323,7 @@ def watermark(image, s):
     text = _plain_text(str(s.get("text", "WATERMARK")))
     opacity = float(s.get("opacity", 0.35))
     size = int(s.get("size", 28))
-    r, g, b, _ = _parse_color(s.get("color", "#ffffff"))
+    r, g, b, _ = _color_on(image, _parse_color(s.get("color", "#ffffff")))
     fill = (r, g, b, max(1, min(255, round(opacity * 255))))
     placement = s.get("placement", "bottom-right")
 
@@ -1498,8 +1504,10 @@ def composite_grid(image, s):
     canvas_w = cols * tile_w + max(0, cols - 1) * gap
     canvas_h = rows * tile_h + max(0, rows - 1) * gap
     use_alpha = bg[3] < 255 or any(_has_alpha(im) for im in sources)
-    canvas = Image.new("RGBA" if use_alpha else "RGB", (canvas_w, canvas_h), bg if use_alpha else bg[:3])
     profiles = {_rgb_profile(im) for im in sources}
+    if len(profiles) == 1:      # the grid keeps this one
+        bg = _color_on(image, bg)
+    canvas = Image.new("RGBA" if use_alpha else "RGB", (canvas_w, canvas_h), bg if use_alpha else bg[:3])
     if len(profiles) == 1 and None not in profiles:
         canvas.info["icc_profile"] = profiles.pop()
     total = cols * rows
@@ -1659,6 +1667,17 @@ def _in_colors_of(layer, base):
         return rgba         # a damaged profile says nothing about the colours
     colors.putalpha(rgba.getchannel("A"))
     return colors
+
+
+def _color_on(image, color):
+    """The numbers that show a chosen colour, which is meant as sRGB, on a picture whose profile the result keeps."""
+    return _in_colors_of(Image.new("RGBA", (1, 1), color), image).getpixel((0, 0))
+
+
+def _toned_on(image, toned):
+    """The same for a picture made of chosen colours. Pillow gave it the profile of the original, which does not fit them."""
+    toned.info.pop("icc_profile", None)
+    return _in_colors_of(toned, image).convert("RGB")
 
 
 def composite_overlay(image, s):
@@ -2198,7 +2217,7 @@ IMAGE_TO_IMAGE = {
     "image.adjust.levels": levels,
     "image.adjust.threshold": threshold,
     "image.adjust.tint": tint,
-    "image.adjust.duotone": duotone_mod.apply_duotone,
+    "image.adjust.duotone": duotone,
     "image.adjust.white-balance": white_balance,
     "image.filter.bloom": bloom,
     "image.filter.blur": blur,
@@ -2345,6 +2364,13 @@ def invoke(params):
             # has to read the inks through the profile too, or the same file gets other colours as a JPEG.
             or capability == "image.format.convert" and settings["format"] != "tiff")):
         image = _to_rgb(image)
+
+    if capability == "image.filter.dither" and _rgb_profile(image):
+        # Only palette colours come out, and e-ink screens look for their exact numbers. So the picture becomes sRGB instead.
+        try:
+            image = convert_profile(image, {})
+        except (ImageCms.PyCMSError, OSError):
+            pass                # a damaged profile says nothing about the colours
 
     if capability in IMAGE_TO_IMAGE:
         result = IMAGE_TO_IMAGE[capability](image, settings)
