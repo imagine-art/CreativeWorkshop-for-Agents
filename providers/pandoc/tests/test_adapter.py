@@ -658,6 +658,74 @@ class TrackedChangesTests(AdapterCase):
                 self.assertEqual((data["counts"]["paragraph_breaks"], [c["kind"] for c in data["changes"]]), (breaks, kinds))
                 self.assertIn("also has changed text is not counted", data["about"]["paragraph_breaks"])
 
+    def structure(self, *body, **parts):
+        """What is counted and not listed, without the zeros."""
+        names = ("formatting", "paragraph_breaks", "table_rows", "table_cells", "objects")
+        counts = self.changes(self.word(*body, paragraph(run("end")), **parts))["counts"]
+        return {name: counts[name] for name in names if counts[name]}
+
+    def test_counts_empty_paragraphs_that_were_added_or_removed(self):
+        for tag in ("ins", "del", "moveFrom", "moveTo"):
+            empty = f"<w:p><w:pPr><w:rPr><w:{tag} {CLIENT}/></w:rPr></w:pPr></w:p>"
+            with self.subTest(tag=tag):
+                self.assertEqual(self.structure(empty), {"paragraph_breaks": 1})
+                self.assertIn("1 place where a paragraph was only split, joined or left empty", self.warnings)
+        self.assertEqual(self.structure(empty, empty), {"paragraph_breaks": 2})
+        self.assertEqual(self.structure(footnotes=f'<w:footnote w:id="7">{empty}</w:footnote>', header1=empty), {"paragraph_breaks": 2})
+        self.assertEqual(self.structure(paragraph(text_box(empty))), {"paragraph_breaks": 1})
+
+    def test_counts_table_rows_and_cells_that_were_added_or_removed(self):
+        def table(text, row="", cell=""):
+            return f"<w:tbl><w:tr><w:trPr>{row}</w:trPr><w:tc><w:tcPr>{cell}</w:tcPr>{text}</w:tc></w:tr></w:tbl>"
+
+        same = paragraph(run("same"))
+        for tag in ("ins", "del"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.structure(table(same, row=f"<w:{tag} {CLIENT}/>")), {"table_rows": 1})
+                self.assertIn("1 table row was added or removed", self.warnings)
+                self.assertIn("1 table row was added or removed", self.report)
+        for tag in ("cellIns", "cellDel", "cellMerge"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.structure(table(same, cell=f"<w:{tag} {CLIENT}/>")), {"table_cells": 1})
+                self.assertIn("1 table cell was added, removed or merged", self.warnings)
+        # an empty cell of a new row is part of the row, and its text is still listed
+        empty = f"<w:p><w:pPr><w:rPr><w:ins {CLIENT}/></w:rPr></w:pPr></w:p>"
+        new = table(empty + paragraph(added("new")), row=f"<w:ins {CLIENT}/>")
+        self.assertEqual(self.structure(new), {"table_rows": 1})
+        self.assertEqual(self.listed(self.word(new), "kind", "text"), [("insertion", "new")])
+
+    def test_counts_edits_that_have_no_text(self):
+        def edit(inside, tag="ins"):
+            return f"<w:{tag} {CLIENT}>{inside}</w:{tag}>"
+
+        for inside in ("<w:r><w:object/></w:r>", "<w:r><w:drawing/></w:r>", "<w:r><w:instrText> PAGE </w:instrText></w:r>"):
+            with self.subTest(inside=inside):
+                self.assertEqual(self.structure(paragraph(run("a"), edit(inside))), {"objects": 1})
+                self.assertIn("1 object, drawing or field was added or removed", self.warnings)
+        # a picture that can be read is listed, here one that Pandoc wrote itself
+        note = os.path.join(self.tmp, "picture.md")
+        with open(note, "w", encoding="utf-8") as f:
+            f.write("Before ![](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==) after\n")
+        made = self.call({"method": "invoke", "params": {"capability": "document.convert.markup@1", "settings": {"format": "docx"},
+                                                         "inputs": {"document": {"path": note}}, "output_dir": self.tmp}})[0]
+        made = made["result"]["outputs"]["document"]["path"]
+        path = os.path.join(self.tmp, "picture.docx")
+        with zipfile.ZipFile(made) as source, zipfile.ZipFile(path, "w") as package:
+            for info in source.infolist():
+                data = source.read(info).decode("latin-1")
+                if info.filename == "word/document.xml":
+                    data, found = re.subn(r"(<w:r>(?:(?!</w:r>).)*<w:drawing>.*?</w:r>)", lambda m: edit(m[1]), data, flags=re.DOTALL)
+                    self.assertEqual(found, 1)
+                package.writestr(info, data.encode("latin-1"))
+        data = self.changes(path)
+        self.assertEqual(([(e["kind"], e["text"]) for e in data["changes"]], data["counts"]["objects"]), ([("insertion", "[picture]")], 0))
+        numbered = f'<w:p><w:pPr><w:numPr><w:numId w:val="1"/><w:ins {CLIENT}/></w:numPr></w:pPr>{run("item")}</w:p>'
+        self.assertEqual(self.structure(numbered), {"formatting": 1})
+        # the text that a field shows is listed, and an edit with nothing in it is no change
+        field = edit("<w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:t>7</w:t></w:r>")
+        self.assertEqual((self.structure(paragraph(field)), self.warnings), ({}, ""))
+        self.assertEqual((self.structure(paragraph(edit(""), edit("<w:r/>"))), self.warnings), ({}, ""))
+
     def test_show_picks_changes_or_comments(self):
         path = self.word(paragraph(commented(3, added("new"))), comments=comment(3, "Why?"))
         self.assertEqual(self.listed(path, "kind"), [("comment",), ("insertion",)])

@@ -1,8 +1,9 @@
 """List the tracked changes and comments of a Word file.
 
 Pandoc reads the text, the edits and the comments. It leaves out page headers and footers, the paragraph a text box is
-attached to, how comments answer each other, and that a deletion and an insertion can be one move. Those are added here,
-and at the end every edited letter of the file is compared with what was read.
+attached to, how comments answer each other, and that a deletion and an insertion can be one move. Those are added here.
+Edits without text, such as an empty paragraph or a table row, are counted in the file itself. At the end every edited
+letter of the file is compared with what was read.
 """
 import html
 import json
@@ -22,6 +23,12 @@ FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallbac
 W14 = "{http://schemas.microsoft.com/office/word/2010/wordml}"
 W15 = "{http://schemas.microsoft.com/office/word/2012/wordml}"
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+EDITS = tuple(W + tag for tag in ("ins", "del", "moveFrom", "moveTo"))
+CELL_EDITS = tuple(W + tag for tag in ("cellIns", "cellDel", "cellMerge"))
+SHOWN = {W + tag for tag in ("tab", "br", "sym", "noBreakHyphen", "softHyphen")} | {M + "t"}      # Pandoc makes text of these
+DRAWN = {W + tag for tag in ("drawing", "pict", "object", "cr", "ptab")}
+WRITTEN = re.compile(r"word/(document|header|footer|footnotes|endnotes)\d*\.xml")
 EDITED = re.compile(rb"<w:(?:ins|del|moveFrom|moveTo)\s")
 FORMATTING = re.compile(rb"<w:(?:rPr|pPr|tblPr|tblPrEx|trPr|tcPr|tblGrid|sectPr)Change[\s>]")
 # Pandoc takes paragraphs in these styles out of the text, or keeps them without their edits.
@@ -155,7 +162,7 @@ class _Reader:
 
     def __init__(self):
         self.paragraphs, self.comments, self.open = [], {}, {}
-        self.heading, self.breaks = "", 0
+        self.heading, self.pictures = "", 0
 
     def blocks(self, node, where):
         if isinstance(node, list):
@@ -174,13 +181,12 @@ class _Reader:
                 self.blocks(content, where)
 
     def paragraph(self, inlines, where, heading=False):
-        paragraph = {"where": where, "heading": self.heading, "pieces": [], "break": False}
+        paragraph = {"where": where, "heading": self.heading, "pieces": []}
         self.paragraphs.append(paragraph)
         notes = []
         self.inlines(inlines, None, paragraph, notes)
         for comment in self.open.values():
             comment["on"] += "\n"
-        self.breaks += paragraph["break"] and not any(p["edit"] and p["text"] for p in paragraph["pieces"])
         if heading:
             self.heading = " ".join("".join(p["text"] for p in paragraph["pieces"]
                                             if not (p["edit"] and p["edit"]["kind"] in REMOVED)).split())
@@ -210,6 +216,7 @@ class _Reader:
             elif kind in ("Space", "SoftBreak", "LineBreak"):
                 self.text(" ", edit, paragraph)
             elif kind == "Image":
+                self.pictures += edit is not None
                 self.text("[picture]", edit, paragraph)
             elif kind == "Note":
                 notes.append(content)
@@ -233,8 +240,6 @@ class _Reader:
             return
         if label == "comment-end":
             self.open.pop(attributes.get("comment-id", ""), None)
-        elif label.startswith("paragraph-"):
-            paragraph["break"] = True
         elif label in ("insertion", "deletion"):
             author = attributes.get("author", "")
             kind = label
@@ -291,7 +296,7 @@ def _written(parts):
     """How often each letter occurs in the added and in the removed text of the file."""
     letters = {False: Counter(), True: Counter()}
     for name, data in parts.items():
-        if not re.fullmatch(r"word/(document|header|footer|footnotes|endnotes)\d*\.xml", name) or not EDITED.search(data):
+        if not WRITTEN.fullmatch(name) or not EDITED.search(data):
             continue
         waiting = [(_xml(data), None)]
         while waiting:
@@ -304,6 +309,56 @@ def _written(parts):
                 letters[removed].update("".join((node.text or "").split()))
             waiting.extend((child, removed) for child in node)
     return letters
+
+
+def _has(node, path, tags):
+    found = node.find(path)
+    return found is not None and any(child.tag in tags for child in found)
+
+
+def _without_text(parts, pictures):
+    """How many edits have no text to list: paragraphs that were split or are empty, table rows and cells, objects and fields.
+
+    Some drawings are pictures that were read and are listed. Any other drawing counts as an object.
+    """
+    counts = Counter()
+    for name, data in parts.items():
+        if not WRITTEN.fullmatch(name) or not re.search(rb"<w:(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge)\s", data):
+            continue
+        paragraphs = [{}]
+        waiting = [(_xml(data), paragraphs[0], False, False)]
+        while waiting:
+            node, paragraph, edited, new_row = waiting.pop()
+            if node.tag in (FALLBACK, W + "pPr", W + "rPr", W + "trPr", W + "tcPr"):
+                continue
+            if node.tag == W + "p":
+                # The cells of a row that was added are full of new paragraphs. They are part of the row.
+                paragraph = {"break": not new_row and _has(node, f"{W}pPr/{W}rPr", EDITS)}
+                paragraphs.append(paragraph)
+                counts["formatting"] += _has(node, f"{W}pPr/{W}numPr", EDITS)
+            elif node.tag == W + "tr" and _has(node, W + "trPr", EDITS):
+                new_row = True
+                counts["table_rows"] += 1
+            elif node.tag == W + "tc":
+                counts["table_cells"] += _has(node, W + "tcPr", CELL_EDITS)
+            elif node.tag in EDITS:
+                edited = True
+            elif edited and (node.tag in SHOWN or node.tag in (W + "t", W + "delText") and node.text):
+                paragraph["text"] = True
+            elif edited and node.tag in (W + "instrText", W + "delInstrText"):
+                paragraph["field"] = True
+            elif edited and node.tag in DRAWN:
+                if node.find(f".//{W}txbxContent") is None:
+                    paragraph["text"] = True
+                    counts["objects"] += 1
+                    continue
+            waiting.extend((child, paragraph, edited, new_row) for child in node)
+        for paragraph in paragraphs:
+            if not paragraph.get("text"):
+                counts["paragraph_breaks"] += paragraph.get("break", False)
+                counts["fields"] += paragraph.get("field", False)
+    counts["objects"] = max(0, counts["objects"] - pictures) + counts["fields"]
+    return counts
 
 
 def _clip(text, end):
@@ -421,10 +476,15 @@ def extract(pandoc, inp, settings, out_dir, folder):
     lost = sum(n for letters in lost.values() for n in letters.values() if n > 0)
     if lost:
         notes.append(f"{lost} {'letter' if lost == 1 else 'letters'} of changed text could not be read, so check the document in Word")
-    if reader.breaks:
-        notes.append(f"{reader.breaks} {'place where' if reader.breaks == 1 else 'places where'} a paragraph was only split, "
-                     "joined or left empty, counted but not listed")
-    formatting = sum(len(FORMATTING.findall(data)) for name, data in parts.items() if name.startswith("word/"))
+    loose = _without_text(parts, reader.pictures)
+    for name, one, many in (
+            ("paragraph_breaks", "place where a paragraph was only split, joined or left empty", "places where a paragraph was only split, joined or left empty"),
+            ("table_rows", "table row was added or removed", "table rows were added or removed"),
+            ("table_cells", "table cell was added, removed or merged", "table cells were added, removed or merged"),
+            ("objects", "object, drawing or field was added or removed", "objects, drawings or fields were added or removed")):
+        if loose[name]:
+            notes.append(f"{loose[name]} {one if loose[name] == 1 else many}, counted but not listed")
+    formatting = loose["formatting"] + sum(len(FORMATTING.findall(data)) for name, data in parts.items() if name.startswith("word/"))
     if formatting:
         notes.append("changes to the look of the text, such as bold or spacing, are counted but not listed")
 
@@ -432,9 +492,12 @@ def extract(pandoc, inp, settings, out_dir, folder):
     entries = [e for e in entries if show == "all" or (e["kind"] == "comment") == (show == "comments")]
     counts = {name: sum(e["kind"] == kind for e in entries) for name, kind in (
         ("insertions", "insertion"), ("deletions", "deletion"), ("moves", "moved-to"), ("comments", "comment"))}
-    data = {"counts": {**counts, "formatting": formatting, "paragraph_breaks": reader.breaks, "unread_letters": lost},
+    data = {"counts": {**counts, "formatting": formatting, **{name: loose[name] for name in ("paragraph_breaks", "table_rows", "table_cells", "objects")},
+                       "unread_letters": lost},
             "about": {"paragraph_breaks": "places where a paragraph was only split, joined or left empty. One that also has "
-                                          "changed text is not counted here, because that text is a change of its own"},
+                                          "changed text is not counted here, because that text is a change of its own",
+                      "table_rows": "rows that were added or removed. Their text is only listed where it is marked as changed too, "
+                                    "and their empty paragraphs are not counted in paragraph_breaks"},
             "authors": sorted({e["author"] for e in entries if e["author"]}), "changes": entries}
     changes, report = os.path.join(out_dir, "changes.json"), os.path.join(out_dir, "report.html")
     with open(changes, "w", encoding="utf-8", newline="\n") as f:

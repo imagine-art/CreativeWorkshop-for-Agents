@@ -47,10 +47,12 @@ To see only one kind, add `--show changes` or `--show comments`.
 - **Only tracked edits can be found.** If someone switched off Track Changes in Word,
   their edits are not marked. To compare two versions, save both as PDF and use
   `document.compare.text`.
-- **Changes to the look are only counted**, such as bold text or spacing. So are
-  places where a paragraph was only split or joined. A warning tells you when there
-  are any. In the JSON, `paragraph_breaks` leaves out a paragraph that also has
-  changed text, because that text is a change of its own.
+- **Changes without text are only counted.** These are changes to the look, such as bold
+  text or spacing, paragraphs that were only split, joined or left empty, table rows and
+  cells that were added or removed, and objects, drawings and fields. A warning tells
+  you when there are any, so you know to look in Word. In the JSON, `paragraph_breaks`
+  leaves out a paragraph that also has changed text, because that text is a change of
+  its own.
 - **Nothing is left out in silence.** If some changed text cannot be read, a warning
   says how much, so you know to check the document in Word.
 - Word saves the time of an edit without a time zone, even though it ends in `Z`.
