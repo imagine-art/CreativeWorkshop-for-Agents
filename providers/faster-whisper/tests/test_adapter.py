@@ -11,6 +11,7 @@ import tempfile
 import types
 import unittest
 import wave
+from fractions import Fraction
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(ROOT, "providers", "faster-whisper", "src", "adapter.py")
@@ -236,6 +237,164 @@ class NoSound(unittest.TestCase):
                 with self.assertRaises(adapter.ProviderError) as caught:
                     adapter.invoke({"capability": capability, "inputs": {"audio": {"path": path}}, "output_dir": folder})
                 self.assertEqual(caught.exception.code, "input.no-sound")
+
+
+def encode(path, sound, rate=48000, codec=None, late=0, cut=None, gap=0, picture=True):
+    """A file with this sound (one column for each channel) from `late` seconds on, and nothing for `gap` seconds at `cut`."""
+    import av
+    kind = path.rsplit(".", 1)[1]
+    video, audio = {"webm": ("libvpx", "libopus"), "ogg": (None, "libvorbis"), "mp3": (None, "libmp3lame"),
+                    "flac": (None, "flac"), "wav": (None, "pcm_s16le")}.get(kind, ("mpeg4", "aac"))
+    sound = np.repeat(sound.reshape(len(sound), -1), rate // 16000, axis=0)
+    with av.open(path, "w") as out:
+        if video and picture:
+            pictures = out.add_stream(video, rate=1)
+            pictures.width, pictures.height, pictures.pix_fmt = 64, 64, "yuv420p"
+        stream = out.add_stream(codec or audio, rate=rate, layout="mono" if sound.shape[1] == 1 else "stereo")
+        if video and picture:
+            for _ in range(int(late + len(sound) / rate + gap) + 1):
+                out.mux(pictures.encode(av.VideoFrame.from_ndarray(np.zeros((64, 64, 3), dtype=np.uint8), format="rgb24")))
+            out.mux(pictures.encode())
+        frame = av.AudioFrame.from_ndarray((np.clip(sound, -1, 1) * 32767).astype(np.int16).reshape(1, -1), format="s16",
+                                           layout=stream.layout.name)
+        frame.sample_rate, frame.time_base, frame.pts = rate, Fraction(1, rate), 0
+        for packet in stream.encode(frame) + stream.encode():
+            if kind == "ts" and packet.pts < 0:         # this kind of file has no times before zero
+                continue
+            shift = late + (gap if cut is not None and packet.pts * packet.time_base >= cut else 0)
+            packet.pts += round(shift / packet.time_base)
+            packet.dts += round(shift / packet.time_base)
+            out.mux(packet)
+    return path
+
+
+class Decode(unittest.TestCase):
+    """The sound that the model gets, without the model itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        from faster_whisper.audio import decode_audio
+        cls.usual = staticmethod(decode_audio)
+        cls.voice = decode_audio(SPEECH, sampling_rate=16000)[:3 * 16000]
+        cls.tmp = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def file(self, name):
+        return os.path.join(self.tmp.name, name)
+
+    def speech(self, path):
+        return adapter.find_speech(adapter.decode(path))
+
+    def test_speech_that_starts_late_in_a_video_keeps_its_time(self):
+        first = adapter.find_speech(self.voice)[0][0]
+        for kind in ("mp4", "webm", "ts"):
+            with self.subTest(kind=kind):
+                path = encode(self.file(f"late.{kind}"), self.voice, late=10)
+                self.assertAlmostEqual(self.speech(path)[0][0], 10 + first, delta=0.15)
+
+    def test_sound_after_a_gap_keeps_its_time(self):
+        first, last = adapter.find_speech(self.voice)[0][0], adapter.find_speech(self.voice)[-1][1]
+        for kind in ("mp4", "webm", "ts"):
+            with self.subTest(kind=kind):
+                path = encode(self.file(f"gap.{kind}"), np.concatenate([self.voice, self.voice]), cut=3, gap=6)
+                found = self.speech(path)
+                self.assertAlmostEqual(found[0][0], first, delta=0.15)
+                self.assertAlmostEqual(found[-1][1], 9 + last, delta=0.15)
+                self.assertFalse([part for part in found if part[0] < 8.5 and part[1] > 3.5], found)
+
+    def test_a_damaged_clock_does_not_add_hours_of_silence(self):
+        import av
+
+        def length(*times):
+            """Seconds after filling, for frames of one second that say they start at these times."""
+            frames = []
+            for time in times:
+                frame = av.AudioFrame("s16", "mono", 8000)
+                frame.sample_rate, frame.time_base, frame.pts = 8000, Fraction(1, 8000), time * 8000
+                frames.append(frame)
+            return sum(frame.samples for frame in adapter._filled(frames, 0)) / 8000
+
+        self.assertEqual(length(0, 1, 90000, 90001), 4)
+        self.assertEqual(length(95443, 1, 2, 7), 8)         # one wrong time at the start, then a real pause of 4 seconds
+
+    def test_opposite_channels_do_not_cancel_the_speech(self):
+        opposite = np.stack([self.voice, -self.voice], axis=1)
+        expected = adapter.find_speech(self.voice)
+        for name, codec in (("opposite.wav", "pcm_s16le"), ("opposite8.wav", "pcm_u8"), ("opposite.flac", None), ("opposite.m4a", None)):
+            with self.subTest(file=name):
+                found = self.speech(encode(self.file(name), opposite, codec=codec, picture=False))
+                self.assertEqual(len(found), len(expected))
+                self.assertAlmostEqual(found[0][0], expected[0][0], delta=0.1)
+
+    def flipped(self, sound, *parts):
+        """Stereo with the right channel upside down in these parts, given in seconds."""
+        right = sound.copy()
+        for start, end in parts:
+            right[round(start * 16000):round(end * 16000)] *= -1
+        return np.stack([sound, right], axis=1)
+
+    def test_only_a_part_with_opposite_channels(self):
+        twice = np.concatenate([self.voice, self.voice])
+        normal = self.usual(encode(self.file("twice.wav"), self.flipped(twice), rate=16000), sampling_rate=16000)
+        for name, codec, rate in (("part.wav", "pcm_s16le", 16000), ("part24.wav", "pcm_s24le", 16000),
+                                  ("part8.wav", "pcm_u8", 16000), ("part.m4a", None, 48000), ("part.mp3", None, 48000)):
+            with self.subTest(file=name):
+                path = encode(self.file(name), self.flipped(twice, (3, 6)), rate=rate, codec=codec, picture=False)
+                sound, expected = adapter.decode(path), adapter.find_speech(normal)
+                found = adapter.find_speech(sound)
+                self.assertEqual(len(found), len(expected), found)
+                np.testing.assert_allclose(found, expected, atol=0.1)
+                if name in ("part.wav", "part24.wav"):          # the others lose a little by themselves
+                    np.testing.assert_array_equal(sound, normal)
+
+    def test_normal_then_opposite_then_normal(self):
+        sound = np.concatenate([self.voice] * 3)
+        normal, mixed = (encode(self.file(name), self.flipped(sound, *parts), codec="pcm_s16le")
+                         for name, parts in (("normal.wav", ()), ("middle.wav", [(3, 6)])))
+        np.testing.assert_array_equal(adapter.decode(mixed), self.usual(normal, sampling_rate=16000))
+
+    def test_channels_that_turn_over_in_the_middle_of_speech(self):
+        twice, turn = np.concatenate([self.voice, self.voice]), 1.0073
+        normal, mixed = (encode(self.file(name), self.flipped(twice, *parts), rate=16000)
+                         for name, parts in (("whole.wav", ()), ("turn.wav", [(turn, 6)])))
+        normal, sound = self.usual(normal, sampling_rate=16000), adapter.decode(mixed)
+        different = np.flatnonzero(sound != normal) / 16000
+        self.assertTrue(len(different) and turn - 0.02 <= different[0] and different[-1] <= turn + 0.02, different)
+        self.assertLessEqual(np.abs(np.diff(sound)).max(), np.abs(np.diff(normal)).max())        # no click
+        np.testing.assert_allclose(adapter.find_speech(sound), adapter.find_speech(normal), atol=0.1)
+
+    def test_every_sample_format_keeps_its_range(self):
+        import av
+        for name, low, high in (("u8", 0, 255), ("s16", -2 ** 15, 2 ** 15 - 1), ("s32", -2 ** 31, 2 ** 31 - 1), ("flt", -1, 1)):
+            for planar in ("", "p"):
+                with self.subTest(format=name + planar):
+                    kind = {"u8": np.uint8, "s16": np.int16, "s32": np.int32, "flt": np.float32}[name]
+                    sides = np.array([[high, low] * 160, [low, high] * 160], dtype=kind)        # as loud as it can be
+                    frame = av.AudioFrame.from_ndarray(sides if planar else sides.T.reshape(1, -1).copy(), format=name + planar,
+                                                       layout="stereo")
+                    frame.sample_rate = 16000
+                    (made,) = adapter._audible([frame])
+                    self.assertEqual((made.format.name, made.sample_rate), (name + planar, 16000))
+                    result = made.to_ndarray() if planar else made.to_ndarray().reshape(-1, 2).T
+                    np.testing.assert_array_equal(result, np.stack([sides[0]] * 2))
+
+    def test_wide_stereo_gives_the_samples_of_decode_audio(self):
+        other = self.usual(SPEECH, sampling_rate=16000)[4 * 16000:7 * 16000]
+        for name, right in (("voices", other), ("delayed", np.roll(self.voice, 12)), ("one side", np.zeros_like(self.voice))):
+            with self.subTest(stereo=name):
+                path = encode(self.file(f"{name}.wav"), np.stack([self.voice, right], axis=1))
+                np.testing.assert_array_equal(adapter.decode(path), self.usual(path, sampling_rate=16000))
+
+    def test_a_normal_recording_gives_the_samples_of_decode_audio(self):
+        other = np.roll(self.voice, 400) * 0.6
+        for kind in ("wav", "mp3", "m4a", "ogg", "flac"):
+            for channels in (self.voice, np.stack([self.voice, other], axis=1)):
+                with self.subTest(kind=kind, channels=channels.ndim):
+                    path = encode(self.file(f"normal{channels.ndim}.{kind}"), channels, picture=False)
+                    np.testing.assert_array_equal(adapter.decode(path), self.usual(path, sampling_rate=16000))
 
 
 class Sentences(unittest.TestCase):

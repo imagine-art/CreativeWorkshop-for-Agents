@@ -48,7 +48,7 @@ bindings:
   - audio.transcribe.text@1
   - audio.transcribe.detect-language@1
 
-version: 0.2.0
+version: 0.2.1
 status: experimental
 license: Apache-2.0
 maintainers: []
