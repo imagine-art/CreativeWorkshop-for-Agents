@@ -6100,6 +6100,14 @@ class SubtitleSyncTests(unittest.TestCase):
 
 
 
+class ClipPausesTests(unittest.TestCase):
+    def test_clip_pauses(self):
+        quiet = [-90] * 20 + [-10]
+        self.assertEqual(adapter.clipping.silences(quiet, -40, 0.25, 0.1), [])
+        self.assertEqual(adapter.clipping.silences([-10] * 10 + quiet, -40, 0.25, 0.1), [])
+        self.assertEqual(adapter.clipping.silences(quiet, -40, 0.25, 0.3), [(0, 0.3)])
+
+
 class AutoClipTests(unittest.TestCase):
     """Long spoken videos are scanned for the best clip windows, and raw footage is edited into a tight clip."""
 

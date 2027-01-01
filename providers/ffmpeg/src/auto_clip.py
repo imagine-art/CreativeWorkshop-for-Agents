@@ -67,9 +67,9 @@ def silences(levels, threshold_db, min_silence, duration):
             run_start = index
         elif not quiet and run_start is not None:
             start = run_start * HOP
-            end = duration if index == count else index * HOP
+            end = duration if index == count else min(index * HOP, duration)
             if end - start >= min_silence - 1e-9:
-                found.append((round(start, 4), round(min(end, duration), 4)))
+                found.append((round(start, 4), round(end, 4)))
             run_start = None
     return found
 
