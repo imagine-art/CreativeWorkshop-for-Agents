@@ -17,6 +17,7 @@ activity:
   archived: false
 status: integrated
 selected_for:
+- animation.generate.draw-on
 - vector.render.raster
 - vector.svg.normalize
 - vector.text.to-path

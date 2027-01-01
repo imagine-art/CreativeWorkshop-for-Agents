@@ -21,6 +21,9 @@ from urllib.parse import unquote, urlsplit
 import resvg_py
 from PIL import ExifTags, Image, ImageCms, ImageOps
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import draw_on  # noqa: E402
+
 PROVIDER = "resvg"
 MAX_PIXELS = 32768 * 32768  # 4 GiB of RGBA
 MAX_SVG_BYTES = 256 * 1024 * 1024  # of a compressed SVG, once unpacked
@@ -488,7 +491,34 @@ def text_to_path(inp, s, out_dir):
     return {"vector": {"path": out, "format": "svg", "props": props}}
 
 
+def draw_itself(inp, s, out_dir):
+    color = str(s.get("line_color", "")).strip().lower()
+    if color and not re.fullmatch(r"#?([0-9a-f]{3}|[0-9a-f]{6})", color):
+        raise ValueError(f"line_color is {color!r}, which is not a hex colour such as #1a2b3c")
+    color = color.lstrip("#")
+    color = "".join(c * 2 for c in color) if len(color) == 3 else color
+    settings = {"line_color": f"#{color}" if color else "", "size": int(s.get("size", 1080)),
+                **{name: float(s.get(name, usual)) for name, usual in (("duration", 3), ("hold", 1), ("overlap", 0), ("line_width", 0))}}
+    base_dir = Path(inp).parent.resolve()
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        plain = os.path.join(work, "plain.svg")
+        with _readable(inp, out_dir) as readable, _contained(readable, out_dir, base_dir) as (drawing, warnings):
+            warnings += [f"Missing linked SVG image: {link!r}" for link in _find_missing_linked_images(drawing, base_dir)]
+            with _with_pictures_as_shown(drawing, base_dir, out_dir) as shown:
+                warnings += _outline_text(shown, plain, [*_resources(inp), "--indent", "none"], "sans-serif")
+        with open(plain, encoding="utf-8") as f:
+            lottie, lines, pictures = draw_on.animate(f.read(), settings)
+    out = os.path.join(out_dir, "drawing.json")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(lottie, f, separators=(",", ":"))
+    props = {"width": lottie["w"], "height": lottie["h"], "lines": lines, "pictures": pictures, "format": "json"}
+    if warnings:
+        props["warnings"] = warnings
+    return {"animation": {"path": out, "format": "json", "props": props}}
+
+
 HANDLERS = {
+    "animation.generate.draw-on": draw_itself,
     "vector.render.raster": render_raster,
     "vector.svg.normalize": svg_normalize,
     "vector.text.to-path": text_to_path,
