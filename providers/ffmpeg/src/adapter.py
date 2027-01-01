@@ -1897,7 +1897,9 @@ def video_format_to_animation(inp, s, out_dir):
     width = int(s.get("width", 320))
     out = os.path.join(out_dir, f"animation.{fmt}")
     info = _probe(inp)
-    source, look = _picture(inp, info), f"fps={fps},{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
+    # A clip shorter than one step of the new frame rate would come out with no pictures at all.
+    rate = f"fps={fps}," if not 0 < info["duration"] * fps < 1 else ""
+    source, look = _picture(inp, info), f"{rate}{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
     if fmt == "gif":
         vf = f"{look},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
         _run(source + ["-vf", vf, "-loop", "0", out])
