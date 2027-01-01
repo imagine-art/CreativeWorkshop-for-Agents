@@ -931,6 +931,36 @@ class FontToolsTests(unittest.TestCase):
         self.assertEqual(list(json.loads(files["icons.json"])["icons"]), ["outline-home", "solid-home", "star"])
         self.assertIn("Rename one", self.error({"Home.svg": SQUARE, "home!.svg": SQUARE}))
 
+    def test_drawings_saved_in_utf_16(self):
+        # Its 24 units are 96 mm wide, so the border also shows whether the size of the page was understood.
+        drawing = '<?xml version="1.0" encoding="{}"?>\n' + SQUARE.replace("<svg ", '<svg width="96mm" height="96mm" ')
+        plain, damaged = drawing.format("UTF-8").encode(), drawing.format("UTF-16").encode("utf-16")[:-1]
+        # PowerShell makes the first one: UTF-16 under a line that says UTF-8. An editor that saves UTF-16 again as UTF-8 makes the last one.
+        others = [("\ufeff" + drawing.format(said)).encode(encoding)
+                  for said, encoding in (("UTF-8", "utf-16-le"), ("UTF-16", "utf-16-be"), ("UTF-16", "utf-8"))]
+        for capability in ("vector.path.offset", "vector.path.simplify", "vector.convert.icon-font"):
+            requests, made = [], []
+            for number, data in enumerate((plain, *others, damaged)):
+                path = os.path.join(self.tmp, f"{number}.svg")
+                with open(path, "wb") as f:
+                    f.write(data)
+                inputs = {"vector": {"path": path}}
+                if capability == "vector.convert.icon-font":
+                    inputs = {"icons": {"path": path + ".zip"}}
+                    with zipfile.ZipFile(path + ".zip", "w") as archive:
+                        archive.write(path, "box.svg")
+                requests.append({"method": "invoke", "params": {"capability": capability + "@1", "settings": {}, "inputs": inputs,
+                                                                "output_dir": tempfile.mkdtemp(dir=self.tmp)}})
+            *replies, refused = self.call(*requests)
+            with self.subTest(capability=capability):
+                for reply in replies:
+                    self.assertIn("result", reply, reply)
+                    (out,) = reply["result"]["outputs"].values()
+                    with open(out["path"], "rb") as f:
+                        made.append(f.read())
+                self.assertEqual(made, made[:1] * 4)
+                self.assertIn("cannot be read as an SVG", refused["error"]["message"])
+
     def test_unusable_icons_are_named(self):
         message = self.error({"good.svg": SQUARE, "empty.svg": SVG.format(""), "broken.svg": "<svg"})
         self.assertIn("2 of 3", message)

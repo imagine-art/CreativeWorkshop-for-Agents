@@ -78,6 +78,16 @@ def resolve_bracket_pairs(state):
                     types[mark] = chars[mark]["type"] = side
 
 
+def resolve_weak_types_without_zero_width(state):
+    """python-bidi's weak step for a line with no embedding or override controls, with the zero-width characters
+    (Unicode's class BN) out of its sight, as Unicode leaves them out of these rules (UAX #9, X9). directions() keeps
+    them as marks, and a mark after a separator counted as a second separator: the rule that keeps 12/05 together
+    wants a single one, so the number fell into parts."""
+    seen = [char for char in state["chars"] if char["orig"] != "BN"]
+    # without those controls the line is one run, which here is as long as what is left in sight
+    bidi.resolve_weak_types({"chars": seen, "runs": [{**run, "length": len(seen)} for run in state["runs"]]})
+
+
 def directions(line):
     if any(char in "\u2066\u2067\u2068\u2069" for char in line):       # python-bidi's older module cannot order them
         raise ValueError("Direction isolates (U+2066 to U+2069) are not supported. Remove them from the title.")
@@ -91,8 +101,22 @@ def directions(line):
         if char["type"] == "BN":
             char["type"] = "NSM"
     bidi.explicit_embed_and_overrides(state)
-    bidi.resolve_weak_types(state)
+    # With embedding or override controls the module's runs are not always Unicode's: a zero-width character alone or
+    # first in an embedding, or under an override, counts as a letter there. A line with one of them, or with the
+    # control that closes them, keeps the module's own step.
+    explicit = any(char in "\u202a\u202b\u202c\u202d\u202e" for char in line)
+    if explicit:
+        bidi.resolve_weak_types(state)
+    else:
+        resolve_weak_types_without_zero_width(state)
     resolve_bracket_pairs(state)
+    if not explicit:
+        # A bracket only gets its direction above. Let following controls inherit it now.
+        previous = state["base_dir"]
+        for char in state["chars"]:
+            if char["orig"] == "BN":        # the type of the character before it, as a mark takes it
+                char["type"] = previous
+            previous = char["type"]
     bidi.resolve_neutral_types(state, False)
     bidi.resolve_implicit_levels(state, False)
     bidi.reorder_resolved_levels(state, False)

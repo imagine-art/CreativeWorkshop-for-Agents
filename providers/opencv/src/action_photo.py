@@ -8,6 +8,8 @@ import os
 import cv2
 import numpy as np
 
+import surface
+
 SAMPLES = 60              # pictures looked at: enough to space the moments well, small enough to hold in memory
 LONG_SIDE = 2160          # larger pictures are scaled down to this
 SMALLEST = 0.0005         # share of the picture a change must cover to count as a subject and not as noise
@@ -119,8 +121,13 @@ def make(path, settings, out_dir):
         strength = 1 - fade * (1 - order / max(1, len(picked) - 1))      # the last moment is always solid
         alpha = cv2.GaussianBlur(masks[index], (soft, soft), 0).astype(np.float32)[..., None] / 255 * strength
         result = result * (1 - alpha) + frames[index] * alpha
+    shown = surface.Clip(path)
+    if shown.display_width != shown.size[0]:            # pixels that are not square, as in DV and DVD footage
+        wide = max(1, round(result.shape[1] * shown.display_width / shown.size[0]))
+        result = cv2.resize(np.ascontiguousarray(result), (wide, result.shape[0]), interpolation=cv2.INTER_CUBIC)
+        height, width = result.shape[:2]
     out = os.path.join(out_dir, "action-photo.png")
-    ok, data = cv2.imencode(".png", result.round().astype(np.uint8))
+    ok, data = cv2.imencode(".png", result.clip(0, 255).round().astype(np.uint8))
     if not ok:
         raise OSError("the picture could not be written")
     data.tofile(out)                                       # imwrite fails on non-Latin Windows paths

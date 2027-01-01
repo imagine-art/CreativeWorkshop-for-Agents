@@ -31,6 +31,75 @@ def _clean_title(text, max_chars=78):
     return one_line or "Untitled"
 
 
+def _bookmark_entries(doc):
+    """Number only bookmarks with a resolvable destination inside this PDF."""
+    entries = []
+    for level, label, pg, info in doc.get_toc(simple=False):
+        if not 1 <= pg <= len(doc):
+            continue
+        xref = info.get("xref", 0)
+        if xref and doc.xref_get_key(xref, "Dest")[0] == "null":
+            if doc.xref_get_key(xref, "A/S")[1] != "/GoTo":
+                continue
+        entries.append([level, label, pg, xref])
+    return entries
+
+
+def _copy_destination(doc, page, bookmark):
+    """Copy the PDF destination, not its action or transformed coordinates."""
+    if not bookmark:
+        return
+    path = "Dest"
+    kind, _ = doc.xref_get_key(bookmark, path)
+    if kind == "null":
+        path = "A/D"
+        kind, _ = doc.xref_get_key(bookmark, path)
+    if kind in ("array", "name", "string", "xref"):
+        # Serialize the original object, retaining PDF name escapes and string
+        # bytes. Sharing a direct array with the outline can make MuPDF's
+        # garbage collection renumber it twice, so parse a separate copy.
+        m = fitz.mupdf
+        pdf = m.pdf_document_from_fz_document(doc.this)
+        obj = m.pdf_dict_getp(m.pdf_load_object(pdf, bookmark), path)
+        value = m.pdf_sprint_obj(None, 0, obj, 1, 1)[0]
+        link = page.annot_xrefs()[-1][0]
+        doc.xref_set_key(link, "A", f"<</S/GoTo/D {value}>>")
+
+
+def _add_contents_bookmark(doc, title, entries, toc_pages):
+    """Prepend a bookmark, leaving the existing outline and all its targets intact."""
+    catalog = doc.pdf_catalog()
+    root_kind, root_ref = doc.xref_get_key(catalog, "Outlines")
+    first_kind, first_ref = doc.xref_get_key(catalog, "Outlines/First")
+    last_kind, last_ref = doc.xref_get_key(catalog, "Outlines/Last")
+    if first_kind == "null" and last_kind == "null":
+        # No original outline entries to preserve: create heading bookmarks as before.
+        doc.set_toc([[1, title, 1]] + [[level, label, pg + toc_pages]
+                                    for level, label, pg, _ in entries])
+        return
+    if root_kind != "xref" or first_kind != "xref" or last_kind != "xref":
+        raise ValueError("cannot add a contents bookmark to a damaged PDF outline")
+    root = int(root_ref.split()[0])
+    first, last = int(first_ref.split()[0]), int(last_ref.split()[0])
+    for xref, boundary in ((first, "Prev"), (last, "Next")):
+        if (not 0 < xref < doc.xref_length()
+                or doc.xref_get_key(xref, "Title")[0] != "string"
+                or doc.xref_get_key(xref, "Parent") != ("xref", root_ref)
+                or doc.xref_get_key(xref, boundary)[0] != "null"):
+            raise ValueError("cannot add a contents bookmark to a damaged PDF outline")
+    contents = doc.get_new_xref()
+    doc.update_object(
+        contents,
+        f"<</Title{fitz.get_pdf_str(title)}/Parent {root_ref}/Next {first_ref}"
+        f"/Dest[{doc.page_xref(0)} 0 R/XYZ 0 {doc[0].rect.height:.4f} 0]>>",
+    )
+    doc.xref_set_key(first, "Prev", f"{contents} 0 R")
+    doc.xref_set_key(root, "First", f"{contents} 0 R")
+    count_kind, count = doc.xref_get_key(root, "Count")
+    if count_kind == "int" and int(count) >= 0:
+        doc.xref_set_key(root, "Count", str(int(count) + 1))
+
+
 def build(inp, settings, out_dir):
     title = str(settings.get("title", "Table of Contents") or "Table of Contents").strip()
     max_depth = int(settings.get("max_depth", 3))
@@ -50,19 +119,19 @@ def build(inp, settings, out_dir):
         if len(doc) == 0:
             raise ValueError("cannot build a Table of Contents for an empty PDF")
 
-        raw_toc = doc.get_toc(simple=True)
+        raw_toc = _bookmark_entries(doc)
         source = "bookmarks"
         if not raw_toc:
-            raw_toc = _fallback_entries(doc)
+            raw_toc = [[*entry, None] for entry in _fallback_entries(doc)]
             source = "headings"
 
         entries = [
-            (int(level), _clean_title(label), max(1, min(len(doc), int(pg))))
-            for level, label, pg in raw_toc
+            (int(level), _clean_title(label), int(pg), bookmark)
+            for level, label, pg, bookmark in raw_toc
             if 1 <= int(level) <= max_depth
         ]
         if not entries:
-            entries = [(1, _clean_title(label), max(1, min(len(doc), int(pg)))) for _, label, pg in raw_toc]
+            entries = [(1, _clean_title(label), int(pg), bookmark) for _, label, pg, bookmark in raw_toc]
 
         first_rect = doc[0].rect
         page_w = float(first_rect.width) if first_rect.width > 100 else 595.0
@@ -114,7 +183,7 @@ def build(inp, settings, out_dir):
                 )
                 y += title_block
 
-            for level, label, orig_page in chunk:
+            for level, label, orig_page, bookmark in chunk:
                 target_zero = orig_page - 1 + toc_pages
                 shown_page = orig_page + toc_pages if page_offset else orig_page
                 indent = (level - 1) * 16.0
@@ -165,14 +234,10 @@ def build(inp, settings, out_dir):
 
                 link_rect = fitz.Rect(text_x, y, right_x, y + line_h * 0.92)
                 page.insert_link({"kind": fitz.LINK_GOTO, "from": link_rect, "page": target_zero})
+                _copy_destination(doc, page, bookmark)
                 y += line_h
 
-        # Shift existing outline bookmarks forward and prepend TOC bookmark
-        shifted_toc = [[1, title, 1]] + [
-            [int(lvl), lbl, max(1, min(len(doc), int(pg) + toc_pages))]
-            for lvl, lbl, pg in raw_toc
-        ]
-        doc.set_toc(shifted_toc)
+        _add_contents_bookmark(doc, title, raw_toc, toc_pages)
 
         out_path = os.path.join(out_dir, "table-of-contents.pdf")
         doc.save(out_path, deflate=True, garbage=3)

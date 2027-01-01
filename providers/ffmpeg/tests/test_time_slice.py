@@ -122,5 +122,23 @@ class TimeSliceTests(unittest.TestCase):
         self.assertIn("error", bad_frac)
 
 
+class TimeSliceShape(unittest.TestCase):
+    def test_footage_with_wide_pixels_is_not_squashed(self):
+        import json, os, subprocess, sys, tempfile
+        from imageio_ffmpeg import get_ffmpeg_exe
+        adapter = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "adapter.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            video = os.path.join(tmp, "wide.mp4")
+            subprocess.run([get_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10:d=1",
+                            "-vf", "setsar=2", "-pix_fmt", "yuv420p", video], check=True)
+            request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+                "capability": "video.frames.time-slice@1", "settings": {},
+                "inputs": {"video": {"path": video}}, "output_dir": tmp}}
+            reply = subprocess.run([sys.executable, "-I", "-X", "utf8", adapter], input=json.dumps(request) + "\n",
+                                   capture_output=True, text=True, encoding="utf-8").stdout
+            props = json.loads(reply)["result"]["outputs"]["image"]["props"]
+            self.assertEqual((props["width"], props["height"]), (320, 120))
+
+
 if __name__ == "__main__":
     unittest.main()

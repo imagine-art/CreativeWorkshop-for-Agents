@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+- Checking Content Credentials says when they are no longer valid, for example because the file was changed after it was signed. Before, such a file got the same status as an untouched one. The report also names the signer.
+- The name you give in `claim_by` is now saved in the Content Credentials. It used to be left out.
 - `document.pdf.redact` with a box also removes a signature or other drawing that goes on outside the box. The part below the box used to stay in the file. It now also says when a word was not found, or when a page has only drawings, which cannot be searched for words.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
+- Splitting a recording into MP3 parts gives parts without a gap at the start, and no broken last file. WAV, FLAC and MP3 parts are cut at the exact sample, where they could be up to a tenth of a second off.
 - Fading and trimming MP3 and AAC recordings that do not store their length work. Before, a fade-out could silence the last seconds or do nothing, and a trim near the end could be refused.
 - OGG conversion and extraction keep sample rates through 50 kHz. Higher rates such as 96 kHz now convert at 48 kHz.
 - Moving a mono recording to the left or right keeps it as loud as it was. The whole recording became 3 dB quieter before, even for the smallest move.
@@ -12,10 +15,12 @@
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - Softening sharp s sounds leaves the peaks of 32-bit float recordings above full scale as they are. They were cut off flat before.
 - The scikit-image utilities work when the CreativeWorkshop folder has square brackets in its path. Before, none of them could read a picture.
+- Sounds shorter than 0.4 seconds, such as a notification, get the loudness that was asked for. They became far too loud before.
 - Cropping an SVG to its content no longer counts what a `<switch>` leaves out, such as the placeholder that Illustrator puts in the corner.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.
 - Splitting a recording at its pauses keeps 24-bit, 32-bit and floating-point sound. Every take became 16-bit before.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
+- Changing the speed or pitch of a short sound keeps all of it, at the right length. The result could be empty, silent or cut short before.
 - Adding a title, author, copyright or description to a sound file keeps its other tags. A WAV or AIFF went on showing the old author in many programs, and its album, date and other tags were no longer read. In FLAC, Ogg and Opus files, accented letters from an older program were lost.
 - Compressing, converting, trimming, resizing and other changes to the picture of a video keep all its sound tracks and subtitles. Tools that leave one out now say so.
 - `document.convert.markup` keeps every column of CSV files that use semicolons or tabs, as Excel saves them in many countries. It used to drop part of the table.
