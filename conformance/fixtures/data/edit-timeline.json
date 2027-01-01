@@ -1,0 +1,32 @@
+{
+  "clips": [
+    {
+      "source": 0,
+      "in": 0,
+      "out": 0.7,
+      "speed": 1,
+      "volume": 1,
+      "transition": {
+        "type": "crossfade",
+        "duration": 0.2
+      }
+    },
+    {
+      "source": 0,
+      "in": 0.5,
+      "out": 1.2,
+      "speed": 1,
+      "volume": 1
+    }
+  ],
+  "titles": [
+    {
+      "text": "CreativeWorkshop Edit",
+      "start": 0.1,
+      "end": 0.8,
+      "position": "bottom",
+      "font_size": 28,
+      "color": "#ffffff"
+    }
+  ]
+}

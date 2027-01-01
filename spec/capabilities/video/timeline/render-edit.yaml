@@ -1,0 +1,16 @@
+capability: video.timeline.render-edit
+version: 1.0.0
+summary: Render a multi-track video and audio edit (clips, cuts, transitions, titles, audio tracks) from a declarative JSON timeline.
+inputs:
+  video:    { type: Video, primary: true }
+  timeline: { type: Data, description: "JSON timeline describing clips, transitions, title overlays, and optional audio tracks" }
+  audio:    { type: Audio, optional: true, description: "extra soundtrack mixed from the timeline when a track names this input" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  extra_videos:        { type: string, default: "", description: "comma-separated paths to additional video clips referenced as source index 1, 2, ... in the timeline" }
+  width:               { type: integer, minimum: 0, maximum: 3840, default: 0, description: "output width in pixels (0 keeps the primary video width)" }
+  height:              { type: integer, minimum: 0, maximum: 2160, default: 0, description: "output height in pixels (0 keeps the primary video height)" }
+  fps:                 { type: number, minimum: 0, maximum: 120, default: 0, description: "output frame rate (0 keeps the primary video frame rate)" }
+  transition_duration: { type: number, minimum: 0.0, maximum: 3.0, default: 0.5, description: "default transition duration in seconds when a clip transition omits its own duration" }
+deterministic: true

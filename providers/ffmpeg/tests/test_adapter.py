@@ -6966,6 +6966,140 @@ class GreenScreenTests(VideoFixture):
             adapter._loopable_background("recovered.mp4")
 
 
+class TestTimelineRenderEdit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cw-timeline-test-")
+        self.ffmpeg = adapter.imageio_ffmpeg.get_ffmpeg_exe()
+        self.clip_a = self._make_clip("a.mp4", "0xcc3322", 1.2, 320, 180, freq=440)
+        self.clip_b = self._make_clip("b.mp4", "0x2266cc", 1.2, 240, 240, freq=660)
+        self.music = os.path.join(self.tmp, "music.wav")
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "sine=frequency=220:duration=2.0", "-ar", "48000", "-ac", "2", self.music],
+            check=True,
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _make_clip(self, name, color, dur, w, h, freq=440):
+        path = os.path.join(self.tmp, name)
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", f"color={color}:s={w}x{h}:d={dur}:r=25",
+             "-f", "lavfi", "-i", f"sine=frequency={freq}:duration={dur}",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path],
+            check=True,
+        )
+        return path
+
+    def _run(self, video, timeline_obj, audio=None, **settings):
+        tl_path = os.path.join(self.tmp, f"tl_{len(os.listdir(self.tmp))}.json")
+        with open(tl_path, "w", encoding="utf-8") as fh:
+            json.dump(timeline_obj, fh)
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        inputs = {
+            "video": {"path": video, "format": "mp4"},
+            "timeline": {"path": tl_path, "format": "json"},
+        }
+        if audio:
+            inputs["audio"] = {"path": audio, "format": "wav"}
+        return adapter.invoke({
+            "capability": "video.timeline.render-edit@1",
+            "inputs": inputs,
+            "settings": settings,
+            "output_dir": out_dir,
+        })["outputs"]["video"]
+
+    def test_multi_clip_crossfade_title_and_audio_mix(self):
+        tl = {
+            "clips": [
+                {"source": 0, "in": 0.0, "out": 0.9, "transition": {"type": "crossfade", "duration": 0.3}},
+                {"source": 1, "in": 0.0, "out": 0.9},
+            ],
+            "titles": [
+                {"text": "Multi Track Title", "start": 0.1, "end": 1.0, "position": "bottom", "font_size": 24, "color": "#ffffff"}
+            ],
+            "audio_tracks": [
+                {"input": "audio", "start": 0.0, "volume": 0.3, "fade_in": 0.1, "fade_out": 0.2}
+            ],
+        }
+        out = self._run(self.clip_a, tl, audio=self.music, extra_videos=self.clip_b, width=320, height=180, fps=25)
+        self.assertEqual((out["props"]["width"], out["props"]["height"]), (320, 180))
+        self.assertEqual(out["props"]["clips"], 2)
+        self.assertEqual(out["props"]["titles"], 1)
+        self.assertEqual(out["props"]["audio_tracks"], 1)
+        self.assertAlmostEqual(out["props"]["duration"], 1.5, delta=0.2)
+
+    def test_cut_vs_speed_and_determinism(self):
+        tl = {
+            "clips": [
+                {"source": 0, "in": 0.0, "out": 1.0, "speed": 2.0, "transition": {"type": "cut"}},
+                {"source": 0, "in": 0.0, "out": 0.5, "speed": 1.0},
+            ]
+        }
+        out1 = self._run(self.clip_a, tl)
+        out2 = self._run(self.clip_a, tl)
+        self.assertAlmostEqual(out1["props"]["duration"], 1.0, delta=0.18)
+        with open(out1["path"], "rb") as f1, open(out2["path"], "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_rejects_invalid_timeline_ranges_and_sources(self):
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": []})
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": [{"source": 0, "in": 0.8, "out": 0.4}]})
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": [{"source": 3, "in": 0.0, "out": 0.5}]})
+        with self.assertRaises(ValueError):
+            self._run(self.clip_a, {"clips": [{"source": 0, "in": 0.0, "out": 0.5, "transition": {"type": "starwipe"}}]})
+
+    def test_cut_then_crossfade_normalizes_time_bases(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        clip = os.path.join(root, "conformance", "fixtures", "video", "clip.mp4")
+        tl = {
+            "clips": [
+                {"source": 0, "in": 0.0, "out": 0.6, "transition": {"type": "cut"}},
+                {"source": 0, "in": 0.2, "out": 0.8, "transition": {"type": "crossfade", "duration": 0.2}},
+                {"source": 0, "in": 0.4, "out": 1.0},
+            ]
+        }
+        out = self._run(clip, tl)
+        self.assertEqual(out["props"]["clips"], 3)
+        self.assertGreater(out["props"]["duration"], 1.0)
+        self.assertTrue(os.path.isfile(out["path"]))
+
+    def test_a_track_cannot_load_an_undeclared_file(self):
+        for track, supplied in (({"path": self.music}, None), ({"path": self.music}, self.music),
+                                ({"path": "music.wav"}, None), ({"input": "audio"}, None),
+                                ({"path": self.music, "input": "audio"}, self.music)):
+            with self.subTest(track=track, supplied=supplied):
+                timeline = {"clips": [{"source": 0, "in": 0, "out": 0.8}], "audio_tracks": [track]}
+                with self.assertRaisesRegex(ValueError, "declared audio input"):
+                    self._run(self.clip_a, timeline, audio=supplied)
+
+    def test_changed_declared_audio_track_produces_new_output(self):
+        track = os.path.join(self.tmp, "bed.wav")
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "sine=frequency=220:duration=1.2", "-ar", "48000", "-ac", "2", track],
+            check=True,
+        )
+        tl = {
+            "clips": [{"source": 0, "in": 0.0, "out": 0.8}],
+            "audio_tracks": [{"input": "audio", "volume": 0.8}],
+        }
+        first = self._run(self.clip_a, tl, audio=track)
+        subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "sine=frequency=880:duration=1.2", "-ar", "48000", "-ac", "2", track],
+            check=True,
+        )
+        second = self._run(self.clip_a, tl, audio=track)
+        with open(first["path"], "rb") as f1, open(second["path"], "rb") as f2:
+            self.assertNotEqual(f1.read(), f2.read())
+
+
 class BeforeAfterTests(VideoFixture):
     """The first version is red, the second blue, so each point shows which of them is seen."""
 
