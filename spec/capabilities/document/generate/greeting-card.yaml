@@ -1,0 +1,23 @@
+capability: document.generate.greeting-card
+version: 1.0.0
+summary: Make a folded birthday, thank-you or holiday greeting card from your photos and words, printed on one side of one sheet and folded twice, with every panel reading the right way up.
+inputs:
+  photo: { type: Image, primary: true, description: "the photo on the front of the card; a transparent part shows the paper" }
+  inside_photo: { type: Image, optional: true, description: "a photo for the inside left panel, opposite the message" }
+  back_photo: { type: Image, optional: true, description: "a small photo or logo in the middle of the back" }
+  font: { type: Font, optional: true, description: "a TTF or OTF to write in; without one the card uses Libertinus Serif, and installed fonts for other writing" }
+outputs:
+  document: { type: Document, primary: true, description: "a one-page PDF in sRGB to print on one side at actual size; the top half prints upside down on purpose" }
+settings:
+  front_text: { type: string, default: "", description: "words under the front photo, such as Happy Birthday; \\n starts a new line" }
+  message: { type: string, default: "", description: "the message on the inside right panel; \\n starts a new line. Longer words are set smaller so that all of them fit, or the card stops and says so" }
+  inside_text: { type: string, default: "", description: "words on the inside left panel, under the inside photo when there is one" }
+  back_text: { type: string, default: "", description: "small words at the bottom of the back, such as who made the card" }
+  paper: { type: string, enum: [a4, letter, a5, a3], default: a4, description: "the sheet; the card is a quarter of it, so A4 makes an A6 card and letter a 4.25 by 5.5 inch card" }
+  card: { type: string, enum: [portrait, landscape], default: portrait, description: "a tall card or a wide one; both open like a book" }
+  binding: { type: string, enum: [left, right], default: left, description: "the edge of the front where the card folds; right for a card read from right to left" }
+  photo_fit: { type: string, enum: [fill, whole], default: fill, description: "fill crops a photo to its space, whole shows all of it" }
+  margin_mm: { type: number, minimum: 0, maximum: 20, default: 6, description: "white edge inside every panel, so nothing is lost on a fold; 0 prints to the folds" }
+  guides: { type: boolean, default: true, description: "draw dotted lines where to fold" }
+  color: { type: string, default: "#222222", description: "colour of the words" }
+deterministic: true
