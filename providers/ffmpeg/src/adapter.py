@@ -49,6 +49,7 @@ import fit_size as fitting  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import time_slice as time_slice_mod  # noqa: E402
 import title_cards  # noqa: E402
+import video_grid  # noqa: E402
 
 PROVIDER = "ffmpeg"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -4785,6 +4786,10 @@ def video_composite_stack(inp, s, out_dir):
     return {"video": _video_out(out, "mp4")}
 
 
+def video_composite_grid(inp, s, out_dir):
+    return video_grid.render(inp, s, out_dir, sys.modules[__name__])
+
+
 def _natural_name_key(name):
     parts = re.split(r"([0-9]+)", name)  # every second part is a number
     return ([int(part) if i % 2 else part for i, part in enumerate(parts)], name)
@@ -5739,6 +5744,7 @@ HANDLERS = {
     "video.composite.overlay": ("video", video_composite_overlay),
     "video.composite.green-screen": ("video", video_composite_green_screen),
     "video.composite.before-after": ("video", video_composite_before_after),
+    "video.composite.grid": ("video", video_composite_grid),
     "video.composite.stack": ("video", video_composite_stack),
     "video.composite.titles": ("video", video_composite_titles),
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
