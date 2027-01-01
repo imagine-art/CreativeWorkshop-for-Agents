@@ -712,6 +712,164 @@ class TrimeshTests(unittest.TestCase):
         parts = [(trimesh.creation.box(), (2 * n, 0, 0)) for n in range(501)]
         self.assertIn("500", self.pieces(self.kit(*parts))[0])
 
+    def in_unit(self, unit, scene=None):
+        """A 3MF that names this unit, or none at all. Without a scene it holds a box of 1 x 2 x 3."""
+        path = os.path.join(self.tmp, f"{unit}.3mf")
+        data = (scene or trimesh.creation.box((1, 2, 3))).export(file_type="3mf")
+        named = f' unit="{unit}"'.encode() if unit else b""
+        with zipfile.ZipFile(io.BytesIO(data)) as old, zipfile.ZipFile(path, "w") as new:
+            for name in old.namelist():
+                part = old.read(name)
+                if name.endswith(".model"):
+                    self.assertEqual(part.count(b' unit="millimeter"'), 1)
+                    part = part.replace(b' unit="millimeter"', named)
+                new.writestr(name, part)
+        return path
+
+    def run_all(self, jobs):
+        """The first output of every (utility, file, settings), all from one start of the tool."""
+        replies = self.call(*({"method": "invoke", "params": {
+            "capability": cap, "settings": settings, "inputs": {"mesh": {"path": path, "format": "3mf"}},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp)}} for cap, path, settings in jobs))
+        self.assertEqual([reply.get("error") for reply in replies], [None] * len(jobs))
+        return [next(iter(reply["result"]["outputs"].values())) for reply in replies]
+
+    def test_a_3mf_in_any_unit_keeps_its_size(self):
+        units = {"micron": 0.001, "millimeter": 1, "centimeter": 10, "inch": 25.4, "foot": 304.8, "meter": 1000,
+                 None: 1}       # the format says millimetres when a file names no unit
+        jobs = [(cap, self.in_unit(unit), {"format": fmt, **more}) for unit in units for fmt in ("3mf", "stl")
+                for cap, more in (("3d.format.convert@1", {}), ("3d.mesh.transform@1", {}),
+                                  ("3d.mesh.repair@1", {}), ("3d.mesh.decimate@1", {"faces": 12}))]
+        sizes = [size for size in units.values() for _ in range(8)]
+        for job, size, made in zip(jobs, sizes, self.run_all(jobs), strict=True):
+            with self.subTest(job[0], file=os.path.basename(job[1]), to=job[2]["format"]):
+                scene = trimesh.load_scene(made["path"])
+                np.testing.assert_allclose(scene.extents, np.array([1, 2, 3]) * size, rtol=1e-5)
+                if job[2]["format"] == "3mf":
+                    self.assertEqual(scene.units, "millimeter")
+
+    def test_a_3mf_in_inches_is_measured_in_millimetres(self):
+        path = self.in_unit("inch")
+        report, sizes = self.run_all([("3d.analyze.inspect@1", path, {}), ("3d.analyze.measure@1", path, {})])
+        with open(report["path"], encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["extents"], [25.4, 50.8, 76.2])
+        with open(sizes["path"], encoding="utf-8") as f:
+            sizes = json.load(f)
+        self.assertEqual(sizes["extents"], {"x": 25.4, "y": 50.8, "z": 76.2})
+        self.assertAlmostEqual(sizes["volume"], 6 * 25.4 ** 3, places=3)
+
+    def test_placed_copies_in_inches_keep_their_distance(self):
+        scene, ball = trimesh.Scene(), trimesh.creation.icosphere(subdivisions=2)
+        for x in (0, 10):
+            scene.add_geometry(ball, geom_name="ball", transform=trimesh.transformations.translation_matrix([x, 0, 0]))
+        path = self.in_unit("inch", scene)
+        for made in self.run_all([("3d.format.convert@1", path, {"format": "stl"}),
+                                  ("3d.mesh.decimate@1", path, {"format": "3mf", "keep": 0.5})]):
+            with self.subTest(made["format"]):
+                balls = trimesh.load(made["path"], force="mesh").split(only_watertight=False)
+                middles = sorted(ball.bounds.mean(axis=0)[0] for ball in balls)
+                self.assertEqual(len(middles), 2)
+                self.assertAlmostEqual(middles[1] - middles[0], 254, delta=3)
+                np.testing.assert_allclose([ball.extents for ball in balls], 50.8, rtol=0.05)
+
+    def collada(self, up="Y_UP", picture=""):
+        """Two boxes of 1 x 2 x 3, a red one and a blue one that stands 10 further along x."""
+        def numbers(rows):
+            return " ".join(f"{value:g}" for value in np.ravel(rows))
+
+        box = trimesh.creation.box((1, 2, 3))
+        colors = {"red": "0.8 0 0 1", "blue": "0 0 0.8 1"}
+        effects = "".join(
+            f'<effect id="{name}-fx"><profile_COMMON><technique sid="t"><lambert><diffuse><color>{color}</color></diffuse></lambert>'
+            '</technique></profile_COMMON></effect>' for name, color in colors.items())
+        materials = "".join(f'<material id="{name}"><instance_effect url="#{name}-fx"/></material>' for name in colors)
+        nodes = "".join(
+            f'<node id="n-{name}"><translate>{x} 0 0</translate><instance_geometry url="#box"><bind_material><technique_common>'
+            f'<instance_material symbol="skin" target="#{name}"/></technique_common></bind_material></instance_geometry></node>'
+            for x, name in ((0, "red"), (10, "blue")))
+        images = f'<library_images><image id="i"><init_from>{picture}</init_from></image></library_images>' if picture else ""
+        path = os.path.join(self.tmp, "model.dae")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                '<?xml version="1.0"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">'
+                f'<asset><up_axis>{up}</up_axis></asset>{images}<library_effects>{effects}</library_effects>'
+                f'<library_materials>{materials}</library_materials><library_geometries><geometry id="box"><mesh>'
+                f'<source id="p"><float_array id="pa" count="{box.vertices.size}">{numbers(box.vertices)}</float_array>'
+                f'<technique_common><accessor source="#pa" count="{len(box.vertices)}" stride="3"><param name="X" type="float"/>'
+                '<param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>'
+                '<vertices id="v"><input semantic="POSITION" source="#p"/></vertices>'
+                f'<triangles count="{len(box.faces)}" material="skin"><input semantic="VERTEX" source="#v" offset="0"/>'
+                f'<p>{numbers(box.faces)}</p></triangles></mesh></geometry></library_geometries><library_visual_scenes>'
+                f'<visual_scene id="s">{nodes}</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#s"/></scene></COLLADA>')
+        return path
+
+    def test_collada_keeps_its_parts_colours_and_place(self):
+        path = self.collada()
+        for fmt in ("glb", "ply", "stl", "3mf"):
+            with self.subTest(fmt):
+                made = self.invoke("3d.format.convert@1", {"format": fmt}, path)["result"]["outputs"]["mesh"]
+                self.assertNotIn("warnings", made["props"])
+                mesh = trimesh.load(made["path"], force="mesh")
+                np.testing.assert_allclose(mesh.extents, [11, 2, 3], atol=1e-5)
+                if fmt in ("glb", "ply"):
+                    colors = mesh.visual.to_color().vertex_colors if mesh.visual.kind == "texture" else mesh.visual.vertex_colors
+                    left = mesh.vertices[:, 0] < 5
+                    self.assertTrue((colors[left][:, 0] > 150).all() and (colors[left][:, 2] == 0).all(), colors[left][0])
+                    self.assertTrue((colors[~left][:, 2] > 150).all() and (colors[~left][:, 0] == 0).all(), colors[~left][0])
+
+    def test_collada_stands_on_y_whatever_it_calls_up(self):
+        for up, size in (("Y_UP", [11, 2, 3]), ("Z_UP", [11, 3, 2]), ("X_UP", [2, 11, 3])):
+            path = self.collada(up)
+            for cap in ("3d.format.convert@1", "3d.mesh.decimate@1"):
+                with self.subTest(cap, up=up):
+                    mesh = trimesh.load(self.invoke(cap, {"keep": 1} if "decimate" in cap else {}, path)["result"]["outputs"]["mesh"]["path"], force="mesh")
+                    np.testing.assert_allclose(mesh.extents, size, atol=1e-5)
+                    self.assertAlmostEqual(mesh.volume, 12, places=4)       # turned, not mirrored
+
+    def test_solids_with_a_plain_colour_can_be_combined(self):
+        glb = self.invoke("3d.format.convert@1", {}, self.collada())["result"]["outputs"]["mesh"]["path"]
+        plain = os.path.join(self.tmp, "plain.glb")
+        box = trimesh.creation.box((1, 2, 3))
+        box.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(baseColorFactor=[200, 0, 0, 255]))
+        box.export(plain)
+        for path, volume in ((plain, 6), (glb, 12), (self.collada(), 12)):
+            with self.subTest(os.path.basename(path)):
+                made = self.combine(path, path, operation="overlap")
+                self.assertAlmostEqual(made["props"]["volume"], volume, places=3)
+                colors = trimesh.load(made["path"], force="mesh").visual.vertex_colors
+                self.assertTrue(((colors[:, 0] > 150) | (colors[:, 2] > 150)).all(), colors[0])
+
+    def test_collada_finds_local_images_and_ignores_comments_in_large_models(self):
+        path = self.collada()
+        with open(path, encoding="utf-8") as f:
+            xml = f.read()
+        local = '<profile_COMMON><image id="wood"><init_from>wood.png</init_from></image>'
+        xml = xml.replace("<profile_COMMON>", local, 1)
+        note = '<!-- <image><init_from>gone.png</init_from></image> -->'
+        # A single text node can exceed 10 MB, just like a large array of coordinates.
+        extra = '<extra><technique profile="test"><note>' + '0 ' * 5_100_000 + '</note></technique></extra>'
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(xml.replace("</COLLADA>", note + extra + "</COLLADA>"))
+        props = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]
+        self.assertIn("wood.png", props["warnings"][0])
+        self.assertIn("without 1 of its pictures", props["warnings"][0])
+
+    def test_collada_reads_escaped_picture_names(self):
+        path = self.collada(picture="oak &amp; ash.png")
+        missing = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]
+        self.assertIn("oak & ash.png", missing["warnings"][0])
+        Image.new("RGB", (4, 4)).save(os.path.join(self.tmp, "oak & ash.png"))
+        found = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]
+        self.assertNotIn("warnings", found)
+
+    def test_collada_names_the_pictures_it_loses(self):
+        path = self.collada(picture="wood.png")
+        warnings = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]["warnings"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("wood.png", warnings[0])
+        Image.new("RGB", (4, 4)).save(os.path.join(self.tmp, "wood.png"))
+        self.assertNotIn("warnings", self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"])
+
 
 class SlicesTests(unittest.TestCase):
     def setUp(self):
