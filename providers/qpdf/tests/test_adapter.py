@@ -43,6 +43,127 @@ class QpdfTests(unittest.TestCase):
         }})[0]["result"]["outputs"]["document"]
         self.assertEqual(flt["props"]["pages"], 2)
 
+    def print_boxes(self, source, **settings):
+        return self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.print-boxes@1", "settings": settings,
+            "inputs": {"document": {"path": source, "format": "pdf"}}, "output_dir": self.tmp,
+        }})[0]
+
+    def test_print_boxes_finish_a4_without_changing_artwork_or_links(self):
+        source = os.path.join(self.tmp, "flyer.pdf")
+        mm = 72 / 25.4
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(216 * mm, 303 * mm))
+            page.Contents = pdf.make_stream(b"0 1 1 0 k 0 0 620 860 re f")
+            page.Annots = [pikepdf.Dictionary(Subtype=pikepdf.Name.Link, Rect=[10, 20, 60, 40],
+                                             A=pikepdf.Dictionary(S=pikepdf.Name.URI, URI="https://example.org"))]
+            pdf.save(source)
+        out = self.print_boxes(source)["result"]["outputs"]["document"]
+        with pikepdf.open(source) as original, pikepdf.open(out["path"]) as result:
+            before, after = original.pages[0], result.pages[0]
+            self.assertNotIn("/TrimBox", before.obj)
+            self.assertNotIn("/CropBox", after.obj)
+            self.assertEqual(after.MediaBox, before.MediaBox)
+            self.assertEqual(after.BleedBox, before.MediaBox)
+            self.assertEqual(after.Contents.read_raw_bytes(), before.Contents.read_raw_bytes())
+            self.assertEqual(str(after.Annots[0].A.URI), "https://example.org")
+            self.assertEqual(list(after.Annots[0].Rect), [10, 20, 60, 40])
+            for coord, expected in zip(after.TrimBox, [3, 3, 213, 300]):
+                self.assertAlmostEqual(float(coord) / mm, expected, places=5)
+
+    def test_print_boxes_use_displayed_edges_and_physical_units(self):
+        source = os.path.join(self.tmp, "turned.pdf")
+        with pikepdf.new() as pdf:
+            for rotation in (0, 90, 180, 270):
+                page = pdf.add_blank_page()
+                page.MediaBox = [-100, -100, 600, 800]
+                page.CropBox = [-10, 20, 500, 750]
+                page.UserUnit = 2
+                page.Rotate = rotation
+            pdf.save(source, min_version="1.6")
+        out = self.print_boxes(source, left_mm=12.7, top_mm=25.4, right_mm=38.1,
+                               bottom_mm=50.8, bleed_mm=6.35)["result"]["outputs"]["document"]
+        with pikepdf.open(out["path"]) as pdf:
+            expected = [[8, 92, 446, 714], [26, 38, 428, 696], [44, 56, 482, 678], [62, 74, 464, 732]]
+            for page, (x0, y0, x1, y1) in zip(pdf.pages, expected, strict=True):
+                self.assertEqual(list(page.CropBox), [-10, 20, 500, 750])
+                self.assertEqual(list(page.TrimBox), [x0, y0, x1, y1])
+                self.assertEqual(list(page.BleedBox), [x0 - 9, y0 - 9, x1 + 9, y1 + 9])
+
+    def test_print_boxes_replace_only_selected_pages_and_repeat(self):
+        source = os.path.join(self.tmp, "book.pdf")
+        with pikepdf.new() as pdf:
+            for _ in range(2):
+                page = pdf.add_blank_page()
+                page.TrimBox = [40, 40, 420, 500]
+                page.BleedBox = [20, 20, 440, 520]
+            pdf.save(source)
+        copies = []
+        for _ in range(2):
+            out = self.print_boxes(source, pages="even", bleed_mm=0)["result"]["outputs"]["document"]
+            self.assertEqual(out["props"]["updated_pages"], 1)
+            with open(out["path"], "rb") as f:
+                copies.append(f.read())
+        self.assertEqual(copies[0], copies[1])
+        with pikepdf.open(out["path"]) as pdf:
+            self.assertEqual(list(pdf.pages[0].TrimBox), [40, 40, 420, 500])
+            self.assertEqual(list(pdf.pages[0].BleedBox), [20, 20, 440, 520])
+            self.assertEqual(pdf.pages[1].TrimBox, pdf.pages[1].BleedBox)
+            self.assertNotEqual(pdf.pages[1].TrimBox, pdf.pages[0].TrimBox)
+
+    def test_print_boxes_reject_impossible_margins_before_writing(self):
+        source = os.path.join(self.tmp, "mixed.pdf")
+        with pikepdf.new() as pdf:
+            pdf.add_blank_page()
+            pdf.add_blank_page(page_size=(12, 100))
+            pdf.save(source)
+        for settings, message in [({}, "page 2"), ({"left_mm": 2}, "bleed"), ({"top_mm": -1}, "insets"),
+                                  ({"bleed_mm": 1001}, "bleed"), ({"pages": "3"}, "selection")]:
+            with self.subTest(settings=settings):
+                self.assertIn(message, self.print_boxes(source, **settings)["error"]["message"])
+                self.assertFalse(os.path.exists(os.path.join(self.tmp, "print-boxes.pdf")))
+
+    def test_print_boxes_respect_inherited_crop_and_rotation(self):
+        source = os.path.join(self.tmp, "inherited.pdf")
+        with pikepdf.new() as pdf:
+            pdf.add_blank_page(page_size=(400, 600))
+            pdf.Root.Pages.Rotate = -90
+            pdf.Root.Pages.CropBox = [-20, 10, 350, 550]
+            pdf.save(source)
+        out = self.print_boxes(source, left_mm=25.4, top_mm=0, bottom_mm=0,
+                               right_mm=0, bleed_mm=0)["result"]["outputs"]["document"]
+        with pikepdf.open(out["path"]) as pdf:
+            self.assertEqual(list(pdf.pages[0].TrimBox), [0, 10, 350, 478])
+
+    def test_print_boxes_refuse_invalid_or_collapsed_geometry(self):
+        source = os.path.join(self.tmp, "invalid.pdf")
+        for attrs, message in [({"Rotate": 45}, "rotation"), ({"UserUnit": 0}, "UserUnit"),
+                               ({"CropBox": [500, 500, 600, 600]}, "no common area"),
+                               ({"CropBox": [0, 0, 72, 100]}, "no finished area")]:
+            with self.subTest(attrs=attrs), pikepdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(400, 400))
+                for name, value in attrs.items():
+                    page.obj["/" + name] = value
+                pdf.save(source)
+                # A width just above zero in memory rounds to zero in the saved PDF.
+                result = self.print_boxes(source, left_mm=12.7, right_mm=12.69999999)
+                self.assertIn(message, result["error"]["message"])
+                self.assertFalse(os.path.exists(os.path.join(self.tmp, "print-boxes.pdf")))
+
+    def test_print_boxes_refuse_art_box_and_protected_files(self):
+        source = os.path.join(self.tmp, "protected.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            page.ArtBox = [20, 20, 300, 500]
+            pdf.save(source)
+            self.assertIn("ArtBox", self.print_boxes(source)["error"]["message"])
+            del page.ArtBox
+            pdf.save(source, encryption=pikepdf.Encryption(owner="owner", user=""))
+            self.assertIn("decrypt", self.print_boxes(source)["error"]["message"])
+            pdf.Root.Perms = pikepdf.Dictionary()
+            pdf.save(source)
+            self.assertIn("signed", self.print_boxes(source)["error"]["message"])
+
     def test_crop_selected_pages_retains_pdf_contents(self):
         out = self.call({"method": "invoke", "params": {
             "capability": "document.pdf.crop@1", "settings": {"left": 10, "bottom": 20, "right": 400, "top": 500, "pages": "2"},

@@ -1,0 +1,47 @@
+capability: document.pdf.print-boxes
+version: 1.0.0
+summary: Set the finished trim and bleed boxes on selected PDF pages without cropping the view or adding artwork.
+inputs:
+  document:
+    type: Document
+    primary: true
+outputs:
+  document:
+    type: Document
+    primary: true
+settings:
+  left_mm:
+    type: number
+    minimum: 0
+    maximum: 1000
+    default: 3
+    description: Distance from the visible left edge to the cut in millimetres.
+  top_mm:
+    type: number
+    minimum: 0
+    maximum: 1000
+    default: 3
+    description: Distance from the visible top edge to the cut in millimetres.
+  right_mm:
+    type: number
+    minimum: 0
+    maximum: 1000
+    default: 3
+    description: Distance from the visible right edge to the cut in millimetres.
+  bottom_mm:
+    type: number
+    minimum: 0
+    maximum: 1000
+    default: 3
+    description: Distance from the visible bottom edge to the cut in millimetres.
+  bleed_mm:
+    type: number
+    minimum: 0
+    maximum: 1000
+    default: 3
+    description: Millimetres of artwork to allow beyond the cut on every side. Must fit within each inset.
+  pages:
+    type: string
+    default: ''
+    description: Pages to update, such as 1,3-5 or odd. Leave blank for all pages.
+deterministic: true

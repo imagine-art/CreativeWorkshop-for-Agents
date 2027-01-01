@@ -254,6 +254,18 @@ def _remove_selection(raw, available):
     return names
 
 
+def _check_rewrite(pdf):
+    if pdf.is_encrypted:
+        raise ValueError("decrypt the PDF first; rewriting would drop its encryption")
+    if "/Perms" in pdf.Root or any(
+        isinstance(obj, pikepdf.Dictionary) and (
+            str(obj.get("/Type", "")) in ("/Sig", "/DocTimeStamp")
+            or ("/ByteRange" in obj and "/Contents" in obj)
+        ) for obj in _reachable_objects(pdf)
+    ):
+        raise ValueError("this PDF is signed or has signature permissions; rewriting could invalidate them")
+
+
 def remove_attachments(inp, s, out_dir):
     """Remove named document attachments; refuse a removal that leaves another reference to their data."""
     out = os.path.join(out_dir, "attachments-removed.pdf")
@@ -263,15 +275,7 @@ def remove_attachments(inp, s, out_dir):
     os.close(fd)
     try:
         with _open(inp) as pdf:
-            if pdf.is_encrypted:
-                raise ValueError("decrypt the PDF first; rewriting would drop its encryption")
-            if "/Perms" in pdf.Root or any(
-                isinstance(obj, pikepdf.Dictionary) and (
-                    str(obj.get("/Type", "")) in ("/Sig", "/DocTimeStamp")
-                    or ("/ByteRange" in obj and "/Contents" in obj)
-                ) for obj in _reachable_objects(pdf)
-            ):
-                raise ValueError("this PDF is signed or has signature permissions; rewriting could invalidate them")
+            _check_rewrite(pdf)
             available = list(pdf.attachments)
             names = _remove_selection(s.get("names", ""), available)
             if not names:
@@ -400,11 +404,13 @@ def _selected_pages(spec, total):
     return sorted(picked)
 
 
-def _shown_box(page):
+def _shown_box(page, *, require_overlap=False):
     """The part of a page that readers show, before it is turned: its crop box, kept inside the media box."""
     media, shown = (sorted(map(float, box[0::2])) + sorted(map(float, box[1::2])) for box in (page.mediabox, page.cropbox))
     left, right, bottom, top = max(media[0], shown[0]), min(media[1], shown[1]), max(media[2], shown[2]), min(media[3], shown[3])
     if right <= left or top <= bottom:          # a crop box outside the page: readers fall back to the whole page
+        if require_overlap:
+            raise ValueError("crop and media boxes have no common area")
         left, right, bottom, top = media
     return left, bottom, right, top
 
@@ -449,6 +455,55 @@ def crop(inp, s, out_dir):
         count = len(pdf.pages)
     return {"document": {"path": out, "format": "pdf",
                          "props": {"pages": count, "cropped_pages": len(selected), "bytes": os.path.getsize(out)}}}
+
+
+def print_boxes(inp, s, out_dir):
+    """Set the cut and bleed in page coordinates, leaving the displayed page alone."""
+    out = os.path.join(out_dir, "print-boxes.pdf")
+    if os.path.exists(out) and os.path.samefile(inp, out):
+        raise ValueError("choose a different output path so the original PDF stays unchanged")
+    insets = [s.get(edge + "_mm", 3) for edge in ("left", "top", "right", "bottom")]
+    bleed = s.get("bleed_mm", 3)
+    if not all(type(v) in (int, float) and 0 <= v <= 1000 for v in [*insets, bleed]):
+        raise ValueError("trim insets and bleed must be numbers from 0 to 1000 mm")
+    if bleed > min(insets):
+        raise ValueError("bleed must fit within every trim inset; reduce bleed_mm or increase the insets")
+
+    with _open(inp) as pdf:
+        _check_rewrite(pdf)
+        selected = _selected_pages(s.get("pages", ""), len(pdf.pages))
+        if not selected:
+            raise ValueError("page selection does not match any pages")
+        for index in selected:
+            page = pdf.pages[index]
+            if "/ArtBox" in page.obj:
+                raise ValueError(f"page {index + 1} has an ArtBox; choose pages without an ArtBox")
+            unit = float(page.obj.get("/UserUnit", 1))
+            if not 0 < unit <= 75000:
+                raise ValueError(f"invalid UserUnit on page {index + 1}")
+            scale = 72 / (25.4 * unit)
+            try:
+                x0, y0, x1, y1 = _shown_box(page, require_overlap=True)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid crop or media box on page {index + 1}: {exc}") from exc
+            # At 90 degrees clockwise the original left edge is the displayed top.
+            rotation = page.obj.get("/Rotate", 0)
+            if not isinstance(rotation, int) or rotation % 90:
+                raise ValueError(f"invalid rotation on page {index + 1}")
+            shift = rotation % 360 // 90
+            left, top, right, bottom = insets[shift:] + insets[:shift]
+            # Check the coordinates at the precision that will be written to the file.
+            trim = pikepdf.Array([x0 + left * scale, y0 + bottom * scale, x1 - right * scale, y1 - top * scale])
+            if trim[0] >= trim[2] or trim[1] >= trim[3]:
+                raise ValueError(f"trim insets leave no finished area on page {index + 1}")
+            page.TrimBox = trim
+            page.BleedBox = [x0 + (left - bleed) * scale, y0 + (bottom - bleed) * scale,
+                             x1 - (right - bleed) * scale, y1 - (top - bleed) * scale]
+        pdf.save(out, min_version="1.3", deterministic_id=True,
+                 compress_streams=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
+        count = len(pdf.pages)
+    return {"document": {"path": out, "format": "pdf",
+                         "props": {"pages": count, "updated_pages": len(selected), "bytes": os.path.getsize(out)}}}
 
 
 def letterhead(inp, s, out_dir, letterhead):
@@ -549,6 +604,7 @@ HANDLERS = {
     "document.pdf.flatten": flatten,
     "document.pdf.decrypt": decrypt,
     "document.pdf.crop": crop,
+    "document.pdf.print-boxes": print_boxes,
     "document.pdf.poster": poster,
     "document.pdf.letterhead": letterhead,
     "document.extract.annotations": extract_annotations,
