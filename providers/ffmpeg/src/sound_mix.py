@@ -122,6 +122,9 @@ def pacing(ffmpeg, path, duration, rms_db):
     segments = []
     start = None
     for line in text.splitlines():
+        # FFmpeg also prints input tags, which can contain the same words.
+        if not re.match(r"^\s*\[(?:Parsed_)?silencedetect(?:_\d+)? @ [^\]]+\]", line):
+            continue
         opened = re.search(r"silence_start:\s*(-?[\d.]+)", line)
         if opened:
             start = max(0.0, float(opened.group(1)))

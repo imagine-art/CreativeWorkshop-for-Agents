@@ -59,6 +59,31 @@ class Adapter(unittest.TestCase):
                           "inputs": {"image": {"path": path or self.rgba, "format": "png"}},
                           "output_dir": self.dir}})[0]
 
+    def test_print_sheets_and_icon_sets_do_not_drop_frames_or_pages(self):
+        frames = [Image.new("RGB", (160, 120), c) for c in ("red", "green", "blue")]
+        for name in ("moving.gif", "moving.webp", "moving.png", "pages.tif", "stereo.mpo"):
+            path = os.path.join(self.dir, name)
+            frames[0].save(path, save_all=True, append_images=frames[1:])
+            for capability in ("image.composite.print-sheet@1", "image.web.icon-set@1"):
+                before = set(os.listdir(self.dir))
+                error = self.invoke(capability, {}, path)["error"]["data"]
+                self.assertEqual(set(os.listdir(self.dir)), before)
+                self.assertIn("single-frame", error["message"], (name, capability))
+
+    def test_an_animated_png_stays_a_png_when_its_colours_are_adjusted(self):
+        frames = [Image.new("RGBA", (12, 8), (200, 40, 40, 128)), Image.new("RGBA", (12, 8), (40, 40, 200, 255))]
+        path = os.path.join(self.dir, "moving.png")
+        frames[0].save(path, "PNG", save_all=True, append_images=frames[1:], duration=[400, 900], loop=3)
+        made = self.invoke("image.animated.color-adjust@1", {"brightness": 10}, path)["result"]["outputs"]["image"]
+        self.assertEqual(made["format"], "png")
+        with Image.open(made["path"]) as image:
+            self.assertEqual((image.format, image.n_frames, image.info["loop"]), ("PNG", 2, 3))
+            self.assertEqual(image.convert("RGBA").getpixel((0, 0))[3], 128)     # a GIF keeps no half transparency
+            self.assertEqual(image.info["duration"], 400)
+            image.seek(1)
+            image.load()
+            self.assertEqual(image.info["duration"], 900)
+
     def test_phone_photos_with_a_second_picture_are_photos(self):
         """Many phones put a depth map or a larger view behind the photo. That is no reason to refuse it."""
         path = os.path.join(self.dir, "phone.jpg")

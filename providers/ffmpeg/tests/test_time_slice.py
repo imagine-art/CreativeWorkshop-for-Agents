@@ -36,6 +36,28 @@ def _read_png_rgb(path, width, height):
     return raw
 
 
+class FeatherTests(unittest.TestCase):
+    def test_wide_feather_cannot_overlap_the_next_transition(self):
+        src = os.path.dirname(ADAPTER)
+        sys.path.insert(0, src)
+        try:
+            import time_slice
+        finally:
+            sys.path.pop(0)
+
+        side = 12
+        frames = [bytes([v]) * (side * side * 3) for v in (0, 255, 0)]
+        for compose in (time_slice._compose_vertical, time_slice._compose_horizontal):
+            for reverse in (False, True):
+                wide = compose(frames, side, side, 64, reverse)
+                self.assertEqual(wide, compose(frames, side, side, 4, reverse))
+                self.assertEqual(wide, wide[::-1])
+        diagonal = time_slice._compose_diagonal(frames, side, side, 64)
+        self.assertEqual(diagonal[0], 0)
+        self.assertEqual(diagonal[-1], 0)
+        self.assertEqual(diagonal[(side - 1) * 3], 255)
+
+
 class TimeSliceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

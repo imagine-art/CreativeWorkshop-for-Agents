@@ -578,6 +578,23 @@ _NON_RENDERED = {"defs", "symbol", "clippath", "mask", "pattern", "marker", "lin
                  "radialgradient", "filter"}
 _CROP_SHAPES = {"path", "line", "polyline", "polygon", "rect", "circle", "ellipse"}
 _MAX_USES = 50_000
+_KNOWN_EXTENSIONS = {"http://www.w3.org/1999/xhtml", "http://www.w3.org/1998/Math/MathML"}
+_SURE_TO_SHOW = _CROP_SHAPES | {"g", "a", "svg", "switch", "use", "image", "text"}
+
+
+def _shown_children(elem):
+    """The children that can show. Of a <switch> that is the first one that the viewer supports, and viewers differ:
+    the ones after it count too, unless it is a plain shape or group that every viewer shows."""
+    space, _, tag = str(elem.tag).rpartition("}")
+    for child in elem:
+        # Browsers know no extensions. Illustrator puts a small placeholder that needs one in front of the artwork.
+        needs = child.get("requiredExtensions")
+        if needs is not None and not (needs.split() and set(needs.split()) <= _KNOWN_EXTENSIONS):
+            continue
+        yield child
+        if (tag == "switch" and needs is None and child.get("systemLanguage") is None and child.get("requiredFeatures") is None
+                and child.tag in {f"{space}}}{name}" if space else name for name in _SURE_TO_SHOW}):
+            return
 
 
 def _view_box(elem):
@@ -957,7 +974,7 @@ def _walk(root, media, fixed, hide, freeze):
         if tag == "symbol" or tag == "svg" and elem is not root:
             start, fit, view, _ = viewport(elem, use, style, view)
             matrix = _compose(matrix, _compose(start, fit))
-        for child in elem if target is None else [target]:
+        for child in _shown_children(elem) if target is None else [target]:
             name = child.tag.split("}")[-1].lower()
             if own(child).get("display") == "none" or name in _NON_RENDERED and target is None:
                 continue
@@ -1154,7 +1171,7 @@ def _walk(root, media, fixed, hide, freeze):
             if tag in _CROP_SHAPES and (not hide or shown and seen):
                 yield from markers(outline, matrix, style, drawing, clip)
 
-            for child in elem if tag != "foreignobject" else ():
+            for child in _shown_children(elem) if tag != "foreignobject" else ():
                 yield from walk(child, matrix, style, drawing, active, view, clip, shown)
             if tag == "use":
                 link = (elem.get("href") or elem.get("{http://www.w3.org/1999/xlink}href") or "").strip()
@@ -1470,7 +1487,9 @@ def _text_points(text, style, own, parents, ids, canvas, fixed):
     letters, pts = _text_letters(text, style, own, parents, ids, canvas, fixed)
     vertical = style["writing-mode"].startswith(("tb", "vertical"))
     along, across = ("y", "x") if vertical else ("x", "y")
-    backwards = style["direction"] == "rtl" or any(unicodedata.bidirectional(item["char"]) in ("R", "AL") for item in letters)
+    # Urdu, Arabic or Hebrew letters alone do not move a text: it still starts at x and runs right, unless
+    # its direction says otherwise.
+    backwards = style["direction"] == "rtl" or any(item["style"]["direction"] == "rtl" for item in letters)
 
     def wide(item):
         return max(_letter_width(item["char"]), 1.1 if vertical else 0.0)
@@ -1679,9 +1698,44 @@ def _properties(svg_text):
             "elements": elements, "colors": len(colors), "source_format": "svg"}
 
 
+def _far_digits(root):
+    """How many more digits the numbers need because what the drawing shows is far from zero, as on a map.
+
+    Four digits are plenty for 0 to 200, but turn 100020 into 100000. The distance is measured in the units of every
+    group, since Inkscape and others move far away drawings into view with a transform."""
+    most = 0.0
+    todo = [(root, _IDENTITY, _view_box(root) or [0.0, 0.0, *_canvas(root)])]
+    while todo:
+        elem, matrix, box = todo.pop()
+        moved = next((elem.get(name) for name in ("transform", "gradientTransform", "patternTransform") if elem.get(name)), None)
+        if moved:
+            matrix = _compose(matrix, _transform(moved))
+        if str(elem.tag).endswith(("}use", "}svg")) and elem is not root:
+            matrix = _compose(matrix, (1.0, 0.0, 0.0, 1.0, _length(elem.get("x") or "") or 0.0, _length(elem.get("y") or "") or 0.0))
+        if elem is not root and _view_box(elem):
+            matrix, box = _IDENTITY, _view_box(elem)
+        a, b, c, d, e, f = matrix
+        area = a * d - b * c
+        if area and math.isfinite(area):
+            corners = [(x - e, y - f) for x in (box[0], box[0] + box[2]) for y in (box[1], box[1] + box[3])]
+            xs = [(d * x - c * y) / area for x, y in corners]
+            ys = [(a * y - b * x) / area for x, y in corners]
+            for side in (xs, ys):               # each for itself: a chart can be 86400 seconds wide and 10 high
+                size, far = max(side) - min(side), max(map(abs, side)) * 0.999      # the very edge is mostly a round number
+                if size and math.isfinite(size + far):
+                    most = max(most, math.floor(math.log10(far)) - math.log10(size))
+        todo.extend((child, matrix, box) for child in elem)
+    # The last digit may then be worth up to twice as much of the drawing as in one that starts at zero.
+    return max(0, math.ceil(most - math.log10(2)))
+
+
 def _optimize_svg(svg_text, options):
     """Scour only follows xlink:href. It drops what a plain href points to as unused, so spell the links its way meanwhile."""
     doc = minidom.parseString(svg_text)
+    try:
+        options.digits += _far_digits(ET.fromstring(svg_text))
+    except ET.ParseError:
+        pass                            # an entity from a DTD outside the file, which minidom and Scour leave out
     elems = doc.getElementsByTagName("*")
     named = {elem.getAttribute("id") for elem in elems}
     links = [elem for elem in elems if elem.hasAttribute("href") and elem.namespaceURI in (_SVG_NS, None)]

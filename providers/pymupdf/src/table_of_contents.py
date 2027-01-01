@@ -45,6 +45,8 @@ def build(inp, settings, out_dir):
 
     doc = fitz.open(inp)
     try:
+        if doc.needs_pass:
+            raise ValueError("this PDF is password-protected; run document.pdf.decrypt on it first")
         if len(doc) == 0:
             raise ValueError("cannot build a Table of Contents for an empty PDF")
 
@@ -70,6 +72,11 @@ def build(inp, settings, out_dir):
         margin_bottom = 52.0
         line_h = font_size * 1.75
         title_block = font_size * 2.8 + 18.0
+
+        # A short slide may fit neither the title nor even one clickable row.
+        # Only the inserted contents pages need extra room.
+        if page_h < margin_top + title_block + line_h + margin_bottom:
+            page_h = 842.0
 
         # Paginate entries across 1+ TOC pages
         pages_entries = []
