@@ -45,6 +45,15 @@ class TranscriptTests(unittest.TestCase):
         self.assertEqual(self.text(content, timestamps=True),
                          "[00:01] Hello and welcome. Let us begin.\n\n[00:09] Part two & more.\n")
 
+    def test_zero_pause_keeps_a_long_speech_together_until_the_speaker_changes(self):
+        words = [f"Here is sentence number {i}." for i in range(50)]
+        vtt = "WEBVTT\n\n" + "".join(
+            f"00:{i:02d}.000 --> 00:{i+1:02d}.000\n<v Mira>{line}\n\n" for i, line in enumerate(words))
+        vtt += "00:55.000 --> 00:56.000\n<v Mira>Done.\n\n00:56.000 --> 00:57.000\n<v Ali>Thanks.\n"
+        found = self.text(vtt, "in.vtt", paragraph_pause=0)
+        self.assertEqual(found, "Mira: " + " ".join(words) + " Done.\n\nAli: Thanks.\n")
+        self.assertIn("\n\nMira: Here is sentence", self.text(vtt, "in.vtt"))
+
     def test_rolling_captions_are_said_once(self):
         vtt = ("WEBVTT\n\n00:00.000 --> 00:02.000\nthe first line\n\n"
                "00:02.000 --> 00:04.000\nthe first line\nthen<00:00:02.500><c> the second</c>\n\n"

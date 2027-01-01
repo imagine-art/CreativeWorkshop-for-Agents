@@ -163,6 +163,34 @@ def _parse_aspect(text):
     return w / h
 
 
+def _several_frames(image):
+    """Whether using only the first picture would lose a frame, a page or a view.
+
+    Phones and cameras add previews, depth maps and gain maps to a photo. Pillow calls such a JPEG an MPO, but so it
+    does the two views of a stereo photo. An extra picture is only a companion of the photo if the file calls it a
+    preview, or says nothing about it and it is smaller than the photo on both sides. When in doubt, it is a view.
+    """
+    if getattr(image, "n_frames", 1) == 1:
+        return False
+    if image.format != "MPO":
+        return True
+    width, height = image.size
+    kinds = [entry["Attribute"]["MPType"] for entry in image.mpinfo.get(0xB002, ())]
+    try:
+        for n in range(1, image.n_frames):
+            try:
+                image.seek(n)
+            except (OSError, ValueError, SyntaxError, EOFError):
+                continue                    # listed, but cut off: there is nothing to lose
+            smaller = image.width < width and image.height < height
+            kind = kinds[n] if n < len(kinds) else "Unknown"
+            if not (kind.startswith("Large Thumbnail") or kind == "Undefined" and smaller):
+                return True
+        return False
+    finally:
+        image.seek(0)
+
+
 def invoke(params):
     cap = params["capability"]
     src = params["inputs"]["image"]["path"]
@@ -170,6 +198,8 @@ def invoke(params):
     out_dir = params["output_dir"]
 
     with Image.open(src) as im:
+        if _several_frames(im):
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         resolution = _resolution(im)
         im.load()
         im = _as_png_can_hold(ImageOps.exif_transpose(im), colored=cap == "image.background.remove@1")

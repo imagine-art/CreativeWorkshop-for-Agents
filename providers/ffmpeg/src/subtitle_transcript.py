@@ -83,14 +83,17 @@ def transcript(cues, settings, tag):
             spoken.append((start, end, lines, speaker))
     pause = float(settings.get("paragraph_pause", 2))
     paragraphs, last_end, last_speaker = [], 0.0, None
+    length = 0
     for start, end, lines, speaker in _without_rolling(spoken):
         words = " ".join(lines)
         new = (not paragraphs or speaker != last_speaker or (pause and start - last_end >= pause)
-               or (len(paragraphs[-1][2]) >= LONGEST and paragraphs[-1][2].endswith(ENDS)))
+               or (pause and length >= LONGEST and paragraphs[-1][2][-1].endswith(ENDS)))
         if new:
-            paragraphs.append([start, speaker, words])
+            paragraphs.append((start, speaker, [words]))
+            length = len(words)
         else:
-            paragraphs[-1][2] += " " + words
+            paragraphs[-1][2].append(words)
+            length += 1 + len(words)
         last_end, last_speaker = max(end, last_end), speaker
     if not paragraphs:
         raise ValueError("there are no spoken words in these subtitles")
@@ -98,5 +101,5 @@ def transcript(cues, settings, tag):
     for start, speaker, words in paragraphs:
         name = f"{speaker}: " if speaker and settings.get("speakers", True) else ""
         time = f"{_stamp(start)} " if settings.get("timestamps", False) else ""
-        out.append(time + name + words)
+        out.append(time + name + " ".join(words))
     return "\n\n".join(out) + "\n"

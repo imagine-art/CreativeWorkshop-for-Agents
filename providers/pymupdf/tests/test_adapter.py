@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -785,6 +786,20 @@ class PyMuPdfTests(AdapterTestCase):
                 self.assertEqual(page.rotation, 0)
                 halves = (fitz.Rect(x, 0, x + 421, 595) for x in (0, 421))
                 self.assertEqual(tuple(page.get_text(clip=r).strip() for r in halves), pair)
+
+    def test_print_layouts_keep_the_title_and_author(self):
+        source = os.path.join(self.tmp, "titled.pdf")
+        with fitz.open() as doc:
+            doc.new_page().insert_text((50, 50), "Hello")
+            doc.set_metadata({"title": "Annual report", "author": "Sara", "subject": "Sales", "keywords": "a, b"})
+            doc.save(source)
+        for layout in ("booklet", "impose", "mini-zine"):
+            reply = self.call({"method": "invoke", "params": {
+                "capability": f"document.pdf.{layout}@1", "settings": {},
+                "inputs": {"document": {"path": source, "format": "pdf"}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            with fitz.open(reply["result"]["outputs"]["document"]["path"]) as made:
+                told = [made.metadata[key] for key in ("title", "author", "subject", "keywords")]
+            self.assertEqual(told, ["Annual report", "Sara", "Sales", "a, b"], layout)
 
     def test_booklet_produces_identical_pdf_bytes(self):
         source = self.numbered_pdf(4)
@@ -1903,6 +1918,85 @@ class ScanCleanupTests(AdapterTestCase):
 
 
 class SpreadTests(AdapterTestCase):
+    def test_bookmarks_title_attachments_and_xml_metadata_are_kept(self):
+        path = os.path.join(self.tmp, "annual.pdf")
+        with fitz.open() as book:
+            for _ in range(3):
+                book.new_page(width=800, height=600).insert_text((50, 50), "spread")
+            book.set_toc([[1, "One", 1], [2, "Three", 3]])
+            book.set_metadata({"title": "My Book"})
+            book.set_xml_metadata('<x:xmpmeta xmlns:x="adobe:ns:meta/">kept-marker</x:xmpmeta>')
+            book.embfile_add("notes", b"hi", filename="fallback.txt", ufilename="R\u00e9sum\u00e9.txt",
+                             desc="my notes")
+            book.save(path)
+
+        def split():
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "document.pdf.split-spreads@1", "settings": {},
+                "inputs": {"document": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            return reply["result"]["outputs"]["document"]["path"]
+
+        first = split()
+        time.sleep(1.1)             # dates made anew would differ
+        with open(first, "rb") as one, open(split(), "rb") as two:
+            self.assertEqual(one.read(), two.read())
+        with fitz.open(path) as source, fitz.open(first) as result:
+            self.assertEqual(result.get_toc(), [[1, "One", 1], [2, "Three", 5]])
+            self.assertEqual(result.metadata["title"], "My Book")
+            self.assertEqual(result.get_xml_metadata(), source.get_xml_metadata())
+            self.assertEqual(result.embfile_names(), source.embfile_names())
+            kept, given = result.embfile_info("notes"), source.embfile_info("notes")
+            del kept["length"], given["length"]         # the stored bytes may be compressed on saving
+            self.assertEqual(kept, given)
+            self.assertEqual(result.embfile_get("notes"), b"hi")
+
+    def test_split_preserves_web_bookmarks_but_not_conformance_claims(self):
+        path = os.path.join(self.tmp, "book.pdf")
+        url = "https://example.org/index"
+        with fitz.open() as book:
+            for _ in range(3):
+                book.new_page(width=800, height=400)
+            book.set_toc([[1, "Third", 3], [1, "Index", -1, {"kind": fitz.LINK_URI, "uri": url}]])
+            book.set_xml_metadata(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                '<rdf:Description xmlns:a="http://www.aiim.org/pdfa/ns/id/" xmlns:u="http://www.aiim.org/pdfua/ns/id/" '
+                'xmlns:dc="http://purl.org/dc/elements/1.1/" a:part="3" a:conformance="B">'
+                '<u:part>1</u:part><dc:title>My book</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>')
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {"keep_cover": True, "right_to_left": True},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as result:
+            xml = result.get_xml_metadata()
+            self.assertIn("<dc:title>My book</dc:title>", xml)
+            self.assertNotIn("a:part", xml)
+            self.assertNotIn("a:conformance", xml)
+            self.assertNotIn("u:part", xml)
+            first, site = result.get_toc(simple=False)
+            self.assertEqual(first[:3], [1, "Third", 4])
+            self.assertEqual(site[3].get("uri"), url)
+
+    def test_split_removes_print_claims_but_keeps_custom_press_metadata(self):
+        path = os.path.join(self.tmp, "print.pdf")
+        with fitz.open() as book:
+            sheet = book.new_page(width=800, height=400)
+            book.xref_set_key(sheet.xref, "TrimBox", "[5 5 795 395]")
+            book.xref_set_key(book.pdf_catalog(), "OutputIntents", "[<< /S /GTS_PDFX /OutputConditionIdentifier (FOGRA39) >>]")
+            book.set_xml_metadata(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                '<rdf:Description xmlns:p="http://www.npes.org/pdfx/ns/id/" xmlns:custom="http://ns.adobe.com/pdfx/1.3/" '
+                'p:GTS_PDFXVersion="PDF/X-4" custom:Press="Station 2">'
+                '<custom:GTS_PDFXConformance>PDF/X-4</custom:GTS_PDFXConformance>'
+                '</rdf:Description></rdf:RDF></x:xmpmeta>')
+            book.save(path)
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": {},
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp}})[0]
+        with fitz.open(reply["result"]["outputs"]["document"]["path"]) as result:
+            xml = result.get_xml_metadata()
+            self.assertIn('custom:Press="Station 2"', xml)
+            self.assertNotIn("GTS_PDFX", xml)
+
     def split(self, rotation=0, **settings):
         path = os.path.join(self.tmp, "book.pdf")
         with fitz.open() as book:
@@ -2265,9 +2359,9 @@ class FillFormTests(AdapterTestCase):
                 self.assertIn(message, reply["error"]["message"])
                 self.assertEqual(os.listdir(out), [])
 
-    def fill(self, data, form=None, settings=None):
+    def fill(self, data, form=None, settings=None, encoding="utf-8"):
         answers = os.path.join(tempfile.mkdtemp(dir=self.tmp), "answers.json")
-        with open(answers, "w", encoding="utf-8") as f:
+        with open(answers, "w", encoding=encoding) as f:
             f.write(data if isinstance(data, str) else json.dumps(data))
         return self.call({"method": "invoke", "params": {
             "capability": "document.pdf.fill-form@1", "settings": settings or {}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
@@ -2301,6 +2395,14 @@ class FillFormTests(AdapterTestCase):
                 self.assertEqual(self.seen(path, "name"), number)
         conflict = '{"name":123456789012345.68,"name":123456789012345.69}'
         self.assertIn("more than one answer", self.fill(conflict)["error"]["message"])
+
+    def test_fill_reads_answers_saved_by_windows_programs(self):
+        for encoding in ("utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding):
+                reply = self.fill('{"name": "Zo\u00eb", "code": 1.50}', encoding=encoding)
+                self.assertIn("result", reply, reply)
+                stored = self.stored(reply["result"]["outputs"]["document"]["path"])
+                self.assertEqual((stored["name"], stored["code"]), ("Zo\u00eb", "1.50"))
 
     def test_fill_text_checkbox_and_choices(self):
         out = self.filled({"name": "Ayesha Khan", "notes": "Line one\nLine two", "agree": True, "country": "Japan", "code": 42})
@@ -3047,6 +3149,24 @@ class BlankPageTests(AdapterTestCase):
             page.insert_image(page.rect, stream=data.getvalue())
         return paint
 
+    def test_link_only_page_survives_blank_removal(self):
+        def link(page):
+            page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(40, 40, 160, 80),
+                              "uri": "https://example.org/"})
+
+        for tolerance in (0, 0.002):
+            self.assertEqual(self.cleaned(self.text(), link, None, tolerance=tolerance), [3])
+
+    def test_named_print_action_keeps_its_page_even_without_a_resolved_link(self):
+        def print_link(page):
+            doc = page.parent
+            link = doc.get_new_xref()
+            doc.update_object(link, "<< /Type /Annot /Subtype /Link /Rect [10 10 50 30] /A << /S /Named /N /Print >> >>")
+            doc.xref_set_key(page.xref, "Annots", f"[{link} 0 R]")
+
+        for tolerance in (0, 0.002):
+            self.assertEqual(self.cleaned(self.text(), print_link, None, tolerance=tolerance), [3])
+
     def test_empty_pages_go_and_written_ones_stay(self):
         self.assertEqual(self.cleaned(self.text(), None, self.text("7", 9), None), [2, 4])
         self.assertEqual([title for _, title, page in self.toc if page > 0], ["Page 1", "Page 3"])
@@ -3081,6 +3201,36 @@ class BlankPageTests(AdapterTestCase):
             with self.subTest(page=name):
                 self.assertEqual(self.cleaned(self.text(), paint, None, tolerance=0), [3])
         self.assertEqual(self.cleaned(self.text(), None, self.scan(255), self.scan(200), tolerance=0), [2, 3, 4])
+
+    def test_light_text_on_gray_paper_survives_blank_removal(self):
+        def gray(page):
+            page.draw_rect(page.rect, color=None, fill=(0.55, 0.55, 0.55))
+
+        def title(page):
+            gray(page)
+            self.text("Section two", 30, (1, 1, 1))(page)
+
+        self.assertEqual(self.cleaned(self.text(), gray, title, None), [2, 4])
+
+    def test_colour_only_marks_on_a_scan_keep_the_sheet(self):
+        def chart(page):
+            image = Image.new("RGB", (600, 800), "white")
+            draw = ImageDraw.Draw(image)
+            for x, height in enumerate((80, 180, 120)):
+                left = 100 + 100 * x
+                draw.rectangle((left, 500 - height, left + 60, 500), fill="cyan")
+            data = io.BytesIO()
+            image.save(data, "PNG")
+            page.insert_image(page.rect, stream=data.getvalue())
+
+        self.assertEqual(self.cleaned(self.text(), None, chart, None, None, None, keep_pairs=True), [5, 6])
+
+    def test_tinted_paper_with_faint_show_through_is_still_blank(self):
+        def paper(page):
+            page.draw_rect(page.rect, color=None, fill=(1, 0.9, 0.65))
+            self.text("other side", 20, (0.9, 0.8, 0.55))(page)
+
+        self.assertEqual(self.cleaned(self.text(), paper), [2])
 
     def test_tolerance_pairs_and_nothing_left(self):
         number = self.text("12", 9)
