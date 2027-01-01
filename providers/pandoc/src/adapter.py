@@ -34,6 +34,11 @@ PACKED = (".docx", ".odt", ".epub", ".rtf")     # documents that carry their pic
 MARKDOWN = (".md", ".markdown", ".txt")
 STARTS_BLOCK = re.compile(rb"[^\n]\r?\n[ >]*([-*+#>]|\d+[.)])")
 TEXT = (".md", ".markdown", ".html", ".htm", ".rst", ".tex", ".txt", ".org", ".csv")
+CHARSET = re.compile(rb"""(?:<meta[^>]+charset|^\s*<\?xml[^>]+encoding)\s*=\s*["']?\s*([\w.:-]+)""", re.I)
+# Browsers read these names as the larger Windows encoding, or know them where Python does not.
+CHARSETS = {"ascii": "cp1252", "iso8859-1": "cp1252", "iso8859-9": "cp1254", "shift_jis": "cp932", "gb2312": "gb18030",
+            "gbk": "gb18030", "euc_kr": "cp949", "windows-31j": "cp932", "windows-874": "cp874", "windows-949": "cp949",
+            "iso-8859-8-i": "iso8859-8", "big5": "cp950", "tis-620": "cp874", "iso8859-11": "cp874"}
 
 
 def _bin():
@@ -59,20 +64,37 @@ class MissingResource(ValueError):
         self.fix = fix
 
 
+def _named_encoding(page):
+    """The encoding that a web page names for itself, or Windows-1252 when it names none that can be right."""
+    named = CHARSET.search(page[:4096])
+    label = named[1].decode("ascii", "replace").lower().removeprefix("x-") if named else "cp1252"
+    try:
+        name = codecs.lookup(CHARSETS.get(label, label)).name
+        name = CHARSETS.get(name, name)
+        # The name itself was read as ASCII, which rules out UTF-16 and the like.
+        return name if name != "utf-8" and b"<meta charset+=>".decode(name, "replace") == "<meta charset+=>" else "cp1252"
+    except (LookupError, UnicodeError):
+        return "cp1252"
+
+
 def _as_utf8(inp, folder):
-    """Pandoc only reads UTF-8. Windows programs also save UTF-16 and, for older files, Windows-1252."""
+    """Pandoc only reads UTF-8. Windows programs also save UTF-16. Older files use Windows-1252, or what a web page names."""
     if not inp.lower().endswith(TEXT):
         return inp
     with open(inp, "rb") as f:
         data = f.read()
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         text = data.decode("utf-16", "replace")
+    elif (b"\x1b" in data and data.isascii() and inp.lower().endswith((".html", ".htm"))
+          and _named_encoding(data) == "iso2022_jp"):
+        # Japanese escape sequences are also valid ASCII. A UTF-8 check alone would leave them in the document.
+        text = data.decode("iso2022_jp", "replace")
     else:
         try:
             data.decode("utf-8")
             return inp
         except UnicodeDecodeError:
-            text = data.decode("cp1252", "replace")
+            text = data.decode(_named_encoding(data) if inp.lower().endswith((".html", ".htm")) else "cp1252", "replace")
     copy = os.path.join(folder, "source" + os.path.splitext(inp)[1].lower())
     with open(copy, "w", encoding="utf-8", newline="") as f:
         f.write(text)
@@ -280,6 +302,10 @@ def convert_markup(inp, s, out_dir):
             for name in ("markdown.lua", "direction.lua"):
                 shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), os.path.join(tmp, name))
                 args.append(f"--lua-filter={name}")
+        if fmt == "md" and source.lower().endswith((".html", ".htm")):
+            shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_meta.lua"),
+                            os.path.join(tmp, "page_meta.lua"))
+            args.append("--lua-filter=page_meta.lua")
         unpack = fmt in ("html", "md", "rst", "tex") and source.lower().endswith(PACKED)
         if unpack:
             # Only replace paths generated for this conversion, never literal paths in the author's text.
