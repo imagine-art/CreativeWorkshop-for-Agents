@@ -1,0 +1,15 @@
+capability: video.convert.spinning-disc
+version: 1.0.0
+title: Make an animation disc from a video
+summary: Lay frames of a short video around a printable disc that comes back to life when spun, like a phenakistoscope.
+inputs:
+  video: { type: Video, primary: true, description: "a short movement that loops well" }
+outputs:
+  image: { type: Image, primary: true, description: "a square PNG of the disc to print and cut out" }
+settings:
+  frames:   { type: integer, minimum: 8, maximum: 24, default: 12, description: "pictures around the disc" }
+  start:    { type: number, minimum: 0, default: 0, description: "where the movement starts, in seconds" }
+  length:   { type: number, minimum: 0, maximum: 60, default: 0, description: "how long one turn covers, in seconds; 0 takes the rest of the video" }
+  diameter: { type: integer, minimum: 100, maximum: 420, default: 200, description: "disc size in millimetres, printed at 300 dpi" }
+  slits:    { type: boolean, default: true, description: "mark viewing slits between the pictures, to cut out and look through in a mirror" }
+deterministic: true
