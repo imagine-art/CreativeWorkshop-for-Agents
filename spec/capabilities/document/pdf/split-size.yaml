@@ -1,0 +1,27 @@
+capability: document.pdf.split-size
+version: 1.0.0
+summary: Split a PDF into sequential parts that each stay under a target file-size budget, bundled in a ZIP archive with a manifest.
+inputs:
+  document: { type: Document, primary: true }
+outputs:
+  archive: { type: Archive, primary: true }
+settings:
+  max_size_kb:
+    type: integer
+    minimum: 16
+    maximum: 500000
+    default: 5120
+    description: maximum target file size for each output PDF part in kilobytes (1024 bytes)
+  prefix:
+    type: string
+    default: part
+    description: filename prefix for split PDF files inside the ZIP archive
+  include_manifest:
+    type: boolean
+    default: true
+    description: include a manifest.json listing each part's filename, page range, byte size, and oversized status
+  strict:
+    type: boolean
+    default: false
+    description: fail if a single page alone exceeds max_size_kb instead of emitting it as a one-page part
+deterministic: true

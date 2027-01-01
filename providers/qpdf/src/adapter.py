@@ -12,7 +12,9 @@ import unicodedata
 from itertools import chain
 from pathlib import PureWindowsPath
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pikepdf
+import split_size
 from pikepdf.form import ExtendedAppearanceStreamGenerator
 
 PROVIDER = "qpdf"
@@ -254,6 +256,18 @@ def _remove_selection(raw, available):
     return names
 
 
+def _check_rewritable(pdf):
+    if pdf.is_encrypted:
+        raise ValueError("decrypt the PDF first; rewriting would drop its encryption")
+    if "/Perms" in pdf.Root or any(
+        isinstance(obj, pikepdf.Dictionary) and (
+            str(obj.get("/Type", "")) in ("/Sig", "/DocTimeStamp")
+            or ("/ByteRange" in obj and "/Contents" in obj)
+        ) for obj in _reachable_objects(pdf)
+    ):
+        raise ValueError("this PDF is signed or has signature permissions; rewriting could invalidate them")
+
+
 def remove_attachments(inp, s, out_dir):
     """Remove named document attachments; refuse a removal that leaves another reference to their data."""
     out = os.path.join(out_dir, "attachments-removed.pdf")
@@ -263,15 +277,7 @@ def remove_attachments(inp, s, out_dir):
     os.close(fd)
     try:
         with _open(inp) as pdf:
-            if pdf.is_encrypted:
-                raise ValueError("decrypt the PDF first; rewriting would drop its encryption")
-            if "/Perms" in pdf.Root or any(
-                isinstance(obj, pikepdf.Dictionary) and (
-                    str(obj.get("/Type", "")) in ("/Sig", "/DocTimeStamp")
-                    or ("/ByteRange" in obj and "/Contents" in obj)
-                ) for obj in _reachable_objects(pdf)
-            ):
-                raise ValueError("this PDF is signed or has signature permissions; rewriting could invalidate them")
+            _check_rewritable(pdf)
             available = list(pdf.attachments)
             names = _remove_selection(s.get("names", ""), available)
             if not names:
@@ -542,6 +548,17 @@ def poster(inp, s, out_dir):
     return {"document": {"path": out, "format": "pdf", "props": {**props, "bytes": os.path.getsize(out)}}}
 
 
+def _check_splittable(pdf):
+    _check_rewritable(pdf)
+    if len(pdf.attachments) or any(_embedded_streams(obj) for obj in _reachable_objects(pdf)):
+        raise ValueError("splitting could lose PDF attachments. Save them separately before splitting")
+
+
+def split_pdf_by_size(inp, s, out_dir):
+    with _open(inp) as pdf:
+        return split_size.split_by_size(pdf, s, out_dir, _check_splittable)
+
+
 HANDLERS = {
     "document.pdf.attach": attach,
     "document.pdf.detach-attachments": remove_attachments,
@@ -552,6 +569,7 @@ HANDLERS = {
     "document.pdf.poster": poster,
     "document.pdf.letterhead": letterhead,
     "document.extract.annotations": extract_annotations,
+    "document.pdf.split-size": split_pdf_by_size,
 }
 
 
