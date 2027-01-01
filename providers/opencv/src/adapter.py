@@ -420,12 +420,31 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
+def descreen_scan(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import descreen
+    import photos
+    import portrait
+    try:
+        return {"image": descreen.descreen(path, settings, out_dir)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "save the scan as an 8-bit or 16-bit PNG, JPEG or TIFF first") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc),
+                            "check the settings with: bin/cw describe image.restore.descreen") from exc
+
+
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
+            "image.restore.descreen": ("image", descreen_scan),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),

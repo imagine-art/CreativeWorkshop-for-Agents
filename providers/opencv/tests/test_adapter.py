@@ -28,6 +28,7 @@ from test_motion_blur import MotionBlur  # noqa: E402,F401
 from test_texture_shimmer import TextureShimmer  # noqa: E402,F401
 from test_twin_takes import TwinTakes  # noqa: E402,F401
 from test_lens_look import LensLook  # noqa: E402,F401
+from test_descreen import Descreen  # noqa: E402,F401
 
 SIZE = (1000, 1000)
 

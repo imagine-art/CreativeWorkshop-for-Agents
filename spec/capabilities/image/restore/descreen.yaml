@@ -1,0 +1,12 @@
+capability: image.restore.descreen
+version: 1.0.0
+summary: Take the printing dots (halftone screen) out of a scan of a printed picture from a magazine, book, newspaper or comic, so that it can be resized or printed again without wavy bands (moire), and leave plain text as sharp as it was scanned.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  spacing:  { type: number, minimum: 0, maximum: 64, default: 0, description: "distance from one dot to the next in pixels; 0 finds it. Give it, from 2.5 up, when no dots are found: for dots more than 12 pixels apart, or a screen of lines" }
+  strength: { type: number, minimum: 0.5, maximum: 2, default: 1, description: "how far the dots are mixed: raise it when a pattern still shows, lower it to keep finer detail" }
+  area:     { type: string, enum: [dots, all], default: dots, description: "dots changes only the parts printed with dots and leaves plain text and paper alone, all changes the whole picture" }
+deterministic: true
