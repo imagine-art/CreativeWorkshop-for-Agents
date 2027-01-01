@@ -2,6 +2,8 @@
 
 torch==2.10.0+cpu; sys_platform != "darwin"
 torch==2.10.0; sys_platform == "darwin"
+torchvision==0.25.0+cpu; sys_platform != "darwin"
+torchvision==0.25.0; sys_platform == "darwin"
 
 transformers==5.27.1
 safetensors==0.8.0

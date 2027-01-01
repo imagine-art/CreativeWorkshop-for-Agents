@@ -200,18 +200,20 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/danielgatis"><img src="https://github.com/danielgatis.png?size=52" width="26" height="26" alt="danielgatis" title="danielgatis: rembg · powers 3 utilities"></a>
 <a href="https://github.com/deeplook"><img src="https://github.com/deeplook.png?size=52" width="26" height="26" alt="deeplook" title="deeplook: svglib · powers 1 utility"></a>
 <a href="https://github.com/elalish"><img src="https://github.com/elalish.png?size=52" width="26" height="26" alt="elalish" title="elalish: manifold, manifold · powers 15 utilities"></a>
+<a href="https://github.com/facebookresearch"><img src="https://github.com/facebookresearch.png?size=52" width="26" height="26" alt="facebookresearch" title="facebookresearch: sam2 · powers 3 utilities"></a>
 <a href="https://github.com/facelessuser"><img src="https://github.com/facelessuser.png?size=52" width="26" height="26" alt="facelessuser" title="facelessuser: coloraide · powers 12 utilities"></a>
 <a href="https://github.com/FFmpeg"><img src="https://github.com/FFmpeg.png?size=52" width="26" height="26" alt="FFmpeg" title="FFmpeg: FFmpeg, FFmpeg · powers 109 utilities"></a>
 <a href="https://github.com/fgnt"><img src="https://github.com/fgnt.png?size=52" width="26" height="26" alt="fgnt" title="fgnt: nara_wpe · powers 1 utility"></a>
 <a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, fonttools, skia-pathops, skia-pathops, fonttools · powers 45 utilities"></a>
 <a href="https://github.com/geographiclib"><img src="https://github.com/geographiclib.png?size=52" width="26" height="26" alt="geographiclib" title="geographiclib: geographiclib-python · powers 1 utility"></a>
+<a href="https://github.com/google-research"><img src="https://github.com/google-research.png?size=52" width="26" height="26" alt="google-research" title="google-research: scenic · powers 3 utilities"></a>
 <a href="https://github.com/googlefonts"><img src="https://github.com/googlefonts.png?size=52" width="26" height="26" alt="googlefonts" title="googlefonts: comicneue, bangers · powers 2 utilities"></a>
 <a href="https://github.com/h2non"><img src="https://github.com/h2non.png?size=52" width="26" height="26" alt="h2non" title="h2non: filetype.py · powers 2 utilities"></a>
 <a href="https://github.com/harfbuzz"><img src="https://github.com/harfbuzz.png?size=52" width="26" height="26" alt="harfbuzz" title="harfbuzz: uharfbuzz, uharfbuzz, uharfbuzz, harfbuzz, uharfbuzz, uharfbuzz · powers 25 utilities"></a>
 <a href="https://github.com/heuer"><img src="https://github.com/heuer.png?size=52" width="26" height="26" alt="heuer" title="heuer: segno · powers 2 utilities"></a>
 <a href="https://github.com/hexgrad"><img src="https://github.com/hexgrad.png?size=52" width="26" height="26" alt="hexgrad" title="hexgrad: kokoro · powers 1 utility"></a>
 <a href="https://github.com/hMatoba"><img src="https://github.com/hMatoba.png?size=52" width="26" height="26" alt="hMatoba" title="hMatoba: Piexif · powers 3 utilities"></a>
-<a href="https://github.com/huggingface"><img src="https://github.com/huggingface.png?size=52" width="26" height="26" alt="huggingface" title="huggingface: transformers · powers 1 utility"></a>
+<a href="https://github.com/huggingface"><img src="https://github.com/huggingface.png?size=52" width="26" height="26" alt="huggingface" title="huggingface: transformers · powers 3 utilities"></a>
 <a href="https://github.com/inkstitch"><img src="https://github.com/inkstitch.png?size=52" width="26" height="26" alt="inkstitch" title="inkstitch: pystitch · powers 2 utilities"></a>
 <a href="https://github.com/itfoundry"><img src="https://github.com/itfoundry.png?size=52" width="26" height="26" alt="itfoundry" title="itfoundry: Poppins · powers 108 utilities"></a>
 <a href="https://github.com/jgm"><img src="https://github.com/jgm.png?size=52" width="26" height="26" alt="jgm" title="jgm: pandoc · powers 1 utility"></a>
@@ -273,7 +275,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>83 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>85 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License

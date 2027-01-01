@@ -73,6 +73,8 @@ image.organize.deduplicate: Remove duplicate photos from a ZIP
 image.palette.from-photo-ramp: Create a colour ramp from a photo
 image.product.alpha-delivery-kit: Export transparent PNG and WebP sizes
 image.restore.face: Restore faces in a photo
+image.segment.prompt: Select an object with a click or a box
+image.segment.text: Select objects in a photo by name
 image.vectorize.trace: Trace an image to SVG
 image.web.responsive-set: Make responsive WebP images
 material.generate.procedural: Make a brick, wood or stone texture

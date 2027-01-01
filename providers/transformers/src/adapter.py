@@ -1,4 +1,4 @@
-"""Transformers provider: CPU relative-depth estimation with Depth Anything V2 Small."""
+"""Transformers provider: relative depth, and selecting objects, on the CPU."""
 import json
 import math
 import os
@@ -8,17 +8,27 @@ from array import array
 import numpy as np
 from PIL import Image, ImageOps
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+import objects  # noqa: E402
+
 PROVIDER = "transformers"
 UPSTREAM_VERSION = "5.27.1"
 CAPABILITY = "image.analyze.depth@1"
+OBJECTS = {
+    "image.segment.prompt@1": objects.segment_prompt,
+    "image.segment.text@1": objects.segment_text,
+}
 MODEL_FILES = "depth-anything-v2-small"
 _PROCESSOR = None
 _MODEL = None
 
 
+def _files_dir():
+    return os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files")
+
+
 def _model_dir():
-    files_dir = os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files")
-    return os.path.join(files_dir, MODEL_FILES)
+    return os.path.join(_files_dir(), MODEL_FILES)
 
 
 def _ensure_windows_username():
@@ -141,6 +151,11 @@ def _to_8bit(image):
 
 def invoke(params):
     capability = params["capability"]
+    if capability in OBJECTS:
+        _ensure_windows_username()
+        os.makedirs(params["output_dir"], exist_ok=True)
+        return OBJECTS[capability](params["inputs"]["image"]["path"], params["settings"],
+                                   params["output_dir"], _files_dir())
     if capability != CAPABILITY:
         raise LookupError(f"{PROVIDER} does not implement {capability}")
 
@@ -178,7 +193,7 @@ def main():
             method = request.get("method")
             if method == "describe":
                 result = {"provider": PROVIDER, "upstream_version": UPSTREAM_VERSION,
-                          "bindings": [CAPABILITY]}
+                          "bindings": [CAPABILITY, *OBJECTS]}
             elif method == "invoke":
                 result = invoke(request.get("params") or {})
             elif method == "shutdown":
@@ -192,7 +207,8 @@ def main():
         except Exception as exc:
             response = {"jsonrpc": "2.0", "id": request_id,
                         "error": {"code": -32000, "message": str(exc),
-                                  "data": {"code": "transformers.failed", "message": str(exc), "fix": "check the input image and provider installation"}}}
+                                  "data": {"code": getattr(exc, "code", "transformers.failed"), "message": str(exc),
+                                           "fix": getattr(exc, "fix", "check the input image and provider installation")}}}
         sys.stdout.write(json.dumps(response) + "\n")
         sys.stdout.flush()
 

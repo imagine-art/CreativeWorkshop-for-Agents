@@ -1,0 +1,15 @@
+capability: image.segment.prompt
+version: 1.0.0
+summary: Select the object under a click or inside a box, as a mask or cut out of the photo.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "a mask with the object in white, or the object on a transparent background, at the size of the photo" }
+settings:
+  points:  { type: string, default: "", description: "x,y of one or more places on the object, separated by spaces, as shares of the picture (0 to 1) or in pixels. Without points and box, the middle of the picture" }
+  exclude: { type: string, default: "", description: "x,y of places that do not belong to the object, written the same way" }
+  box:     { type: string, default: "", description: "x,y of two opposite corners of a box around the object, written the same way" }
+  extent:  { type: string, enum: [auto, part, whole], default: auto, description: "how much one click selects, such as the shirt (part) or the person (whole)" }
+  result:  { type: string, enum: [mask, cutout], default: mask, description: "return a black and white mask, or the object on a transparent background" }
+  invert:  { type: boolean, default: false, description: "select everything except the object" }
+deterministic: true

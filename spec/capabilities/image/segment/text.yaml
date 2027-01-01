@@ -1,0 +1,13 @@
+capability: image.segment.text
+version: 1.0.0
+summary: Select every object that matches a name, such as "red car", as a mask or cut out of the photo.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "a mask with the objects in white, or the objects on a transparent background, at the size of the photo" }
+settings:
+  objects:    { type: string, default: person, description: "what to select, in English, separated by commas; a few words each, for example: dog, red car, man in a blue shirt" }
+  confidence: { type: number, minimum: 0.05, maximum: 0.95, default: 0.2, description: "how sure to be of a match; lower finds more and makes more mistakes" }
+  result:     { type: string, enum: [mask, cutout], default: mask, description: "return a black and white mask, or the objects on a transparent background" }
+  invert:     { type: boolean, default: false, description: "select everything except the objects" }
+deterministic: true

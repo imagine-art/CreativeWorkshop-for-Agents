@@ -48,5 +48,9 @@ inaugural address, January 20, 1961, a work of the United States government in t
 Face finding (video.analyze.track-faces) downloads YuNet by Shiqi Yu and contributors (MIT) from the
 OpenCV model zoo the first time it is used, checked by SHA-256 and never stored in this repository.
 
-Test face: conformance/fixtures/video/face.mp4 shows a small copy of NASA's portrait of astronaut
+Selecting objects (image.segment.prompt and image.segment.text) downloads SAM 2.1 by Meta and OWLv2 by Google
+Research (both Apache-2.0) the first time one of the picture understanding utilities is
+used. Both are checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
+
+Test face: conformance/fixtures/video/face.mp4 and image/face.png show a small copy of NASA's portrait of astronaut
 Eileen Collins, a public-domain work of the United States government. NASA does not endorse this project.
