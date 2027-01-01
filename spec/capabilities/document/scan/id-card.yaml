@@ -1,0 +1,18 @@
+capability: document.scan.id-card
+version: 1.0.0
+summary: Put phone photos of the front and back of an ID card, licence or student card on one page at the card's real size, straightened and ready to print.
+inputs:
+  front: { type: Image, primary: true, description: "photo of the front, with all four corners of the card in view" }
+  back: { type: Image, optional: true, description: "photo of the back; leave it out to print one side" }
+outputs:
+  document: { type: Document, primary: true, description: "PDF page with the front above the back; print it at 100%, not fitted to the page" }
+settings:
+  paper: { type: string, enum: [a4, us-letter], default: a4, description: "page size" }
+  look: { type: string, enum: [color, gray], default: color, description: "keep the colours of the photo or make a gray copy" }
+  width_mm: { type: number, minimum: 40, maximum: 180, default: 85.6, description: "long side of the card in millimetres; the default fits ID, bank and most licence cards" }
+  height_mm: { type: number, minimum: 25, maximum: 180, default: 53.98, description: "short side of the card in millimetres" }
+  turn_front: { type: integer, enum: [0, 90, 180, 270], default: 0, description: "turn the front clockwise by this many degrees if it comes out sideways or upside down" }
+  turn_back: { type: integer, enum: [0, 90, 180, 270], default: 0, description: "the same for the back" }
+  front_corners: { type: string, default: "", description: "corners of the front as x1,y1;x2,y2;x3,y3;x4,y4 (top left, top right, bottom right, bottom left of the card), in pixels or as parts from 0 to 1; whole uses the full picture; blank finds the card" }
+  back_corners: { type: string, default: "", description: "the same for the back" }
+deterministic: true

@@ -31,6 +31,7 @@ document.pdf.letterhead: Add letterhead to a PDF
 document.pdf.page-numbers: Add PDF page numbers
 document.review.pdf-content-kit: Review PDF text, tables and attachments
 document.sign.apply: Sign a PDF
+document.scan.id-card: Copy an ID card onto one page
 document.sign.verify: Verify PDF signatures
 font.convert.desktop: Convert to a desktop font
 font.convert.web: Convert to a web font

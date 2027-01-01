@@ -287,6 +287,24 @@ def lift_signature(path, settings, out_dir):
         raise ProviderError("input.invalid", str(exc), "check the settings and the size of the photo") from exc
 
 
+def copy_id_card(path, settings, out_dir, back=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import id_card
+    import photos
+    try:
+        return {"document": id_card.copy(path, back, settings, out_dir, _detector)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except id_card.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "photograph the card from above on a plain table of another colour, with a little of the table "
+                            "on every side, or give the four corners in front_corners or back_corners. For a picture "
+                            "that shows only the card, such as a scan, give whole") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "check the settings") from exc
+
+
 def join_continuation(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -420,7 +438,8 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
-HANDLERS = {"image.background.signature": ("image", lift_signature),
+HANDLERS = {"document.scan.id-card": ("front", copy_id_card),
+            "image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
