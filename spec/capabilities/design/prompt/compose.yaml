@@ -1,0 +1,81 @@
+capability: design.prompt.compose
+version: 1.0.0
+title: Compose a model-specific AI image or video prompt
+summary: Turn a plain creative idea into a structured, model-specific prompt for AI image and video models (Kling 4.0, Kling 3.0 Pro, Seedance 2.5, MiniMax Hailuo H3, Magi 2, Google Veo 3.1, Flux 3 / FLUX.2, ImagineArt 2.0, Seedream 5.5, or generic), enforcing documented prompt rules, parameter formats, negative-prompt handling, and length limits offline.
+inputs:
+  idea:
+    type: Text
+    primary: true
+    description: "plain-language creative idea, scene description, or structured Key: value lines"
+outputs:
+  result:
+    type: Data
+    primary: true
+    description: "JSON package with the composed prompt, optional negative_prompt, model metadata, recommended API parameters, character and word counts, warnings, applied rules, and official documentation sources"
+  prompt:
+    type: Text
+    description: "ready-to-paste composed prompt text"
+settings:
+  model:
+    type: string
+    default: generic
+    description: "target AI model preset: kling-4.0, kling-3.0-pro, seedance-2.5, minimax-hailuo-h3, magi-2, google-veo-3.1, flux-3, imagineart-2.0, seedream-5.5, or generic (common aliases supported; unknown models return an error listing all supported models)"
+  action:
+    type: string
+    default: ""
+    description: "what the subject is doing or how the scene moves"
+  setting:
+    type: string
+    default: ""
+    description: "location, environment, time of day, or background context"
+  camera:
+    type: string
+    default: ""
+    description: "camera angle, lens, or single camera movement (such as locked-off camera, slow dolly in, eye-level medium shot)"
+  style:
+    type: string
+    default: ""
+    description: "visual medium, film stock, or artistic style (such as 35mm film, watercolor, photorealistic)"
+  lighting:
+    type: string
+    default: ""
+    description: "lighting direction, quality, and mood (such as warm golden sunrise light, soft studio key light)"
+  audio:
+    type: string
+    default: ""
+    description: "sound design, ambient audio, stereo placement, or spoken dialogue for video models with native sound"
+  negative:
+    type: string
+    default: ""
+    description: "elements to exclude (formatted per model: separate negative_prompt for Veo, positive reframing for FLUX, or clean note with warning where unsupported)"
+  aspect_ratio:
+    type: string
+    default: ""
+    description: "target aspect ratio hint such as 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, or 21:9"
+  duration:
+    type: integer
+    minimum: 0
+    maximum: 60
+    default: 0
+    description: "target video duration in seconds (0 uses the model's documented default)"
+  resolution:
+    type: string
+    default: ""
+    description: "target output resolution hint (such as 720p, 1080p, 768P, 1K, 2K)"
+  shots:
+    type: integer
+    minimum: 1
+    maximum: 6
+    default: 1
+    description: "number of timed shots to structure for multi-shot video models (such as Seedance 2.5 or Kling 3.0 Pro)"
+  keep_still:
+    type: string
+    default: ""
+    description: "elements that must remain static (useful for image-to-video frames such as MiniMax Hailuo H3)"
+  reference_count:
+    type: integer
+    minimum: 0
+    maximum: 9
+    default: 0
+    description: "number of reference images to tag (such as @Image1 for ImagineArt 2.0 or image 1 for Flux 3)"
+deterministic: true

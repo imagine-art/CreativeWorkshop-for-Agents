@@ -13,6 +13,8 @@ from compose import compose  # noqa: E402
 
 FIRST = {
     "resize image": "image.geometry.resize",
+    "compose a prompt for kling video model": "design.prompt.compose",
+    "design an AI image prompt for flux": "design.prompt.compose",
     "resize a photo": "image.geometry.resize",
     "brighten a dark photo": "image.enhance.low-light",
     "photo too dark": "image.enhance.low-light",
