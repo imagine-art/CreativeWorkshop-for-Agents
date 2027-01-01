@@ -16,6 +16,7 @@
 - `document.convert.markup` keeps every column of CSV files that use semicolons or tabs, as Excel saves them in many countries. It used to drop part of the table.
 - Setup works from PowerShell 7 on Windows.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
+- Converting Markdown keeps text between two `---` lines, a first line such as `%TEMP%`, and `(c)` in a copyright notice. They disappeared or became a table or a list before, and some files could not be converted.
 
 ## 0.2.0 (2026-12-29)
 

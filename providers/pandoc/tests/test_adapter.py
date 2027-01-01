@@ -352,6 +352,55 @@ class PandocTests(unittest.TestCase):
         code = "```\ntext\n2. two\n# three\n```\n"
         self.assertIn("text\n2. two\n# three", self.markdown_to(code))
 
+    def words(self, text):
+        return " ".join(re.sub("<[^>]*>", " ", self.markdown_to(text)).split())
+
+    def test_text_between_two_lines_is_kept(self):
+        for rule in ("---", "-----"):
+            for text, tag in (("Keep this\n", "<h2"), ("Note: keep this\n", "<h2"), ("Price: 1\nSize: 2\n", "Size: 2</p>\n<hr"),
+                              ("Hello there\n\nMore: text\n\n", "<p>More: text</p>"), ("First: part\n\n- tea\n- milk\n\n", "<li>tea</li>")):
+                for before in ("", "Intro\n\n"):
+                    if not before and rule == "---" and re.match(r"\w+:", text):
+                        continue        # at the top of a file this is metadata
+                    with self.subTest(rule=rule, text=text, before=before):
+                        page = self.markdown_to(f"{before}{rule}\n{text}{rule}\n\nEnd\n")
+                        self.assertIn(tag, page)
+                        self.assertIn("<hr", page)
+                        self.assertNotIn("<table", page)
+                        self.assertIn("End", page)
+        self.assertNotIn("***", self.markdown_to("- tea\n- milk\nand sugar\n---\n"))
+        self.assertIn("Note: one", self.markdown_to("> Hi\n>\n> ---\n> Note: one\n> ---\n"))
+        self.assertIn("Note: one", self.markdown_to("- a\n\n  ---\n  Note: one\n  ---\n\n- b\n"))
+
+    def test_metadata_code_and_tables_keep_their_lines(self):
+        for start in ("", "\n", "\ufeff"):
+            with self.subTest(start=start):
+                self.assertEqual(self.words(f"{start}---\ntitle: My title\n---\n\nIntro\n\n---\nNote: one\n---\n"), "Intro Note: one")
+        path = os.path.join(self.tmp, "broken.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("---\ntitle: A: B\n---\n\nEnd\n")
+        self.assertIn("YAML", self.convert(path, "html")["error"]["message"])
+        self.assertIn("---\na: b\n---", self.markdown_to("Hi\n\n```\n---\na: b\n---\n```\n\n---\n"))
+        table = "-----------------\nName     Price\n-------  --------\nTea      1\n\nMilk     2\n-----------------\n"
+        self.assertEqual(self.markdown_to(table).count("<td"), 4)
+
+    def test_a_first_line_with_a_percent_sign_is_kept(self):
+        self.assertEqual(self.words("%TEMP% is a folder\n\nEnd\n"), "%TEMP% is a folder End")
+        path = os.path.join(self.tmp, "titled.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("% My title\n% Ann\n\nEnd\n")
+        self.assertIn('<h1 class="title">My title</h1>', self.text(path, "html"))
+
+    def test_a_copyright_sign_is_not_a_list(self):
+        for text in ("(c) 2024 Acme", "(C) Acme Ltd", "(c) 2023 Acme\n(c) 2024 Beta", "> (c) 2024 Acme", "- (c) 2024 Acme"):
+            with self.subTest(text=text):
+                page = self.markdown_to(f"Text\n\n{text}\n")
+                self.assertNotIn("<ol", page)
+                self.assertEqual(page.lower().count("(c)"), text.lower().count("(c)"))
+        for text, items in (("(a) x\n(b) y\n(c) z\n", 3), ("(a) x\n\n(b) y\n\n(c) z\n", 3), ("(c) x\n(d) y\n", 2)):
+            self.assertEqual(self.markdown_to(text).count("<li>"), items, text)
+        self.assertIn("<code>(c) 2024</code>", self.markdown_to("```\n(c) 2024\n```\n"))
+
     def test_only_real_lists_and_headings_get_an_empty_line(self):
         for text, expected in (("---\n# note\ntitle: X\n---\nBody\n", "<p>Body</p>"),
                                ("$$\nx =\n- y\n$$\n", "\nx =\n- y\n"),

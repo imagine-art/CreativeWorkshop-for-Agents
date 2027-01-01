@@ -33,6 +33,7 @@ TO_FORMAT = {
 PACKED = (".docx", ".odt", ".epub", ".rtf")     # documents that carry their pictures inside
 MARKDOWN = (".md", ".markdown", ".txt")
 STARTS_BLOCK = re.compile(rb"[^\n]\r?\n[ >]*([-*+#>]|\d+[.)])")
+MISREAD = re.compile(rb"^[ \t>*+-]*(-{3}|\([cC]\)\s)|\A%[^ ]", re.M)       # a line, a copyright sign, or a percent sign at the start
 TEXT = (".md", ".markdown", ".html", ".htm", ".rst", ".tex", ".txt", ".org", ".csv")
 
 
@@ -167,19 +168,65 @@ def _formula_lines(blocks):
     return protected
 
 
-def _with_empty_lines(source, folder):
-    """Put an empty line above each list, heading and quote that has none.
+def _placed(node):
+    """The line at which each block starts, at any depth, and its type."""
+    if isinstance(node, list):
+        for child in node:
+            yield from _placed(child)
+    elif isinstance(node, dict) and "c" in node:
+        heading = node["t"] == "Header"
+        if heading or node["t"] == "Div" and node["c"][1]:
+            position = dict(node["c"][1 if heading else 0][2]).get("data-pos", "")
+            places = [int(line) - 1 for line in re.findall(r"(?:^|[@;])(\d+):", position)]
+            if heading and len(places) > 1 and places[0] - places[-1] > 1:
+                yield places[0], "HorizontalRule"       # Pandoc underlines one line only, and prints the dashes below more
+            elif places:
+                yield places[0], node["t"] if heading else node["c"][1][0]["t"]
+        yield from _placed(node["c"])
 
-    Pandoc needs it, else they become part of the text above. People write for GitHub, so let its rules say where they are.
+
+def _keep_text(lines, blocks):
+    """Write what Pandoc takes for something else in a way that it cannot.
+
+    Text between two lines of dashes is metadata or a table to Pandoc, and (c) is the third item of a list.
+    """
+    columns = any(re.match(rb"[ ]*-{2,}( +-{2,})+\s*$", line) for line in lines)       # a table drawn with dashes
+    letters = {line.lstrip()[:3] for line in lines}
+    for number, kind in _placed(blocks):
+        line = lines[number]
+        rule = re.search(rb"(-{3,})\s*$", line)
+        if kind == "HorizontalRule" and rule and (len(rule[1]) == 3 or not columns):
+            before, after = line[:rule.start()], line[rule.end(1):]
+            lines[number] = before + b"***" + after
+            if number and lines[number - 1].strip(b" \t\r>") and not before.strip(b" \t>"):
+                lines[number] = before + after + b"\n" + lines[number]      # else it is part of the text above
+        sign = re.match(rb"[ \t>*+-]*(?:\d+[.)]\s+)?(\(([cC])\))\s", line)
+        if kind in ("Para", "Plain") and sign and not letters & ({b"(b)", b"(d)"} if sign[2] == b"c" else {b"(B)", b"(D)"}):
+            lines[number] = line[:sign.start(1)] + b"\\" + line[sign.start(1):]
+    if re.match(rb"%[^ ]", lines[0]):       # "% Title" is the title of the document
+        lines[0] = b"\\" + lines[0]
+
+
+def _as_on_github(source, folder):
+    """Put an empty line above each list, heading and quote that has none, and keep text that Pandoc takes for something else.
+
+    Without that line they become part of the text above. People write for GitHub, so let its rules say where they are.
     """
     with open(source, "rb") as f:
         data = f.read()
-    if not STARTS_BLOCK.search(data):
+    if not STARTS_BLOCK.search(data) and not MISREAD.search(data.removeprefix(codecs.BOM_UTF8)):
         return source
-    proc = subprocess.run([_bin(), "--sandbox", "-f", "gfm+sourcepos+yaml_metadata_block", "-t", "json", source], capture_output=True)
+    copy = os.path.join(folder, "as-on-github" + os.path.splitext(source)[1].lower())
+    data = data.removeprefix(codecs.BOM_UTF8).lstrip(b"\r\n")
+    with open(copy, "wb") as f:
+        f.write(data)
+    lines = data.split(b"\n")
+    # Metadata starts with a name or a note. Anything else below a first line of dashes is text.
+    metadata = len(lines) > 1 and re.match(rb"""\s*(#|[\w"'][^:]*:(\s|$))""", lines[1])
+    proc = subprocess.run([_bin(), "--sandbox", "-f", "gfm+sourcepos" + ("+" if metadata else "-") + "yaml_metadata_block",
+                           "-t", "json", copy], capture_output=True)
     if proc.returncode:
         return source
-    lines = data.split(b"\n")
     blocks = json.loads(proc.stdout)["blocks"]
     protected = _formula_lines(blocks) if data.count(b"$$") >= 2 else set()
     previous_kind, previous_quote = "", b""
@@ -192,10 +239,8 @@ def _with_empty_lines(source, folder):
         if above and line not in protected and (kind in ("Header", "BlockQuote") or starts_list):
             places[line] = quote[:-1] if kind == "BlockQuote" and not previous_quote else quote
         previous_kind, previous_quote = kind, quote
-    if not places:
-        return source
     end = b"\r" if lines[0].endswith(b"\r") else b""
-    copy = os.path.join(folder, "with-empty-lines" + os.path.splitext(source)[1].lower())
+    _keep_text(lines, blocks)
     with open(copy, "wb") as f:
         f.write(b"\n".join(places[i] + end + b"\n" + line if i in places else line for i, line in enumerate(lines)))
     return copy
@@ -272,7 +317,7 @@ def convert_markup(inp, s, out_dir):
             source = _with_commas(source, tmp)
         args = [_bin(), "--sandbox", "--log", log, source, "-t", to_fmt, "-o", staged]
         if source.lower().endswith(MARKDOWN):
-            args[args.index(source)] = _with_empty_lines(source, tmp)
+            args[args.index(source)] = _as_on_github(source, tmp)
             if fmt != "tex":        # else C:\new and all else that looks like LaTeX is taken for it, and dropped
                 args += ["-f", "markdown-raw_tex"]
             # Pandoc cannot open a filter whose Windows path has letters outside the system's code page.
