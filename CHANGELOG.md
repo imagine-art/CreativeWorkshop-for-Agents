@@ -39,6 +39,7 @@
 
 - Split a song into vocals, drums, bass and the rest, or keep only the voice.
 - Read a script aloud in a natural voice, and write a transcript in 100 languages.
+- New: `document.analyze.word-count` counts the words and characters of a PDF page by page, with reading and speaking time.
 - Remove background noise with AI, reduce room echo, and fit a song to an exact length.
 
 **New for documents, design and 3D**
