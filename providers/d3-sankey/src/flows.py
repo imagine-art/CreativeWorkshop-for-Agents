@@ -109,11 +109,17 @@ class Flows:
                 raise Stop("flows.negative", f"line {n}: the flow from {start!r} to {end!r} is negative", "turn it around: write the two names the other way round, with a positive amount")
             if start == end:
                 raise Stop("flows.itself", f"line {n}: {start!r} flows into itself", "use two different names")
-            match = NUMBER.match(cell)
-            units.add(match["before"] or match["after"] or "")
             if amount == 0:
                 self.zero.append(f"{start} -> {end}")
                 continue
+            match = NUMBER.match(cell)
+            for unit in (match["before"], match["after"]):
+                if unit:
+                    if units - {"", unit}:
+                        raise Stop("flows.unit", f"line {n}: {unit!r} conflicts with an earlier unit", "use one unit for all amounts")
+                    units.add(unit)
+            if not match["before"] and not match["after"]:
+                units.add("")
             digits = match["digits"].strip()
             if not match["power"]:
                 self.places = max(self.places, len(digits.rpartition("," if comma else ".")[2]) if ("," if comma else ".") in digits else 0)

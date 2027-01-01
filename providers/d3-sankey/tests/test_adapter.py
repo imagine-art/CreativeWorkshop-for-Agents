@@ -51,6 +51,14 @@ class Files(unittest.TestCase):
 
 
 class Reading(Files):
+    def test_units_before_adding_flows(self):
+        for amount in ("€200", "200€", "200%"):
+            message = self.stops("flows.unit", self.flows, f"Salary -> Budget: $4200\nSalary -> Budget: {amount}")
+            self.assertIn("line 2", message)
+        for zero in ("0", "$0", "€0"):
+            self.assertEqual(self.flows(f"Salary -> Budget: $4200\nGifts -> Budget: {zero}").unit, "$")
+        self.assertEqual(self.flows("Salary -> Budget: $4200\nGifts -> Budget: 30").unit, "")
+
     def test_three_ways_to_write_it(self):
         wanted = [("A b", "C", 1200.5), ("C", "D", 3.0)]
         for text in ("A b -> C: 1,200.5\nC -> D: 3", "# note\n// note\nA  b [1200.5] C\nC [3] D", "from,to,amount\nA b,C,1200.5\nC,D,3",
