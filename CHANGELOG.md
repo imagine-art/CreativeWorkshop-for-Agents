@@ -28,6 +28,7 @@
 - Reverb, echo and chorus no longer cut the peaks of loud music off flat, which crackles.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
 - Converting older web pages keeps their text when they name an encoding such as `windows-1251` or `Shift_JIS`. Russian, Japanese, Arabic and other text became unreadable before, without a warning.
+- Looping music, fitting it to a length, splitting it into melody and drums, softening sharp s sounds, repairing cut-off peaks and matching the sound of a room keep the title, artist and other tags of the recording. The new files had none before.
 
 ## 0.2.0 (2026-12-29)
 

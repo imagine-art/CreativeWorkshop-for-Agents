@@ -1,6 +1,7 @@
 """librosa provider: speaks provider-protocol@1 for musical beat, tempo, pitch and key analysis, for fitting music to a length, for loops and for matching two recordings."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -261,10 +262,42 @@ VIDEO_HANDLERS = {"video.audio.sync": mic_sync.sync}
 ARCHIVE_HANDLERS = {"video.timeline.multicam": multicam.invoke, "audio.mix.match-room": match_room_sound}
 
 
+def _keep_tags(source, outputs):
+    """Give the sound files made from a recording its title, artist and other tags. The sound itself is copied."""
+    made = [one["path"] for one in outputs.values() if one["format"] in ("wav", "flac")]
+    if not made:
+        return outputs
+    ffmpeg = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-nostdin", "-y"]
+    about = subprocess.run([*ffmpeg, "-i", source], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
+    if "Metadata:" not in about:
+        return outputs
+    # Ogg files have their tags in the stream and not in the file.
+    stream = re.search(r"^Input #0, ogg,.*?Stream #0:(\d+)[^\n]*Audio:", about, re.DOTALL | re.MULTILINE)
+    tags = f"1:s:{stream[1]}" if stream else "1"
+    # Loudness measured on the source does not describe a new mix or an isolated stem.
+    clear = [arg for key in ("replaygain_track_gain", "replaygain_album_gain", "replaygain_track_peak",
+                             "replaygain_album_peak", "r128_track_gain", "r128_album_gain")
+             for arg in ("-metadata", key + "=")]
+    for path in made:
+        ext = os.path.splitext(path)[1]
+        try:
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as folder:
+                copy = os.path.join(folder, "tagged" + ext)
+                done = subprocess.run([*ffmpeg, "-v", "error", "-i", path, "-i", source, "-map", "0:a", "-c", "copy",
+                                       "-map_metadata", tags, "-map_chapters", "-1", *clear,
+                                       *(["-rf64", "auto"] if ext == ".wav" else []), copy], capture_output=True)
+                if done.returncode == 0:
+                    os.replace(copy, path)
+        except OSError:      # leave the finished sound in place if the tags cannot be written
+            continue
+    return outputs
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap in ARCHIVE_HANDLERS:
-        return {"outputs": ARCHIVE_HANDLERS[cap](params["inputs"], params["settings"], params["output_dir"])}
+        outputs = ARCHIVE_HANDLERS[cap](params["inputs"], params["settings"], params["output_dir"])
+        return {"outputs": _keep_tags(params["inputs"]["audio"]["path"], outputs) if cap == "audio.mix.match-room" else outputs}
     if cap in RECORDINGS_HANDLERS:
         return {"outputs": RECORDINGS_HANDLERS[cap](params["inputs"]["recordings"]["path"], params["settings"], params["output_dir"])}
     if cap in VIDEO_HANDLERS:
@@ -273,8 +306,8 @@ def invoke(params):
                                                params["settings"], params["output_dir"])}
     if cap not in HANDLERS:
         raise LookupError(cap)
-    return {"outputs": HANDLERS[cap](params["inputs"]["audio"]["path"],
-                                     params.get("settings") or {}, params["output_dir"])}
+    source = params["inputs"]["audio"]["path"]
+    return {"outputs": _keep_tags(source, HANDLERS[cap](source, params.get("settings") or {}, params["output_dir"]))}
 
 
 def describe(_params):

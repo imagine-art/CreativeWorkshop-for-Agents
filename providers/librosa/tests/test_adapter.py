@@ -451,6 +451,95 @@ def heard(scene, start, speed, seconds, seed=1):
     return (0.3 * (sound + rng.normal(size=len(sound)) * sound.std() * 0.3)).astype(np.float32)
 
 
+class TagTests(unittest.TestCase):
+    """Title, artist and album of a recording belong to what is made from it."""
+    TAGS = {"title": "\u062f\u0631\u06cc\u0627 caf\u00e9", "artist": "Sara", "album": "Live"}
+    MADE = {"audio.edit.loop": {}, "audio.edit.fit-length": {"length": 16, "ending": "song", "keep_start": 0, "keep_end": 0}, "audio.restore.de-ess": {}, "audio.restore.declip": {},
+            "audio.separate.melody-drums": {"format": "flac"}, "audio.mix.match-room": {}}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)
+        at = np.arange(24 * RATE) / RATE
+        beat = np.exp(-30 * (at % 0.5)) * np.sin(2 * np.pi * np.where((at // 0.5) % 4, 120, 200) * (at % 0.5))
+        notes = np.sin(2 * np.pi * np.array([220, 262, 330, 294])[(at // 2).astype(int) % 4] * at)
+        cls.song, cls.short = os.path.join(cls.tmp, "song.wav"), os.path.join(cls.tmp, "short.wav")
+        for path, seconds in ((cls.song, 24), (cls.short, 5)):
+            soundfile.write(path, (0.6 * beat + 0.1 * notes)[:seconds * RATE], RATE, subtype="PCM_24")
+
+    def tagged(self, plain, ext, codec):
+        path = f"{plain[:-4]}-tags.{ext}"
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", plain, "-c:a", codec,
+                        *(arg for tag in self.TAGS.items() for arg in ("-metadata", "=".join(tag))), path], check=True)
+        return path
+
+    def sounds(self, *jobs):
+        """For each utility and recording, the sound files that are made."""
+        speech = os.path.join(os.path.dirname(WAV), "speech.flac")
+        requests = [{"jsonrpc": "2.0", "id": n, "method": "invoke", "params": {
+            "capability": f"{cap}@1", "settings": self.MADE[cap], "output_dir": tempfile.mkdtemp(dir=self.tmp),
+            "inputs": {"audio": {"path": path}, "reference": {"path": speech}}}} for n, (cap, path) in enumerate(jobs)]
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input="".join(json.dumps(r) + "\n" for r in requests),
+                              capture_output=True, text=True, encoding="utf-8")
+        found = []
+        for request, line in zip(requests, done.stdout.splitlines(), strict=True):
+            reply = json.loads(line)
+            self.assertIn("result", reply, reply)
+            outputs = reply["result"]["outputs"].values()
+            self.assertEqual(sorted(os.listdir(request["params"]["output_dir"])),      # nothing is left behind
+                             sorted(os.path.basename(one["path"]) for one in outputs))
+            found.append([one["path"] for one in outputs if one["format"] in ("wav", "flac")])
+        return found
+
+    def read_tags(self, path):
+        text = subprocess.run([FFMPEG, "-v", "error", "-i", path, "-f", "ffmetadata", "-"], capture_output=True).stdout.decode("utf-8")
+        found = {key.lower(): value for key, _, value in (line.partition("=") for line in text.splitlines())}
+        return {key: found.get(key) for key in self.TAGS}
+
+    def test_stems_keep_the_title_without_the_original_loudness(self):
+        import adapter
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, "song.flac")
+            subprocess.run([FFMPEG, "-v", "error", "-i", self.short, "-metadata", "title=Song",
+                            "-metadata", "REPLAYGAIN_TRACK_GAIN=-9.00 dB", "-metadata", "R128_TRACK_GAIN=800",
+                            source], check=True)
+            stem = os.path.join(folder, "drums.flac")
+            soundfile.write(stem, np.zeros(RATE), RATE)
+            other = os.path.join(folder, "drums-tagged.flac")
+            shutil.copyfile(source, other)
+            adapter._keep_tags(source, {"drums": {"path": stem, "format": "flac"}})
+            self.assertEqual(self.read_tags(stem)["title"], "Song")
+            with open(other, "rb") as saved, open(source, "rb") as original:
+                self.assertEqual(saved.read(), original.read())
+            text = subprocess.run([FFMPEG, "-v", "error", "-i", stem, "-f", "ffmetadata", "-"],
+                                  capture_output=True, check=True).stdout.lower()
+            self.assertNotIn(b"replaygain_track_gain=", text)
+            self.assertNotIn(b"r128_track_gain=", text)
+
+    def test_what_is_made_from_a_recording_keeps_its_tags(self):
+        jobs = []
+        for cap in self.MADE:
+            plain = self.song if cap == "audio.edit.fit-length" else self.short     # only that one needs a whole song
+            jobs += [(cap, self.tagged(plain, "wav", "pcm_s24le")), (cap, plain)]
+        found = self.sounds(*jobs)
+        for cap, made, plain in zip(self.MADE, found[::2], found[1::2]):
+            with self.subTest(cap):
+                self.assertEqual(len(made), 2 if cap == "audio.separate.melody-drums" else 1)
+                for path, other in zip(made, plain):
+                    self.assertEqual(self.read_tags(path), self.TAGS)
+                    self.assertEqual(soundfile.info(path).subtype, "PCM_24")
+                    self.assertTrue(np.array_equal(soundfile.read(path, dtype="int32")[0], soundfile.read(other, dtype="int32")[0]))
+
+    def test_tags_are_found_in_every_kind_of_file(self):
+        kinds = (("flac", "flac"), ("mp3", "libmp3lame"), ("m4a", "aac"), ("ogg", "libvorbis"), ("opus", "libopus"))
+        found = self.sounds(*(("audio.restore.de-ess", self.tagged(self.short, *kind)) for kind in kinds))
+        for (ext, _), (path,) in zip(kinds, found):
+            with self.subTest(ext):
+                self.assertEqual(self.read_tags(path), self.TAGS)
+
+
 class MicSyncTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
