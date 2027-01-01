@@ -686,7 +686,7 @@ def _insert_pages(result, source, start=0, stop=None):
 
 
 def _clear_split_claims(doc):
-    """Redrawn pages do not inherit the source's tags or output intents."""
+    """Pages cut in two no longer meet what the source claimed for its tags or output intents."""
     from xml.dom import minidom
     from xml.parsers.expat import ExpatError
 
@@ -725,93 +725,6 @@ def _clear_split_claims(doc):
                         changed = True
         if changed:
             doc.set_xml_metadata(tree.toxml())
-
-
-def _copy_files_and_xmp(source, target):
-    """Copy the attached files and the XML metadata as they are stored, with their dates and both of their names."""
-    from pymupdf import mupdf
-    name = mupdf.pdf_new_name
-    pdfs = [mupdf.pdf_specifics(doc.this) for doc in (source, target)]
-    roots = [mupdf.pdf_dict_get(mupdf.pdf_trailer(pdf), name("Root")) for pdf in pdfs]
-    copies = mupdf.pdf_new_graft_map(pdfs[1])                       # a file listed twice is copied once
-    for key in ("Metadata", "AF"):
-        value = mupdf.pdf_dict_get(roots[0], name(key))
-        if value.m_internal:
-            mupdf.pdf_dict_put(roots[1], name(key), mupdf.pdf_graft_mapped_object(copies, value))
-    tree = mupdf.pdf_dict_get(mupdf.pdf_dict_get(roots[0], name("Names")), name("EmbeddedFiles"))
-    if not tree.m_internal:
-        return
-    listed, pending, seen = mupdf.pdf_new_array(pdfs[1], 2), [tree], set()
-    while pending:                                                  # in the order of the tree, which is sorted
-        node = pending.pop(0)
-        number = mupdf.pdf_to_num(node)
-        if number:
-            if number in seen:
-                continue
-            seen.add(number)
-        pairs = mupdf.pdf_dict_get(node, name("Names"))
-        for i in range(mupdf.pdf_array_len(pairs)):
-            mupdf.pdf_array_push(listed, mupdf.pdf_graft_mapped_object(copies, mupdf.pdf_array_get(pairs, i)))
-        kids = mupdf.pdf_dict_get(node, name("Kids"))
-        pending[:0] = [mupdf.pdf_array_get(kids, i) for i in range(mupdf.pdf_array_len(kids))]
-    files = mupdf.pdf_new_dict(pdfs[1], 1)
-    mupdf.pdf_dict_put(files, name("Names"), listed)
-    names = mupdf.pdf_dict_get(roots[1], name("Names"))
-    if not names.m_internal:
-        names = mupdf.pdf_new_dict(pdfs[1], 1)
-        mupdf.pdf_dict_put(roots[1], name("Names"), names)
-    mupdf.pdf_dict_put(names, name("EmbeddedFiles"), files)
-
-
-def pdf_split_spreads(inp, s, out_dir):
-    fraction = s.get("split_percent", 50)
-    if type(fraction) not in (float, int) or not 1 <= fraction <= 99:
-        raise ValueError("split_percent must be between 1 and 99")
-    path = os.path.join(out_dir, "pages.pdf")
-    with fitz.open(inp) as source, fitz.open() as result:
-        _require_unlocked(source)
-        if not source.is_pdf or not len(source):
-            raise ValueError("supply a scanned PDF")
-        if source.get_ocgs():
-            raise ValueError("this PDF has layers. Export a flat copy to preserve layer visibility")
-        starts = []                     # where each sheet's first page went
-        for index, page in enumerate(source):
-            starts.append(len(result))
-            if index == 0 and s.get("keep_cover"):
-                result.insert_pdf(source, from_page=0, to_page=0)
-                continue
-            # Split in display coordinates, even when the scanner stored a rotated page.
-            box = page.rect
-            rotation = page.rotation
-            unrotate = fitz.Matrix(-rotation)
-            if rotation:
-                # Use the visible box in points, including the page's custom unit scale.
-                offset = (box * unrotate).top_left
-                unrotate.e -= offset.x
-                unrotate.f -= offset.y
-                page.set_rotation(0)
-            fold = box.width * fraction / 100
-            sides = [fitz.Rect(0, 0, fold, box.height), fitz.Rect(fold, 0, box.width, box.height)]
-            if s.get("right_to_left"):
-                sides.reverse()
-            for side in sides:
-                target = result.new_page(width=side.width, height=side.height)
-                if page.get_contents():
-                    target.show_pdf_page(target.rect, source, index, clip=side * unrotate, rotate=-rotation)
-        # The pages are drawn anew, so what belongs to the whole document has to be carried over.
-        result.set_metadata(source.metadata)
-        bookmarks = []
-        for level, title, number, dest in source.get_toc(simple=False):
-            if dest.get("kind") == fitz.LINK_URI:
-                bookmarks.append([level, title, -1, dest])
-            else:
-                bookmarks.append([level, title, starts[number - 1] + 1 if number > 0 else -1])
-        result.set_toc(bookmarks)
-        _copy_files_and_xmp(source, result)
-        _clear_split_claims(result)
-        result.save(path, garbage=3, deflate=True, no_new_id=True)
-        props = {"pages": len(result), "format": "pdf", "bytes": os.path.getsize(path)}
-    return {"document": {"path": path, "format": "pdf", "props": props}}
 
 
 def pdf_interleave(inp, s, out_dir, backs):
@@ -2386,6 +2299,15 @@ def pdf_preflight(inp, s, out_dir):
     return {"report": {"path": out, "format": "json",
                        "props": {"pages": len(pages), "pages_with_issues": len(flagged)}}}
 
+
+def pdf_split_spreads(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import spreads
+    with fitz.open(inp) as source:
+        _require_unlocked(source)
+        if not source.is_pdf or not len(source):
+            raise ValueError("supply a scanned PDF")
+    return spreads.write(inp, s, out_dir, _clear_split_claims)
 
 
 def _mark_box(value, name, page_number):

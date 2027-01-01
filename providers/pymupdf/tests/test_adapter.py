@@ -1917,6 +1917,353 @@ class ScanCleanupTests(AdapterTestCase):
                 self.assertEqual(os.listdir(self.tmp), ["annotated.pdf"])
 
 
+class SplitSpreadsTests(AdapterTestCase):
+    def split(self, doc, save=None, **settings):
+        """Cut a document, returning what was reported, the document before and the one after."""
+        folder = tempfile.mkdtemp(dir=self.tmp)
+        source = os.path.join(folder, "before.pdf")
+        doc.save(source, **(save or {}))
+        doc.close()
+        response = self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": folder}})[0]
+        out = response["result"]["outputs"]["document"]
+        self.assertEqual(out["props"]["bytes"], os.path.getsize(out["path"]))
+        before, after = fitz.open(source), fitz.open(out["path"])
+        self.addCleanup(before.close)
+        self.addCleanup(after.close)
+        self.assertEqual(out["props"]["pages"], len(after))
+        return out["props"], before, after
+
+    def refused(self, source, **settings):
+        return self.call({"method": "invoke", "params": {
+            "capability": "document.pdf.split-spreads@1", "settings": settings,
+            "inputs": {"document": {"path": source}}, "output_dir": self.tmp}})[0]["error"]["data"]
+
+    @staticmethod
+    def picture(page, part=None):
+        shown = page.get_pixmap(matrix=fitz.Matrix(2, 2), clip=part, alpha=False, annots=False)
+        return Image.frombytes("RGB", (shown.width, shown.height), shown.samples)
+
+    def assert_halves(self, sheet, left, right, cut=None):
+        """The two pages show the two halves of the sheet, dot for dot, and are as large as what they show."""
+        wide, high = sheet.rect.width, sheet.rect.height
+        cut = wide / 2 if cut is None else cut
+        self.assertEqual((left.rect.width, right.rect.width, left.rect.height, right.rect.height),
+                         (cut, wide - cut, high, high))
+        for half, part in ((left, fitz.Rect(0, 0, cut, high)), (right, fitz.Rect(cut, 0, wide, high))):
+            there, here = self.picture(sheet, part), self.picture(half)
+            self.assertEqual(there.size, here.size)
+            # Words that were written out again without the other half can differ by a shade at their edges.
+            apart = max(most for _, most in ImageChops.difference(there, here).getextrema())
+            self.assertLessEqual(apart, 2)
+
+    @staticmethod
+    def every_word(page):
+        """The words in the page, also the ones outside its frame."""
+        copy = fitz.open("pdf", page.parent.tobytes())
+        sheet = copy[page.number]
+        copy.xref_set_key(sheet.xref, "CropBox", "null")
+        copy.xref_set_key(sheet.xref, "MediaBox", "[-5000 -5000 5000 5000]")
+        return copy[page.number].get_text().split()
+
+    @staticmethod
+    def sheet(doc, number, width=800, height=500):
+        """A double page: words and a coloured box on each half."""
+        page = doc.new_page(width=width, height=height)
+        for name, x, colour in (("left", 40, (0.1, 0.2, 0.6)), ("right", width / 2 + 40, (0.7, 0.2, 0.1))):
+            page.insert_text((x, 80), f"{name}{number} words", fontsize=16)
+            page.draw_rect(fitz.Rect(x, 150, x + 250, 400), color=None, fill=colour)
+        return page
+
+    @staticmethod
+    def scan(doc, turn=0):
+        """A double page that is one picture, as a scanner stores it: often on its side, telling the reader to turn it."""
+        picture = Image.new("L", (1600, 1000), 236)
+        draw = ImageDraw.Draw(picture)
+        for start in (140, 860):
+            for row in range(100, 900, 26):
+                draw.rectangle((start, row, start + 600 - (row * 7) % 90, row + 9), fill=50)
+        draw.rectangle((300, 40, 1300, 70), fill=120)       # a band over both pages, so each half shows where it was cut
+        data = io.BytesIO()
+        picture.rotate(turn, expand=True).save(data, "PNG")     # turned one way here, and back by the reader
+        page = doc.new_page(width=500 if turn % 180 else 800, height=800 if turn % 180 else 500)
+        page.insert_image(page.rect, stream=data.getvalue())
+        page.set_rotation(turn)
+        return page
+
+    def test_double_pages_become_single_pages_in_reading_order(self):
+        doc = fitz.open()
+        doc.new_page(width=400, height=500).insert_text((40, 80), "cover", fontsize=16)
+        self.sheet(doc, 1)
+        self.sheet(doc, 2)
+        doc.set_metadata({"title": "Two to a sheet"})
+        props, before, after = self.split(doc, keep_cover=True)
+
+        self.assertEqual(props["pages"], 5)
+        self.assertNotIn("warnings", props)
+        self.assertEqual(self.picture(after[0]).tobytes(), self.picture(before[0]).tobytes())     # a cover stays whole
+        self.assert_halves(before[1], after[1], after[2])
+        self.assert_halves(before[2], after[3], after[4])
+        self.assertEqual([page.get_text().split() for page in after],
+                         [["cover"], ["left1", "words"], ["right1", "words"], ["left2", "words"], ["right2", "words"]])
+        # Each half is a page of its own for a program that looks at the sheet, and for one that reads every word.
+        self.assertEqual([tuple(page.mediabox) for page in after[1:3]], [(0, 0, 400, 500), (400, 0, 800, 500)])
+        self.assertEqual([self.every_word(page) for page in after[1:3]], [["left1", "words"], ["right1", "words"]])
+        self.assertEqual(after.metadata["title"], "Two to a sheet")
+        self.assertLess(props["bytes"], 2 * os.path.getsize(before.name))
+
+    def test_an_example_in_a_title_is_not_a_bookmark(self):
+        doc = fitz.open()
+        page = doc.new_page(width=800, height=600)
+        title = f"Example (PDF): [{page.xref} 0 R /XYZ 600 490 0]"
+        doc.set_metadata({"title": title})
+        doc.set_toc([[1, title, 1, {"kind": fitz.LINK_GOTO, "to": fitz.Point(600, 110)}]])
+        _, before, after = self.split(doc)
+        self.assertEqual(after.metadata["title"], title)
+        self.assertEqual(before.get_toc(), [[1, title, 1]])
+        self.assertEqual(after.get_toc(), [[1, title, 2]])
+
+    def test_a_link_without_an_action_does_not_hide_its_neighbour(self):
+        doc = fitz.open()
+        page = doc.new_page(width=800, height=600)
+        for x in (100, 500):
+            page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(x, 110, x + 100, 130),
+                              "uri": "https://example.org/" + str(x)})
+        page = doc.reload_page(page)
+        doc.xref_set_key(page.get_links()[0]["xref"], "A", "null")
+        _, before, after = self.split(doc)
+        self.assertEqual(before[0].get_links()[0]["uri"], "https://example.org/500")
+        self.assertFalse(after[0].get_links())
+        link, = after[1].get_links()
+        self.assertEqual(link["uri"], "https://example.org/500")
+        self.assertEqual(link["from"].x0, 100)
+
+    def test_links_notes_fields_and_bookmarks_go_to_their_half(self):
+        def book():
+            doc = fitz.open()
+            for number in (1, 2):
+                self.sheet(doc, number)
+            page = doc[0]
+            page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(40, 60, 200, 90), "uri": "https://example.org/left"})
+            page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(440, 60, 600, 90), "uri": "https://example.org/right"})
+            page.insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(40, 420, 200, 440), "page": 1, "to": fitz.Point(440, 60)})
+            page.insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(440, 420, 600, 440), "page": 1, "to": fitz.Point(40, 60)})
+            page.add_highlight_annot(fitz.Rect(440, 64, 560, 84))
+            page.add_text_annot((60, 300), "a note on the left")
+            field = fitz.Widget()
+            field.field_name, field.field_type, field.rect = "name", fitz.PDF_WIDGET_TYPE_TEXT, fitz.Rect(440, 450, 640, 470)
+            field.field_value = "Ada"
+            page.add_widget(field)
+            # Many programs write down the page of a field.
+            doc.xref_set_key(next(page.widgets()).xref, "P", f"{page.xref} 0 R")
+            doc.set_toc([[1, "One", 1, {"kind": fitz.LINK_GOTO, "to": fitz.Point(40, 200)}],
+                         [2, "One, right", 1, {"kind": fitz.LINK_GOTO, "to": fitz.Point(440, 60)}],
+                         [2, "One, at the fold", 1, {"kind": fitz.LINK_GOTO, "to": fitz.Point(400, 60)}],
+                         [1, "Two", 2], [2, "Two, right", 2, {"kind": fitz.LINK_GOTO, "to": fitz.Point(440, 300)}]])
+            # Some programs keep a place as an object of its own and give it a name.
+            place = doc.get_new_xref()
+            doc.update_object(place, f"[{doc[1].xref} 0 R /XYZ 440 440 0]")
+            last = doc.get_outline_xrefs()[-1]
+            doc.xref_set_key(last, "A", "null")
+            doc.xref_set_key(last, "Dest", f"{place} 0 R")
+            doc.xref_set_key(doc.pdf_catalog(), "Names", f"<</Dests<</Names[(far) {place} 0 R]>>>>")
+            return fitz.open("pdf", doc.tobytes())
+
+        def found(page):
+            return ([(link.get("uri") or link["page"], tuple(link["from"])) for link in page.get_links()],
+                    [note.type[1] for note in page.annots()], [(field.field_name, field.field_value, tuple(field.rect))
+                                                               for field in page.widgets()])
+
+        props, before, after = self.split(book())
+        self.assertEqual(found(after[0]), ([("https://example.org/left", (40, 60, 200, 90)), (3, (40, 420, 200, 440))],
+                                           ["Text"], []))
+        self.assertEqual(found(after[1]), ([("https://example.org/right", (40, 60, 200, 90)), (2, (40, 420, 200, 440))],
+                                           ["Highlight"], [("name", "Ada", (40, 450, 240, 470))]))
+        self.assertEqual([entry[:3] for entry in after.get_toc()],     # the fold is the left edge of the right page
+                         [[1, "One", 1], [2, "One, right", 2], [2, "One, at the fold", 2], [1, "Two", 3],
+                          [2, "Two, right", 4]])
+        self.assertEqual(after.resolve_names()["far"]["page"], 3)
+        for page in after:                  # a note that names its page names the one it is on now
+            for note in list(page.annots()) + list(page.widgets()):
+                self.assertIn(after.xref_get_key(note.xref, "P")[1], ("null", f"{page.xref} 0 R"))
+        self.assertEqual(after.xref_get_key(next(after[1].widgets()).xref, "P")[1], f"{after[1].xref} 0 R")
+        self.assertEqual(after[0].get_links()[1]["to"], fitz.Point(40, 60))       # the same spot, on its new page
+        self.assertTrue(after.is_form_pdf)
+
+        props, before, after = self.split(book(), right_to_left=True)
+        self.assert_halves(before[0], after[1], after[0])
+        self.assertEqual([page.get_text().split()[0] for page in after], ["right1", "left1", "right2", "left2"])
+        # A bookmark made for a page points into the top left inch of the sheet, and means the sheet: "Two" leads to
+        # its first page in reading order, which is the right one here. A spot further in leads to the page it is on.
+        self.assertEqual([entry[:3] for entry in after.get_toc()],
+                         [[1, "One", 2], [2, "One, right", 1], [2, "One, at the fold", 1], [1, "Two", 3],
+                          [2, "Two, right", 3]])
+        self.assertEqual(after.get_toc(simple=False)[3][3]["to"], fitz.Point(0, 0))    # the corner of that page
+        self.assertEqual(found(after[0])[1:], (["Highlight"], [("name", "Ada", (40, 450, 240, 470))]))
+        self.assertEqual([link.get("uri") or link["page"] for link in after[1].get_links()], ["https://example.org/left", 2])
+
+    def test_a_turned_page_is_cut_as_it_is_shown(self):
+        for turn in (0, 90, 180, 270):
+            doc = fitz.open()
+            flat = turn in (0, 180)
+            page = doc.new_page(width=900 if flat else 600, height=600 if flat else 900)
+            for at in ((150, 150), (150, 350), (600, 150), (600, 350)) if flat else ((150, 250), (350, 250), (150, 650), (350, 650)):
+                page.insert_text(at, f"word{at[0]}x{at[1]}", fontsize=12)
+                page.add_text_annot((at[0] + 20, at[1] + 20), f"word{at[0]}x{at[1]}")
+                page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(at[0], at[1] - 12, at[0] + 60, at[1] + 4),
+                                  "uri": f"https://example.org/word{at[0]}x{at[1]}"})
+                page.draw_rect(fitz.Rect(at[0], at[1] + 10, at[0] + 90, at[1] + 60), color=None, fill=(0, 0, 1))
+            # The sheet does not start at zero, an earlier crop hides a part of it, and its unit is two points.
+            doc.xref_set_key(page.xref, "MediaBox", "[50 60 950 660]" if flat else "[50 60 650 960]")
+            doc.xref_set_key(page.xref, "CropBox", "[70 200 830 660]" if flat else "[70 200 530 960]")
+            doc.xref_set_key(page.xref, "TrimBox", "[80 210 820 650]" if flat else "[80 210 520 950]")
+            doc.xref_set_key(page.xref, "UserUnit", "2")
+            doc.xref_set_key(page.xref, "Rotate", str(turn))
+            props, before, after = self.split(fitz.open("pdf", doc.tobytes()))
+            with self.subTest(turn=turn):
+                self.assertEqual((before[0].rect.width, before[0].rect.height), (1520, 920))
+                self.assert_halves(before[0], after[0], after[1])
+                self.assertEqual([page.rotation for page in after], [turn, turn])
+                self.assertEqual(after.xref_get_key(after[0].xref, "TrimBox"), ("null", "null"))
+                # Each half has the two words it shows and their links, and not the two it hides.
+                words = [page.get_text().split() for page in after]
+                self.assertEqual([len(found) for found in words], [2, 2])
+                self.assertEqual(sorted(words[0] + words[1]), sorted(before[0].get_text().split()))
+                for page, found in zip(after, words):
+                    self.assertEqual(self.every_word(page), found)
+                    self.assertEqual(sorted(link["uri"][20:] for link in page.get_links()), sorted(found))
+                    self.assertEqual(sorted(note.info["content"] for note in page.annots()), sorted(found))
+                    for link in page.get_links():
+                        self.assertTrue(link["from"] in page.rect, link["from"])
+
+    def test_a_scan_is_cut_as_it_is_shown_and_its_picture_is_stored_once(self):
+        for turn in (0, 90, 180, 270):
+            doc = fitz.open()
+            self.scan(doc, turn)
+            page = self.scan(doc, turn)
+            doc.xref_set_key(page.xref, "UserUnit", "2")            # and a page that counts in its own unit
+            props, before, after = self.split(fitz.open("pdf", doc.tobytes()), split_percent=45)
+            with self.subTest(turn=turn):
+                self.assertEqual([(page.rect.width, page.rect.height) for page in before], [(800, 500), (1600, 1000)])
+                self.assertEqual([page.rect.width for page in after], [360, 440, 720, 880])
+                self.assertEqual([page.rotation for page in after], [turn] * 4)
+                for number in (0, 1):
+                    left, right = after[2 * number], after[2 * number + 1]
+                    self.assertEqual(left.get_images()[0][0], right.get_images()[0][0])
+                    self.assert_halves(before[number], left, right, cut=left.rect.width)
+                self.assertLess(props["bytes"], 1.1 * os.path.getsize(before.name))
+
+    def test_the_place_to_cut_can_be_given_and_a_cover_kept(self):
+        def book():
+            doc = fitz.open()
+            self.sheet(doc, 0)              # a cover as wide as a double page
+            for number in (1, 2, 3):
+                self.sheet(doc, number)
+            return doc
+
+        props, before, after = self.split(book(), keep_cover=True)
+        self.assertEqual(props["pages"], 7)                                     # a cover and three double pages
+        self.assertEqual(self.picture(after[0]).tobytes(), self.picture(before[0]).tobytes())
+        self.assertEqual([page.get_text().split()[0] for page in after],
+                         ["left0", "left1", "right1", "left2", "right2", "left3", "right3"])
+
+        props, before, after = self.split(book(), split_percent=40)
+        self.assertEqual([page.rect.width for page in after], [320, 480] * 4)
+        for number in range(4):
+            self.assert_halves(before[number], after[2 * number], after[2 * number + 1], cut=320)
+        props, before, after = self.split(book(), split_percent=62.5, right_to_left=True, keep_cover=True)
+        self.assertEqual([page.rect.width for page in after], [800, 300, 500, 300, 500, 300, 500])
+        self.assert_halves(before[1], after[2], after[1], cut=500)
+
+    def test_a_file_in_which_nothing_is_cut_comes_back_as_it_was(self):
+        doc = fitz.open()
+        self.sheet(doc, 1)
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<</SigFlags 3/Fields[]>>")     # signed: every byte counts
+        props, before, after = self.split(fitz.open("pdf", doc.tobytes()), keep_cover=True, save={"deflate": True})
+        with open(before.name, "rb") as old, open(after.name, "rb") as new:
+            self.assertEqual(new.read(), old.read())
+        # Nothing was cut, so the signature holds and only that is said.
+        self.assertEqual(props["warnings"], ["Nothing was cut: the only page is the cover, and keep_cover leaves it whole."])
+
+    def test_words_and_notes_across_the_fold_stay_whole(self):
+        doc = fitz.open()
+        page = self.sheet(doc, 1)
+        page.insert_text((330, 40), "A heading across the fold", fontsize=18)
+        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(330, 20, 520, 45), "uri": "https://example.org/"})
+        page.add_highlight_annot(fitz.Rect(300, 60, 480, 90))
+        props, before, after = self.split(doc)
+        self.assert_halves(before[0], after[0], after[1])                   # the letter on the cut shows on both
+        self.assertEqual([len(page.get_links()) for page in after], [0, 1])  # a link goes where most of it is
+        self.assertEqual([len(list(page.annots())) for page in after], [1, 0])
+        left, right = (sorted(self.every_word(page)) for page in after)     # the n of "heading" stands on the cut
+        self.assertEqual(left, ["A", "headin", "left1", "words"])
+        self.assertEqual(right, ["across", "fold", "ng", "right1", "the", "words"])
+
+    def test_page_numbers_go_on_and_settings_that_make_no_sense_are_refused(self):
+        def book():
+            doc = fitz.open()
+            for number in (1, 2, 3):
+                self.sheet(doc, number)
+            doc.set_page_labels([{"startpage": 0, "prefix": "", "style": "r", "firstpagenum": 1},
+                                 {"startpage": 2, "prefix": "A-", "style": "D", "firstpagenum": 5}])
+            return doc
+
+        props, before, after = self.split(book())
+        self.assertEqual([page.get_label() for page in after], ["i", "ii", "iii", "iv", "A-5", "A-6"])
+
+        source = os.path.join(self.tmp, "book.pdf")
+        book().save(source)
+        for settings, said in (({"split_percent": 100}, "split_percent must be between 1 and 99"),
+                               ({"split_percent": 0.5}, "split_percent must be between 1 and 99"),
+                               ({"split_percent": 0}, "split_percent must be between 1 and 99"),
+                               ({"split_percent": "40"}, "split_percent must be"), ({"split_percent": True}, "split_percent"),
+                               ({"right_to_left": "yes"}, "right_to_left must be true or false"),
+                               ({"keep_cover": 1}, "keep_cover must be true or false")):
+            with self.subTest(settings=settings):
+                self.assertIn(said, self.refused(source, **settings)["message"])
+
+    def test_a_locked_or_signed_pdf_and_a_file_that_is_no_pdf(self):
+        doc = fitz.open()
+        self.sheet(doc, 1)
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<</SigFlags 3/Fields[]>>")
+        locked = {"encryption": fitz.PDF_ENCRYPT_AES_256, "owner_pw": "owner", "user_pw": ""}
+        props, before, after = self.split(fitz.open("pdf", doc.tobytes()), save=locked)
+        self.assertEqual(after.metadata["encryption"], before.metadata["encryption"])   # what was not allowed still is not
+        self.assertIn("AES", after.metadata["encryption"])
+        self.assert_halves(before[0], after[0], after[1])
+        self.assertEqual(props["warnings"], ["This PDF was signed. The signature no longer holds, because the pages "
+                                             "have changed."])
+
+        source = os.path.join(self.tmp, "closed.pdf")
+        doc = fitz.open()
+        self.sheet(doc, 1)
+        doc.save(source, encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="reader")
+        refusal = self.refused(source)
+        self.assertIn("password-protected", refusal["message"])
+        self.assertIn("document.pdf.decrypt", refusal["fix"])
+        picture = os.path.join(self.tmp, "picture.png")
+        Image.new("RGB", (80, 50), "white").save(picture)
+        self.assertIn("supply a scanned PDF", self.refused(picture)["message"])
+
+    def test_the_same_file_comes_out_twice(self):
+        folder = tempfile.mkdtemp(dir=self.tmp)
+        source = os.path.join(folder, "book.pdf")
+        doc = fitz.open()
+        self.sheet(doc, 1)
+        self.scan(doc, 90)
+        doc.save(source, no_new_id=True)        # a file that has no identifier of its own must not be given the time
+        made = []
+        for run in ("one", "two"):
+            out = self.call({"method": "invoke", "params": {
+                "capability": "document.pdf.split-spreads@1", "settings": {},
+                "inputs": {"document": {"path": source}},
+                "output_dir": tempfile.mkdtemp(dir=folder)}})[0]["result"]["outputs"]["document"]
+            with open(out["path"], "rb") as file:
+                made.append(file.read())
+        self.assertEqual(made[0], made[1])
+
+
 class SpreadTests(AdapterTestCase):
     def test_bookmarks_title_attachments_and_xml_metadata_are_kept(self):
         path = os.path.join(self.tmp, "annual.pdf")
