@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from languages import LANGUAGES  # noqa: E402
+from lip_sync import UnsupportedWordsError, build_lip_sync_report, validate_settings  # noqa: E402
 
 PROVIDER, VERSION = "faster-whisper", "1.2.1"
 RATE = 16000           # what the model listens at
@@ -305,11 +306,56 @@ def detect_language(path, _settings, out_dir):
     return {"language": {"path": out, "format": "json", "props": {"format": "json", "language": language}}}
 
 
+def analyze_lip_sync(path, s, out_dir):
+    try:
+        opts = validate_settings(s)
+    except ValueError as exc:
+        msg, fix = exc.args[0]
+        raise ProviderError("setting.invalid", msg, fix) from exc
+    language, confidence = known_language(opts["language"]), None
+    sound = decode(path)
+    duration = len(sound) / RATE
+    speech, words = find_speech(sound), []
+    if speech:
+        if language == "auto":
+            language, confidence = languages(sound, speech)[0]
+        words = _in_order(recognise(sound, speech, language)[0], duration)
+    if not words:
+        language = confidence = None
+    parts = sentences(words)
+    text = join(parts)
+    try:
+        report = build_lip_sync_report(
+            [(w[0], w[1], w[2]) for w in words],
+            duration=duration,
+            language=language,
+            language_name=LANGUAGES.get(language),
+            language_confidence=confidence,
+            text=text,
+            fps=opts["fps"],
+            min_hold=opts["min_hold"],
+            silence_threshold=opts["silence_threshold"],
+            extended_shapes=opts["extended_shapes"],
+            export_format=opts["export_format"],
+            on_unsupported=opts["on_unsupported"],
+        )
+    except UnsupportedWordsError as exc:
+        msg, fix = exc.args[0]
+        raise ProviderError("input.unsuitable", msg, fix) from exc
+    out = _write_json(out_dir, "lip-sync.json", report)
+    props = {"format": "json", "language": language, "cues": len(report["cues"]),
+             "words": len(report["words"]), "fps": opts["fps"]}
+    if report["warnings"]:
+        props["warnings"] = list(report["warnings"])
+    return {"cues": {"path": out, "format": "json", "props": props}}
+
+
 HANDLERS = {
     "audio.transcribe.subtitles": ("audio", transcribe_subtitles),
     "audio.transcribe.speech": ("audio", transcribe_speech),
     "audio.transcribe.text": ("audio", transcribe_text),
     "audio.transcribe.detect-language": ("audio", detect_language),
+    "audio.analyze.lip-sync": ("audio", analyze_lip_sync),
 }
 
 

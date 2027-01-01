@@ -1,0 +1,16 @@
+capability: audio.analyze.lip-sync
+version: 1.0.0
+summary: Turn recorded English speech in the Latin script into timed mouth-shape (viseme) animation cues with silence rests, smoothing, and frame-indexed exports.
+inputs:
+  audio: { type: Audio, primary: true, description: "a speech recording to convert into mouth-shape cues" }
+outputs:
+  cues: { type: Data, primary: true, description: "JSON lip-sync track with timed mouth-shape cues, frame indices, word breakdown, supported range, warnings, summary stats, and optional text exports" }
+settings:
+  language: { type: string, default: auto, description: "spoken language as a code such as en, es, fr, de or auto to detect it; mouth shapes use English (en) spelling rules, so other Latin-script languages fall back to English rules with a warning even when on_unsupported is error" }
+  fps: { type: number, minimum: 1.0, maximum: 120.0, default: 24.0, description: "animation frame rate used to compute frame numbers and frame-based switch-layer exports" }
+  min_hold: { type: number, minimum: 0.01, maximum: 0.5, default: 0.04, description: "minimum duration in seconds for a mouth shape before smoothing merges brief flashes" }
+  silence_threshold: { type: number, minimum: 0.02, maximum: 2.0, default: 0.12, description: "gap in seconds between words that inserts a closed rest mouth shape (X)" }
+  extended_shapes: { type: boolean, default: true, description: "include extended mouth shapes G (F/V) and H (L) alongside core shapes A-F and rest X" }
+  export_format: { type: string, enum: [none, tsv, dat, all], default: none, description: "optional animator text export embedded in the JSON output: none, tab-separated cues (tsv), frame-indexed switch-layer data (dat), or both (all)" }
+  on_unsupported: { type: string, enum: [warn, error], default: warn, description: "what to do with words outside the supported range (English, Latin script): warn keeps each such word as a closed rest mouth marked unknown and lists them in a warning; error stops the run" }
+deterministic: true
