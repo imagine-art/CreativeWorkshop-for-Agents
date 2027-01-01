@@ -627,6 +627,43 @@ def geometry_straighten(inp, s, out_dir):
     return result
 
 
+def convert_linocut(inp, s, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
+    import linocut
+    linocut.settings_of(s)
+    try:
+        rgb, alpha = _load_rgb(inp)
+    except (OSError, SyntaxError) as exc:
+        raise ValueError(f"cannot read the picture: {exc}") from exc
+    with Image.open(inp) as source:
+        if source.format == "TIFF":
+            orientation = source.getexif().get(ExifTags.Base.Orientation)
+            bits = source.tag_v2.get(258, 8)
+            bits = bits[0] if isinstance(bits, tuple) else bits
+            if orientation in UPRIGHT and bits > 8 and len(source.getbands()) >= 2:
+                rgb = UPRIGHT[orientation](rgb)
+                alpha = None if alpha is None else UPRIGHT[orientation](alpha)
+    icc, dpi = _profile(inp), _resolution(inp)
+    picture, template, layers, notes, details = linocut.draw(rgb, alpha, s, icc, dpi)
+    del rgb, alpha
+    out = os.path.join(out_dir, "linocut.png")
+    block = os.path.join(out_dir, "block-template.png")
+    archive = os.path.join(out_dir, "linocut-layers.zip")
+    Image.fromarray(picture).save(out, icc_profile=icc, **({"dpi": dpi} if dpi else {}))
+    Image.fromarray(template).save(block, **({"dpi": dpi} if dpi else {}))
+    with open(archive, "wb") as f:
+        f.write(layers)
+    h, w = picture.shape[:2]
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props},
+            "template": {"path": block, "format": "png",
+                          "props": {"width": int(w), "height": int(h), "format": "png", "mirrored": True}},
+            "layers": {"path": archive, "format": "zip"}}
+
+
 def convert_paint_by_numbers(inp, s, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
@@ -670,6 +707,7 @@ HANDLERS = {
     "image.color.match": color_match,
     "image.composite.mockup": composite_mockup,
     "image.convert.coloring-page": convert_coloring_page,
+    "image.convert.linocut": convert_linocut,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,

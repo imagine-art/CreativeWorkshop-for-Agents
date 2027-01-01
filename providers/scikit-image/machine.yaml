@@ -28,6 +28,7 @@ bindings:
   - image.composite.clean-plate@1
   - image.composite.mockup@1
   - image.convert.coloring-page@1
+  - image.convert.linocut@1
   - image.convert.connect-the-dots@1
   - image.convert.paint-by-numbers@1
   - image.convert.screen-print@1

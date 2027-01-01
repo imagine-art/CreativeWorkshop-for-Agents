@@ -1,0 +1,19 @@
+capability: image.convert.linocut
+version: 1.0.0
+title: Turn a photo into a linocut or woodcut block print
+summary: Turn a photo into a linocut or woodcut block print, with bold flat ink, mid tones carved as gouge strokes that follow the shapes, and chisel marks in the cut-away paper, in one to three ink colours, with a mirrored block template to carve and one layer per ink.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or illustration; transparent parts are cut away and show the paper" }
+outputs:
+  image: { type: Image, primary: true, description: "an 8-bit PNG of the print, the same size as the upright input; props list the style, inks, paper, stroke counts and any warnings" }
+  template: { type: Image, description: "a mirrored, carve-ready block template, black where the block stays raised and prints, white where it is carved away" }
+  layers: { type: Archive, description: "ZIP with one PNG per ink colour, in printing order from the lightest ink, each showing where that ink is printed" }
+settings:
+  style:   { type: string, enum: [linocut, woodcut], default: linocut, description: "linocut cuts a smooth block; woodcut adds the grain of the wood plank as thin lines through the ink" }
+  inks:    { type: string, default: "", description: "one to three ink colours as hex, lightest first, separated by commas, such as #e0a33a,#c4452d,#1f1c1a; empty uses black or a classic reduction palette" }
+  colors:  { type: integer, minimum: 1, maximum: 3, default: 1, description: "how many ink colours to print as reduction layers, when inks is empty" }
+  paper:   { type: string, default: "#f2ead8", description: "colour of the paper as hex" }
+  density: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how closely the carved gouge lines are spaced: 0 is sparse and bold, 1 is fine and dense" }
+  detail:  { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how much small detail is kept: 0 simplifies the shapes and tones, 1 keeps fine features" }
+  texture: { type: number, minimum: 0, maximum: 1, default: 0.6, description: "paper grain and uneven ink pickup: 0 is perfectly flat, 1 is rough and hand-printed" }
+deterministic: true
