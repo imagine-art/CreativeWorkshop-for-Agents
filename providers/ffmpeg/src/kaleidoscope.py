@@ -104,7 +104,8 @@ def render(inp, s, out_dir, kit):
         with open(os.path.join(stage, "graph.txt"), "w", encoding="utf-8") as f:
             f.write(f"{film};{look};[seen]scale=out_color_matrix=bt709,format=yuv420p[v]")
         kit._run([*kit._picture(os.path.abspath(inp), info), "-/filter_complex", "graph.txt", "-map", "[v]",
-                  *kit._video_encode_args("mp4", crf=19), *kit._keep_tracks(os.path.abspath(inp), picture=False, copy_aac=True),
+                  # Reordering a long first frame can extend the MP4 past the last picture.
+                  *kit._video_encode_args("mp4", crf=19), "-bf", "0", *kit._keep_tracks(os.path.abspath(inp), picture=False, copy_aac=True),
                   "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", os.path.abspath(out)],
                  cwd=stage, even_frame=False)
     result = kit._video_out(out, "mp4")

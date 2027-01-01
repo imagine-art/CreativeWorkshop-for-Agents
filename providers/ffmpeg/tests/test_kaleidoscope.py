@@ -125,6 +125,15 @@ class KaleidoscopeTests(unittest.TestCase):
                 at = self.frames(self.look(bright, **settings)["path"])[-1]
                 self.assertGreater(min(min(at(x, y)) for x in range(0, WIDTH, 5) for y in range(0, HEIGHT, 5)), 200)
 
+    def test_a_long_first_frame_does_not_extend_the_video(self):
+        held = os.path.join(self.tmp, "held.mp4")
+        ffmpeg("-f", "lavfi", "-i", "color=red:s=320x180:r=25:d=3",
+               "-f", "lavfi", "-i", "sine=d=3", "-vf", "select='eq(n,0)+gte(t,2)'",
+               "-fps_mode", "vfr", "-c:v", "libx264", held)
+        out = self.look(held)
+        self.assertAlmostEqual(out["props"]["duration"], 3, delta=0.05)
+        self.assertTrue(out["props"]["has_audio"])
+
     def test_keeps_size_length_and_sound(self):
         out = self.look()
         self.assertEqual((out["props"]["width"], out["props"]["height"], out["props"]["has_audio"]), (WIDTH, HEIGHT, True))
