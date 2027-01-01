@@ -28,18 +28,18 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |  |  | [skia-pathops](https://github.com/fonttools/skia-pathops) 0.9.2 | BSD-3-Clause | `font.convert.desktop`<br>`font.convert.glyphs-to-svg`<br>`font.convert.outlines`<br>`font.convert.web`<br>`font.edit.metrics`<br>`font.edit.rename`<br>`font.inspect.compare`<br>`font.inspect.coverage`<br>`font.inspect.glyph-sheet`<br>`font.inspect.kerning`<br>`font.inspect.metadata`<br>`font.instance.static`<br>`font.merge.combine`<br>`font.subset.characters`<br>`font.subset.web-ranges`<br>`vector.convert.icon-font`<br>`vector.path.offset`<br>`vector.path.simplify` |
 |  |  | [fonttools](https://github.com/fonttools/fonttools) 4.69.1 | MIT | `font.inspect.languages` |
 |  |  | [skia-pathops](https://github.com/fonttools/skia-pathops) 0.9.2 | BSD-3-Clause | `vector.convert.mesh`<br>`vector.convert.shadow-sculpture` |
-|  |  | [skia-pathops](https://github.com/fonttools/skia-pathops) 0.9.2 | BSD-3-Clause | `design.comic.page` |
+|  |  | [skia-pathops](https://github.com/fonttools/skia-pathops) 0.9.2 | BSD-3-Clause | `design.comic.page`<br>`vector.path.round-corners` |
 |  |  | [fonttools](https://github.com/fonttools/fonttools) 4.69.1 | MIT | `font.generate.handwriting`<br>`font.generate.handwriting-sheet`<br>`image.vectorize.trace` |
 | <img src="https://github.com/geographiclib.png?size=80" width="40" height="40" alt=""> | [geographiclib](https://github.com/geographiclib) | [geographiclib-python](https://github.com/geographiclib/geographiclib-python) 2.1 | MIT | `video.generate.travel-map` |
-| <img src="https://github.com/googlefonts.png?size=80" width="40" height="40" alt=""> | [googlefonts](https://github.com/googlefonts) | [comicneue](https://github.com/googlefonts/comicneue) Comic Neue, balloon font | OFL-1.1 | `design.comic.page` |
-|  |  | [bangers](https://github.com/googlefonts/bangers) Bangers, sound effect font | OFL-1.1 | `design.comic.page` |
+| <img src="https://github.com/googlefonts.png?size=80" width="40" height="40" alt=""> | [googlefonts](https://github.com/googlefonts) | [comicneue](https://github.com/googlefonts/comicneue) Comic Neue, balloon font | OFL-1.1 | `design.comic.page`<br>`vector.path.round-corners` |
+|  |  | [bangers](https://github.com/googlefonts/bangers) Bangers, sound effect font | OFL-1.1 | `design.comic.page`<br>`vector.path.round-corners` |
 | <img src="https://github.com/h2non.png?size=80" width="40" height="40" alt=""> | [h2non](https://github.com/h2non) | [filetype.py](https://github.com/h2non/filetype.py) 1.2.0 | MIT | `media.hash.checksum`<br>`media.probe.file-type` |
 | <img src="https://github.com/harfbuzz.png?size=80" width="40" height="40" alt=""> | [harfbuzz](https://github.com/harfbuzz) | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.diagram.from-text` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `font.convert.desktop`<br>`font.convert.glyphs-to-svg`<br>`font.convert.outlines`<br>`font.convert.web`<br>`font.edit.metrics`<br>`font.edit.rename`<br>`font.inspect.compare`<br>`font.inspect.coverage`<br>`font.inspect.glyph-sheet`<br>`font.inspect.kerning`<br>`font.inspect.metadata`<br>`font.instance.static`<br>`font.merge.combine`<br>`font.subset.characters`<br>`font.subset.web-ranges`<br>`vector.convert.icon-font`<br>`vector.path.offset`<br>`vector.path.simplify` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `video.generate.travel-map` |
 |  |  | [harfbuzz](https://github.com/harfbuzz/harfbuzz) 0.57.0 | MIT | `font.render.text`<br>`font.shape.measure`<br>`font.shape.text` |
 |  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.chart.map` |
-|  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.comic.page` |
+|  |  | [uharfbuzz](https://github.com/harfbuzz/uharfbuzz) 0.57.0 | Apache-2.0 | `design.comic.page`<br>`vector.path.round-corners` |
 | <img src="https://github.com/heuer.png?size=80" width="40" height="40" alt=""> | [heuer](https://github.com/heuer) | [segno](https://github.com/heuer/segno) 1.6.6 | BSD-3-Clause | `design.code.qr`<br>`design.code.qr-batch` |
 | <img src="https://github.com/hexgrad.png?size=80" width="40" height="40" alt=""> | [hexgrad](https://github.com/hexgrad) | [kokoro](https://github.com/hexgrad/kokoro) 1.0 | Apache-2.0 | `audio.generate.speech` |
 | <img src="https://github.com/hMatoba.png?size=80" width="40" height="40" alt=""> | [hMatoba](https://github.com/hMatoba) | [Piexif](https://github.com/hMatoba/Piexif) 1.1.3 | MIT | `media.metadata.read`<br>`media.metadata.strip`<br>`media.metadata.write` |
@@ -57,7 +57,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 |  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `video.generate.travel-map` |
 |  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `vector.convert.mesh`<br>`vector.convert.shadow-sculpture` |
 |  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `vector.render.raster`<br>`vector.svg.normalize`<br>`vector.text.to-path` |
-|  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `design.comic.page` |
+|  |  | [resvg](https://github.com/linebender/resvg) 0.51.0 | Apache-2.0 | `design.comic.page`<br>`vector.path.round-corners` |
 | <img src="https://github.com/Lymphatus.png?size=80" width="40" height="40" alt=""> | [Lymphatus](https://github.com/Lymphatus) | [caesium-clt](https://github.com/Lymphatus/caesium-clt) 1.5.0 | Apache-2.0 | `image.animated.optimize`<br>`image.compress.lossy`<br>`image.compress.optimize` |
 | <img src="https://github.com/MangoLion.png?size=80" width="40" height="40" alt=""> | [MangoLion](https://github.com/MangoLion) | [stretchystudio](https://github.com/MangoLion/stretchystudio) 24a83a2 | MIT | `animation.rig-2d.from-layers` |
 | <img src="https://github.com/matplotlib.png?size=80" width="40" height="40" alt=""> | [matplotlib](https://github.com/matplotlib) | [matplotlib](https://github.com/matplotlib/matplotlib) 3.11.2 | PSF-2.0 | `design.chart.from-table` |
@@ -95,7 +95,7 @@ below. This page is generated from the tools in `providers/` by running `.venv/b
 | <img src="https://github.com/rastikerdar.png?size=80" width="40" height="40" alt=""> | [rastikerdar](https://github.com/rastikerdar) | [vazirmatn](https://github.com/rastikerdar/vazirmatn) Vazirmatn, label font | OFL-1.1 | `video.generate.travel-map` |
 |  |  | [vazirmatn](https://github.com/rastikerdar/vazirmatn) Vazirmatn, label font | OFL-1.1 | `design.chart.map` |
 |  |  | [vazirmatn](https://github.com/rastikerdar/vazirmatn) 33.003, title font | OFL-1.1 | `video.effects.text-behind-subject`<br>`video.segment.remove-background` |
-|  |  | [vazirmatn](https://github.com/rastikerdar/vazirmatn) Vazirmatn, Arabic and Urdu font | OFL-1.1 | `design.comic.page` |
+|  |  | [vazirmatn](https://github.com/rastikerdar/vazirmatn) Vazirmatn, Arabic and Urdu font | OFL-1.1 | `design.comic.page`<br>`vector.path.round-corners` |
 | <img src="https://github.com/Rikorose.png?size=80" width="40" height="40" alt=""> | [Rikorose](https://github.com/Rikorose) | [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) 0.5.6 | MIT OR Apache-2.0 | `audio.restore.enhance-speech` |
 | <img src="https://github.com/rism-digital.png?size=80" width="40" height="40" alt=""> | [rism-digital](https://github.com/rism-digital) | [verovio](https://github.com/rism-digital/verovio) 6.5.0 | LGPL-3.0-or-later | `design.typeset.sheet-music` |
 | <img src="https://github.com/roniemartinez.png?size=80" width="40" height="40" alt=""> | [roniemartinez](https://github.com/roniemartinez) | [latex2mathml](https://github.com/roniemartinez/latex2mathml) 3.81.1 | MIT | `design.typeset.math` |

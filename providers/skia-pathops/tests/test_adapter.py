@@ -237,9 +237,12 @@ class Whole(Files):
         done = subprocess.run([sys.executable, "-I", ADAPTER], input=asked, capture_output=True, text=True, encoding="utf-8", timeout=120)
         answers = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
         answers = {answer["id"]: answer for answer in answers if "id" in answer}
-        self.assertEqual(answers[1]["result"]["bindings"], ["design.comic.page@1"])
+        self.assertEqual(answers[1]["result"]["bindings"], ["design.comic.page@1", "vector.path.round-corners@1"])
         self.assertTrue(os.path.isfile(answers[2]["result"]["outputs"]["image"]["path"]))
 
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_round_corners import PathTests, RoundCornersTests  # noqa: E402, F401
 
 if __name__ == "__main__":
     unittest.main()

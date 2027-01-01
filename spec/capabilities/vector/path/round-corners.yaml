@@ -1,0 +1,12 @@
+capability: vector.path.round-corners
+version: 1.0.0
+summary: Round or bevel the sharp corners of the shapes in an SVG, and leave curves and the rest of the file as they are.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true }
+settings:
+  radius:    { type: number, minimum: 0, maximum: 10000, default: 4, description: "radius of the corners in the units of the drawing; where a side is too short for it, the corner gets the largest one that fits" }
+  min_angle: { type: number, minimum: 0, maximum: 180, default: 5, description: "leave corners alone where the line turns by this many degrees or less" }
+  style:     { type: string, enum: [round, chamfer], default: round, description: "round corners, or chamfer to cut them off straight" }
+deterministic: true
