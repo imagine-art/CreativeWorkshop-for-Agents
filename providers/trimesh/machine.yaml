@@ -39,9 +39,10 @@ bindings:
   - 3d.mesh.split-parts@1
   - 3d.mesh.transform@1
   - 3d.mesh.voxelize@1
+  - 3d.print.split-to-fit@1
   - image.convert.relief@1
 
-version: 0.6.0
+version: 0.7.0
 status: experimental
 license: Apache-2.0
 maintainers: []

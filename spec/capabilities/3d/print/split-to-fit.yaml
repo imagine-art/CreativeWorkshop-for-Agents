@@ -1,0 +1,17 @@
+capability: 3d.print.split-to-fit
+version: 1.0.0
+summary: Cut a 3D model that is too large for a 3D printer into pieces that fit, with holes and pegs to join them after printing.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "a closed solid, in millimetres unless you give its height" }
+outputs:
+  archive: { type: Archive, primary: true, description: "one STL per piece, the pegs, and a list with the size and place of every piece" }
+settings:
+  bed_width:  { type: number, minimum: 20, maximum: 5000, default: 210, description: "how wide a piece may be in millimetres; stay a little below the size of the printer's bed" }
+  bed_depth:  { type: number, minimum: 20, maximum: 5000, default: 210, description: "how deep a piece may be in millimetres" }
+  bed_height: { type: number, minimum: 20, maximum: 5000, default: 240, description: "how high a piece may be in millimetres" }
+  height: { type: number, minimum: 0, maximum: 20000, default: 0, description: "height of the finished object in millimetres; 0 keeps the size of the model" }
+  up: { type: string, enum: [auto, x, y, z], default: auto, description: "the direction that is up in the file; auto takes z for STL, 3MF and PLY, and y for GLB and OBJ" }
+  pegs: { type: boolean, default: true, description: "make holes in the cut faces and pegs that go into them, so the pieces line up; false leaves the faces flat" }
+  peg_size: { type: number, minimum: 2, maximum: 30, default: 6, description: "thickness of the pegs in millimetres" }
+  gap: { type: number, minimum: 0, maximum: 1, default: 0.15, description: "room between a peg and its hole on every side, in millimetres; more if the pegs are too tight" }
+deterministic: true
