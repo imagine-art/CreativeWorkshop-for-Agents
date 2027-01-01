@@ -129,6 +129,45 @@ def global_motion_report(path, settings, out_dir):
     return {"motion": {"path": out, "format": "json", "props": {"measured": data["measured"]}}}
 
 
+def impact_cue_report(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import impact_cues
+    kinds = [k.strip() for k in str(settings.get("kinds", ",".join(impact_cues.KINDS))).split(",") if k.strip()]
+    unknown = [k for k in kinds if k not in impact_cues.KINDS]
+    if not kinds or unknown:
+        raise ProviderError("setting.invalid", f"kinds must be chosen from {', '.join(impact_cues.KINDS)}",
+                            "for example: impact,sudden-stop")
+    region = None
+    text = str(settings.get("region", "") or "").strip()
+    if text:
+        try:
+            region = [float(v) for v in text.split(",")]
+        except ValueError:
+            region = []
+        if (len(region) != 4 or min(region) < 0 or region[2] <= 0 or region[3] <= 0
+                or region[0] + region[2] > 1.0001 or region[1] + region[3] > 1.0001):
+            raise ProviderError("setting.invalid", "region must be 'x,y,w,h' as fractions of the picture between 0 and 1",
+                                "for example: 0.1,0.2,0.5,0.5")
+    try:
+        report, _ = impact_cues.analyze(path, float(settings.get("sensitivity", 0.5)),
+                                       float(settings.get("minimum_gap", 0.2)), kinds, region)
+    except impact_cues.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "Choose a readable video clip") from exc
+    except Exception as exc:
+        if type(exc).__name__ == "error":
+            raise ProviderError("input.unreadable", "the video could not be decoded", "Choose a readable video clip") from exc
+        raise
+    out = os.path.join(out_dir, "impact-cues.json")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(report, f, allow_nan=False)
+    lab = os.path.join(out_dir, "impact-cues-labels.txt")
+    with open(lab, "w", encoding="utf-8") as f:
+        f.write(impact_cues.labels(report["cues"]))
+    return {"cues": {"path": out, "format": "json", "props": {"count": len(report["cues"])}},
+            "labels": {"path": lab, "format": "txt"}}
+
+
 def preview(path, settings, out_dir):
     # The isolated protocol process does not include the adapter's directory on sys.path.
     if os.path.dirname(__file__) not in sys.path:
@@ -427,6 +466,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
             "video.analyze.global-motion": ("video", global_motion_report),
+            "video.analyze.impact-cues": ("video", impact_cue_report),
             "video.frames.action-photo": ("video", action_photo),
             "video.analyze.track-faces": ("video", track_faces),
             "video.composite.replace-surface": ("video", replace_surface),

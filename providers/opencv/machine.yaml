@@ -38,6 +38,7 @@ bindings:
   - image.composite.panorama@1
   - image.composite.focus-stack@1
   - video.analyze.global-motion@1
+  - video.analyze.impact-cues@1
   - video.analyze.track-faces@1
   - video.composite.replace-surface@1
   - video.effects.motion-blur@1
@@ -53,7 +54,7 @@ bindings:
   - video.timeline.join-continuation@1
   - video.restore.repair-frames@1
 
-version: 0.8.1
+version: 0.9.0
 status: experimental
 license: Apache-2.0
 maintainers: []

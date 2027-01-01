@@ -1,0 +1,35 @@
+capability: video.analyze.impact-cues
+version: 1.0.0
+summary: Find the frames inside a shot where visible action peaks, such as impacts, sudden stops, whip-pans and flashes, so sound effects can be placed on them.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  cues:
+    type: Data
+    primary: true
+    description: "JSON list of cues, each with frame, time in seconds, intensity from 0 to 1, kind (impact, sudden-stop, whip-pan or flash) and, for subject motion, the region that moved; also lists skipped scene cuts and warnings"
+  labels:
+    type: Text
+    description: "Audacity label track with one point label per cue, ready to import next to the audio"
+settings:
+  sensitivity:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.5
+    description: "0 keeps only the strongest peaks, 1 also reports weaker ones"
+  minimum_gap:
+    type: number
+    minimum: 0
+    maximum: 10
+    default: 0.2
+    description: "shortest time in seconds allowed between two cues"
+  kinds:
+    type: string
+    default: "impact,sudden-stop,whip-pan,flash"
+    description: "comma-separated kinds to report, chosen from impact, sudden-stop, whip-pan and flash"
+  region:
+    type: string
+    default: ""
+    description: "optional box 'x,y,w,h' as fractions of the picture to watch only part of the frame; leave empty for the whole frame"
+deterministic: true
