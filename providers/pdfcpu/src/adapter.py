@@ -691,6 +691,15 @@ def _website(bookmark):
     return bytes(address) if isinstance(address, pikepdf.String) else None
 
 
+def _promoted_bookmarks(items):
+    """Drop website links belonging to an omitted page, but keep their local descendants."""
+    for item in items:
+        if item.action is None:
+            yield item
+        else:
+            yield from _promoted_bookmarks(item.children)
+
+
 def _part_bookmarks(part, first, items):
     """The bookmarks of the pages in this part. One that leads to another part goes, and the ones below move up.
     A heading that leads nowhere stays as long as there is something below it. One that opens a website belongs to no
@@ -705,7 +714,7 @@ def _part_bookmarks(part, first, items):
         elif below and not leads:
             goal = {}
         else:
-            kept.extend(item for item in below if item.action is None)
+            kept.extend(_promoted_bookmarks(below))
             continue
         item = pikepdf.OutlineItem(title, **goal, **look)
         item.is_closed = closed

@@ -753,7 +753,9 @@ class PdfcpuTests(unittest.TestCase):
             bold = pikepdf.models.outlines.OutlineItemFlag.Bold
             folder = pikepdf.OutlineItem("Folder", color=(1, 0, 0), flags=bold)
             one, four = go("One", 1, flags=bold), go("Four", 4, color=(0, 0, 1))
-            one.children += [web("near"), go("Three", 3)]
+            near = web("near")
+            near.children.append(go("Under link", 3))
+            one.children += [near, go("Three", 3)]
             folder.children += [one, four]
             with pdf.open_outline() as outline:
                 outline.root += [folder, web("home")]
@@ -766,7 +768,7 @@ class PdfcpuTests(unittest.TestCase):
         home = ("home", None, 0, "https://example.com/home", [])
         for part, expected in zip(self.split_parts(source, 2), (
                 [("One", None, 2, None, [("near", None, 0, "https://example.com/near", [])])],
-                [("Three", None, 0, None, []), ("Four", (0, 0, 1), 0, None, [])])):
+                [("Under link", None, 0, None, []), ("Three", None, 0, None, []), ("Four", (0, 0, 1), 0, None, [])])):
             with part.open_outline() as outline:
                 self.assertEqual(shape(outline.root), [("Folder", (1, 0, 0), 2, None, expected), home])
 
