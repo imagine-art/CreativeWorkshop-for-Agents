@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The MCP server keeps running after a message that is nested too deeply, and answers in JSON that every client can read when a tool reports a number such as infinity.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.
 - Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
 - Fading and trimming MP3 and AAC recordings that do not store their length work. Before, a fade-out could silence the last seconds or do nothing, and a trim near the end could be refused.

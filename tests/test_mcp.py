@@ -573,6 +573,18 @@ class OutputFinalization(unittest.TestCase):
         self.assertIn("data", result)
         self.assertIsNone(result["data"])
 
+    def test_numbers_that_json_cannot_hold_become_null(self):
+        body = b'{"area": Infinity, "center": [NaN, 1.5], "low": -Infinity, "big": 1e999, "faces": 4}'
+        source = self.file("measure.json", body)
+        response = self.call(self.server({"report": {"path": source, "format": "json"}}))
+        self.assertFalse(response["isError"], response)
+        expected = {"area": None, "center": [None, 1.5], "low": None, "big": None, "faces": 4}
+        for reply in (response["structuredContent"], json.loads(response["content"][0]["text"])):
+            self.assertEqual(reply["results"][0]["data"], expected)
+        json.dumps(response, allow_nan=False)      # a strict client can read the whole reply
+        with open(response["structuredContent"]["results"][0]["output"], "rb") as f:
+            self.assertEqual(f.read(), body)       # the exported file is left as the tool wrote it
+
     def test_large_json_is_exported_without_inline_parsing(self):
         source = self.file("large.json", b"{" + b" " * (self.module.MAX_INLINE_BYTES + 1))
         response = self.call(self.server({"data": {"path": source, "format": "json"}}))
@@ -731,6 +743,15 @@ class RealStdio(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         replies = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual([r["id"] for r in replies], [1, 2])
+
+    def test_a_message_nested_too_deeply_does_not_stop_the_server(self):
+        done = subprocess.run([sys.executable, os.path.join(ROOT, "assembly", "compose.py")],
+                              env={**os.environ, "CW_ASSEMBLY": ASSEMBLY}, capture_output=True, text=True,
+                              input="[" * 200_000 + "\n" + json.dumps(request(2, "ping")) + "\n", encoding="utf-8", timeout=300)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        replies = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies], [None, 2])
+        self.assertEqual(replies[0]["error"]["code"], -32700)
 
 
 if __name__ == "__main__":
