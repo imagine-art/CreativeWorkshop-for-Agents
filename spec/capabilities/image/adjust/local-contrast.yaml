@@ -1,0 +1,10 @@
+capability: image.adjust.local-contrast
+version: 1.0.0
+summary: Bring out faint detail in hazy, flat or unevenly lit pictures by raising the contrast inside each area. Colours keep their hue.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  strength: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how strongly to bring out detail; 0 leaves the picture unchanged" }
+deterministic: true

@@ -19,7 +19,6 @@ activity:
   archived: false
 status: triaged
 could_add:
-- image.adjust.local-contrast
 - image.color.convert-profile
 - image.composite.blend
 - image.geometry.smart-crop
