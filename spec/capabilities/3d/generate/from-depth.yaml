@@ -1,0 +1,22 @@
+capability: 3d.generate.from-depth
+version: 1.0.0
+summary: Turn a depth map and its photo into a 3D scene with true perspective, cut open where one thing stands in front of another.
+inputs:
+  depth: { type: Image, primary: true, description: "depth map: a picture that says how near every spot is, such as from image.analyze.depth, a 3D program or a depth camera" }
+  photo: { type: Image, optional: true, description: "the photo that belongs to it, for the colours of the scene; its transparent parts are left out" }
+outputs:
+  mesh: { type: Mesh, primary: true, description: "surface as seen from the camera, in metres; the camera is at 0,0,0 and looks along -z with y up" }
+settings:
+  values:
+    type: string
+    enum: [bright-is-near, dark-is-near, millimetres, metres]
+    default: bright-is-near
+    description: "what the depth map holds: bright-is-near for estimated maps, dark-is-near for the depth picture of a 3D program, or real distances from a depth camera, where 0 means unknown"
+  near: { type: number, minimum: 0.01, maximum: 100000, default: 1, description: "distance of the nearest spot in metres; not used with real distances" }
+  far: { type: number, minimum: 0.01, maximum: 100000, default: 4, description: "distance of the farthest spot in metres; bring it closer to near for a flatter scene. With real distances, anything beyond it is left out if you set limit" }
+  limit: { type: boolean, default: false, description: "with real distances, leave out what is nearer than near or farther than far" }
+  view: { type: number, minimum: 5, maximum: 150, default: 55, description: "angle of view along the longer side in degrees: about 70 for a phone, 40 for a normal lens, 15 for a long lens" }
+  detail: { type: integer, minimum: 16, maximum: 2000, default: 600, description: "points along the longer side, at most as many as the depth map has pixels" }
+  cut: { type: number, minimum: 0, maximum: 1, default: 0.06, description: "how large a jump in depth opens the surface, as a part of the whole depth, or of the distance when real distances are given; 0 never cuts and stretches the surface instead" }
+  format: { type: string, enum: [glb, ply, obj, stl], default: glb, description: "glb keeps the photo sharp; ply and obj carry one colour per point, stl none" }
+deterministic: true

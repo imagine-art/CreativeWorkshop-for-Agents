@@ -32,6 +32,7 @@ bindings:
   - 3d.format.convert@1
   - 3d.format.papercraft@1
   - 3d.format.slices@1
+  - 3d.generate.from-depth@1
   - 3d.mesh.boolean@1
   - 3d.mesh.decimate@1
   - 3d.mesh.hollow@1

@@ -20,6 +20,7 @@ CUBE = os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_papercraft import PapercraftTests, PatternTests  # noqa: E402,F401
+from test_scene import Scene  # noqa: E402,F401
 from test_voxelize import VoxelizeTests  # noqa: E402,F401
 
 

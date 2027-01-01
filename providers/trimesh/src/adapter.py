@@ -16,6 +16,7 @@ import papercraft  # noqa: E402
 import papersheets  # noqa: E402
 import hollow  # noqa: E402
 import relief  # noqa: E402
+import scene  # noqa: E402
 import slices  # noqa: E402
 import voxelize  # noqa: E402
 
@@ -607,6 +608,13 @@ def image_convert_relief(inp, s, out_dir):
     return made
 
 
+def generate_from_depth(inp, s, out_dir, photo=None):
+    mesh, props = scene.build(inp, photo, s)
+    made = _export_mesh(mesh, out_dir, str(s.get("format", "glb")))
+    made["mesh"]["props"].update(props)
+    return made
+
+
 def mesh_voxelize(inp, s, out_dir):
     mesh = _load_mesh(inp)
     result, props = voxelize.voxelize_mesh(mesh, s)
@@ -636,6 +644,7 @@ HANDLERS = {
     "3d.format.convert": format_convert,
     "3d.format.papercraft": format_papercraft,
     "3d.format.slices": format_slices,
+    "3d.generate.from-depth": generate_from_depth,
     "3d.mesh.boolean": mesh_boolean,
     "3d.mesh.decimate": mesh_decimate,
     "3d.mesh.hollow": mesh_hollow,
@@ -651,7 +660,7 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap not in HANDLERS:
         raise LookupError(cap)
-    primary = "image" if cap == "image.convert.relief" else "mesh"
+    primary = {"image.convert.relief": "image", "3d.generate.from-depth": "depth"}.get(cap, "mesh")
     others = {name: item["path"] for name, item in params["inputs"].items() if name != primary}
     return {"outputs": HANDLERS[cap](params["inputs"][primary]["path"],
                                      params.get("settings") or {}, params["output_dir"], **others)}
@@ -685,6 +694,8 @@ def main():
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"trimesh does not implement {exc}", "check machine.yaml bindings")
+        except scene.Unsuitable as exc:
+            resp = _error(rid, "input.unsuitable", str(exc), "see bin/cw describe 3d.generate.from-depth")
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid 3D mesh")
         sys.stdout.write(json.dumps(resp) + "\n")
