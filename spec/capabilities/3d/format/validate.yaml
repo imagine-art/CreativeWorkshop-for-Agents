@@ -1,0 +1,19 @@
+capability: 3d.format.validate
+version: 1.0.0
+title: Check a 3D model for problems
+summary: 'Check a glTF or GLB model and write a JSON report: container and structure errors, broken references, and mesh problems such as empty, degenerate or open geometry.'
+inputs:
+  mesh:
+    type: Mesh
+    primary: true
+    description: "GLB or glTF model; other mesh formats get the geometry checks only"
+outputs:
+  report:
+    type: Data
+    primary: true
+settings:
+  strict:
+    type: boolean
+    default: false
+    description: count warnings, such as holes or faces with no area, as errors
+deterministic: true

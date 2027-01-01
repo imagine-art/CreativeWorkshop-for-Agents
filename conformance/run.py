@@ -48,6 +48,7 @@ CAPABILITY_FIXTURES = {
     "audio.analyze.chords": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "video.frames.action-photo": os.path.join(ROOT, "conformance", "fixtures", "video", "thrown-ball.mp4"),
     "video.generate.animatic": os.path.join(ROOT, "conformance", "fixtures", "data", "shots.json"),
+    "3d.format.validate": os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.glb"),
     "image.segment.sheet-panels": os.path.join(ROOT, "conformance", "fixtures", "image", "sheet-panels.png"),
     "design.chart.from-table": os.path.join(ROOT, "conformance", "fixtures", "data", "visitors.csv"),
     "design.chart.map": os.path.join(ROOT, "conformance", "fixtures", "data", "countries.csv"),

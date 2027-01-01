@@ -934,5 +934,271 @@ class ReliefTests(unittest.TestCase):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_hollow import MeshHollowTests  # noqa: E402, F401
 
+class FormatValidateTests(unittest.TestCase):
+    """3d.format.validate: structural glTF/GLB checks plus mesh geometry checks."""
+
+    GLB = os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.glb")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def call(self, path, settings=None):
+        out_dir = tempfile.mkdtemp(dir=self.tmp)
+        request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
+            "capability": "3d.format.validate@1", "settings": settings or {},
+            "inputs": {"mesh": {"path": path, "format": os.path.splitext(path)[1].lstrip(".")}},
+            "output_dir": out_dir}}
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=json.dumps(request) + "\n",
+                             capture_output=True, text=True, encoding="utf-8", env=env).stdout
+        reply = json.loads(out.splitlines()[0])
+        if "error" in reply:
+            return reply, None
+        with open(reply["result"]["outputs"]["report"]["path"], encoding="utf-8") as f:
+            return reply, json.load(f)
+
+    def report(self, path, settings=None):
+        reply, report = self.call(path, settings)
+        self.assertNotIn("error", reply, reply.get("error"))
+        return report
+
+    @staticmethod
+    def codes(items):
+        return [item["code"] for item in items]
+
+    def glb_parts(self, path=None):
+        with open(path or self.GLB, "rb") as f:
+            data = f.read()
+        parts, offset = [], 12
+        while offset < len(data):
+            size, kind = struct.unpack_from("<II", data, offset)
+            parts.append([kind, data[offset + 8:offset + 8 + size]])
+            offset += 8 + size
+        return parts
+
+    def write_glb(self, parts, name, version=2, length=None):
+        body = b"".join(struct.pack("<II", len(chunk), kind) + chunk for kind, chunk in parts)
+        header = struct.pack("<4sII", b"glTF", version, 12 + len(body) if length is None else length)
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as f:
+            f.write(header + body)
+        return path
+
+    def edited(self, change, name="edited.glb"):
+        parts = self.glb_parts()
+        doc = json.loads(parts[0][1])
+        change(doc)
+        raw = json.dumps(doc, separators=(",", ":")).encode()
+        parts[0][1] = raw + b" " * (-len(raw) % 4)
+        return self.write_glb(parts, name)
+
+    def save(self, mesh, name):
+        path = os.path.join(self.tmp, name)
+        mesh.export(path)
+        return path
+
+    def test_describe_lists_the_validator(self):
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        out = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER],
+                             input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "describe"}) + "\n",
+                             capture_output=True, text=True, encoding="utf-8", env=env).stdout
+        self.assertIn("3d.format.validate@1", json.loads(out)["result"]["bindings"])
+
+    def test_a_sound_glb_cube_is_valid_with_its_statistics(self):
+        reply, report = self.call(self.GLB)
+        out = reply["result"]["outputs"]["report"]
+        self.assertEqual(out["format"], "json")
+        self.assertEqual(out["props"], {"valid": True, "errors": 0, "warnings": 0})
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["format"], "glb")
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["warnings"], [])
+        self.assertEqual(report["structure"]["meshes"], 1)
+        self.assertEqual(report["structure"]["accessors"], 2)
+        geometry = report["geometry"]
+        self.assertEqual((geometry["vertices"], geometry["faces"]), (8, 12))
+        self.assertTrue(geometry["watertight"])
+        self.assertTrue(geometry["winding_consistent"])
+        self.assertEqual(geometry["bounds_min"], [-0.5, -0.5, -0.5])
+        self.assertEqual(geometry["extents"], [1.0, 1.0, 1.0])
+
+    def test_a_gltf_with_its_buffer_files_is_valid(self):
+        path = self.save(trimesh.creation.box(), "cube.gltf")
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "gltf_buffer_0.bin")))
+        report = self.report(path)
+        self.assertEqual(report["format"], "gltf")
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertEqual(report["structure"]["buffers"], 2)
+
+    def test_a_gltf_missing_its_buffer_files_says_which(self):
+        folder = os.path.join(self.tmp, "alone")
+        os.makedirs(folder)
+        path = os.path.join(folder, "cube.gltf")
+        trimesh.creation.box().export(os.path.join(self.tmp, "cube.gltf"))
+        shutil.move(os.path.join(self.tmp, "cube.gltf"), path)
+        report = self.report(path)
+        self.assertFalse(report["valid"])
+        self.assertEqual(self.codes(report["errors"]).count("buffer.not-found"), 2)
+        self.assertIn("gltf_buffer_0.bin", report["errors"][0]["message"])
+
+    def test_a_scene_counts_every_node_and_mesh(self):
+        scene = trimesh.Scene()
+        scene.add_geometry(trimesh.creation.box(), node_name="box")
+        scene.add_geometry(trimesh.creation.box(), node_name="moved",
+                           transform=trimesh.transformations.translation_matrix([3, 0, 0]))
+        report = self.report(self.save(scene, "scene.glb"))
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertEqual(report["geometry"]["nodes"], 2)
+        self.assertEqual(report["geometry"]["faces"], 24)
+        self.assertEqual(report["geometry"]["bounds_max"][0], 3.5)
+
+    def test_other_mesh_formats_get_geometry_checks_only(self):
+        report = self.report(CUBE)
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["format"], "obj")
+        self.assertIsNone(report["structure"])
+        self.assertEqual(self.codes(report["warnings"]), ["format.not-gltf"])
+        strict = self.report(CUBE, {"strict": True})
+        self.assertFalse(strict["valid"])
+        self.assertTrue(strict["errors"][0]["promoted"])
+
+    def test_broken_glb_containers_are_reported_not_raised(self):
+        with open(self.GLB, "rb") as f:
+            data = f.read()
+        cases = {
+            "magic.glb": (b"XXXX" + data[4:], "glb.magic"),
+            "short.glb": (data[:6], "glb.truncated"),
+            "empty.glb": (b"", "glb.truncated"),
+            "cut.glb": (data[:-30], "glb.chunk-bounds"),
+            "length.glb": (data[:8] + struct.pack("<I", 5000) + data[12:], "glb.length"),
+            "version.glb": (data[:4] + struct.pack("<I", 1) + data[8:], "glb.version"),
+        }
+        for name, (content, code) in cases.items():
+            with self.subTest(file=name):
+                path = os.path.join(self.tmp, name)
+                with open(path, "wb") as f:
+                    f.write(content)
+                report = self.report(path)
+                self.assertFalse(report["valid"])
+                self.assertIn(code, self.codes(report["errors"]))
+        parts = self.glb_parts()
+        parts[0][1] = b"{not json   "
+        report = self.report(self.write_glb(parts, "json.glb"))
+        self.assertIn("gltf.json", self.codes(report["errors"]))
+        self.assertIsNone(report["geometry"])
+
+    def test_broken_references_and_bounds_are_errors(self):
+        def cycle(doc):
+            doc["nodes"][0]["children"] = [0]
+
+        def two_parents(doc):
+            doc["nodes"] += [{"children": [0]}, {"children": [0]}]
+
+        cases = [
+            (lambda d: d["asset"].__setitem__("version", "1.0"), "asset.version"),
+            (lambda d: d["bufferViews"][1].__setitem__("byteLength", 5000), "bufferView.bounds"),
+            (lambda d: d["bufferViews"][0].__setitem__("buffer", 4), "bufferView.buffer"),
+            (lambda d: d["accessors"][1].__setitem__("count", 500), "accessor.bounds"),
+            (lambda d: d["accessors"][1].__setitem__("bufferView", 9), "accessor.bufferView"),
+            (lambda d: d["accessors"][1].__setitem__("type", "VEC9"), "accessor.type"),
+            (lambda d: d["meshes"][0]["primitives"][0].__setitem__("indices", 9), "primitive.indices"),
+            (lambda d: d["meshes"][0]["primitives"][0]["attributes"].pop("POSITION"), "primitive.position"),
+            (lambda d: d["accessors"][0].__setitem__("max", [50]), "primitive.index-range"),
+            (lambda d: d["meshes"][0]["primitives"][0].__setitem__("material", 0), "primitive.material"),
+            (lambda d: d["nodes"][0].__setitem__("mesh", 7), "node.mesh"),
+            (lambda d: d["nodes"][0].__setitem__("children", [5]), "node.child"),
+            (lambda d: d.__setitem__("scene", 3), "scene.default"),
+            (cycle, "node.cycle"),
+            (two_parents, "node.parents"),
+        ]
+        for number, (change, code) in enumerate(cases):
+            with self.subTest(code=code):
+                report = self.report(self.edited(change, f"case{number}.glb"))
+                self.assertFalse(report["valid"])
+                self.assertIn(code, self.codes(report["errors"]))
+        report = self.report(self.edited(lambda d: d["meshes"][0]["primitives"][0].__setitem__("indices", 9)))
+        self.assertNotIn("primitive.triangles", self.codes(report["errors"]))
+
+    def test_damaged_geometry_is_found(self):
+        box = trimesh.creation.box()
+        faces = np.vstack([box.faces, [[0, 0, 1]]])
+        degenerate = trimesh.Trimesh(np.vstack([box.vertices, [[5.0, 5.0, 5.0]]]), faces, process=False)
+        report = self.report(self.save(degenerate, "degenerate.glb"))
+        self.assertTrue(report["valid"])
+        self.assertIn("geometry.degenerate", self.codes(report["warnings"]))
+        self.assertIn("geometry.unreferenced", self.codes(report["warnings"]))
+        self.assertEqual(report["geometry"]["degenerate_faces"], 1)
+        self.assertEqual(report["geometry"]["unreferenced_vertices"], 1)
+        strict = self.report(self.save(degenerate, "degenerate2.glb"), {"strict": True})
+        self.assertFalse(strict["valid"])
+        self.assertEqual(strict["warnings"], [])
+        self.assertIn("geometry.degenerate", self.codes(strict["errors"]))
+
+        opened = trimesh.Trimesh(box.vertices, box.faces[:-2], process=False)
+        report = self.report(self.save(opened, "open.glb"))
+        self.assertIn("geometry.not-watertight", self.codes(report["warnings"]))
+        self.assertFalse(report["geometry"]["watertight"])
+
+        doubled = trimesh.Trimesh(box.vertices, np.vstack([box.faces, box.faces[:1]]), process=False)
+        report = self.report(self.save(doubled, "doubled.glb"))
+        self.assertIn("geometry.duplicate-faces", self.codes(report["warnings"]))
+
+    def test_vertices_that_are_not_numbers_are_errors(self):
+        with open(self.GLB, "rb") as f:
+            data = bytearray(f.read())
+        json_size = struct.unpack_from("<I", data, 12)[0]
+        start = 12 + 8 + json_size + 8 + 144          # the first position value in the binary chunk
+        for value in (float("nan"), float("inf")):
+            with self.subTest(value=value):
+                struct.pack_into("<f", data, start, value)
+                path = os.path.join(self.tmp, "nan.glb")
+                with open(path, "wb") as f:
+                    f.write(data)
+                report = self.report(path)
+                self.assertFalse(report["valid"])
+                self.assertIn("geometry.not-finite", self.codes(report["errors"]))
+
+    def test_the_same_model_always_gives_the_same_report(self):
+        first = self.call(self.GLB)[0]["result"]["outputs"]["report"]["path"]
+        second = self.call(self.GLB)[0]["result"]["outputs"]["report"]["path"]
+        with open(first, "rb") as a, open(second, "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+
+    def test_quantized_position_requires_khr_mesh_quantization(self):
+        import validate_format
+        accessors = [{"type": "VEC3", "componentType": 5122, "count": 3, "normalized": True}]
+        base = {"meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}]}
+
+        # Without KHR_mesh_quantization, non-float POSITION must still fail.
+        core_report = validate_format.Report()
+        validate_format._check_meshes(base, accessors, core_report)
+        self.assertTrue(any(e["code"] == "primitive.position" and "float VEC3" in e["message"]
+                            for e in core_report.errors))
+
+        # With KHR_mesh_quantization declared, normalized signed-short VEC3 is valid.
+        quant_doc = {
+            **base,
+            "extensionsUsed": ["KHR_mesh_quantization"],
+            "extensionsRequired": ["KHR_mesh_quantization"],
+        }
+        quant_report = validate_format.Report()
+        validate_format._check_meshes(quant_doc, accessors, quant_report)
+        self.assertEqual(quant_report.errors, [])
+
+        # Float VEC3 remains valid when KHR_mesh_quantization is declared.
+        float_accessors = [{"type": "VEC3", "componentType": 5126, "count": 3}]
+        float_report = validate_format.Report()
+        validate_format._check_meshes(quant_doc, float_accessors, float_report)
+        self.assertEqual(float_report.errors, [])
+
+        # Unsigned int (5125) is not allowed for POSITION even with KHR_mesh_quantization.
+        bad_quant = validate_format.Report()
+        validate_format._check_meshes(quant_doc, [{"type": "VEC3", "componentType": 5125, "count": 3}], bad_quant)
+        self.assertTrue(any(e["code"] == "primitive.position" for e in bad_quant.errors))
+
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ import hollow  # noqa: E402
 import relief  # noqa: E402
 import slices  # noqa: E402
 import voxelize  # noqa: E402
+import validate_format  # noqa: E402
 
 PROVIDER = "trimesh"
 
@@ -607,6 +608,10 @@ def image_convert_relief(inp, s, out_dir):
     return made
 
 
+def format_validate(inp, s, out_dir):
+    return validate_format.validate(inp, s, out_dir)
+
+
 def mesh_voxelize(inp, s, out_dir):
     mesh = _load_mesh(inp)
     result, props = voxelize.voxelize_mesh(mesh, s)
@@ -636,6 +641,7 @@ HANDLERS = {
     "3d.format.convert": format_convert,
     "3d.format.papercraft": format_papercraft,
     "3d.format.slices": format_slices,
+    "3d.format.validate": format_validate,
     "3d.mesh.boolean": mesh_boolean,
     "3d.mesh.decimate": mesh_decimate,
     "3d.mesh.hollow": mesh_hollow,
