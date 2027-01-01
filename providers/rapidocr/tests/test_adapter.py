@@ -287,6 +287,17 @@ class HardcodedCaptionTests(unittest.TestCase):
         self.assertEqual(props["captions"], 3)
         self.assertIn("NEWS 24", props["warnings"][-1])
 
+    def test_quick_captions_only_join_when_the_first_words_are_kept(self):
+        def line(text, start, end):
+            return SimpleNamespace(text=text, start=start, end=end, score=0.98, box=(0, 0, 80, 20))
+
+        for first, second, joined in (("Wait!", "What are you doing?", False), ("No.", "Now go.", False),
+                                      ("Where were", "Where were you?", True), ("你好", "你好世界", True)):
+            with self.subTest(first=first):
+                lines = adapter.captions._joined([line(first, 0, 0.6), line(second, 0.6, 2)])
+                self.assertEqual([(s.text, s.start, s.end) for s in lines],
+                                 [(second, 0, 2)] if joined else [(first, 0, 0.6), (second, 0.6, 2)])
+
     def test_words_that_appear_one_after_another_are_one_caption(self):
         words = "Nobody saw you leave".split()
         path = self.video([(0.5 + n * 0.3, 0.8 + n * 0.3 if n < 3 else 2.5, " ".join(words[:n + 1])) for n in range(4)], 3)

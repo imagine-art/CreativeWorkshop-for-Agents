@@ -184,7 +184,13 @@ def _alike(a, b):
 def _grows(before, line):
     """Whether a line is the one before with more words, as in captions that show one word after another."""
     a, b = _plain(before.text), _plain(line.text)
-    return before.last_piece < 0.7 and 0 < len(a) < len(b) and SequenceMatcher(None, a, b[:len(a)], autojunk=False).ratio() > 0.6
+    if before.last_piece >= 0.7 or not 0 < len(a) < len(b) or not b.startswith(a):
+        return False
+    # A new English word needs a boundary (No and Now are different). Chinese words can touch.
+    if a[-1].isascii() and b[len(a)].isascii():
+        letters = [i for i, c in enumerate(line.text.casefold()) if c.isalnum()]
+        return letters[len(a)] > letters[len(a) - 1] + 1
+    return True
 
 
 def _whole(lines):
