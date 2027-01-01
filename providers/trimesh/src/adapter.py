@@ -9,6 +9,7 @@ import fast_simplification
 import manifold3d
 import numpy as np
 import trimesh
+from lxml import etree
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -86,10 +87,14 @@ def _missing_pictures(path):
     """The pictures a Collada model names that are not there. The reader leaves them out without a word."""
     if not path.lower().endswith(".dae"):
         return []
-    with open(path, "rb") as f:
-        images = re.findall(rb"<(?:\w+:)?image\b.*?init_from>\s*(?:<(?:\w+:)?ref>\s*)?([^<]+?)\s*<", f.read(), re.DOTALL)
+    root = etree.parse(path, etree.XMLParser(resolve_entities=False, no_network=True))
+    images = []
+    for item in root.findall(".//{*}library_images/{*}image/{*}init_from"):
+        name = item.findtext("{*}ref", item.text or "").strip()
+        if name:
+            images.append(name)
     files, missing = trimesh.resolvers.FilePathResolver(path), []
-    for name in dict.fromkeys(image.decode("utf-8", "replace") for image in images):
+    for name in dict.fromkeys(images):
         try:
             files.get(name)
         except Exception:
@@ -688,9 +693,9 @@ def invoke(params):
                             params.get("settings") or {}, params["output_dir"], **others)
     missing = [name for item in params["inputs"].values() for name in _missing_pictures(item["path"])]
     if missing:
-        next(iter(outputs.values()))["props"]["warnings"] = [
+        next(iter(outputs.values()))["props"].setdefault("warnings", []).append(
             f"The model was read without {len(missing)} of its pictures, such as {missing[0][:100]!r}. "
-            "Export it as GLB, which holds its pictures, to keep them."]
+            "Export it as GLB, which holds its pictures, to keep them.")
     return {"outputs": outputs}
 
 

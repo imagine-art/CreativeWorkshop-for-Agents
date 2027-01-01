@@ -769,6 +769,14 @@ class TrimeshTests(unittest.TestCase):
                 colors = trimesh.load(made["path"], force="mesh").visual.vertex_colors
                 self.assertTrue(((colors[:, 0] > 150) | (colors[:, 2] > 150)).all(), colors[0])
 
+    def test_collada_reads_escaped_picture_names(self):
+        path = self.collada(picture="oak &amp; ash.png")
+        missing = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]
+        self.assertIn("oak & ash.png", missing["warnings"][0])
+        Image.new("RGB", (4, 4)).save(os.path.join(self.tmp, "oak & ash.png"))
+        found = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]
+        self.assertNotIn("warnings", found)
+
     def test_collada_names_the_pictures_it_loses(self):
         path = self.collada(picture="wood.png")
         warnings = self.invoke("3d.format.convert@1", {}, path)["result"]["outputs"]["mesh"]["props"]["warnings"]
