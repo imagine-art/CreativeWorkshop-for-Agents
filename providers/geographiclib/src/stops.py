@@ -62,8 +62,12 @@ def find(name, line):
     near = plain(", ".join(more))
     same = cities().get(plain(city), [])
     if not same and more:                       # the comma can be part of the name, as in Washington, D.C.
-        same = cities().get(plain(name), [])
-        near = "" if same else near
+        # Try the comma in the city name before interpreting any remaining country or region.
+        joined = city + ", " + more[0]
+        same = cities().get(plain(joined), [])
+        if same:
+            city, more = joined, more[1:]
+            near = plain(", ".join(more))
     if not same:
         close = difflib.get_close_matches(plain(city), cities(), 3, 0.8)
         hint = "did you mean " + " or ".join(cities()[key][0][1] for key in close) + "? If not, " if close else ""

@@ -68,7 +68,8 @@ class Lists(Files):
             self.assertEqual((found.where, found.label), (place, name.split(",")[0]))
 
     def test_a_city_whose_name_has_a_comma_is_found(self):
-        for name in ("Washington, D.C.", "Washington,  D.C."):
+        self.stops("stop.unknown", "Washington, D.C., Canada\nTokyo")
+        for name in ("Washington, D.C.", "Washington,  D.C.", "Washington, D.C., US", "Washington, D.C., United States"):
             found = self.read(f"{name}\nTokyo")[0]
             self.assertEqual(found.label, "Washington")
             self.assertIn("United States", found.where)

@@ -660,20 +660,28 @@ def pdf_split(inp, s, out_dir):
 
 
 def _restore_transparency(inp, stage):
-    """pdfcpu writes a picture without its soft mask, so see-through parts come out black."""
+    """Restore PNG alpha. JPEG streams are kept byte for byte, without their separate PDF masks."""
+    # The page token can be padded, depending on the selected pages. The resource name can contain underscores.
+    prefix = os.path.splitext(os.path.basename(inp))[0] + "_"
+    pictures = {}
+    for file in os.listdir(stage):
+        if file.startswith(prefix) and file.endswith(".png"):
+            page, _, name = file[len(prefix):-4].partition("_")
+            if page.isascii() and page.isdigit():
+                pictures[page.lstrip("0"), name] = os.path.join(stage, file)
     with pikepdf.open(inp) as pdf:
         for number, page in enumerate(pdf.pages, 1):
             for name, image in page.images.items():
                 mask = image.get("/SMask")
                 if mask is None:
                     continue
-                end = f"_{number}_{str(name)[1:]}.png"
-                for file in (file for file in os.listdir(stage) if file.endswith(end)):
-                    path = os.path.join(stage, file)
-                    with Image.open(path) as picture:
-                        whole = picture.convert("L" if picture.mode in ("L", "LA") else "RGB")
-                    whole.putalpha(pikepdf.PdfImage(mask).as_pil_image().convert("L").resize(whole.size))
-                    whole.save(path)
+                path = pictures.get((str(number), str(name)[1:]))
+                if path is None:
+                    continue
+                with Image.open(path) as picture:
+                    whole = picture.convert("L" if picture.mode in ("L", "LA") else "RGB")
+                whole.putalpha(pikepdf.PdfImage(mask).as_pil_image().convert("L").resize(whole.size))
+                whole.save(path)
 
 
 def extract_images(inp, s, out_dir):
