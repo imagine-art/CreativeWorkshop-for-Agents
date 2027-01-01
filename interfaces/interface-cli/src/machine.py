@@ -287,7 +287,7 @@ class CLI:
             return
         if made == "json" and ending in {"palette", "rig", "lottie"} and kind == ref["type"]:
             return
-        ext = "jpg" if made == "jpeg" else made
+        ext = _file_extension(made)
         raise _error("output.wrong-format", f"{target} made a {made} file, but {output} is named as {ending}",
                      f"use -o {os.path.splitext(output)[0]}.{ext}, then convert that file if you need {ending}")
 
@@ -322,7 +322,7 @@ class CLI:
             name = os.path.splitext(target)[0]
         else:
             name = target.rsplit(".", 1)[-1].split("@", 1)[0]
-        ext = "jpg" if ref["format"] == "jpeg" else ref["format"]
+        ext = _file_extension(ref["format"])
         dest, n = os.path.join(folder, f"{stem}.{name}.{ext}"), 1
         while True:
             try:
@@ -435,6 +435,12 @@ def _ending(path):
 def _same_format(a, b):
     # An Ogg container can hold Opus or Vorbis. A .opus filename specifically promises Opus.
     return (a == "ogg" and b == "opus") or SAME_FORMAT.get(a, a) == SAME_FORMAT.get(b, b)
+
+
+def _file_extension(fmt):
+    fmt = fmt.lower() if isinstance(fmt, str) else fmt
+    canonical = SAME_FORMAT.get(fmt, fmt)
+    return "jpg" if canonical == "jpeg" else canonical
 
 
 def _format_from_name(block, settings, output):

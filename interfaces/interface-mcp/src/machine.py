@@ -314,7 +314,7 @@ class MCP:
             name = os.path.splitext(target)[0]
         else:
             name = target.rsplit(".", 1)[-1].split("@", 1)[0]
-        ext = "jpg" if ref["format"] == "jpeg" else ref["format"]
+        ext = _file_extension(ref["format"])
         os.makedirs(out_dir, exist_ok=True)
         dest, n = os.path.join(out_dir, f"{stem}.{name}.{ext}"), 1
         while True:
@@ -346,6 +346,16 @@ class MCP:
 
 class _BadParams(Exception):
     pass
+
+
+FORMAT_ALIASES = {"jpg": "jpeg", "tif": "tiff", "apng": "png", "m4v": "mp4", "aif": "aiff",
+                  "htm": "html", "markdown": "md", "ssa": "ass", "icm": "icc"}
+
+
+def _file_extension(fmt):
+    fmt = fmt.lower() if isinstance(fmt, str) else fmt
+    canonical = FORMAT_ALIASES.get(fmt, fmt)
+    return "jpg" if canonical == "jpeg" else canonical
 
 
 def _remove_created(created):

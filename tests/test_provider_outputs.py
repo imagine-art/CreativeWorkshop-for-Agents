@@ -155,9 +155,9 @@ class ProviderOutputs(unittest.TestCase):
     def test_duplicate_output_paths_remain_accepted(self):
         class Session:
             def call(self, method, params):
-                path = os.path.join(params["output_dir"], "both.wav")
+                path = os.path.join(params["output_dir"], "both.flac")
                 shutil.copyfile(AUDIO, path)
-                return {"outputs": {port: {"path": path, "format": "wav"}
+                return {"outputs": {port: {"path": path, "format": "flac"}
                                     for port in ("melody", "drums")}}
 
             def close(self):
@@ -222,10 +222,15 @@ class ProviderOutputs(unittest.TestCase):
         complete = {"video": store.put(VIDEO, "Video"), "report": store.put(report, "Data")}
         without_format = {**complete, "report": {k: v for k, v in complete["report"].items() if k != "format"}}
         wrong_type = {**complete, "report": {**complete["report"], "type": "Video"}}
-        for entry in (None, [], {"video": None, "report": None}, without_format, wrong_type):
+        for entry in (None, [], {"video": None, "report": None}, without_format):
             with self.subTest(entry=entry):
                 store.cache_put(key, entry)
-                self.assertIsNone(executor.lookup(steps[0], inputs))
+                with self.assertRaises(RuntimeError) as ctx:
+                    executor.lookup(steps[0], inputs)
+                self.assertEqual(getattr(ctx.exception, "error", {}).get("code"), "store.corrupt")
+        # Schema mismatches in old entries remain misses under the upstream output-validation policy.
+        store.cache_put(key, wrong_type)
+        self.assertIsNone(executor.lookup(steps[0], inputs))
         store.cache_put(key, complete)
         self.assertEqual(executor.lookup(steps[0], inputs), complete)
         store.cache_put(key, {**complete, "preview": complete["video"]})
