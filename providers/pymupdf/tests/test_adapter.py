@@ -2089,6 +2089,30 @@ class CompareTests(AdapterTestCase):
         self.assertEqual(result["props"]["bytes"], os.path.getsize(result["path"]))
         return fitz.open(result["path"]), result["props"]
 
+    def test_align_insertion_and_deletion(self):
+        a, x, b, c = [[(n, (0, 0, 0))] for n in (10, 30, 50, 70)]
+        old = self.pdf("old.pdf", [a, b, c])
+        new = self.pdf("new.pdf", [a, x, b, c])
+        for source, target, key, title in [(old, new, "added_pages", "old - / new 2 - Added"),
+                                            (new, old, "removed_pages", "old 2 / new - - Removed")]:
+            report, props = self.report(source, target, align=True, pages="changed")
+            with report:
+                self.assertEqual((len(report), props["changed_pages"], props[key]), (1, 1, 1))
+                self.assertIn(title, report[0].get_text())
+        report, props = self.report(old, new, align=True)
+        with report:
+            self.assertIn("old 2 / new 3 - Unchanged", report[2].get_text())
+        report, props = self.report(old, new)
+        with report:
+            self.assertEqual(props["changed_pages"], 3)
+
+    def test_align_equal_length_with_both_insert_and_delete(self):
+        a, b, c, x = [[(n, (0, 0, 0))] for n in (10, 30, 50, 70)]
+        report, props = self.report(self.pdf("a.pdf", [a, b, c]), self.pdf("b.pdf", [x, a, b]),
+                                    align=True, pages="changed")
+        with report:
+            self.assertEqual((len(report), props["added_pages"], props["removed_pages"]), (2, 1, 1))
+
     def test_same_comparison_produces_identical_pdf_bytes(self):
         original = self.pdf("old.pdf", [[]])
         revised = self.pdf("new.pdf", [[(20, (0, 0, 0))]])
