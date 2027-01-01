@@ -671,6 +671,31 @@ class PdfcpuTests(unittest.TestCase):
             self.assertEqual(props["pages"], 2 * count)
             self.assertEqual(props["merged_files"], count)
 
+    def test_merge_keeps_the_page_labels_of_every_file(self):
+        def book(name, count, *rules):
+            path = shutil.move(self.pdf(count), os.path.join(self.tmp, name))
+            if rules:
+                with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+                    pdf.Root.PageLabels = pikepdf.Dictionary(Nums=pikepdf.Array(
+                        [part for page, rule in rules for part in (page, pikepdf.Dictionary(rule))]))
+                    pdf.save()
+            return path
+
+        report = book("report.pdf", 4, (0, {"/S": pikepdf.Name.r}), (2, {"/S": pikepdf.Name.D}))
+        annex = book("annex.pdf", 2, (0, {"/S": pikepdf.Name.D, "/P": pikepdf.String("A-"), "/St": 5}))
+        plain = book("plain.pdf", 2)
+        for files, divider, expected in (
+                ((report, annex, plain), False, ["i", "ii", "1", "2", "A-5", "A-6", "1", "2"]),
+                ((plain, report), False, ["1", "2", "i", "ii", "1", "2"]),
+                ((report, annex), True, ["i", "ii", "1", "2", "", "A-5", "A-6"])):
+            with self.subTest(expected=expected):
+                res = self.invoke("document.pdf.merge@1", files[0], {"extra_pdfs": ",".join(files[1:]), "divider": divider})
+                with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as doc:
+                    self.assertEqual([page.label for page in doc.pages], expected)
+        res = self.invoke("document.pdf.merge@1", plain, {"extra_pdfs": plain})
+        with pikepdf.open(res["result"]["outputs"]["document"]["path"]) as doc:
+            self.assertNotIn("/PageLabels", doc.Root)
+
     def test_merge_titles_keep_each_files_bookmarks_and_destinations(self):
         paths = [shutil.copy(SAMPLE_PDF, os.path.join(self.tmp, name)) for name in ("Café au lait.pdf", "Q1, Q2.pdf")]
         for divider in (False, True):
