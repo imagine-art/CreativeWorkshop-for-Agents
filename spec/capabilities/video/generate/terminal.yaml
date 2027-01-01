@@ -1,0 +1,24 @@
+capability: video.generate.terminal
+version: 1.0.0
+summary: Make a video of a terminal session, for demos, tutorials and READMEs. It types the commands of a text file and shows what they print, or plays a recording of asciinema. No command is ever run.
+inputs:
+  session: { type: Any, primary: true, description: "a text file: commands start with $ and a space, the lines below are what they print, and @pause 2 waits; or an asciinema recording (.cast)" }
+  font:    { type: Font, optional: true, description: "font for letters that the built-in fonts do not have, such as Chinese" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  title:    { type: string, default: "", description: "words in the bar at the top" }
+  theme:    { type: string, enum: [auto, dark, light, night, warm], default: auto, description: "colours; auto uses those of the recording, if it has any, or dark" }
+  typing:   { type: number, minimum: 2, maximum: 100, default: 18, description: "letters typed in one second; only for a text file" }
+  prompt:   { type: string, default: "$ ", description: "what stands before a command, such as PS>; only for a text file" }
+  speed:    { type: number, minimum: 0.25, maximum: 20, default: 1, description: "play everything faster or slower" }
+  idle:     { type: number, minimum: 0.1, maximum: 60, default: 2, description: "longest wait in seconds; longer waits of a recording are cut to this" }
+  hold:     { type: number, minimum: 0, maximum: 30, default: 3, description: "seconds that the last picture stays" }
+  columns:  { type: integer, minimum: 0, maximum: 300, default: 0, description: "letters in a line; 0 fits the text or takes the size of the recording" }
+  rows:     { type: integer, minimum: 0, maximum: 120, default: 0, description: "lines on the screen; 0 fits the text or takes the size of the recording" }
+  size:     { type: integer, minimum: 8, maximum: 96, default: 24, description: "height of the letters in pixels, which also sets the size of the video" }
+  window:   { type: boolean, default: true, description: "draw the bar of a window with three buttons" }
+  margin:   { type: integer, minimum: 0, maximum: 600, default: 48, description: "space around the window in pixels" }
+  backdrop: { type: string, default: auto, description: "colour behind the window as hex, or two with a comma for a gradient; auto suits the theme" }
+  fps:      { type: integer, minimum: 10, maximum: 60, default: 30, description: "frames per second" }
+deterministic: true

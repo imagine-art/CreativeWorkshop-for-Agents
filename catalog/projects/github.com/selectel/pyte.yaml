@@ -1,0 +1,20 @@
+source: github.com/selectel/pyte
+name: pyte
+discovered: '2026-12-31'
+via:
+- contributor
+language: Python
+license: LGPL-3.0
+forms:
+- library
+integration: library
+install: pip install pyte
+activity:
+  stars: 758
+  last_push: '2025-09-02'
+  latest_release: '0.8.2'
+  archived: false
+status: integrated
+selected_for:
+- video.generate.terminal
+notes: 'video: Terminal emulator in memory. It follows the control codes, and we draw its screen.'
