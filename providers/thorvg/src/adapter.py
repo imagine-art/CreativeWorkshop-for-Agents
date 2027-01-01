@@ -1,4 +1,4 @@
-"""ThorVG provider: speaks provider-protocol@1 renders Lottie animations to frames, converts and edits them."""
+"""ThorVG provider: speaks provider-protocol@1 renders Lottie animations to frames, converts and edits them, and exports 2D rigs to Lottie."""
 import io
 import json
 import os
@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lottie_convert  # noqa: E402
 import lottie_edit  # noqa: E402
 import lottie_file  # noqa: E402
+import rig_lottie  # noqa: E402
 from lottie_file import Stop  # noqa: E402
 
 PROVIDER = "thorvg"
@@ -93,15 +94,25 @@ def _check(result):
         raise RuntimeError(f"ThorVG could not draw the animation: {result.name}")
 
 
-HANDLERS = {"animation.render.frames": render_frames, "animation.lottie.convert": lottie_convert.convert,
-            "animation.lottie.edit": lottie_edit.edit}
+def _export_rig_lottie(inputs, settings, out_dir):
+    motion_entry = inputs.get("motion")
+    motion_path = motion_entry["path"] if isinstance(motion_entry, dict) else None
+    return rig_lottie.export_lottie(inputs["rig"]["path"], settings, out_dir, motion_path=motion_path)
+
+
+HANDLERS = {
+    "animation.render.frames": lambda inputs, settings, out_dir: render_frames(inputs["animation"]["path"], settings, out_dir),
+    "animation.lottie.convert": lambda inputs, settings, out_dir: lottie_convert.convert(inputs["animation"]["path"], settings, out_dir),
+    "animation.lottie.edit": lambda inputs, settings, out_dir: lottie_edit.edit(inputs["animation"]["path"], settings, out_dir),
+    "animation.rig-2d.lottie": _export_rig_lottie,
+}
 
 
 def invoke(params):
     capability = params["capability"].split("@")[0]
     if capability not in HANDLERS:
         raise Stop("provider.unsupported", f"ThorVG does not implement {capability}", "check machine.yaml bindings")
-    return {"outputs": HANDLERS[capability](params["inputs"]["animation"]["path"], params["settings"], params["output_dir"])}
+    return {"outputs": HANDLERS[capability](params["inputs"], params["settings"], params["output_dir"])}
 
 
 def describe(_params):
@@ -136,7 +147,7 @@ def _reply(line):
         return _error(request_id, exc.code, str(exc), exc.fix)
     except Exception as exc:
         return _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}",
-                      "check that the input is a Lottie animation")
+                      "check that the input file is valid and matches this capability")
 
 
 def main():

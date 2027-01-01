@@ -1,0 +1,19 @@
+capability: animation.rig-2d.lottie
+version: 1.0.0
+summary: Animate a rigged 2D character and save it as an editable Lottie animation (JSON or .lottie) with parented bone layers, joint pivots, embedded PNG parts, and preset or custom keyframed motions.
+inputs:
+  rig: { type: Rig, primary: true }
+  motion: { type: Data, optional: true, description: "optional JSON keyframe schedule mapping bone names to rotation, position, scale, and opacity keyframes with easing" }
+outputs:
+  animation: { type: Animation, primary: true }
+settings:
+  preset:    { type: string, enum: [idle, walk, wave, jump, bounce, none], default: idle, description: "built-in character motion used when no custom motion schedule is supplied (none saves a static posed rig)" }
+  format:    { type: string, enum: [json, lottie], default: json, description: "json writes a standalone Lottie JSON with embedded PNG assets; lottie writes a compressed dotLottie package" }
+  fps:       { type: number, minimum: 1.0, maximum: 60.0, default: 24.0, description: "playback rate in fps for the animation" }
+  duration:  { type: number, minimum: 0.25, maximum: 60.0, default: 2.0, description: "animation length in seconds" }
+  amplitude: { type: number, minimum: 0.0, maximum: 3.0, default: 1.0, description: "motion intensity multiplier for preset animations (1.0 is natural, 0.5 is subtle, 2.0 is exaggerated)" }
+  easing:    { type: string, enum: [ease-in-out, ease-in, ease-out, linear, bounce], default: ease-in-out, description: "default interpolation curve between keyframes" }
+  loop:      { type: boolean, default: true, description: "ensure the final keyframe returns seamlessly to the starting pose for continuous looping" }
+  padding:   { type: integer, minimum: 0, maximum: 512, default: 0, description: "extra transparent margin in pixels around the character canvas so swinging limbs do not clip" }
+  verify:    { type: boolean, default: true, description: "verify that every character part draws cleanly before saving" }
+deterministic: true

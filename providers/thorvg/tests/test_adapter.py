@@ -113,8 +113,7 @@ class FramesTests(unittest.TestCase):
         replies = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual([reply["id"] for reply in replies], [1, None, None, 2, 3, 4])
         self.assertEqual([reply["error"]["code"] for reply in replies[1:5]], [-32700, -32600, -32600, -32601])
-        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1", "animation.lottie.convert@1",
-                                                           "animation.lottie.edit@1"])
+        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1", "animation.lottie.convert@1", "animation.lottie.edit@1", "animation.rig-2d.lottie@1"])
         self.assertRegex(replies[-1]["result"]["upstream_version"], r"^\d+\.\d+")
 
     def test_an_icon_that_is_not_in_the_file_is_reported(self):
@@ -464,6 +463,311 @@ class ConvertTests(unittest.TestCase):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_lottie_edit import LottieEditTests  # noqa: E402,F401
+
+
+
+
+class TestExportRigLottie(unittest.TestCase):
+    CHARACTER_RIG = os.path.join(os.path.dirname(__file__), "..", "..", "..", "conformance", "fixtures", "rig", "character.rig")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out_dir = os.path.join(self.tmp.name, "out")
+        os.makedirs(self.out_dir, exist_ok=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ask_export(self, rig_path, motion_path=None, **settings):
+        defaults = {
+            "preset": "idle", "format": "json", "fps": 24.0, "duration": 2.0,
+            "amplitude": 1.0, "easing": "ease-in-out", "loop": True, "padding": 0, "verify": True,
+        }
+        defaults.update(settings)
+        inputs = {"rig": {"path": rig_path}}
+        if motion_path is not None:
+            inputs["motion"] = {"path": motion_path}
+        req = {
+            "jsonrpc": "2.0", "id": 1, "method": "invoke",
+            "params": {"capability": "animation.rig-2d.lottie@1", "inputs": inputs,
+                       "settings": defaults, "output_dir": self.out_dir},
+        }
+        done = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", ADAPTER],
+            input=json.dumps(req) + "\n",
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[0])
+
+    def _make_custom_rig(self, rig_doc, images, filename="custom.rig"):
+        path = os.path.join(self.tmp.name, filename)
+        with zipfile.ZipFile(path, "w") as z:
+            if rig_doc is not None:
+                z.writestr("rig.json", json.dumps(rig_doc))
+            for name, content in images.items():
+                z.writestr(name, content)
+        return path
+
+    def _png_bytes(self, w, h, color=(220, 60, 60, 255)):
+        buf = io.BytesIO()
+        Image.new("RGBA", (w, h), color).save(buf, "PNG")
+        return buf.getvalue()
+
+    def test_export_character_rig_all_presets(self):
+        for preset in ("idle", "walk", "wave", "jump", "bounce", "none"):
+            with self.subTest(preset=preset):
+                reply = self.ask_export(self.CHARACTER_RIG, preset=preset, duration=1.0, fps=12.0)
+                self.assertNotIn("error", reply, reply.get("error"))
+                out = reply["result"]["outputs"]["animation"]
+                props = out["props"]
+                self.assertTrue(os.path.isfile(out["path"]))
+                self.assertEqual(out["format"], "json")
+                self.assertEqual(props["preset"], preset)
+                self.assertEqual(props["width"], 600)
+                self.assertEqual(props["height"], 900)
+                self.assertTrue(props["verified"])
+                if preset == "none":
+                    self.assertEqual(props["animated_bones"], 0)
+                    self.assertFalse(props["frames_changed"])
+                else:
+                    self.assertGreater(props["animated_bones"], 0)
+                    self.assertTrue(props["frames_changed"])
+
+                with open(out["path"], encoding="utf-8") as f:
+                    doc = json.load(f)
+                self.assertEqual(doc["w"], 600)
+                self.assertEqual(doc["h"], 900)
+                null_layers = [l for l in doc["layers"] if l["ty"] == 3]
+                img_layers = [l for l in doc["layers"] if l["ty"] == 2]
+                self.assertEqual(len(null_layers), props["bones"])
+                self.assertEqual(len(img_layers), props["layers"])
+                # Every asset is embedded base64 PNG
+                self.assertTrue(all(a["e"] == 1 and a["p"].startswith("data:image/png;base64,") for a in doc["assets"]))
+
+    def test_export_dotlottie_and_render_frames_roundtrip(self):
+        reply = self.ask_export(self.CHARACTER_RIG, preset="walk", format="lottie", duration=0.5, fps=12.0, padding=32)
+        self.assertNotIn("error", reply, reply.get("error"))
+        out = reply["result"]["outputs"]["animation"]
+        self.assertEqual(out["format"], "lottie")
+        self.assertEqual(out["props"]["width"], 664)
+        self.assertEqual(out["props"]["height"], 964)
+        self.assertTrue(out["props"]["verified"])
+        self.assertTrue(out["props"]["frames_changed"])
+        with zipfile.ZipFile(out["path"]) as z:
+            names = set(z.namelist())
+            self.assertIn("manifest.json", names)
+            self.assertIn("animations/main.json", names)
+            self.assertTrue(any(n.startswith("images/") and n.endswith(".png") for n in names))
+
+        # Render exported .lottie through animation.render.frames to verify end-to-end compatibility
+        render_req = {
+            "jsonrpc": "2.0", "id": 2, "method": "invoke",
+            "params": {
+                "capability": "animation.render.frames@1",
+                "inputs": {"animation": {"path": out["path"]}},
+                "settings": {"fps": 6.0, "width": 166, "background": "transparent"},
+                "output_dir": self.out_dir,
+            },
+        }
+        done = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", ADAPTER],
+            input=json.dumps(render_req) + "\n",
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        r = json.loads(done.stdout.splitlines()[0])
+        self.assertNotIn("error", r, r.get("error"))
+        self.assertGreaterEqual(r["result"]["outputs"]["frames"]["props"]["frames"], 2)
+
+    def test_opacity_only_motion_fades_the_attached_artwork(self):
+        import thorvg_python as tvg
+
+        rig = {"format": "cw-rig-2d@1", "name": "fade", "canvas": {"width": 100, "height": 100},
+               "bones": [{"name": "base", "parent": None, "x": 50, "y": 50}],
+               "layers": [{"name": "flag", "file": "layers/flag.png", "x": 40, "y": 40,
+                           "width": 20, "height": 20, "bone": "base", "opacity": 50}]}
+        path = self._make_custom_rig(rig, {"layers/flag.png": self._png_bytes(20, 20)})
+        motion = os.path.join(self.tmp.name, "fade.json")
+        with open(motion, "w", encoding="utf-8") as f:
+            json.dump({"fps": 10, "duration": 1, "loop": False, "easing": "linear",
+                       "bones": {"base": {"opacity": [{"frame": 0, "v": 100}, {"frame": 5, "v": 0}]}}}, f)
+        reply = self.ask_export(path, motion, preset="none")
+        self.assertNotIn("error", reply)
+        out = reply["result"]["outputs"]["animation"]
+        self.assertTrue(out["props"]["frames_changed"])
+        engine = tvg.Engine()
+        engine.init(threads=0)
+        animation, canvas = tvg.LottieAnimation(engine), tvg.SwCanvas(engine)
+        picture = animation.get_picture()
+        with open(out["path"], "rb") as f:
+            self.assertEqual(picture.load_data(f.read(), "lottie", None, copy=True), tvg.Result.SUCCESS)
+        picture.set_size(100, 100)
+        canvas.set_target(100, 100, cs=tvg.Colorspace.ABGR8888S)
+        canvas.add(picture)
+        for frame, alpha in ((0, 127), (2, 76), (5, 0), (8, 0)):
+            animation.set_frame(frame)
+            canvas.update()
+            canvas.draw(True)
+            canvas.sync()
+            self.assertAlmostEqual(canvas.get_pillow().getpixel((50, 50))[3], alpha, delta=2)
+
+    def test_custom_motion_and_exact_kinematics(self):
+        # Simple 2-bone arm: root at (150, 100), forearm at (150, 160), vertical red bar 20x60 attached to forearm
+        rig_doc = {
+            "format": "cw-rig-2d@1",
+            "name": "Pendulum",
+            "canvas": {"width": 300, "height": 300},
+            "bones": [
+                {"name": "base", "parent": None, "x": 150, "y": 100},
+                {"name": "arm", "parent": "base", "x": 150, "y": 160},
+            ],
+            "layers": [
+                {"name": "ArmArt", "file": "layers/arm.png", "x": 140, "y": 160, "width": 20, "height": 60, "bone": "arm"},
+                {"name": "BaseArt", "file": "layers/base.png", "x": 130, "y": 90, "width": 40, "height": 20, "bone": "base"},
+            ],
+        }
+        rig_path = self._make_custom_rig(rig_doc, {
+            "layers/arm.png": self._png_bytes(20, 60, (230, 50, 50, 255)),
+            "layers/base.png": self._png_bytes(40, 20, (50, 80, 220, 255)),
+        })
+        motion_doc = {
+            "fps": 10,
+            "duration": 1.0,
+            "loop": False,
+            "bones": {
+                "arm": {
+                    "rotation": [
+                        {"frame": 0, "v": 0, "easing": "linear"},
+                        {"frame": 5, "v": 90, "easing": [0.2, 0.0, 0.8, 1.0]},
+                        {"frame": 10, "v": 90, "easing": "hold"},
+                    ],
+                    "opacity": [{"t": 0.0, "v": 100}, {"t": 1.0, "v": 80}],
+                },
+                "base": {
+                    "position": [{"t": 0.0, "v": [0, 0]}, {"t": 0.5, "v": [20, -10]}],
+                    "scale": [{"t": 0.0, "v": [100, 100]}, {"t": 0.5, "v": [110, 90]}],
+                },
+                "ghost_bone": {
+                    "rotation": [{"t": 0.0, "v": 10}],
+                },
+            },
+        }
+        motion_path = os.path.join(self.tmp.name, "motion.json")
+        with open(motion_path, "w", encoding="utf-8") as f:
+            json.dump(motion_doc, f)
+
+        reply = self.ask_export(rig_path, motion_path=motion_path, padding=20)
+        self.assertNotIn("error", reply, reply.get("error"))
+        props = reply["result"]["outputs"]["animation"]["props"]
+        self.assertEqual(props["preset"], "custom")
+        self.assertEqual(props["width"], 340)
+        self.assertEqual(props["height"], 340)
+        self.assertTrue(props["verified"])
+        self.assertTrue(props["frames_changed"])
+        self.assertTrue(any("ghost_bone" in w for w in props["warnings"]))
+
+        with open(reply["result"]["outputs"]["animation"]["path"], encoding="utf-8") as f:
+            doc = json.load(f)
+        by_nm = {l["nm"]: l for l in doc["layers"]}
+        # Check padding shifted root bone by +20 and child bone stayed relative (0, +60)
+        self.assertEqual(by_nm["bone:base"]["ks"]["p"]["k"][0]["s"], [170.0, 120.0, 0])
+        self.assertEqual(by_nm["bone:arm"]["ks"]["p"]["k"], [0.0, 60.0, 0])
+        # Check image layer offset relative to arm bone (140 - 150 = -10, 160 - 160 = 0)
+        self.assertEqual(by_nm["ArmArt"]["ks"]["p"]["k"], [-10.0, 0.0, 0])
+        self.assertEqual(by_nm["ArmArt"]["parent"], by_nm["bone:arm"]["ind"])
+
+    def test_non_humanoid_rig_falls_back_to_generic_motion_with_warning(self):
+        rig_doc = {
+            "format": "cw-rig-2d@1", "name": "Robot",
+            "canvas": {"width": 200, "height": 200},
+            "bones": [
+                {"name": "chassis", "parent": None, "x": 100, "y": 100},
+                {"name": "antenna", "parent": "chassis", "x": 100, "y": 60},
+            ],
+            "layers": [
+                {"name": "Body", "file": "layers/body.png", "x": 70, "y": 70, "width": 60, "height": 60, "bone": "chassis"},
+                {"name": "Loose", "file": "layers/loose.png", "x": 10, "y": 10, "width": 20, "height": 20, "bone": "missing_bone"},
+            ],
+        }
+        rig_path = self._make_custom_rig(rig_doc, {
+            "layers/body.png": self._png_bytes(60, 60),
+            "layers/loose.png": self._png_bytes(20, 20, (40, 200, 80, 255)),
+        })
+        reply = self.ask_export(rig_path, preset="walk", duration=1.0, fps=12.0)
+        self.assertNotIn("error", reply, reply.get("error"))
+        warnings = reply["result"]["outputs"]["animation"]["props"]["warnings"]
+        self.assertTrue(any("generic" in w for w in warnings))
+        self.assertTrue(any("missing_bone" in w for w in warnings))
+
+    def test_rejects_malformed_rigs_and_motions(self):
+        # Not a zip
+        bad_file = os.path.join(self.tmp.name, "not_a_zip.rig")
+        with open(bad_file, "w", encoding="utf-8") as f:
+            f.write("hello")
+        self.assertEqual(self.ask_export(bad_file)["error"]["data"]["code"], "rig.unreadable")
+
+        # Missing rig.json
+        no_manifest = self._make_custom_rig(None, {"layers/a.png": self._png_bytes(10, 10)}, "no_manifest.rig")
+        self.assertEqual(self.ask_export(no_manifest)["error"]["data"]["code"], "rig.missing-manifest")
+
+        # Wrong format
+        wrong_fmt = self._make_custom_rig(
+            {"format": "other@1", "canvas": {"width": 100, "height": 100}, "bones": [], "layers": []}, {}, "wrong.rig"
+        )
+        self.assertEqual(self.ask_export(wrong_fmt)["error"]["data"]["code"], "rig.unsupported-format")
+
+        # Cycle in bone hierarchy
+        cycle_rig = self._make_custom_rig(
+            {
+                "format": "cw-rig-2d@1", "canvas": {"width": 100, "height": 100},
+                "bones": [
+                    {"name": "a", "parent": "b", "x": 10, "y": 10},
+                    {"name": "b", "parent": "a", "x": 20, "y": 20},
+                ],
+                "layers": [{"name": "L", "file": "layers/a.png", "x": 0, "y": 0, "bone": "a"}],
+            },
+            {"layers/a.png": self._png_bytes(10, 10)}, "cycle.rig",
+        )
+        self.assertEqual(self.ask_export(cycle_rig)["error"]["data"]["code"], "rig.cycle")
+
+        # Unknown parent bone
+        unknown_parent = self._make_custom_rig(
+            {
+                "format": "cw-rig-2d@1", "canvas": {"width": 100, "height": 100},
+                "bones": [{"name": "a", "parent": "nope", "x": 10, "y": 10}],
+                "layers": [{"name": "L", "file": "layers/a.png", "x": 0, "y": 0, "bone": "a"}],
+            },
+            {"layers/a.png": self._png_bytes(10, 10)}, "unknown_parent.rig",
+        )
+        self.assertEqual(self.ask_export(unknown_parent)["error"]["data"]["code"], "rig.unknown-parent")
+
+        # Unsafe path traversal
+        traversal = self._make_custom_rig(
+            {
+                "format": "cw-rig-2d@1", "canvas": {"width": 100, "height": 100},
+                "bones": [{"name": "a", "parent": None, "x": 10, "y": 10}],
+                "layers": [{"name": "L", "file": "../evil.png", "x": 0, "y": 0, "bone": "a"}],
+            },
+            {"../evil.png": self._png_bytes(10, 10)}, "traversal.rig",
+        )
+        self.assertEqual(self.ask_export(traversal)["error"]["data"]["code"], "rig.unsafe-path")
+
+        # Corrupt layer PNG
+        corrupt = self._make_custom_rig(
+            {
+                "format": "cw-rig-2d@1", "canvas": {"width": 100, "height": 100},
+                "bones": [{"name": "a", "parent": None, "x": 10, "y": 10}],
+                "layers": [{"name": "L", "file": "layers/a.png", "x": 0, "y": 0, "bone": "a"}],
+            },
+            {"layers/a.png": b"not a png"}, "corrupt.rig",
+        )
+        self.assertEqual(self.ask_export(corrupt)["error"]["data"]["code"], "rig.corrupt-layer")
+
+        # Invalid easing in custom motion
+        bad_motion = os.path.join(self.tmp.name, "bad_motion.json")
+        with open(bad_motion, "w", encoding="utf-8") as f:
+            json.dump({"bones": {"hips": {"rotation": [{"t": 0, "v": 0, "easing": "wobbly"}]}}}, f)
+        self.assertEqual(self.ask_export(self.CHARACTER_RIG, motion_path=bad_motion)["error"]["data"]["code"], "motion.invalid-easing")
 
 
 if __name__ == "__main__":
