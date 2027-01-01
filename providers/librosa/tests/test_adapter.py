@@ -257,6 +257,22 @@ class LibrosaTests(unittest.TestCase):
         wide = self.report("audio.analyze.pitch@1", phone, {"min_hz": 65, "max_hz": 8000})
         self.assertAlmostEqual(wide["median_hz"], 220, delta=3)
 
+    def test_a_note_at_the_top_of_the_range_is_found(self):
+        # C7 is the default max_hz itself; it used to come out an octave low (1046 Hz) at 44.1 kHz
+        for rate in (8000, 44100):
+            with self.subTest(rate=rate):
+                path = self.recording(f"c7-{rate}.wav", self.note(2093, rate=rate), rate=rate)
+                self.assertAlmostEqual(self.report("audio.analyze.pitch@1", path)["median_hz"], 2093, delta=2093 * 0.01)
+
+    def test_low_notes_keep_their_pitch_at_high_sample_rates(self):
+        # E2 read 83.3 Hz at 44.1 kHz and 84.8 Hz at 96 kHz: the frame was too short for a low note
+        for rate in (44100, 48000, 96000):
+            for hz in (82.41, 440):
+                with self.subTest(rate=rate, hz=hz):
+                    path = self.recording(f"n{hz}-{rate}.wav", self.note(hz, rate=rate), rate=rate)
+                    cents = 1200 * math.log2(self.report("audio.analyze.pitch@1", path)["median_hz"] / hz)
+                    self.assertLess(abs(cents), 10)
+
     def test_impossible_pitch_range_says_what_to_change(self):
         for low, high in ((900, 200), (200, 200), (215, 220)):
             with self.subTest(low=low, high=high):

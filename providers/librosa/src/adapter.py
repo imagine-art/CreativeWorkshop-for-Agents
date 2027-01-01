@@ -114,12 +114,16 @@ def analyze_pitch(inp, s, out_dir):
     if semitones < 1 - 1e-12:
         raise Stop(f"the pitch range from {fmin:g} to {fmax:g} Hz is empty or narrower than a semitone",
                    f"choose a max_hz clearly above min_hz, and both below {sr / 2:g} Hz for this recording")
-    # pyin needs one period of fmin to fit in a frame; 2048 is too short at 192 kHz.
-    frame_length = max(2048, 2 ** int(np.ceil(np.log2(sr / fmin + 2))))
+    # pYIN looks on a grid of pitches that ends at fmax, and a note on its last step is read an octave low: C7, the
+    # default max_hz itself, came out as 1046 Hz. Look two semitones further, as far as the recording allows.
+    search_max = min(fmax * 2 ** (2 / 12), sr / 2)
+    # A frame as long in time as librosa's 2048 samples at 22.05 kHz, about 93 ms. A fixed 2048 is only 21 ms at
+    # 96 kHz, and low notes then read sharp: E2 as 84.8 Hz instead of 82.4. pyin also needs one period of fmin in it.
+    frame_length = max(2048, 2 ** int(round(np.log2(sr * 2048 / 22050))), 2 ** int(np.ceil(np.log2(sr / fmin + 2))))
     # How many semitones a second the pitch may move. Between two frames it cannot cross more than the whole range.
-    semitones = max(1, int(semitones))
+    semitones = max(1, int(12 * np.log2(search_max / fmin)))
     speed = min(35.92, semitones * sr / (12 * (frame_length // 4)))
-    f0, voiced_flag, _ = librosa.pyin(y, fmin=fmin, fmax=fmax, sr=sr, frame_length=frame_length,
+    f0, voiced_flag, _ = librosa.pyin(y, fmin=fmin, fmax=search_max, sr=sr, frame_length=frame_length,
                                       max_transition_rate=speed)
     times = librosa.times_like(f0, sr=sr, hop_length=frame_length // 4)
     voiced = [float(v) for v in f0 if np.isfinite(v)]
