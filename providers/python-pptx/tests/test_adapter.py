@@ -233,6 +233,23 @@ class Making(Files):
             title, words = slide.shapes
             self.assertGreaterEqual(words.top, title.top + title.height)
             self.assertLessEqual(words.top + words.height, deck.slide_height)
+        for top, height in ((0.3, 1.2), (1.2, 1.6), (2, 1.6), (2.6, 2), (3.4, 1.6), (3.7, 1.6), (4.6, 2), (5.8, 1.4)):
+            with self.subTest(top=top, height=height):
+                for layout in own.slide_layouts:
+                    for shape in layout.placeholders:
+                        shape.left, shape.top, shape.width, shape.height = Inches(0.5), Inches(top), Inches(9), Inches(height)
+                own.save(path)
+                deck, _ = self.make("# One\n\nFirst\n\nSecond\n\nThird\n\nFourth", template=path)
+                self.assertEqual(len(deck.slides), 1)
+                title, words = deck.slides[0].shapes
+                self.assertEqual(words.text_frame.text.split(), ["First", "Second", "Third", "Fourth"])
+                self.assertTrue(words.top >= title.top + title.height or words.top + words.height <= title.top)
+                self.assertTrue(0 <= words.top and words.top + words.height <= deck.slide_height)
+                deck, _ = self.make("First\n\nSecond\n\nThird\n\nFourth", template=path)
+                self.assertEqual(len(deck.slides), 1)
+                words, = [shape for shape in deck.slides[0].shapes if shape.has_text_frame and shape.text_frame.text]
+                self.assertTrue(0 <= words.top and words.top + words.height <= deck.slide_height)
+                self.assertGreater(words.height, Inches(2))
 
     def test_urdu(self):
         deck, _ = self.make("## منصوبہ\n\n- تین دکانیں\n- Two shops\n\n|||\n\nدوسرا")

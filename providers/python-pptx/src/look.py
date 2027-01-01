@@ -191,8 +191,13 @@ class Look:
         edge = self.width * 0.045
         self.title_box = boxes.get("title") or (edge, self.height * 0.05, self.width - 2 * edge, self.height * 0.14)
         top, bottom = self.height * 0.22, self.height * 0.9
-        below = self.title_box[1] + self.title_box[3] + self.height * 0.02
-        top = below if top < below < self.height * 0.65 else top            # a title that stands lower than usual
+        gap = self.height * 0.02
+        above, below = self.title_box[1] - gap, self.title_box[1] + self.title_box[3] + gap
+        if below > top:                                     # a title that stands lower than usual: take the larger space, above or below it
+            over, under = (self.height * 0.08, above), (below, bottom)
+            space = max(under, over, key=lambda ends: ends[1] - ends[0])
+            if space[1] - space[0] > self.height * 0.1:
+                top, bottom = space
         self.body_box = boxes.get("body") or (edge, top, self.width - 2 * edge, bottom - top)
 
     @staticmethod

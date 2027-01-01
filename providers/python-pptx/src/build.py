@@ -305,8 +305,10 @@ class Builder:
         mirrored = measure.right_to_left(text)
         x, y, wide, tall = self.look.body_box
         if not slide.title:
-            top = self.look.title_box[1]
-            tall, y = tall + y - top, top
+            above, high = self.look.title_box[1], self.look.title_box[3]
+            bottom = max(y + tall, above + high)
+            y = min(y, above)
+            tall = bottom - y
         shares = self._shares(columns)
         room = wide - 0.35 * (len(columns) - 1)
         boxes = []
