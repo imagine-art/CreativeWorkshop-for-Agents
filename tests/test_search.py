@@ -62,6 +62,8 @@ FIRST = {
     "voice to text": "audio.transcribe.speech",
     "plain text transcript": "audio.transcribe.text",
     "what language is spoken": "audio.transcribe.detect-language",
+    "who said what": "audio.transcribe.diarize",
+    "tell speakers apart": "audio.transcribe.diarize",
     "write subtitles from speech": "audio.transcribe.subtitles",
     "pdf to word": "document.convert.pdf-to-docx",
     "unlock pdf": "document.pdf.decrypt",

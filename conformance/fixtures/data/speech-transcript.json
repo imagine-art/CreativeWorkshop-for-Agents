@@ -1,0 +1,149 @@
+{
+  "language": "en",
+  "language_name": "English",
+  "language_confidence": 0.978,
+  "duration": 11.0,
+  "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "segments": [
+    {
+      "start": 0.29,
+      "end": 10.34,
+      "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "confidence": 0.986,
+      "words": [
+        {
+          "text": "And",
+          "start": 0.29,
+          "end": 0.52,
+          "confidence": 0.785
+        },
+        {
+          "text": "so,",
+          "start": 0.52,
+          "end": 0.86,
+          "confidence": 0.996
+        },
+        {
+          "text": "my",
+          "start": 1.08,
+          "end": 1.2,
+          "confidence": 0.999
+        },
+        {
+          "text": "fellow",
+          "start": 1.2,
+          "end": 1.54,
+          "confidence": 0.999
+        },
+        {
+          "text": "Americans,",
+          "start": 1.54,
+          "end": 2.27,
+          "confidence": 0.982
+        },
+        {
+          "text": "ask",
+          "start": 3.298,
+          "end": 3.774,
+          "confidence": 0.988
+        },
+        {
+          "text": "not",
+          "start": 4.002,
+          "end": 4.382,
+          "confidence": 0.98
+        },
+        {
+          "text": "what",
+          "start": 5.41,
+          "end": 5.56,
+          "confidence": 0.985
+        },
+        {
+          "text": "your",
+          "start": 5.56,
+          "end": 5.8,
+          "confidence": 0.996
+        },
+        {
+          "text": "country",
+          "start": 5.8,
+          "end": 6.24,
+          "confidence": 0.999
+        },
+        {
+          "text": "can",
+          "start": 6.24,
+          "end": 6.62,
+          "confidence": 1.0
+        },
+        {
+          "text": "do",
+          "start": 6.62,
+          "end": 6.82,
+          "confidence": 1.0
+        },
+        {
+          "text": "for",
+          "start": 6.82,
+          "end": 7.06,
+          "confidence": 0.999
+        },
+        {
+          "text": "you,",
+          "start": 7.06,
+          "end": 7.646,
+          "confidence": 1.0
+        },
+        {
+          "text": "ask",
+          "start": 8.194,
+          "end": 8.52,
+          "confidence": 0.998
+        },
+        {
+          "text": "what",
+          "start": 8.52,
+          "end": 8.8,
+          "confidence": 0.999
+        },
+        {
+          "text": "you",
+          "start": 8.8,
+          "end": 9.04,
+          "confidence": 0.997
+        },
+        {
+          "text": "can",
+          "start": 9.04,
+          "end": 9.34,
+          "confidence": 1.0
+        },
+        {
+          "text": "do",
+          "start": 9.34,
+          "end": 9.56,
+          "confidence": 1.0
+        },
+        {
+          "text": "for",
+          "start": 9.56,
+          "end": 9.78,
+          "confidence": 1.0
+        },
+        {
+          "text": "your",
+          "start": 9.78,
+          "end": 9.96,
+          "confidence": 0.999
+        },
+        {
+          "text": "country.",
+          "start": 9.96,
+          "end": 10.34,
+          "confidence": 1.0
+        }
+      ]
+    }
+  ]
+}

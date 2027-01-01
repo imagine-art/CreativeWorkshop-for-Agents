@@ -1,0 +1,42 @@
+machine: sherpa-onnx
+kind: provider
+implements: provider-protocol@1
+summary: Finds who speaks when in a recording, on the CPU. The two models (34 MB) need no account and are downloaded once on first use, checksum-verified.
+
+upstream:
+  repo: https://github.com/k2-fsa/sherpa-onnx
+  package: pypi:sherpa-onnx
+  version: "2.0.4"
+  license: Apache-2.0
+  forms: [library]
+  also:
+    - repo: https://github.com/pyannote/pyannote-audio
+      version: segmentation-3.0 weights
+      license: MIT
+    - repo: https://github.com/modelscope/3D-Speaker
+      version: CAM++ Chinese and English weights
+      license: Apache-2.0
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: model/turns.onnx       # hears when voices start, stop and overlap
+      url: https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx
+      sha256: 220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079
+    - path: model/voices.onnx      # tells voices apart
+      url: https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+      sha256: 53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - audio.transcribe.diarize@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

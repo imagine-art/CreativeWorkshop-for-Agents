@@ -1,0 +1,22 @@
+source: github.com/k2-fsa/sherpa-onnx
+name: sherpa-onnx
+discovered: '2026-12-30'
+via:
+- contributor
+language: C++
+license: Apache-2.0
+weights_license: pyannote segmentation 3.0 MIT; 3D-Speaker CAM++ Apache-2.0
+forms:
+- library
+- cli
+integration: library
+install: pip install sherpa-onnx
+activity:
+  stars: 17018
+  last_push: '2026-12-30'
+  latest_release: 2.0.4
+  archived: false
+status: integrated
+selected_for:
+- audio.transcribe.diarize
+notes: 'audio: Tells speakers apart on the CPU without PyTorch and without a gated model.'

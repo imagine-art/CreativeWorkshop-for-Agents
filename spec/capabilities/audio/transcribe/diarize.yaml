@@ -1,0 +1,12 @@
+capability: audio.transcribe.diarize
+version: 1.0.0
+summary: Tell the speakers of an interview, podcast or meeting apart and find out who said what, with the times of every turn and each share of the talking.
+inputs:
+  audio: { type: Audio, primary: true }
+  transcript: { type: Data, optional: true, description: "the JSON transcript of this recording, from audio.transcribe.speech; its sentences then get their speakers" }
+outputs:
+  speakers: { type: Data, primary: true, description: "JSON with every speaker, every turn and, with a transcript, who said each sentence and word" }
+settings:
+  speakers: { type: integer, minimum: 0, maximum: 20, default: 0, description: "how many people speak, which makes the result more reliable; 0 finds out" }
+  names: { type: string, default: "", description: "names separated by commas, in the order in which the people first speak; empty gives Speaker 1, Speaker 2 and so on" }
+deterministic: true

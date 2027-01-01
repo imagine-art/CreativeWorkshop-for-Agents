@@ -80,6 +80,7 @@ CAPABILITY_FIXTURES = {
     "image.layers.to-psd": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.ai"),
     "audio.mix.match-room": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.edit.fit-length": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
+    "audio.transcribe.diarize": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.edit.bleep": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.mix.microphones": os.path.join(ROOT, "conformance", "fixtures", "archive", "microphones.zip"),
     "audio.restore.de-ess": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
@@ -113,6 +114,7 @@ CAPABILITY_FIXTURES = {
 }
 
 EXTRA_FIXTURES = {      # when a second input needs more than any file of its type
+    "audio.transcribe.diarize": {"transcript": os.path.join(ROOT, "conformance", "fixtures", "data", "speech-transcript.json")},
     "design.template.render": {"list": os.path.join(ROOT, "docs", "guides", "fill-a-design", "guests.csv"),
                                "photos": os.path.join(ROOT, "docs", "guides", "fill-a-design", "photos.zip")},
     "video.restore.lock-background": {"mask": os.path.join(ROOT, "conformance", "fixtures", "video", "background-mask.mkv")},
