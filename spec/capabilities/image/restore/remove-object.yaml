@@ -1,0 +1,12 @@
+capability: image.restore.remove-object
+version: 1.0.0
+summary: Remove an unwanted object, person, date stamp or blemish from a photo or image and fill the gap with background that matches its surroundings, using an AI model (inpainting), while everything outside the marked area stays exactly as it was.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true, description: "the same size and kind of pixels, with every sample outside the mark unchanged and transparency kept; a JPEG comes back as PNG so that nothing outside the mark is compressed again, and 32-bit, floating-point, CMYK and Lab pictures as TIFF" }
+settings:
+  box:       { type: string, default: "0.4,0.3 0.6,0.7", description: "x,y of two opposite corners of a box around what to erase, as shares of the picture (0 to 1) or in pixels; separate several boxes with ';'. Ignored when mask_path is given" }
+  mask_path: { type: string, default: "", description: "path to a black-and-white picture of the same size, white where to erase, for an exact shape; transparent pixels count as black; image.segment.subject makes one" }
+  margin:    { type: number, minimum: 0, maximum: 0.1, default: 0.005, description: "extra room to erase around the mark, as a share of the longer side of the picture; raise it if an outline or a soft shadow stays" }
+deterministic: true
