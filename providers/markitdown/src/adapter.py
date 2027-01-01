@@ -12,6 +12,8 @@ import zipfile
 from collections import Counter
 
 import openpyxl
+from mammoth.docx import office_xml
+from mammoth.docx.xmlparser import XmlElement, element, text as xml_text
 from markitdown import MarkItDown, StreamInfo
 from markitdown._exceptions import ResourceLimitExceeded
 from markitdown.converter_utils._pdf import open_pdf
@@ -56,6 +58,47 @@ def _escaping_pipes(cell):
 _CustomMarkdownify.escape = _escape_table_text
 _CustomMarkdownify.convert_td = _escaping_pipes(_CustomMarkdownify.convert_td)
 _CustomMarkdownify.convert_th = _escaping_pipes(_CustomMarkdownify.convert_th)
+
+
+def _with_all_text(node, in_code):
+    """The parts of a Word file that the library reads instead of this one. It skips some that hold text.
+
+    A field has a code, such as MERGEFIELD Name, and a result, which is what the reader sees. `in_code` tells for each
+    field that is open here whether its code is still going on.
+    """
+    if not isinstance(node, XmlElement):
+        return [node]
+    if node.name == "w:fldChar":
+        kind = node.attributes.get("w:fldCharType")
+        if kind == "begin":
+            in_code.append(True)
+        elif in_code and kind == "separate":
+            in_code[-1] = False
+        elif in_code and kind == "end":
+            in_code.pop()
+    node.children = [part for child in node.children for part in _with_all_text(child, in_code)]
+    if node.name in ("w:bdo", "w:dir"):         # text with a direction of its own
+        return node.children
+    if node.name == "w:ruby":                   # text with its pronunciation in small letters above it
+        base, reading = (node.find_child_or_null(name).children for name in ("w:rubyBase", "w:rt"))
+        return [*base, *([_word_text("("), *reading, _word_text(")")] if reading else [])]
+    if node.name != "w:fldSimple" or any(in_code):
+        return [node]
+    code = node.attributes.get("w:instr", "")
+    if not code.strip().startswith("HYPERLINK"):
+        return node.children
+    # the library finds the address when the field is written in the long way
+    begin, separate, end = (element("w:r", children=[element("w:fldChar", {"w:fldCharType": kind})])
+                            for kind in ("begin", "separate", "end"))
+    return [begin, element("w:r", children=[element("w:instrText", children=[xml_text(code)])]), separate, *node.children, end]
+
+
+def _word_text(text):
+    return element("w:t", children=[xml_text(text)])
+
+
+_read_word_part = office_xml.read
+office_xml.read = lambda file: _with_all_text(_read_word_part(file), [])[0]
 
 
 def _converter():
