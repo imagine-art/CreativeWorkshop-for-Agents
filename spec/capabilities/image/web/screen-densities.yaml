@@ -1,0 +1,13 @@
+capability: image.web.screen-densities
+version: 1.0.0
+title: Export an app picture for every screen density
+summary: Turn one large picture into the sizes an app needs for sharp screens, 1x, 2x and 3x for iPhone and iPad and mdpi to xxxhdpi for Android, in the folders each expects.
+inputs:
+  image: { type: Image, primary: true, description: "the largest version you have; transparency is kept" }
+outputs:
+  archive: { type: Archive, primary: true, description: "ios/<name>.imageset with Contents.json, android/drawable-* folders and sizes.json" }
+settings:
+  name:     { type: string, default: picture, description: "file name in the app; written in small letters, digits and _" }
+  width:    { type: integer, minimum: 0, maximum: 4096, default: 0, description: "width at 1x in points (dp); 0 takes a quarter of the picture's width, so the picture is the 4x version" }
+  platform: { type: string, enum: [both, ios, android], default: both }
+deterministic: true

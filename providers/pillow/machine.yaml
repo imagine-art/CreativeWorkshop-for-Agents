@@ -33,6 +33,7 @@ bindings:
   - image.geometry.slice@1
   - image.segment.sheet-panels@1
   - image.web.icon-set@1
+  - image.web.screen-densities@1
   - image.animated.extract-frames@1
   - image.animated.assemble@1
   - image.animated.color-adjust@1

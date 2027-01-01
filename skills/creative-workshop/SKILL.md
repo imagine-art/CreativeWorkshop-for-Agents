@@ -102,6 +102,7 @@ for Windows and other clients.
 | Captions where each word lights up | `video.subtitle.burn-in --subtitle words.vtt --style highlight --font-size 0` |
 | Will Reels, Shorts and TikTok accept this video? | `video.analyze.social-ready` |
 | Vertical 9:16 crop that follows people's faces | `video.transform.reframe-smart` |
+| Make this artwork sharp on every phone screen in my app | `image.web.screen-densities` |
 | 9:16 vertical Reel / TikTok / Shorts, whole picture over blur | `video.social.vertical-reel` |
 | Video compression with web fast-start | `video.encode.compress` |
 | Broadcast podcast cleanup & LUFS loudness | `audio.podcast.clean-and-loud` |

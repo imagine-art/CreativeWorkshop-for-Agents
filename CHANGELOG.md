@@ -53,6 +53,7 @@
 - **PDF:** fill in forms, one copy per row of a list if you like. Compare two versions, check a file before printing, and make booklets, posters and bookmarks.
 - **Design:** build a brand kit from a logo, turn your handwriting into a font, and export artwork for embroidery, laser cutting and icon fonts.
 - **3D:** render a model, join or cut solid shapes, unfold a model to paint on it or to build it from paper, and make smaller files for the web.
+- New: `image.web.screen-densities` exports one picture at every iOS and Android screen density, in the folders each expects.
 
 **Fixed**
 

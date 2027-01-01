@@ -33,6 +33,7 @@ from PIL import (
 )
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from screen_densities import screen_densities  # noqa: E402
 import dither as dither_mod  # noqa: E402
 import duotone as duotone_mod  # noqa: E402
 from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
@@ -2260,6 +2261,7 @@ SPECIAL = (
     "design.brand.extract-kit",
     "design.brand.apply-kit",
     "material.texture.channel-pack",
+    "image.web.screen-densities",
 )
 
 
@@ -2295,6 +2297,9 @@ def invoke(params):
 
     if capability == "color.profile.inspect":
         return {"outputs": {"info": inspect_color_profile(params["inputs"]["profile"]["path"], output_dir)}}
+
+    if capability == "image.web.screen-densities":
+        return {"outputs": {"archive": screen_densities(params["inputs"]["image"]["path"], settings, output_dir)}}
 
     if capability == "material.texture.channel-pack":
         return {"outputs": {"image": _save(channel_pack(params["inputs"]), output_dir)}}
