@@ -173,7 +173,23 @@ class TestMarkitdownAdapter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "column"):
             self.convert(path, "json")
 
-    def test_header_only_table_exports_no_json_rows(self):
+    def test_a_table_after_a_slide_chart_starts_its_own_line(self):
+        import pptx
+        from pptx.chart.data import CategoryChartData
+        deck = pptx.Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        data = CategoryChartData()
+        data.categories = ["a"]
+        data.add_series("S", (1,))
+        slide.shapes.add_chart(51, 0, 0, 3000000, 2000000, data)
+        slide.shapes.add_table(1, 1, 0, 3000000, 3000000, 500000).table.cell(0, 0).text = "next"
+        path = os.path.join(self.tmp.name, "deck.pptx")
+        deck.save(path)
+        lines = adapter._extract_markdown(path).splitlines()
+        self.assertIn("| a | 1.0 |", lines)
+        self.assertIn("| next |", lines)
+
+
         path = os.path.join(self.tmp.name, "header.csv")
         with open(path, "w", encoding="utf-8") as f:
             f.write("a,b\n")

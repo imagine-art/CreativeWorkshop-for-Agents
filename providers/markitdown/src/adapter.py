@@ -16,6 +16,7 @@ from markitdown import MarkItDown, StreamInfo
 from markitdown._exceptions import ResourceLimitExceeded
 from markitdown.converter_utils._pdf import open_pdf
 from markitdown.converters._markdownify import _CustomMarkdownify
+from markitdown.converters import PptxConverter
 from markitdown.converters._pdf_converter import _extract_form_content_from_words, _merge_partial_numbering_lines
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.formula.translate import Translator, TranslatorError
@@ -58,9 +59,16 @@ _CustomMarkdownify.convert_td = _escaping_pipes(_CustomMarkdownify.convert_td)
 _CustomMarkdownify.convert_th = _escaping_pipes(_CustomMarkdownify.convert_th)
 
 
+def _end_charts_with_a_line():
+    """The library ends the table of a slide chart mid-line, so the next table or picture is glued to it."""
+    chart = PptxConverter._convert_chart_to_markdown
+    PptxConverter._convert_chart_to_markdown = lambda self, *args, **kwargs: chart(self, *args, **kwargs).rstrip("\n") + "\n"
+
+
 def _converter():
     global _MD
     if _MD is None:
+        _end_charts_with_a_line()
         _MD = MarkItDown(enable_plugins=False)
     return _MD
 
