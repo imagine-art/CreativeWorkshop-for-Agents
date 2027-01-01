@@ -123,10 +123,25 @@ class TestMarkitdownAdapter(unittest.TestCase):
         self.assertEqual(self.read_word(self.words("See ") + link + self.words(".")), "See [our site](https://example.com/a).")
 
     def test_a_field_in_the_code_of_another_field_stays_hidden(self):
-        code = ('<w:r><w:instrText> IF </w:instrText></w:r>' + self.field("MERGEFIELD Paid", "secret")
-                + '<w:r><w:instrText> = "1" "paid" "due" </w:instrText></w:r>')
+        def code(text):
+            return f"<w:r><w:instrText>{text}</w:instrText></w:r>"
+
         after = self.words(" on ") + self.field("DATE", "5 May")
-        self.assertEqual(self.read_word(self.long_field(code, self.words("due")) + after), "due on 5 May")
+        for way, inner in (("simple", self.field("MERGEFIELD Paid", "secret")),
+                           ("long", self.long_field(code(" MERGEFIELD Paid "), self.words("secret"))),
+                           ("long in long", self.long_field(code(" QUOTE ") + self.long_field(code(" PAGE "), self.words("7")),
+                                                            self.words("secret")))):
+            with self.subTest(way):
+                condition = code(" IF ") + inner + code(' = "1" "paid" "due" ')
+                self.assertEqual(self.read_word(self.long_field(condition, self.words("due")) + after), "due on 5 May")
+        quoted = self.long_field(code(" QUOTE "), self.words("page ") + self.long_field(code(" PAGE "), self.words("7")))
+        self.assertEqual(self.read_word(quoted), "page 7")       # in the result of another field it shows
+
+    def test_a_field_that_never_ends_hides_nothing(self):
+        begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>'
+        whole = self.long_field("<w:r><w:instrText> PAGE </w:instrText></w:r>", self.words("7"))
+        text = self.words("Before ") + begin + self.words("after ") + whole + self.field("DATE", " May")
+        self.assertEqual(self.read_word(text), "Before after 7 May")
 
     def test_word_text_with_a_direction_or_a_reading_is_kept(self):
         for name in ("bdo", "dir"):
