@@ -104,14 +104,21 @@ def _seam(lower, start, end):
     return first + int(empty[0]) if len(empty) else first
 
 
-def join(paths, settings, out_dir):
-    names = [os.path.basename(path) for path in paths]
-    loaded = [photos.read(path) for path in paths]
-    pictures = [picture for picture, _ in loaded]
-    if len({picture.shape[1] for picture in pictures}) > 1:
-        raise Unsuitable("the screenshots have different widths: "
-                         + ", ".join(f"{name} {picture.shape[1]}" for name, picture in zip(names, pictures)))
-    rows = [_rows(picture) for picture in pictures]
+def _below_corners(upper, lower, shift, start, end):
+    """The start of the shared rows, moved down past those where the upper screenshot is more solid.
+
+    The round corners at the top of a window would otherwise leave gaps at the sides of the page."""
+    if upper.shape[2] == 3:
+        return start
+    solid = [picture[..., 3].sum(axis=1, dtype=np.int64) for picture in (upper[start + shift:end + shift], lower[start:end])]
+    gaps = np.flatnonzero(solid[1][:(end - start) // 2] < solid[0][:(end - start) // 2])
+    return start + int(gaps[-1]) + 1 if len(gaps) else start
+
+
+def _fit(pictures, names, level):
+    """(pictures from the top of the page down, their rows, how each sits on the one before), with see-through parts
+    seen on this grey."""
+    rows = [_rows(photos.on_paper(picture, level)) for picture in pictures]
     try:
         joints = _chain(rows, names)
     except Unsuitable as reason:
@@ -125,14 +132,46 @@ def join(paths, settings, out_dir):
     joints = [joint for joint in joints if joint[0]]
     if not joints:
         raise Unsuitable("the screenshots all show the same part of the page")
-    pictures, rows = [pictures[n] for n in keep], [rows[n] for n in keep]
+    return [pictures[n] for n in keep], [rows[n] for n in keep], joints
+
+
+def _levels(pictures):
+    """The greys to try behind see-through parts. The one least like the page is first: white lettering cannot be read
+    on white, and round corners should not look like more of the page."""
+    clear = [picture for picture in pictures if picture.shape[2] == 4]
+    if not clear:
+        return [255]
+    light = sum(float((cv2.cvtColor(p, cv2.COLOR_BGRA2GRAY) * (p[..., 3] / 255)).sum()) for p in clear)
+    return [0, 255] if light > 127 * sum(float((p[..., 3] / 255).sum()) for p in clear) else [255, 0]
+
+
+def join(paths, settings, out_dir):
+    names = [os.path.basename(path) for path in paths]
+    loaded = [photos.read(path, see_through=True) for path in paths]
+    pictures = [picture for picture, _ in loaded]
+    if len({picture.shape[1] for picture in pictures}) > 1:
+        raise Unsuitable("the screenshots have different widths: "
+                         + ", ".join(f"{name} {picture.shape[1]}" for name, picture in zip(names, pictures)))
+    levels = _levels(pictures)
+    if len(levels) > 1:                     # some are see-through, such as the round corners of a window
+        pictures = [picture if picture.shape[2] == 4 else cv2.cvtColor(picture, cv2.COLOR_BGR2BGRA)
+                    for picture in pictures]
+    try:
+        pictures, rows, joints = _fit(pictures, names, levels[0])
+    except Unsuitable as reason:
+        if len(levels) == 1:
+            raise
+        try:
+            pictures, rows, joints = _fit(pictures, names, levels[1])
+        except Unsuitable:
+            raise reason from None
     top, bottom = 0, len(pictures[-1])
     if str(settings.get("bars", "keep")) == "remove":
         bars = [_bars(upper, lower, joint) for upper, lower, joint in zip(rows, rows[1:], joints)]
         top, bottom = min(bar[0] for bar in bars), bottom - min(bar[1] for bar in bars)
     parts = []
-    for picture, lower, (shift, start, end) in zip(pictures, rows[1:], joints):
-        seam = _seam(lower, start, end)
+    for picture, following, lower, (shift, start, end) in zip(pictures, pictures[1:], rows[1:], joints):
+        seam = _seam(lower, _below_corners(picture, following, shift, start, end), end)
         if seam + shift <= top:
             raise Unsuitable("the screenshots do not follow each other down the page")
         parts.append(picture[top:seam + shift])

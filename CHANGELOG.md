@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Joining photos into a panorama and merging exposures put the see-through parts of a picture on white. Before, they turned black, or showed colours that were hidden there.
 - Checking Content Credentials says when they are no longer valid, for example because the file was changed after it was signed. Before, such a file got the same status as an untouched one. The report also names the signer.
 - The name you give in `claim_by` is now saved in the Content Credentials. It used to be left out.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.

@@ -17,6 +17,8 @@ at the start and once at the end. `--bars remove` leaves them out.
   from the end to the start, that works too.
 - All of them must come from the same device, held the same way.
 - The same screen twice is used once.
+- See-through parts, such as the round corners and the shadow of a window, stay
+  see-through.
 - If two screenshots share nothing, the run stops and names them, so a missing
   part never goes unnoticed. It also stops if the page repeats itself so much
   that the lines fit in several places.
