@@ -25,7 +25,7 @@ def read_spec(path):
         data = json.load(fh)
     if not isinstance(data, dict):
         raise ValueError("certificate spec must be a JSON object")
-    return data
+    return {key: value for key, value in data.items() if value is not None}
 
 
 def page_size(paper, orientation):

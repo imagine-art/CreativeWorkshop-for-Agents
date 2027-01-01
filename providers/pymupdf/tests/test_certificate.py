@@ -72,6 +72,13 @@ class CertificateTests(unittest.TestCase):
         self.addCleanup(doc.close)
         return doc[0]
 
+    def test_null_fields_are_treated_as_missing(self):
+        self.assertIn("error", self.run_cert(self.spec(name=None)))
+        response = self.run_cert(self.spec(date=None, issuer=None))
+        page = self.page(response["result"]["outputs"]["document"]["path"])
+        self.assertIn("Ada Lovelace", page.get_text())
+        self.assertNotIn("None", page.get_text())
+
     def test_writes_name_title_and_line_on_one_page(self):
         out = self.document()
         page = self.page(out["path"])
