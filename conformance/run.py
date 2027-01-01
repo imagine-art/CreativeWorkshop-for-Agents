@@ -98,6 +98,8 @@ CAPABILITY_FIXTURES = {
     "document.convert.markdown-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "video.analyze.track-faces": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.audio.sync": os.path.join(ROOT, "conformance", "fixtures", "video", "take.mp4"),
+    "video.timeline.edit-by-text": os.path.join(ROOT, "conformance", "fixtures", "video", "take.mp4"),
+    "video.podcast.transcript": os.path.join(ROOT, "conformance", "fixtures", "video", "take.mp4"),
     "video.timeline.multicam": os.path.join(ROOT, "conformance", "fixtures", "archive", "multicam.zip"),
     "video.timeline.export-edit": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit.json"),
     "video.composite.replace-surface": os.path.join(ROOT, "conformance", "fixtures", "video", "sign.mp4"),
@@ -134,6 +136,10 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.audio.match-mix": {"reference": FIXTURES["Video"]},
     "audio.mix.match-room": {"reference": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
     "video.audio.sync": {"audio": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac")},
+    "video.timeline.edit-by-text": {
+        "transcript": os.path.join(ROOT, "conformance", "fixtures", "data", "take-transcript.json"),
+        "text": os.path.join(ROOT, "conformance", "fixtures", "text", "take-edited.txt"),
+    },
     "video.timeline.multicam": {"audio": None, "edit": None},
     "video.timeline.export-edit": {
         "media_archive": os.path.join(ROOT, "conformance", "fixtures", "archive", "export-edit.zip"),

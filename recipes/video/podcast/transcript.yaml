@@ -1,0 +1,11 @@
+recipe: video.podcast.transcript
+version: 1.0.0
+summary: "Write down what is said in a video, as sentences and as words with their times."
+inputs: { video: Video }
+outputs:
+  text:       { type: Text, from: $text }
+  transcript: { type: Data, from: $words }
+steps:
+  voice: { use: video.audio.extract@1,     in: $inputs.video }
+  text:  { use: audio.transcribe.text@1,   in: $voice }
+  words: { use: audio.transcribe.speech@1, in: $voice }

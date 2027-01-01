@@ -44,6 +44,7 @@ import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
 import chart_race  # noqa: E402
 import frame_screen as framing  # noqa: E402
+import text_edit  # noqa: E402
 import fit_size as fitting  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -2865,6 +2866,9 @@ def video_timeline_replace_range(inp, s, out_dir, replacement):
     return {"video": _video_out(out, "mp4")}
 
 
+CUT_FADE = 0.008      # seconds; takes the click out of a cut, too short to hear
+
+
 def video_timeline_cut_out(inp, s, out_dir):
     start = float(s.get("start", 0.5))
     end = float(s.get("end", 1.0))
@@ -2888,6 +2892,87 @@ def video_timeline_cut_out(inp, s, out_dir):
               f"[v0][v1]concat=n=2:v=1:a=0[v]")
         _run(["-i", inp, "-filter_complex", fc, "-map", "[v]"] + _video_encode_args() + [out])
     return {"video": _video_out(out, "mp4")}
+
+
+def _spoken_words(path, length):
+    """[(text, start, end)] from the JSON of audio.transcribe.speech."""
+    wrong = Stop("video.transcript", "the transcript does not hold the words with their times",
+                 "use the JSON file that audio.transcribe.speech makes from this video")
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        words = [(str(w["text"]), float(w["start"]), float(w["end"])) for part in data["segments"] for w in part["words"]]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise wrong from exc
+    if any(not 0 <= start <= end < math.inf for _, start, end in words) or any(b[1] < a[1] for a, b in zip(words, words[1:])):
+        raise wrong
+    if not words:
+        raise Stop("video.no-speech", "the transcript has no words, so there is nothing to edit by",
+                   "choose a video in which somebody speaks")
+    if length and words[-1][1] >= length:
+        raise Stop("video.past-end", f"the transcript goes on after the end of the video ({length:.1f} s)",
+                   "use the transcript of this video")
+    return words
+
+
+def _edited_text(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise Stop("video.text", "the edited text is not plain text in UTF-8",
+                   "save it again as plain text (.txt) with the encoding UTF-8") from exc
+    if not text_edit.tokens(text):
+        raise Stop("video.text", "the edited text has no words left, so nothing of the video would be left",
+                   "leave the sentences you want to keep in the text")
+    return text
+
+
+def video_timeline_edit_by_text(inp, s, out_dir, transcript, text):
+    info = _probe(inp, exclude_cover_art=True)
+    if not info["has_video"] or not info["has_audio"]:
+        raise Stop("video.no-tracks", "this file does not hold both picture and sound", "choose a video in which somebody speaks")
+    words, wanted = _spoken_words(transcript, info["duration"]), _edited_text(text)
+    keep, added = text_edit.kept_words(words, wanted)
+    if len(added) > 0.5 * len(text_edit.tokens(wanted)):
+        raise Stop("video.other-words", "most of the edited text is not said in this video",
+                   "edit the text of this video's own transcript, and only take words out")
+    sound = subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-i", inp, "-map", "0:a:0", "-af", SOUND_FROM_START, "-ac", "1",
+                            "-ar", str(text_edit.RATE), "-f", "s16le", "-", *_picture_in_play()], capture_output=True).stdout
+    fps = info["tick_rate"] if 1 <= info["tick_rate"] <= 120 else 0
+    parts = text_edit.spans(words, keep, info["duration"], float(s.get("breath", 0.15)), text_edit.levels(sound), fps)
+    if not parts:
+        raise Stop("video.text", "the words that are left are too short to cut out", "leave more of the text")
+
+    count, look = len(parts), _sdr(info)
+    graph = [f"[0:V:0]{look}split={count}" + "".join(f"[p{n}]" for n in range(count)),
+             f"[0:a:0]{SOUND_FROM_START},asplit={count}" + "".join(f"[s{n}]" for n in range(count))]
+    for n, (start, end) in enumerate(parts):
+        graph.append(f"[p{n}]trim={start:.6f}:{end:.6f},setpts=PTS-STARTPTS[v{n}]")
+        fades = ([f"afade=in:d={CUT_FADE}"] if start > 0 else []) + (
+            [f"afade=out:st={max(0.0, end - start - CUT_FADE):.6f}:d={CUT_FADE}"] if end < info["duration"] else [])
+        graph.append(f"[s{n}]" + ",".join([f"atrim={start:.6f}:{end:.6f}", "asetpts=PTS-STARTPTS", *fades]) + f"[a{n}]")
+    graph.append("".join(f"[v{n}][a{n}]" for n in range(count)) + f"concat=n={count}:v=1:a=1[all][a]")
+    graph.append("[all]crop=trunc(iw/2)*2:trunc(ih/2)*2[v]")
+    out, plan = os.path.join(out_dir, "video.mp4"), os.path.join(out_dir, "cuts.txt")
+    with open(plan, "w", encoding="utf-8", newline="\n") as f:       # hundreds of cuts do not fit on a command line
+        f.write(";\n".join(graph))
+    _run(["-i", inp, "-/filter_complex", plan, "-map", "[v]", "-map", "[a]"] + _video_encode_args() + [out], even_frame=False)
+    os.remove(plan)
+    made = _video_out(out, "mp4")
+    kept = sum(end - start for start, end in parts)
+    made["props"].update(cuts=count - 1 + (parts[0][0] > 0) + (parts[-1][1] < info["duration"]),
+                         words_removed=len(words) - len(keep), seconds_removed=round(info["duration"] - kept, 3))
+    notes = []
+    if added:
+        notes.append("Not said at that place in the video, so it could not be added or moved there: "
+                     + " ".join(added[:20]) + (" …" if len(added) > 20 else ""))
+    if len(keep) == len(words):
+        notes.append("The text still holds every word, so nothing was cut.")
+    if notes:
+        made["props"]["warnings"] = notes
+    return {"video": made}
 
 
 def video_timeline_freeze_frame(inp, s, out_dir):
@@ -5780,6 +5865,7 @@ HANDLERS = {
     "video.timeline.slideshow": ("image", video_timeline_slideshow),
     "video.timeline.slow-motion": ("video", video_timeline_slow_motion),
     "video.timeline.cut-out": ("video", video_timeline_cut_out),
+    "video.timeline.edit-by-text": ("video", video_timeline_edit_by_text),
     "video.timeline.freeze-frame": ("video", video_timeline_freeze_frame),
     "video.timeline.split-scenes": ("video", video_timeline_split_scenes),
     "video.timeline.split": ("video", video_timeline_split),

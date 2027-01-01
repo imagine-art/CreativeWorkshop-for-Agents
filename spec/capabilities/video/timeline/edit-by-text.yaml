@@ -1,0 +1,12 @@
+capability: video.timeline.edit-by-text
+version: 1.0.0
+summary: Edit a video by its transcript. Delete words or sentences from the text, and the video is cut to match, with picture and sound together.
+inputs:
+  video:      { type: Video, primary: true }
+  transcript: { type: Data, description: "the words of this video with their times, as audio.transcribe.speech writes them" }
+  text:       { type: Text, description: "the text of the transcript without the parts to cut; corrected spelling cuts nothing" }
+outputs:
+  video: { type: Video, primary: true }
+settings:
+  breath: { type: number, minimum: 0, maximum: 2, default: 0.15, description: "most silence to leave on each side of a cut, in seconds; pauses between kept words stay as they are" }
+deterministic: true

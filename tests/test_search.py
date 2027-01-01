@@ -105,6 +105,8 @@ FIRST = {
     "fix barrel distortion": "image.restore.lens-correction",
     "remove chromatic aberration": "image.restore.lens-correction",
     "remove color fringes": "image.restore.lens-correction",
+    "edit a video by its transcript": "video.timeline.edit-by-text",
+    "cut a video by deleting text": "video.timeline.edit-by-text",
     "make a zine": "document.pdf.mini-zine",
     "fold a pdf into a mini zine": "document.pdf.mini-zine",
     "coloring page": "image.convert.coloring-page",
