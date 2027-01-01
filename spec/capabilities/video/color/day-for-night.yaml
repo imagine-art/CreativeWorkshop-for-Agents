@@ -1,0 +1,14 @@
+capability: video.color.day-for-night
+version: 1.0.0
+summary: Turn a shot made in daylight into dusk, moonlight or deep night, with a dark sky and lamps that light up what is around them.
+inputs:
+  video: { type: Video, primary: true, description: "one shot without cuts, up to 60 seconds, filmed or generated in daylight" }
+outputs:
+  video: { type: Video, primary: true, description: "the same shot at night, with the same length, size, frame rate and sound, as MP4" }
+settings:
+  time:      { type: string, enum: [dusk, moonlight, deep-night], default: moonlight, description: "dusk is the blue light after sunset, moonlight is a clear night, deep-night leaves little to see except around lamps" }
+  lights:    { type: string, default: "", description: "lamps and windows to light, separated by spaces: each is x,y or x,y,size or x,y,widthxheight, as shares of the picture from the top left, with a color such as #FFB869 after another comma if wanted; up to 20" }
+  lights_at: { type: number, minimum: 0, maximum: 60, default: 0, description: "the time in seconds of the picture in which the lights are placed; they follow the scene from there" }
+  sky:       { type: string, default: auto, description: "auto looks for the sky, none treats everything as ground, and left,top,right,bottom as shares of the picture looks only inside that box" }
+  strength:  { type: number, minimum: 0, maximum: 1, default: 1, description: "how far to go from day to night: 0 leaves the picture as it is" }
+deterministic: true
