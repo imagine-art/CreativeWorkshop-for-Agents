@@ -9,6 +9,8 @@ import zlib
 
 import filetype
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from containers import look_inside, other_signature, plain_picture  # noqa: E402
 
 LENGTHS = {8: ("crc32",), 32: ("md5",), 40: ("sha1",), 64: ("sha256",), 128: ("blake2b", "sha512")}
 SAMPLE = 65536          # enough to get past the licence comments and font lists that open many SVG files
@@ -97,8 +99,9 @@ def _probe_file_type(src):
     if kind is not None and (text is None or kind.extension in TEXT_FORMATS):
         found = kind.extension, kind.mime, kind.mime.split("/", 1)[0]
     else:
-        found = _other_signature(sample) if text is None else None
+        found = _other_signature(sample) or other_signature(src, sample) if text is None else plain_picture(sample, size)
     if found:
+        found = look_inside(src, found[0], sample) or found
         return {**dict(zip(("extension", "mime", "category"), found)), "detected_by": "magic", "size_bytes": size}
     if text is not None:
         return {**_detect_text_kind(src, text, encoding), "detected_by": "text-signature", "size_bytes": size}
