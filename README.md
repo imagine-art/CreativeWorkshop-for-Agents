@@ -234,6 +234,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/notofonts"><img src="https://github.com/notofonts.png?size=52" width="26" height="26" alt="notofonts" title="notofonts: latin-greek-cyrillic, latin-greek-cyrillic, latin-greek-cyrillic, latin-greek-cyrillic, devanagari · powers 63 utilities"></a>
 <a href="https://github.com/nvkelso"><img src="https://github.com/nvkelso.png?size=52" width="26" height="26" alt="nvkelso" title="nvkelso: natural-earth-vector, natural-earth-vector · powers 2 utilities"></a>
 <a href="https://github.com/ocrmypdf"><img src="https://github.com/ocrmypdf.png?size=52" width="26" height="26" alt="ocrmypdf" title="ocrmypdf: OCRmyPDF · powers 1 utility"></a>
+<a href="https://github.com/OleehyO"><img src="https://github.com/OleehyO.png?size=52" width="26" height="26" alt="OleehyO" title="OleehyO: TexTeller · powers 1 utility"></a>
 <a href="https://github.com/open-mmlab"><img src="https://github.com/open-mmlab.png?size=52" width="26" height="26" alt="open-mmlab" title="open-mmlab: mmpose · powers 1 utility"></a>
 <a href="https://github.com/openai"><img src="https://github.com/openai.png?size=52" width="26" height="26" alt="openai" title="openai: whisper · powers 4 utilities"></a>
 <a href="https://github.com/opencv"><img src="https://github.com/opencv.png?size=52" width="26" height="26" alt="opencv" title="opencv: opencv-python, opencv-python · powers 24 utilities"></a>
@@ -273,7 +274,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>83 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>84 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License

@@ -1,0 +1,37 @@
+machine: texteller
+kind: provider
+implements: provider-protocol@1
+summary: Reads printed and handwritten math formulas with TexTeller, a small open model, on the CPU. A download of about 320 MB.
+
+upstream:
+  repo: https://github.com/OleehyO/TexTeller
+  version: "3"
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:       # TexTeller 3 in 8 bits
+    - path: model/picture.onnx
+      url: https://huggingface.co/onnx-community/TexTeller3-ONNX/resolve/ed90c6164810242882ca90863bb85697a76f4841/onnx/encoder_model_int8.onnx
+      sha256: 4b478e6dbc05b83615e1760b625b20a42648c36ace766682a247dacba8ceab27
+    - path: model/text.onnx
+      url: https://huggingface.co/onnx-community/TexTeller3-ONNX/resolve/ed90c6164810242882ca90863bb85697a76f4841/onnx/decoder_model_merged_int8.onnx
+      sha256: 1e26574671fdbff033c1e213b23a4ad2f9afef24e1b227709fd6daf3ccd67aa1
+    - path: model/tokenizer.json
+      url: https://huggingface.co/onnx-community/TexTeller3-ONNX/resolve/ed90c6164810242882ca90863bb85697a76f4841/tokenizer.json
+      sha256: ec4ca954798a092faf6fefcfa47fb5f85d76cdf6ab170b624ae1a683d53dae14
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - document.ocr.formula@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

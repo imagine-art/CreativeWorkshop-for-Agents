@@ -1,0 +1,17 @@
+source: github.com/OleehyO/TexTeller
+name: TexTeller
+discovered: '2027-01-01'
+via:
+- contributor
+language: Python
+license: Apache-2.0
+forms:
+- library
+- cli
+integration: library
+install: pip install texteller
+status: integrated
+selected_for:
+- document.ocr.formula
+notes: 'document: Turns pictures of printed and handwritten formulas into LaTeX. The ONNX build in 8 bits comes from
+  onnx-community on Hugging Face, is about 320 MB and runs on a CPU.'
