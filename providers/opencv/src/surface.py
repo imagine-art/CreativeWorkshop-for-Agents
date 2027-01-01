@@ -355,10 +355,16 @@ def encode(clip, path, pictures, count, tmp, out_dir):
     if any(side % 2 for side in clip.size):
         filters.append("pad=ceil(iw/2)*2:ceil(ih/2)*2")
     filters.append(f"setsar={clip.sar}:max=65535")
+    about = subprocess.run([ffmpeg(), "-hide_banner", "-i", path], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace").stderr
+    words = []          # text subtitles can go into an MP4; picture subtitles cannot
+    for number, codec in enumerate(re.findall(r"Stream #0.*?: Subtitle: (\w+)", about)):
+        if codec in ("subrip", "ass", "ssa", "mov_text", "webvtt", "text"):
+            words += ["-map", f"1:s:{number}"]
     with open(os.path.join(tmp, "log"), "w+b") as log:
         args = [ffmpeg(), "-y", "-v", "error", "-xerror", "-f", "rawvideo", "-pix_fmt", "bgr24",
                 "-s", "%dx%d" % clip.size, "-r", f"{clip.fps:.6f}", "-i", "-", "-i", path,
-                "-map", "0:v:0", "-map", "1:a:0?", "-vf", ",".join(filters), *colour, *EXACT,
+                "-map", "0:v:0", "-map", "1:a?", *words, "-c:s", "mov_text", "-vf", ",".join(filters), *colour, *EXACT,
                 "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", finished]
         try:

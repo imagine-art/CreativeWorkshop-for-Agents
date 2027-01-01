@@ -398,7 +398,7 @@ class ScikitImageTests(AdapterTestCase):
                 self.assertIsNone(edges.crop((20, 0, 80, 32)).getbbox())
                 self.assertIsNotNone(edges.crop((5, 0, 15, 32)).getbbox())
 
-    def test_animations_and_pages_are_read_by_their_first_picture(self):
+    def test_measurements_read_the_first_picture_of_animations_and_pages(self):
         with Image.open(IMG) as im:
             first = im.convert("RGB").resize((72, 48))
         other = Image.new("RGB", first.size, (255, 0, 0))
@@ -412,9 +412,60 @@ class ScikitImageTests(AdapterTestCase):
                 first.save(path, save_all=True, append_images=[other, other.rotate(90)], **options)
                 got = self.invoke("image.analyze.sharpness@1", {}, path)["result"]["outputs"]["report"]["props"]
                 self.assertAlmostEqual(got["blur_score"], want["blur_score"], delta=0.05)
-                denoised = self.pictures(("image.filter.denoise@1", {"strength": 0.02}, path))[0].convert("RGB")
-                self.assertEqual(denoised.size, first.size)
-                self.assertLess(max(ImageStat.Stat(ImageChops.difference(denoised, first)).mean), 12)
+                for image, reference in ((path, single), (single, path)):
+                    with self.subTest(image=os.path.basename(image), reference=os.path.basename(reference)):
+                        compare = self.invoke("image.analyze.compare@1", {"reference": reference}, image)
+                        self.assertIn("result", compare, compare)
+                        self.assertGreater(compare["result"]["outputs"]["report"]["props"]["ssim"], 0.9)
+
+    def test_picture_tools_refuse_multiple_frames_before_writing(self):
+        with Image.open(IMG) as im:
+            first = im.convert("RGB").resize((72, 48))
+        other = Image.new("RGB", first.size, "red")
+        single = os.path.join(self.tmp, "single.png")
+        first.save(single)
+        jobs = []
+        cases = (
+            "image.filter.denoise", "image.restore.deblur", "image.filter.edge-detect",
+            "image.enhance.low-light", "image.geometry.perspective", "image.geometry.straighten",
+            "material.texture.maps", "image.convert.coloring-page", "image.convert.paint-by-numbers",
+            "image.convert.connect-the-dots", "image.convert.screen-print", "image.convert.string-art",
+        )
+        for ext in ("png", "tiff", "webp", "gif"):
+            path = os.path.join(self.tmp, f"moving.{ext}")
+            first.save(path, save_all=True, append_images=[other, first], **({"lossless": True} if ext == "webp" else {}))
+            with Image.open(path) as im:
+                self.assertGreater(im.n_frames, 1)
+            for cap in cases:
+                jobs.append((cap, ext, "image", {"image": {"path": path}}))
+            for cap, port in (("image.color.match", "reference"), ("image.composite.mockup", "artwork")):
+                jobs.extend((cap, ext, failed, {"image": {"path": a}, port: {"path": b}})
+                            for failed, a, b in (("image", path, single), (port, single, path)))
+
+        requests = [{"method": "invoke", "params": {
+            "capability": cap + "@1", "inputs": inputs, "settings": {},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }} for cap, _, _, inputs in jobs]
+        replies = self.call(*requests)
+        self.assertEqual(len(replies), len(jobs))
+        for (cap, ext, failed, _), request, reply in zip(jobs, requests, replies):
+            with self.subTest(cap=cap, ext=ext, failed=failed):
+                self.assertIn("error", reply, reply)
+                self.assertIn(f"single-frame image for {failed!r}", reply["error"]["message"])
+                self.assertIn("frame", reply["error"]["data"]["fix"])
+                self.assertEqual(os.listdir(request["params"]["output_dir"]), [])
+
+    def test_picture_tools_accept_phone_previews_but_not_stereo_views(self):
+        first = Image.new("RGB", (48, 32), "blue")
+        path = os.path.join(self.tmp, "phone.jpg")
+        first.save(path, "MPO", save_all=True, append_images=[Image.new("RGB", (9, 9), "lime")])
+        reply = self.invoke("image.filter.denoise@1", path=path)
+        self.assertIn("result", reply, reply)
+        self.assertEqual(reply["result"]["outputs"]["image"]["props"]["width"], 48)
+        first.save(path, "MPO", save_all=True, append_images=[Image.new("RGB", first.size, "lime")])
+        reply = self.invoke("image.filter.denoise@1", path=path)
+        self.assertIn("error", reply, reply)
+        self.assertIn("single-frame image for 'image'", reply["error"]["message"])
 
     def test_a_gif_with_one_picture_is_read_like_a_png(self):
         image = Image.new("RGB", (64, 48), (250, 250, 250))

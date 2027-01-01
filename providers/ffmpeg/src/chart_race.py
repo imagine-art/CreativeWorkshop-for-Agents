@@ -39,14 +39,31 @@ def _number(cell, row, name, decimal_comma):
 
 def read_table(path):
     """(names, moments, rows of values). An empty cell keeps the value above it, or zero before the first."""
-    try:
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            text = f.read()
+    with open(path, "rb") as f:
+        data = f.read()
+    try:        # Excel saves "Unicode Text" as UTF-16
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     except UnicodeDecodeError:
-        raise ValueError("the table is not UTF-8 text; save it as CSV UTF-8") from None
-    first = text.split("\n", 1)[0]
-    delimiter = max(",;\t", key=first.count)
-    lines = [line for line in csv.reader(text.splitlines(), delimiter=delimiter) if any(c.strip() for c in line)]
+        raise ValueError("the table is not UTF-8 or UTF-16 text; save it as CSV UTF-8") from None
+    # Only a quote at the start of a cell opens a quoted name. Keep inch marks
+    # in names like 40" and ignore line breaks inside a quoted heading.
+    outside = re.sub(r'(^|[,;\t\r])"(?:[^"]|"")*"', r'\1x', text, flags=re.MULTILINE)
+    records = (line for line in outside.splitlines() if line.strip())
+    first = next(records, "")
+    examples = [next(records, ""), next(records, "")]
+
+    def score(sep):
+        # A heading can say North, East, West in a semicolon table. Prefer a
+        # plausible column count repeated in the first two rows of values.
+        count = first.count(sep)
+        matches = sum(row.count(sep) == count for row in examples) if count >= 2 else 0
+        # A decimal comma may occur as often as the semicolon separating
+        # columns. A semicolon is legal in the first label, never in a number.
+        numeric = (cell for row in examples for cell in row.split(sep)[1:])
+        return matches, count, all(";" not in cell for cell in numeric)
+
+    delimiter = max(",;\t", key=score)
+    lines = [line for line in csv.reader(text.splitlines(keepends=True), delimiter=delimiter) if any(c.strip() for c in line)]
     if len(lines) < 3:
         raise ValueError("the table needs a heading row and at least two rows of values")
     names = [name.strip() for name in lines[0][1:]]
@@ -118,7 +135,8 @@ def ass_color(value):
 
 def _clean(text):
     """Words from the table must not be read as ASS commands."""
-    return str(text).replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
+    words = str(text).replace("\\", "/").replace("{", "(").replace("}", ")")
+    return words.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
 
 
 def _clock(seconds):

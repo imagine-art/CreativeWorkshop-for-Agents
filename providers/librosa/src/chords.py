@@ -7,6 +7,8 @@ import librosa
 import numpy as np
 from scipy import ndimage
 
+import fit_music
+
 HOP = 512
 NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]     # as chord sheets write them
 TRIADS = {"": (0, 4, 7), "m": (0, 3, 7)}
@@ -113,7 +115,8 @@ def write(y, rate, sevenths, shortest, out_dir):
             time[name] = time.get(name, 0) + end - start
         rows.append(row)
     if not time:
-        raise ValueError("no chords found. Speech, drums and single notes have none; choose a recording with chords")
+        raise fit_music.Stop("audio.no-chords", "no chords found. Speech, drums and single notes have none",
+                             "choose a recording of music with chords")
     used = [{"chord": name, "seconds": round(sec, 2)} for name, sec in sorted(time.items(), key=lambda t: -t[1])]
     report = os.path.join(out_dir, "chords.json")
     with open(report, "w", encoding="utf-8") as f:
