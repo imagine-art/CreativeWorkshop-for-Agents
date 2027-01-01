@@ -36,6 +36,9 @@ def plan(count, *, fps, seconds, every=1, first=1, beats=None, music=None):
     the nearest frame, each on its own, so a long song never drifts away from its beat.
     """
     if beats:
+        # Count a simultaneous beat once, before selecting every nth beat
+        # and estimating the last interval. Keep distinct sub-frame times.
+        beats = sorted(set(beats))
         gaps = sorted(b - a for a, b in zip(beats, beats[1:]))
         changes = beats[first - 1::every]
         length = music or beats[-1] + (gaps[len(gaps) // 2] if gaps else seconds)
