@@ -77,7 +77,7 @@ def _font_label(font):
     return family, subfamily
 
 
-def render_glyph_sheet(inp, settings, output_dir):
+def render_glyph_sheet(inp, settings, output_dir, symbol_table):
     columns = int(settings.get("columns", 16))
     if not (4 <= columns <= 32):
         raise ValueError("columns must be between 4 and 32")
@@ -100,11 +100,14 @@ def render_glyph_sheet(inp, settings, output_dir):
     ranges = _parse_unicode_filter(settings.get("unicodes", ""))
 
     with TTFont(inp) as font:
-        cmap = font.getBestCmap() or {}
+        symbols = symbol_table(font)
+        cmap = symbols.cmap if symbols else font.getBestCmap() or {}
         if not cmap:
             raise ValueError("font has no Unicode character map (cmap)")
 
-        all_items = sorted((cp, gname) for cp, gname in cmap.items() if _matches_ranges(cp, ranges))
+        # In a symbol font the glyph for A is at U+F041. The filter can name it either way.
+        all_items = sorted((cp, gname) for cp, gname in cmap.items() if _matches_ranges(cp, ranges)
+                           or symbols and 0xF020 <= cp <= 0xF0FF and _matches_ranges(cp - 0xF000, ranges))
         if not all_items:
             raise ValueError("no encoded glyphs matched the requested Unicode filter")
 

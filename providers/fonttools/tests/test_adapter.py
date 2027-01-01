@@ -114,6 +114,11 @@ class FontToolsTests(unittest.TestCase):
                     self.assertEqual(list(subset["cmap"].getcmap(3, 0).cmap), [0xF041])
                     self.assertEqual(len(subset.getGlyphOrder()), 2)
         self.assertIn("'Z'", self.invoke("font.subset.characters@1", font, {"text": "Z"})["error"]["message"])
+        for unicodes, shown in (("", ["U+F041", "U+F042", "U+F043"]), ("U+0042", ["U+F042"]), ("U+F043", ["U+F043"])):
+            with self.subTest(unicodes=unicodes):
+                sheet = self.outputs("font.inspect.glyph-sheet@1", font, {"unicodes": unicodes})
+                with open(sheet["path"], encoding="utf-8") as f:
+                    self.assertEqual(re.findall('data-codepoint="(.*?)"', f.read()), shown)
 
     def test_subset_by_code_from_a_font_without_letters(self):
         font = self.icon_font([0x41, 0xE001, 0xE002])
@@ -1040,6 +1045,15 @@ class FontToolsTests(unittest.TestCase):
         self.assertEqual(self.widths(made["path"]), {"A": 600, "1": 500, "\u067e": 700, "\u06cc": 800})
         with TTFont(made["path"]) as font:
             self.assertEqual(font["name"].getDebugName(1), "Latin")
+
+    def test_combine_adds_the_signs_of_a_symbol_font(self):
+        latin, signs = self.drawn("Latin", {"A": 600}), self.drawn("Signs", {"\uf041": 700, "\uf042": 800})
+        with TTFont(signs) as font:     # how Wingdings stores its characters
+            font["cmap"].tables = [font["cmap"].getcmap(3, 1)]
+            font["cmap"].tables[0].platEncID = 0
+            font.save(signs)
+        self.assertEqual(self.widths(self.combine(latin, signs)["path"]), {"A": 600, "\uf041": 700, "\uf042": 800})
+        self.assertEqual(self.widths(self.combine(latin, signs, unicodes="U+F042")["path"]), {"A": 600, "\uf042": 800})
 
     def test_combine_joins_different_grids_and_curves(self):
         latin = self.drawn("Latin", {"A": 600})

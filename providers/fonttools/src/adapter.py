@@ -634,6 +634,9 @@ def merge_combine(inp, s, out_dir, other):
         have = set(main.getBestCmap() or {})
         if not have:
             raise ValueError("the main font has no characters that text can use")
+        signs = _symbols(added)
+        if signs:       # they keep their codes, U+F020 and up, in the table of ordinary characters
+            signs.platEncID = 1
         extra = _in_ranges(set(added.getBestCmap() or {}) - have, wanted)
         if not extra:
             raise ValueError("the second font has none of the characters asked for that the main font lacks, "
@@ -692,6 +695,10 @@ def inspect_compare(inp, s, out_dir, other):
     return font_changes.write(inp, other, s, out_dir, _characters, _name)
 
 
+def inspect_glyph_sheet(inp, s, out_dir):
+    return glyph_sheet.render_glyph_sheet(inp, s, out_dir, _symbols)
+
+
 HANDLERS = {
     "font.convert.web": convert_web,
     "font.convert.desktop": convert_desktop,
@@ -703,7 +710,7 @@ HANDLERS = {
     "font.inspect.kerning": inspect_kerning.inspect,
     "font.inspect.metadata": inspect_metadata,
     "font.inspect.compare": inspect_compare,
-    "font.inspect.glyph-sheet": glyph_sheet.render_glyph_sheet,
+    "font.inspect.glyph-sheet": inspect_glyph_sheet,
     "font.instance.static": instance_static,
     "font.merge.combine": merge_combine,
     "font.subset.characters": subset_characters,

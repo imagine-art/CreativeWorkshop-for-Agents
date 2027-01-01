@@ -78,7 +78,7 @@ bindings:
   - vector.path.simplify@1
   - vector.path.offset@1
 
-version: 0.5.1
+version: 0.5.2
 status: experimental
 license: Apache-2.0
 maintainers: []
