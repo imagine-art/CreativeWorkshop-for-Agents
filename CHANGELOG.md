@@ -53,6 +53,7 @@
 - Photos from phones that store a second picture are accepted.
 - Colours stay right in print (CMYK) pictures, optimised SVGs, 16-bit images and TIFFs.
 - Cropping a PDF page that is stored turned cuts the edges you see.
+- New: `font.render.specimen` shows a font on one picture: its name, letters, figures and a sample sentence from large to small.
 - Trimming a `.ts` recording no longer freezes, and keeps its last picture.
 - Tools stop when the app that started them is closed by force.
 

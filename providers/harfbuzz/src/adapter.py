@@ -11,6 +11,9 @@ import zlib
 
 import uharfbuzz as hb
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # tools run isolated: name our own folder
+import specimen  # noqa: E402
+
 PROVIDER = "harfbuzz"
 
 
@@ -215,7 +218,59 @@ def render_text(inp, s, out_dir):
     return {"image": {"path": path, "format": "png", "props": props}}
 
 
+def render_specimen(inp, s, out_dir):
+    wanted = specimen.sizes(s.get("sizes", "72,48,32,24,16"))
+    width = int(s.get("width", 1600))
+    margin = max(24, width // 25)
+    ink, paper = _rgb(s.get("color", "#111111"), "color"), _rgb(s.get("background", "#ffffff"), "background")
+    font, _ = _layout(inp, "A", "ltr")
+    text = " ".join(str(s.get("text", "")).split())
+    if len(text) > 256:
+        raise ValueError("the sample sentence is longer than 256 characters")
+    if text:
+        missing = "".join(dict.fromkeys(c for c in text if not c.isspace() and font.get_nominal_glyph(ord(c)) is None))
+        if missing:
+            raise ValueError(f"the font has no characters for {missing!r}: change the text")
+        if len({_script(c) for c in text} - {None, "Zyyy", "Zinh"}) > 1:
+            raise ValueError("mixed-script text is unsupported, use one script")
+    else:
+        english = specimen.shown(font, specimen.SENTENCE)
+        text = (english if len(english) == len(specimen.SENTENCE)
+                else specimen.own_characters(font, font.face.unicodes))
+    if not text:
+        raise ValueError("the font has no characters that can be shown")
+
+    def measure(line, size):
+        shaped, buf = _layout(inp, line, "auto")
+        return sum(p.x_advance for p in buf.glyph_positions or ()) * size / (shaped.face.upem or 1000)
+
+    name = specimen.shown(font, " ".join(filter(None, (font.face.get_name(1), font.face.get_name(2)))))
+    rows = [(name, width // 20)] + [(specimen.shown(font, row), width // 36) for row in specimen.ROWS]
+    rows += [(text, size) for size in wanted]
+    lines = []
+    for line, size in rows:
+        line = specimen.fitting(line, lambda part: measure(part, size), width - 2 * margin)
+        if not line:
+            continue
+        shaped, buf = _layout(inp, line, "auto")
+        try:
+            raster = _rasterize(shaped, buf, size, 2)
+        except ValueError as exc:
+            if "no visible outlines" in str(exc):
+                continue
+            raise
+        lines.append((raster, size, str(buf.direction) == "rtl"))
+    if not lines:
+        raise ValueError("the font has no visible outlines to show")
+    page = specimen.stack(lines, width, margin)
+    path = os.path.join(out_dir, "specimen.png")
+    _save_png(path, page, ink, paper)
+    return {"image": {"path": path, "format": "png",
+                      "props": {"width": page.extents.width, "height": page.extents.height, "lines": len(lines)}}}
+
+
 HANDLERS = {
+    "font.render.specimen": render_specimen,
     "font.render.text": render_text,
     "font.shape.measure": shape_measure,
     "font.shape.text": shape_text,
