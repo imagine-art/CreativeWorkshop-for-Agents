@@ -16,10 +16,11 @@ import unittest
 import zipfile
 import zlib
 
-from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_sheet_panels import SheetPanelsTest  # noqa: E402,F401
+from test_jigsaw import Jigsaw  # noqa: E402,F401
 
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 
@@ -57,6 +58,31 @@ class Adapter(unittest.TestCase):
         return self.call({"method": "invoke", "params": {"capability": capability, "settings": settings or {},
                           "inputs": {"image": {"path": path or self.rgba, "format": "png"}},
                           "output_dir": self.dir}})[0]
+
+    def test_print_sheets_and_icon_sets_do_not_drop_frames_or_pages(self):
+        frames = [Image.new("RGB", (160, 120), c) for c in ("red", "green", "blue")]
+        for name in ("moving.gif", "moving.webp", "moving.png", "pages.tif", "stereo.mpo"):
+            path = os.path.join(self.dir, name)
+            frames[0].save(path, save_all=True, append_images=frames[1:])
+            for capability in ("image.composite.print-sheet@1", "image.web.icon-set@1"):
+                before = set(os.listdir(self.dir))
+                error = self.invoke(capability, {}, path)["error"]["data"]
+                self.assertEqual(set(os.listdir(self.dir)), before)
+                self.assertIn("single-frame", error["message"], (name, capability))
+
+    def test_an_animated_png_stays_a_png_when_its_colours_are_adjusted(self):
+        frames = [Image.new("RGBA", (12, 8), (200, 40, 40, 128)), Image.new("RGBA", (12, 8), (40, 40, 200, 255))]
+        path = os.path.join(self.dir, "moving.png")
+        frames[0].save(path, "PNG", save_all=True, append_images=frames[1:], duration=[400, 900], loop=3)
+        made = self.invoke("image.animated.color-adjust@1", {"brightness": 10}, path)["result"]["outputs"]["image"]
+        self.assertEqual(made["format"], "png")
+        with Image.open(made["path"]) as image:
+            self.assertEqual((image.format, image.n_frames, image.info["loop"]), ("PNG", 2, 3))
+            self.assertEqual(image.convert("RGBA").getpixel((0, 0))[3], 128)     # a GIF keeps no half transparency
+            self.assertEqual(image.info["duration"], 400)
+            image.seek(1)
+            image.load()
+            self.assertEqual(image.info["duration"], 900)
 
     def test_phone_photos_with_a_second_picture_are_photos(self):
         """Many phones put a depth map or a larger view behind the photo. That is no reason to refuse it."""
@@ -1714,7 +1740,7 @@ class Adapter(unittest.TestCase):
         path = os.path.join(self.dir, "words.txt")
         photo = self.png("photo.png", Image.new("RGB", (300, 200)))
         for text, missing in (("Hello, it\u2019s 50% off!\nBye", None), ("Hi \u062e\u0648\u0634", "\u062e\u0648\u0634"),
-                              ("Caf\u00e9", "\u00e9"), ("\u6b22\u8fce", "\u6b22\u8fce")):
+                              ("Caf\u00e9 \u6b22\u8fce", "'\u6b22\u8fce'"), ("\u0928\u092e\u0938\u094d\u0924\u0947", "\u0928\u092e")):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             typeset = self.call({"method": "invoke", "params": {
@@ -1726,6 +1752,38 @@ class Adapter(unittest.TestCase):
                     self.assertIn("result", reply)
                 else:
                     self.assertIn(missing, reply["error"]["message"])
+
+    def test_accents_and_other_alphabets_are_drawn(self):
+        path = os.path.join(self.dir, "words.txt")
+        photo = self.png("photo.png", Image.new("RGB", (300, 200)))
+
+        def pictures(text):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            made = []
+            for capability, inputs in (("design.typeset.text-image", {"text": {"path": path}}),
+                                       ("image.composite.text", {"image": {"path": photo}}),
+                                       ("image.composite.watermark", {"image": {"path": photo}})):
+                reply = self.call({"method": "invoke", "params": {
+                    "capability": capability, "settings": {"text": text, "size": 40, "padding": 0},
+                    "inputs": inputs, "output_dir": self.dir}})[0]
+                self.assertIn("result", reply, reply)
+                image = _open_copy(reply["result"]["outputs"]["image"]["path"])
+                made.append((image.size, image.tobytes()))
+            return made
+
+        plain = pictures("Cafe")
+        for text in ("Caf\u00e9", "\u0141\u00f3d\u017a", "\u00a32\u2013\u20ac3\u00ae", "\u041f\u0440\u0438\u0432\u0435\u0442", "\u039a\u03b1\u03c6\u03ad\u03c2", "Ph\u1edf"):
+            with self.subTest(text=text):
+                self.assertEqual(len(set(pictures(text) + plain)), 6)
+        # As crossed boxes, both words would look the same.
+        self.assertEqual(len(set(pictures("Caf\u00e9") + pictures("Caf\u00f3"))), 6)
+        # An accent that is saved as a mark of its own, as in file names from a Mac.
+        self.assertEqual(pictures("Cafe\u0301"), pictures("Caf\u00e9"))
+        # Text that Pillow's own font can draw keeps that font.
+        font = ImageFont.load_default(size=40)
+        box = ImageDraw.Draw(Image.new("L", (1, 1))).multiline_textbbox((0, 0), "Cafe", font=font)
+        self.assertEqual(plain[0][0], (round(box[2]) - round(box[0]), round(box[3]) - round(box[1])))
 
     def ink(self, capability, settings, size=(200, 100)):
         """The box that holds every dark pixel drawn on a white picture, and how many there are."""
@@ -1998,8 +2056,10 @@ class Adapter(unittest.TestCase):
         for encoding in ("utf-8-sig", "utf-16"):
             with self.subTest(encoding=encoding):
                 self.assertEqual(picture(encoding), expected)
-        # The built-in font has no accents. The message names the letters as they were typed.
-        self.assertIn("cannot draw these characters: '\u00e9'", typeset("cp1252", "Caf\u00e9")["error"]["message"])
+        # The message names the letters as they were typed.
+        self.assertIn("cannot draw these characters: '\u6b22'", typeset("utf-16", "Caf\u00e9 \u6b22")["error"]["message"])
+        old, new = (_open_copy(typeset(encoding, "Caf\u00e9")["result"]["outputs"]["image"]["path"]) for encoding in ("cp1252", "utf-8"))
+        self.assertEqual(old.tobytes(), new.tobytes())
 
 
     def _playback(self, path):
@@ -2090,6 +2150,18 @@ class Adapter(unittest.TestCase):
         for path, name, note in [(blank, "", "transparent"), (logo, "你好", "cannot draw")]:
             reply = self.invoke("design.brand.extract-kit@1", {"brand_name": name}, path)
             self.assertIn(note, reply["error"]["message"])
+
+    def test_brand_names_and_headlines_can_have_accents(self):
+        logo = self._make_brand_logo()
+        self.assertIn("result", self.invoke("design.brand.extract-kit", {"brand_name": "Nestl\u00e9"}, logo))
+        cards = []
+        for headline in ("Cafe", "Caf\u00e9", "Caf\u00f3"):      # as crossed boxes, the last two would look the same
+            reply = self.call({"method": "invoke", "params": {
+                "capability": "design.brand.apply-kit", "settings": {"headline": headline},
+                "inputs": {"source": {"path": logo}, "kit": {"path": logo}}, "output_dir": self.dir}})[0]
+            self.assertIn("result", reply, reply)
+            cards.append(_open_copy(reply["result"]["outputs"]["image"]["path"]).tobytes())
+        self.assertEqual(len(set(cards)), 3)
 
     def test_brand_reports_when_text_cannot_fit_in_the_layout(self):
         logo = self._make_brand_logo()
@@ -2881,6 +2953,191 @@ class Adapter(unittest.TestCase):
         out = self._lens({"distortion": 0.5}, self._lens_grid("strong.png", k1=0.5))
         self.assertEqual(out.getchannel("G").getextrema()[0] < 100, True)
 
+
+    def _highlight_on_dark(self, size=(96, 96), bg=(10, 12, 16), fg=(255, 250, 240)):
+        im = Image.new("RGB", size, bg)
+        w, h = size
+        cx, cy = w // 2, h // 2
+        for y in range(cy - 8, cy + 8):
+            for x in range(cx - 8, cx + 8):
+                im.putpixel((x, y), fg)
+        return im
+
+    def test_bloom_brightens_halo_around_highlights_smoothly(self):
+        path = os.path.join(self.dir, "night_light.png")
+        src = self._highlight_on_dark()
+        src.save(path)
+        reply = self.invoke("image.filter.bloom", {"threshold": 0.75, "radius": 18, "intensity": 0.9}, path)
+        self.assertIn("result", reply)
+        out = _open_copy(reply["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out.size, src.size)
+        self.assertEqual(out.mode, "RGB")
+        # Pixels near the bright square should brighten significantly compared to background
+        near_halo = sum(out.getpixel((48, 36))) / 3
+        far_corner = sum(out.getpixel((2, 2))) / 3
+        bg_level = sum((10, 12, 16)) / 3
+        self.assertGreater(near_halo, bg_level + 15)
+        self.assertGreater(near_halo, far_corner + 10)
+        # Center highlight stays bright
+        self.assertGreater(sum(out.getpixel((48, 48))) / 3, 240)
+
+    def test_bloom_zero_intensity_leaves_image_unchanged(self):
+        path = os.path.join(self.dir, "night_zero.png")
+        src = self._highlight_on_dark()
+        src.save(path)
+        out = _open_copy(self.invoke("image.filter.bloom", {"intensity": 0}, path)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(list(out.getdata()), list(src.getdata()))
+
+    def test_bloom_threshold_sensitivity(self):
+        # Image with a mid-bright patch (150) on left and a very bright patch (250) on right
+        im = Image.new("RGB", (120, 60), (8, 8, 8))
+        for y in range(22, 38):
+            for x in range(18, 34):
+                im.putpixel((x, y), (150, 150, 150))
+            for x in range(86, 102):
+                im.putpixel((x, y), (250, 250, 250))
+        path = os.path.join(self.dir, "two_lights.png")
+        im.save(path)
+
+        high = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.85, "soft_knee": 0.1, "radius": 14, "intensity": 1.0},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        low = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.4, "soft_knee": 0.1, "radius": 14, "intensity": 1.0},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+
+        # High threshold: bright right spot glows much more than mid-bright left spot
+        high_left = high.getpixel((26, 16))[0]
+        high_right = high.getpixel((94, 16))[0]
+        self.assertGreater(high_right, high_left + 15)
+        # Low threshold: mid-bright left spot now glows visibly more than under high threshold
+        low_left = low.getpixel((26, 16))[0]
+        self.assertGreater(low_left, high_left + 8)
+
+    def test_bloom_halation_adds_warm_red_orange_shift(self):
+        path = os.path.join(self.dir, "hal_src.png")
+        self._highlight_on_dark(fg=(255, 255, 255)).save(path)
+        neutral = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.75, "radius": 18, "intensity": 0.7, "halation": 0.0},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        warm = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.75, "radius": 18, "intensity": 0.7, "halation": 0.8},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        nr, ng, nb = neutral.getpixel((48, 34))
+        wr, wg, wb = warm.getpixel((48, 34))
+        self.assertGreater(wr - wb, (nr - nb) + 15)
+        self.assertGreater(wr, wg)
+        self.assertGreater(wg, wb)
+
+    def test_bloom_custom_tint_and_invalid_tint(self):
+        path = os.path.join(self.dir, "tint_src.png")
+        self._highlight_on_dark(fg=(255, 255, 255)).save(path)
+        tinted = _open_copy(self.invoke(
+            "image.filter.bloom",
+            {"threshold": 0.75, "radius": 18, "intensity": 1.2, "tint": "#20a0ff"},
+            path,
+        )["result"]["outputs"]["image"]["path"])
+        r, g, b = tinted.getpixel((48, 35))
+        self.assertGreater(b, r + 15)
+
+        bad = self.invoke("image.filter.bloom", {"tint": "not-a-color"}, path)
+        self.assertIn("error", bad)
+        self.assertIn("tint", bad["error"]["message"])
+
+        bad_trans = self.invoke("image.filter.bloom", {"tint": "transparent"}, path)
+        self.assertIn("error", bad_trans)
+        self.assertIn("tint", bad_trans["error"]["message"])
+
+    def test_bloom_preserves_alpha_and_blocks_hidden_transparent_bleed(self):
+        im = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
+        # Dark opaque band on left; transparent pure white on right must not bleed glow into opaque dark pixels
+        for y in range(64):
+            for x in range(32):
+                im.putpixel((x, y), (12, 14, 18, 255))
+        path = os.path.join(self.dir, "hidden_white.png")
+        im.save(path)
+        out = _open_copy(self.invoke("image.filter.bloom", {"threshold": 0.5, "radius": 14, "intensity": 1.5}, path)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out.mode, "RGBA")
+        # Alpha preserved exactly
+        self.assertEqual(out.getpixel((10, 32))[3], 255)
+        self.assertEqual(out.getpixel((50, 32))[3], 0)
+        # Opaque dark pixel adjacent to transparent white stayed dark (no hidden bleed)
+        self.assertLess(out.getpixel((30, 32))[0], 20)
+
+    def test_bloom_handles_grayscale_palette_cmyk_exif_icc_and_determinism(self):
+        # Grayscale L stays L when neutral, promotes to RGB with halation
+        gray = os.path.join(self.dir, "bloom_gray.png")
+        self._highlight_on_dark().convert("L").save(gray)
+        out_gray = _open_copy(self.invoke("image.filter.bloom", {}, gray)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out_gray.mode, "L")
+        out_gray_hal = _open_copy(self.invoke("image.filter.bloom", {"halation": 0.6}, gray)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out_gray_hal.mode, "RGB")
+
+        # Palette P
+        pal = os.path.join(self.dir, "bloom_pal.png")
+        self._highlight_on_dark().convert("P").save(pal)
+        self.assertIn("result", self.invoke("image.filter.bloom", {}, pal))
+
+        # CMYK JPEG
+        cmyk = os.path.join(self.dir, "bloom_cmyk.jpg")
+        self._highlight_on_dark().convert("CMYK").save(cmyk, "JPEG")
+        self.assertIn("result", self.invoke("image.filter.bloom", {}, cmyk))
+
+        # EXIF orientation (90-degree rotated landscape becomes portrait)
+        exif_im = self._highlight_on_dark(size=(60, 40))
+        exif = exif_im.getexif()
+        exif[0x0112] = 6  # Rotate 90 CW
+        exif_path = os.path.join(self.dir, "bloom_exif.jpg")
+        exif_im.save(exif_path, "JPEG", exif=exif)
+        out_exif = _open_copy(self.invoke("image.filter.bloom", {}, exif_path)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out_exif.size, (40, 60))
+
+        # ICC profile preservation & determinism
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        prof_path = os.path.join(self.dir, "bloom_srgb.png")
+        self._highlight_on_dark().save(prof_path, icc_profile=srgb)
+        p1 = self.invoke("image.filter.bloom", {"halation": 0.4}, prof_path)["result"]["outputs"]["image"]["path"]
+        out_prof = _open_copy(p1)
+        self.assertIn("icc_profile", out_prof.info)
+        p2 = self.invoke("image.filter.bloom", {"halation": 0.4}, prof_path)["result"]["outputs"]["image"]["path"]
+        with open(p1, "rb") as f1, open(p2, "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+    def test_bloom_refuses_animations_and_invalid_settings(self):
+        anim = os.path.join(self.dir, "bloom_anim.gif")
+        Image.new("RGB", (20, 20), "red").save(anim, save_all=True, append_images=[Image.new("RGB", (20, 20), "blue")])
+        self.assertIn("single-frame", self.invoke("image.filter.bloom", {}, anim)["error"]["message"])
+        for bad, fragment in (
+            ({"threshold": -0.1}, "threshold"),
+            ({"threshold": 1.2}, "threshold"),
+            ({"soft_knee": -0.1}, "soft_knee"),
+            ({"soft_knee": 1.5}, "soft_knee"),
+            ({"radius": -1}, "radius"),
+            ({"radius": 250}, "radius"),
+            ({"intensity": -0.5}, "intensity"),
+            ({"intensity": 4.0}, "intensity"),
+            ({"halation": -0.1}, "halation"),
+            ({"halation": 1.5}, "halation"),
+        ):
+            with self.subTest(bad=bad):
+                reply = self.invoke("image.filter.bloom", bad)
+                self.assertIn("error", reply)
+                self.assertIn(fragment, reply["error"]["message"])
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_dither import DitherTests  # noqa: E402, F401
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_duotone import DuotoneTests  # noqa: E402,F401
 
 if __name__ == "__main__":
     unittest.main()

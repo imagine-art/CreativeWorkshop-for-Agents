@@ -1,0 +1,51 @@
+machine: natural-earth
+kind: provider
+implements: provider-protocol@1
+summary: Colours maps by a table, with the public domain shapes of Natural Earth. The maps and two fonts (9 MB) are downloaded once on first use, checksum-verified.
+
+upstream:
+  repo: https://github.com/nvkelso/natural-earth-vector
+  version: "5.1.2"
+  license: CC0-1.0
+  forms: [library]
+  also:
+    - repo: https://github.com/harfbuzz/uharfbuzz
+      version: "0.57.0"
+      license: Apache-2.0
+    - repo: https://github.com/notofonts/latin-greek-cyrillic
+      version: Noto Sans, label font
+      license: OFL-1.1
+    - repo: https://github.com/rastikerdar/vazirmatn
+      version: Vazirmatn, label font
+      license: OFL-1.1
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  files:
+    - path: map/ne_50m_admin_0_countries.geojson
+      url: https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_0_countries.geojson
+      sha256: 3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb
+    - path: map/ne_50m_admin_1_states_provinces.geojson
+      url: https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_1_states_provinces.geojson
+      sha256: 69a0e06e640b2d505858ae1cb63034e4677f3000b35a98e16312932b98c426b9
+    # SIL Open Font License 1.1 in each upstream font directory
+    - path: font/NotoSans.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf
+      sha256: bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d
+    - path: font/Vazirmatn.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf
+      sha256: 696249a2c74b39ffdef55de4df2809c5b639d3ff80d618d8160a095d2fd49dca
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - design.chart.map@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

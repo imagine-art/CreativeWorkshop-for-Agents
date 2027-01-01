@@ -1,0 +1,17 @@
+capability: vector.path.offset
+version: 1.0.0
+summary: Draw a border around a logo or drawing for stickers and cut lines, or grow and shrink every shape by a distance.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  vector: { type: Vector, primary: true, description: "the page grows when the border needs more room" }
+settings:
+  distance: { type: number, minimum: -10000, maximum: 10000, default: 2, description: "how far to grow, in the units of the drawing; a negative number shrinks" }
+  apply: { type: string, enum: [around-all, each-shape], default: around-all, description: "around-all makes one border around the whole drawing; each-shape makes every shape larger or smaller in its own colour" }
+  corners: { type: string, enum: [round, miter, bevel], default: round, description: "miter keeps sharp corners sharp" }
+  fill_holes: { type: boolean, default: true, description: "for around-all: also cover the holes, such as the inside of an O, as a sticker needs" }
+  show: { type: string, enum: [fill, line], default: fill, description: "for around-all: a filled border, or only a line for a cutter" }
+  color: { type: string, default: "#ffffff", description: "for around-all: colour of the border or the line" }
+  line_width: { type: number, minimum: 0.001, maximum: 1000, default: 0.5, description: "width of the line when show is line" }
+  keep_drawing: { type: boolean, default: true, description: "for around-all: keep the drawing on top of its border" }
+deterministic: true

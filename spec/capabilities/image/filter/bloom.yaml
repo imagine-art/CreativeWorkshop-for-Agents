@@ -1,0 +1,15 @@
+capability: image.filter.bloom
+version: 1.0.0
+summary: Add a soft photographic glow (bloom) and optional warm film halation around bright highlights.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  threshold: { type: number, minimum: 0, maximum: 1, default: 0.75, description: "brightness level where highlights begin to glow (0 glows everything, 1 only pure white)" }
+  soft_knee: { type: number, minimum: 0, maximum: 1, default: 0.25, description: "smoothness of the transition around the threshold to avoid harsh rings" }
+  radius:    { type: number, minimum: 0, maximum: 200, default: 18, description: "spread of the glow in pixels" }
+  intensity: { type: number, minimum: 0, maximum: 3, default: 0.8, description: "overall brightness of the bloom glow (0 leaves the image unchanged)" }
+  halation:  { type: number, minimum: 0, maximum: 1, default: 0, description: "warm red-orange film halation fringe around the brightest highlights (0 none, 1 strong film-style glow)" }
+  tint:      { type: string, default: "", description: "optional hex colour to tint the bloom glow (leave empty for natural highlight colours)" }
+deterministic: true

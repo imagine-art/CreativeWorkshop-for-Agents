@@ -1,0 +1,13 @@
+capability: color.palette.convert-format
+version: 1.0.0
+title: Convert a palette for another design app
+summary: Convert a colour palette between Adobe Swatch Exchange (ASE), Photoshop swatches (ACO), GIMP, Krita and Inkscape palettes (GPL), CSS variables and JSON, with names and groups.
+inputs:
+  palette: { type: Palette, primary: true, description: "an ASE, ACO, GPL or CSS file, or a palette made by another utility" }
+outputs:
+  palette: { type: Palette, primary: true, description: "the same colours in the same order" }
+  report:  { type: Data, description: "JSON with the number of colours and everything the new file could not hold" }
+settings:
+  format: { type: string, enum: [ase, aco, gpl, css, palette], default: ase, description: "ase for Illustrator, InDesign and Affinity; aco for Photoshop; gpl for GIMP, Krita and Inkscape; css for websites; palette for JSON" }
+  prefix: { type: string, default: color, description: "start of the CSS variable names, as in --color-red; empty for none" }
+deterministic: true

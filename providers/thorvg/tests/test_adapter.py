@@ -113,7 +113,8 @@ class FramesTests(unittest.TestCase):
         replies = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual([reply["id"] for reply in replies], [1, None, None, 2, 3, 4])
         self.assertEqual([reply["error"]["code"] for reply in replies[1:5]], [-32700, -32600, -32600, -32601])
-        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1", "animation.lottie.convert@1"])
+        self.assertEqual(replies[-1]["result"]["bindings"], ["animation.render.frames@1", "animation.lottie.convert@1",
+                                                           "animation.lottie.edit@1"])
         self.assertRegex(replies[-1]["result"]["upstream_version"], r"^\d+\.\d+")
 
     def test_an_icon_that_is_not_in_the_file_is_reported(self):
@@ -459,6 +460,10 @@ class ConvertTests(unittest.TestCase):
         self.assertEqual(self.refused(_lottie(_square(MOVING), op=31))["code"], "sticker.too-long")
         noise = base64.b64encode(os.urandom(70_000)).decode()
         self.assertEqual(self.refused(_lottie(_square(MOVING), nm=noise))["code"], "sticker.too-large")
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_lottie_edit import LottieEditTests  # noqa: E402,F401
 
 
 if __name__ == "__main__":

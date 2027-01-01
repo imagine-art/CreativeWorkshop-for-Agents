@@ -28,3 +28,5 @@ On Windows, use `bin\cw.cmd` instead of `bin/cw`.
 The relief is a guess: bright parts count as high. That works for bricks, bark,
 stone, plaster and cloth in even light. A printed pattern, a stain or a hard
 shadow becomes relief too. For a scan of real depth, use a depth map.
+
+No photo at hand? [Draw a texture](make-a-texture.md) from a few colours.

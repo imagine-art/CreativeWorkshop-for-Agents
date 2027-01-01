@@ -9,6 +9,10 @@ upstream:
   version: "13.0.0"
   license: MIT-CMU
   forms: [library]
+  also:
+    - repo: https://github.com/notofonts/latin-greek-cyrillic
+      version: Noto Sans 2.015, font for text on pictures
+      license: OFL-1.1
 integration: library
 
 runtime:
@@ -16,6 +20,10 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none               # the runtime blocks network access while it runs
+  files:       # for letters that Pillow's own font lacks; SIL Open Font License 1.1
+    - path: NotoSans.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf
+      sha256: bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d
 entry: src/adapter.py
 fusable: false
 
@@ -27,6 +35,7 @@ bindings:
   - image.geometry.crop@1
   - image.geometry.flip@1
   - image.geometry.trim@1
+  - image.convert.jigsaw@1
   - image.geometry.auto-orient@1
   - image.geometry.pad@1
   - image.geometry.slice@1
@@ -48,7 +57,9 @@ bindings:
   - image.adjust.levels@1
   - image.adjust.threshold@1
   - image.adjust.tint@1
+  - image.adjust.duotone@1
   - image.adjust.white-balance@1
+  - image.filter.bloom@1
   - image.filter.blur@1
   - image.restore.lens-correction@1
   - image.filter.sharpen@1
@@ -56,6 +67,7 @@ bindings:
   - image.filter.glitch@1
   - image.filter.tilt-shift@1
   - image.filter.vignette@1
+  - image.filter.dither@1
   - image.color.convert-profile@1
   - image.composite.border@1
   - image.composite.blend@1
@@ -74,7 +86,7 @@ bindings:
   - design.brand.apply-kit@1
   - material.texture.channel-pack@1
 
-version: 0.4.5
+version: 0.5.2
 status: experimental
 license: Apache-2.0           # this adapter; Pillow itself is MIT-CMU
 maintainers: []
