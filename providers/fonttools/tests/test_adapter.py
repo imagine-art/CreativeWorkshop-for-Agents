@@ -1973,6 +1973,10 @@ class SimplifyTests(unittest.TestCase):
             here = points[-1] if points else here
         return found
 
+    def test_the_simplifyd_drawing_keeps_its_title_and_description(self):
+        self.run_on('<title>A &amp; B</title><desc>Logo</desc><rect x="20" y="20" width="40" height="40"/>')
+        self.assertEqual([(e.tag.split("}")[1], e.text) for e in self.root[:2]], [("title", "A & B"), ("desc", "Logo")])
+
     def test_a_circle_of_a_thousand_points_becomes_a_few_curves(self):
         ring = [(50 + 40 * math.cos(a * math.tau / 1000), 50 + 40 * math.sin(a * math.tau / 1000)) for a in range(1000)]
         ((shape, look),), props = self.run_on(self.polygon(ring))
@@ -2089,6 +2093,10 @@ class OffsetTests(unittest.TestCase):
             parse_path(element.get("d"), path.getPen(glyphSet=None))
             parts.append((path, element.attrib))
         return parts, out["props"]
+
+    def test_the_offsetd_drawing_keeps_its_title_and_description(self):
+        self.run_on('<title>A &amp; B</title><desc>Logo</desc><rect x="20" y="20" width="40" height="40"/>')
+        self.assertEqual([(e.tag.split("}")[1], e.text) for e in self.root[:2]], [("title", "A & B"), ("desc", "Logo")])
 
     def test_a_border_has_the_exact_width(self):
         circle, square = '<circle cx="50" cy="50" r="30"/>', '<rect x="30" y="30" width="40" height="40"/>'

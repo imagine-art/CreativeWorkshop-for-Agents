@@ -60,6 +60,23 @@ def _usvg():
     return path
 
 
+def description(data):
+    """The title and description of a drawing, which usvg leaves out and screen readers read out."""
+    try:
+        root = ET.fromstring(utf8(data))
+    except (ET.ParseError, LookupError, ValueError):
+        return []       # packed or in another encoding: the shapes matter more
+    notes = []
+    for child in root:
+        for name in ("title", "desc"):
+            text = "".join(child.itertext()).strip()
+            if child.tag in (name, SVG + name) and text:
+                note = ET.Element(SVG + name)
+                note.text = text
+                notes.append(note)
+    return notes
+
+
 def utf8(data):
     """The SVG in UTF-8, because usvg reads nothing else. PowerShell saves UTF-16."""
     try:

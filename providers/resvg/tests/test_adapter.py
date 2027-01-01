@@ -51,6 +51,20 @@ class ResvgTests(unittest.TestCase):
         }})[0]["result"]["outputs"]["image"]
         self.assertEqual((res["props"]["width"], res["props"]["height"]), (96, 96))
 
+    def test_outlined_drawings_keep_their_title_and_description(self):
+        source = os.path.join(self.tmp, "named.svg")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><title>A &amp; B</title>'
+                    '<desc>Logo</desc><rect width="5" height="5"/></svg>')
+        for capability in ("vector.svg.normalize@1", "vector.text.to-path@1"):
+            reply = self.call({"method": "invoke", "params": {
+                "capability": capability, "settings": {}, "inputs": {"vector": {"path": source}},
+                "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            with open(reply["result"]["outputs"]["vector"]["path"], encoding="utf-8") as f:
+                made = f.read()
+            self.assertIn("<title>A &amp; B</title>", made, capability)
+            self.assertIn("<desc>Logo</desc>", made, capability)
+
     def test_svg_in_other_encodings(self):
         drawing = ('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><title>Caf\u00e9</title>'
                    '<style>:root{--c:#0000ff}</style><rect id="caf\u00e9" width="20" height="10" fill="var(--c)"/></svg>')

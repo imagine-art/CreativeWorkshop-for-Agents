@@ -222,7 +222,8 @@ def _text(value, digits=3):
 
 def write(source, s, out_dir):
     with open(source, "rb") as f, tempfile.TemporaryDirectory() as folder:
-        root = icon_font._simplify(f.read(), folder)
+        data = f.read()
+        root = icon_font._simplify(data, folder)
     width, height = float(root.get("width")), float(root.get("height"))
     limit = float(s.get("tolerance", 0.2)) / 100 * math.hypot(width, height)
     sharp, before, after = float(s.get("corner", 40)), 0, 0
@@ -263,6 +264,7 @@ def write(source, s, out_dir):
     if not before:
         raise ValueError("the drawing has no outlines to simplify")
     root.set("viewBox", f"0 0 {root.get('width')} {root.get('height')}")
+    root[0:0] = icon_font.description(data)
     ET.register_namespace("", icon_font.SVG[1:-1])
     ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
     out = os.path.join(out_dir, "simplified.svg")
