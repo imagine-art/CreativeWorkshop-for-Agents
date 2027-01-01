@@ -1,0 +1,13 @@
+capability: image.restore.dust-scratches
+version: 1.0.0
+summary: Clean up dust and scratches on old film and photo scans - remove specks, small hairs and thin scratches in calm areas of a scanned print, slide or negative, changing only the defects.
+inputs:
+  image: { type: Image, primary: true, description: "one still picture, such as a scan of a print, slide or negative" }
+outputs:
+  image: { type: Image, primary: true, description: "8-bit PNG the size of the input, with the defects filled from around them" }
+  mask: { type: Image, description: "white where the picture was changed, black elsewhere" }
+settings:
+  defects: { type: string, enum: [both, light, dark], default: both, description: "light for white dust on prints and slides, dark for dirt and hairs that show dark, both for all" }
+  size: { type: integer, minimum: 1, maximum: 25, default: 7, description: "width in pixels of the thickest speck or scratch to remove; raise it for high-resolution scans" }
+  sensitivity: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how faint a defect may be to count; high values can also take small real details such as stars or glints" }
+deterministic: true

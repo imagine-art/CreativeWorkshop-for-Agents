@@ -100,6 +100,8 @@ FIRST = {
     "brighten faces": "image.adjust.brighten-faces",
     "fix a blurry photo": "image.restore.deblur",
     "unblur a photo": "image.restore.deblur",
+    "remove dust and scratches from a scanned photo": "image.restore.dust-scratches",
+    "clean up scratches on old film scan": "image.restore.dust-scratches",
     "open a cut list in Premiere": "video.timeline.export-edit",
     "fix lens distortion": "image.restore.lens-correction",
     "fix barrel distortion": "image.restore.lens-correction",
