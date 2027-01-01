@@ -20,5 +20,6 @@ selected_for:
 - vector.render.raster
 - vector.svg.normalize
 - vector.text.to-path
+- vector.convert.to-lottie
 notes: 'vector-design-font: Fast, accurate, dependency-free SVG renderer; usvg flattens SVG and outlines
   text.'

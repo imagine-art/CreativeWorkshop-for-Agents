@@ -1,7 +1,7 @@
 machine: resvg
 kind: provider
 implements: provider-protocol@1
-summary: Fast Rust SVG renderer and normalizer (resvg + usvg) for rasterization, path flattening, and text outlining.
+summary: Fast Rust SVG renderer and normalizer (resvg + usvg) for rasterization, path flattening, text outlining, and conversion to Lottie.
 
 upstream:
   repo: https://github.com/linebender/resvg
@@ -49,8 +49,9 @@ bindings:
   - vector.render.raster@1
   - vector.svg.normalize@1
   - vector.text.to-path@1
+  - vector.convert.to-lottie@1
 
-version: 0.2.3
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []

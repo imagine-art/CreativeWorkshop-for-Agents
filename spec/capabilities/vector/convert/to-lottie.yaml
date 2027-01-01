@@ -1,0 +1,11 @@
+capability: vector.convert.to-lottie
+version: 1.0.0
+summary: Turn an SVG drawing into a Lottie file with editable shapes, ready to animate in a motion editor or show in an app.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  animation: { type: Animation, primary: true }
+settings:
+  seconds: { type: number, minimum: 0.1, maximum: 600, default: 3, description: "how long the drawing is shown; it stands still" }
+  fps:     { type: integer, minimum: 1, maximum: 120, default: 30, description: "frames for each second, for the motion you add later" }
+deterministic: true

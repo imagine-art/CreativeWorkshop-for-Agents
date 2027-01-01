@@ -1,4 +1,4 @@
-"""resvg provider: speaks provider-protocol@1 for SVG rasterization, path normalization, and text outlining."""
+"""resvg provider: speaks provider-protocol@1 for SVG rasterization, path normalization, text outlining, and Lottie animations."""
 import base64
 import codecs
 import contextlib
@@ -20,6 +20,9 @@ from urllib.parse import unquote, urlsplit
 
 import resvg_py
 from PIL import ExifTags, Image, ImageCms, ImageOps
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import svg_lottie  # noqa: E402
 
 PROVIDER = "resvg"
 MAX_PIXELS = 32768 * 32768  # 4 GiB of RGBA
@@ -488,10 +491,43 @@ def text_to_path(inp, s, out_dir):
     return {"vector": {"path": out, "format": "svg", "props": props}}
 
 
+MOVES = re.compile(rb"<(?:\w+:)?(?:animate|animateTransform|animateMotion|set)\b|@(?:-webkit-)?keyframes\b")
+INNER_CIRCLE = re.compile(rb"<(?:\w+:)?radialGradient\b[^>]*\sfr\s*=")      # usvg drops it
+
+
+def to_lottie(inp, s, out_dir):
+    out = os.path.join(out_dir, "animation.json")
+    with _readable(inp, out_dir) as drawing:
+        simple = os.path.join(out_dir, "simple.svg")
+        try:
+            warnings = _outline_text(drawing, simple, _resources(inp), "sans-serif")
+            with open(simple, encoding="utf-8") as f:
+                lottie, lost = svg_lottie.write(f.read(), s["seconds"], s["fps"])
+        finally:
+            if os.path.exists(simple):
+                os.remove(simple)
+        with open(drawing, "rb") as f:
+            source = f.read()
+        if MOVES.search(source):
+            lost.append("the motion: the animation shows the drawing standing still")
+        if INNER_CIRCLE.search(source):
+            lost.append("the inner circle of a round gradient")
+    if not lottie["layers"]:
+        raise ValueError("there is nothing in this SVG that can be drawn")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(lottie, f, ensure_ascii=False, separators=(",", ":"))
+    props = {"width": lottie["w"], "height": lottie["h"], "fps": lottie["fr"], "duration_sec": round(lottie["op"] / lottie["fr"], 3)}
+    warnings += [f"Left out: {part}" for part in lost]
+    if warnings:
+        props["warnings"] = warnings
+    return {"animation": {"path": out, "format": "json", "props": props}}
+
+
 HANDLERS = {
     "vector.render.raster": render_raster,
     "vector.svg.normalize": svg_normalize,
     "vector.text.to-path": text_to_path,
+    "vector.convert.to-lottie": to_lottie,
 }
 
 

@@ -364,5 +364,116 @@ class ResvgTests(unittest.TestCase):
         ])
 
 
+class LottieTests(unittest.TestCase):
+    """The numbers here are what a Lottie player reads. How it looks was compared with resvg's own drawing."""
+
+    setUp, tearDown, call = ResvgTests.setUp, ResvgTests.tearDown, ResvgTests.call
+
+    def convert(self, body, size=(100, 50), **settings):
+        path = os.path.join(self.tmp, "in.svg")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}">{body}</svg>')
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "vector.convert.to-lottie@1", "settings": {"seconds": 3, "fps": 30, **settings},
+            "inputs": {"vector": {"path": path, "format": "svg"}}, "output_dir": self.tmp}})[0]
+        if "error" in reply:
+            return None, reply["error"]["message"]
+        output = reply["result"]["outputs"]["animation"]
+        with open(output["path"], encoding="utf-8") as f:
+            return json.load(f), output["props"]
+
+    def shapes(self, body, **more):
+        lottie, _ = self.convert(body, **more)
+        (layer,) = lottie["layers"]
+        return [{item["ty"]: item for item in group["it"]} for group in layer["shapes"]]
+
+    def test_size_and_time(self):
+        lottie, props = self.convert('<rect width="10" height="10"/>', seconds=2, fps=60)
+        self.assertEqual([lottie[key] for key in ("w", "h", "fr", "ip", "op")], [100, 50, 60, 0, 120])
+        self.assertEqual(props, {"width": 100, "height": 50, "fps": 60, "duration_sec": 2.0})
+        self.assertEqual(sorted(name for name in os.listdir(self.tmp)), ["animation.json", "in.svg"])
+
+    def test_the_top_shape_comes_first_and_outlines_lie_on_fills(self):
+        top, outline, fill = self.shapes('<path id="low" fill="#f00" stroke="#0f0" stroke-width="3" d="M0 0H10V10Z"/><rect width="5" height="5" fill="#00f"/>')
+        self.assertEqual(top["fl"]["c"]["k"], [0, 0, 1])
+        self.assertEqual((outline["st"]["c"]["k"], outline["st"]["w"]["k"]), ([0, 1, 0], 3))
+        self.assertEqual(fill["fl"]["c"]["k"], [1, 0, 0])
+
+    def test_transforms_go_into_the_points_and_the_line_width(self):
+        (shape,) = self.shapes('<g transform="translate(10 5) scale(2)"><path fill="none" stroke="#000" stroke-width="2" d="M0 0L10 0L10 10Z"/></g>')
+        self.assertEqual(shape["sh"]["ks"]["k"]["v"], [[10, 5], [30, 5], [30, 25]])
+        self.assertTrue(shape["sh"]["ks"]["k"]["c"])
+        self.assertEqual(shape["st"]["w"]["k"], 4)
+
+    def test_an_uneven_transform_also_stretches_the_line(self):
+        (shape,) = self.shapes('<path transform="scale(3 1)" fill="none" stroke="#000" d="M0 0L10 0"/>')
+        self.assertEqual((shape["st"]["w"]["k"], shape["tr"]["s"]["k"]), (1, [300, 100]))
+
+    def test_a_quadratic_curve_keeps_its_form(self):
+        (shape,) = self.shapes('<path d="M0 0Q15 30 30 0"/>')
+        curve = shape["sh"]["ks"]["k"]
+        self.assertEqual((curve["o"][0], curve["i"][1]), ([10, 20], [-10, 20]))
+
+    def test_gradients(self):
+        stops = '<stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f" stop-opacity=".5"/>'
+        (line,) = self.shapes(f'<linearGradient id="a">{stops}</linearGradient><rect x="10" width="40" height="40" fill="url(#a)"/>')
+        ramp = line["gf"]
+        self.assertEqual((ramp["t"], ramp["s"]["k"], ramp["e"]["k"]), (1, [10, 0], [50, 0]))
+        self.assertEqual((ramp["g"]["p"], ramp["g"]["k"]["k"]), (2, [0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 0.5]))
+        # An oval gradient is a round one, stretched with its shape.
+        (oval,) = self.shapes(f'<radialGradient id="a">{stops}</radialGradient><rect width="80" height="40" fill="url(#a)"/>')
+        across, down = oval["tr"]["s"]["k"]
+        self.assertAlmostEqual(across / down, 2, places=3)
+        self.assertEqual(oval["gf"]["t"], 2)
+
+    def test_opacity_counts_for_a_whole_group_and_not_for_what_follows(self):
+        lottie, _ = self.convert('<g opacity=".5"><rect width="20" height="20"/><rect x="10" width="20" height="20"/></g><rect width="5" height="5"/>')
+        after, group = lottie["layers"]
+        self.assertEqual((after["ks"]["o"]["k"], len(after["shapes"])), (100, 1))
+        self.assertEqual((group["ks"]["o"]["k"], len(group["shapes"])), (50, 2))
+
+    def test_clips_and_masks(self):
+        square = '<rect width="40" height="40" fill="#f00" {}/>'
+        lottie, _ = self.convert('<clipPath id="c"><circle cx="20" cy="20" r="10"/></clipPath>' + square.format('clip-path="url(#c)"'))
+        window, content = lottie["layers"]
+        self.assertEqual((window["td"], content["tt"]), (1, 1))
+        lottie, _ = self.convert('<mask id="m"><circle cx="20" cy="20" r="10" fill="#fff"/></mask>' + square.format('mask="url(#m)"'))
+        self.assertEqual(lottie["layers"][1]["tt"], 3)
+        # A clip to the canvas, as design tools write it, changes nothing.
+        lottie, _ = self.convert('<clipPath id="c"><rect width="100" height="50"/></clipPath>' + square.format('clip-path="url(#c)"'))
+        self.assertEqual((len(lottie["layers"]), lottie["assets"]), (1, []))
+
+    def test_a_clip_one_pixel_inside_the_canvas_counts(self):
+        drawing = '<clipPath id="c"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath><rect width="30" height="30" fill="#f00" clip-path="url(#c)"/>'
+        for size, clip, layers in (((24, 24), (0, 0, 24, 24), 1), ((24, 24), (0, 0, 23, 24), 2), ((24, 24), (0, 0, 24, 23), 2),
+                                   ((24, 24), (1, 0, 23, 24), 2), ((24, 24), (0, 1, 24, 23), 2), ((24, 24), (0, 0, 23.5, 24), 2),
+                                   ((24.5, 24.5), (0, 0, 24.5, 24.5), 1)):          # Lottie rounds such a canvas up to 25
+            with self.subTest(size=size, clip=clip):
+                self.assertEqual(len(self.convert(drawing.format(*clip), size=size)[0]["layers"]), layers)
+
+    def test_a_clip_with_the_corners_of_the_canvas_is_not_always_the_canvas(self):
+        drawing = '<clipPath id="c"><path d="{}"/></clipPath><rect width="30" height="30" fill="#f00" clip-path="url(#c)"/>'
+        for path, layers in (("M0 0L24 0L24 24L0 24Z", 1), ("M0 24L24 24L24 0L0 0Z", 1), ("M0 0L24 24L24 0L0 24Z", 2),
+                             ("M0 0L24 24L0 24L24 0Z", 2), ("M0 0L24 0L24 24L24 0Z", 2)):
+            with self.subTest(path):
+                self.assertEqual(len(self.convert(drawing.format(path), size=(24, 24))[0]["layers"]), layers)
+
+    def test_what_is_left_out_is_named(self):
+        for word, body in {
+            "filter": '<filter id="f"><feGaussianBlur stdDeviation="2"/></filter><rect width="9" height="9" filter="url(#f)"/>',
+            "pattern": '<pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="2"/></pattern>'
+                       '<rect width="9" height="9" fill="url(#p)"/><rect width="2" height="2"/>',
+            "plus-lighter": '<rect width="9" height="9" style="mix-blend-mode:plus-lighter"/>',
+            "inner circle": '<radialGradient id="g" fr=".2"><stop/><stop offset="1" stop-color="#fff"/></radialGradient>'
+                            '<rect width="9" height="9" fill="url(#g)"/>',
+            "motion": '<rect width="9" height="9"><animate attributeName="x" to="50" dur="1s"/></rect>',
+        }.items():
+            with self.subTest(word):
+                self.assertIn(word, " ".join(self.convert(body)[1]["warnings"]))
+
+    def test_an_empty_drawing_is_refused(self):
+        self.assertIn("nothing in this SVG", self.convert("<g/>")[1])
+
+
 if __name__ == "__main__":
     unittest.main()
