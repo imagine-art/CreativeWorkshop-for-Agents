@@ -1,0 +1,10 @@
+recipe: image.social.photo-3d
+version: 1.0.0
+summary: "Turn one photo into a moving 3D photo: find how near each part is, then move the camera around it."
+inputs:  { photo: Image }
+outputs:
+  video: { type: Video, from: $video }
+  depth: { type: Image, from: $depth }
+steps:
+  depth: { use: image.analyze.depth,   in: $inputs.photo }
+  video: { use: image.effects.parallax, in: { image: $inputs.photo, depth: $depth } }
