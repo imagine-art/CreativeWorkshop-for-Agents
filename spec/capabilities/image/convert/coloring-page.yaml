@@ -1,0 +1,12 @@
+capability: image.convert.coloring-page
+version: 1.0.0
+summary: Turn a photo or drawing into a coloring page to print, clean black line art of even width on white paper with no shading, for coloring books and kids' activity sheets.
+inputs:
+  image: { type: Image, primary: true, description: "a photo or a drawing; transparent parts become white paper, and a cutout keeps its outline" }
+outputs:
+  image: { type: Image, primary: true, description: "a grayscale PNG with black lines on white; props tell the line width in pixels, the share of ink and any warnings" }
+settings:
+  detail: { type: string, enum: [low, medium, high], default: medium, description: "low keeps only the main shapes, for small children; high also keeps fur, petals and folds, for older children and adults. Busy areas such as grass keep only their strongest edges" }
+  lines:  { type: string, enum: [thin, medium, bold], default: medium, description: "the width of every line, the same everywhere: thin is a 600th of the picture's longer side, medium a 350th, bold a 200th, and never under 2 pixels" }
+  page:   { type: string, enum: ["none", a4, letter], default: "none", description: "none keeps the photo's size and resolution; a4 or letter centres the picture on a 300 dpi page with a 12 mm margin, turned to suit the picture" }
+deterministic: true

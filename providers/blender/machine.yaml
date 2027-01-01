@@ -1,7 +1,7 @@
 machine: blender
 kind: provider
 implements: provider-protocol@1
-summary: Blender without its window, rendering 3D models with the Cycles path tracer on the CPU and laying their surface out flat for painting. A download of about 400 MB.
+summary: Blender without its window, rendering 3D models with the Cycles path tracer on the CPU, laying their surface out flat for painting and rebuilding it with even faces. A download of about 400 MB.
 
 upstream:
   repo: https://github.com/blender/blender
@@ -20,6 +20,7 @@ entry: src/adapter.py
 fusable: false
 
 bindings:
+  - 3d.mesh.remesh@1
   - 3d.render.frames@1
   - 3d.render.still@1
   - 3d.uv.unwrap@1

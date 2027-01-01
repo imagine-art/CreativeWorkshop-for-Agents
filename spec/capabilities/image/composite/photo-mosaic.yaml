@@ -1,0 +1,16 @@
+capability: image.composite.photo-mosaic
+version: 1.0.0
+summary: Build a picture out of hundreds of small photos, such as a portrait made from a family album.
+inputs:
+  image: { type: Image, primary: true, description: "the large picture; places where it is transparent stay empty" }
+  photos: { type: Archive, description: "a ZIP of the photos to build it from; 100 or more give the best result" }
+outputs:
+  image: { type: Image, primary: true }
+settings:
+  photos_across: { type: integer, minimum: 5, maximum: 300, default: 60, description: "photos along the longer side; more shows the large picture better, fewer shows the photos better" }
+  photo_shape: { type: string, enum: [square, landscape, portrait], default: square, description: "each photo is cut to this shape around its middle" }
+  size: { type: integer, minimum: 200, maximum: 20000, default: 6000, description: "about how long the longer side of the finished picture is in pixels, as every photo gets whole pixels; the result can have 300 megapixels" }
+  tint: { type: number, minimum: 0, maximum: 1, default: 0.3, description: "how far the photos take on the colours of the large picture; 0 leaves them as they are" }
+  apart: { type: integer, minimum: 0, maximum: 20, default: 4, description: "leave at least this many places between two uses of the same photo; always kept with (apart + 1) x (apart + 1) different photos or more, so 25 for the default. With fewer, they come closer and photos_too_close in the result counts the places where that happens" }
+  format: { type: string, enum: [jpg, png], default: jpg }
+deterministic: true
