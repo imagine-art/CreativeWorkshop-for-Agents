@@ -5,6 +5,8 @@
 import array
 import cmath
 import filecmp
+import hashlib
+import io
 import json
 import math
 import os
@@ -14,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -6145,6 +6148,39 @@ class CleanUpTests(VideoFixture):
         size = wide * high
         return [data[at:at + size] for at in range(0, len(data), size)]
 
+    def frames_without_rate_conversion(self, path):
+        data = subprocess.run([FFMPEG, "-v", "error", "-i", path, "-map", "0:V:0",
+                               "-pix_fmt", "gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+                              capture_output=True, check=True).stdout
+        size = 160 * 120
+        return [data[index:index + size] for index in range(0, len(data), size)]
+
+    def presentation_times(self, path):
+        result = subprocess.run([FFMPEG, "-nostats", "-i", path, "-map", "0:V:0",
+                                 "-vf", "showinfo=checksum=0", "-fps_mode", "passthrough",
+                                 "-f", "null", "-"], capture_output=True, check=True)
+        return [float(t) for t in re.findall(rb"pts_time:(\S+)", result.stderr)]
+
+    def render_comb_graph(self, path, intervals, smooth_motion):
+        """Render the production selection graph losslessly for frame comparisons."""
+        with tempfile.TemporaryDirectory(dir=self.dir) as stage:
+            commands = os.path.join(stage, "commands.txt")
+            with patch.object(adapter, "_comb_lines_segments", return_value=iter(intervals)):
+                adapter._write_comb_commands(path, commands, smooth_motion)
+            with open(os.path.join(stage, "graph.txt"), "w", encoding="utf-8") as graph:
+                graph.write(adapter._comb_filter_graph([], "", smooth_motion))
+            out = os.path.join(stage, "filtered.mkv")
+            subprocess.run([FFMPEG, "-v", "error", "-i", path, "-/filter_complex", "graph.txt",
+                            "-map", "[v]", "-fps_mode", "passthrough", "-c:v", "ffv1", out],
+                           cwd=stage, capture_output=True, check=True)
+            return self.frames_without_rate_conversion(out), self.presentation_times(out)
+
+    @staticmethod
+    def comb_artifacts(frames):
+        return sum(abs(2 * frame[y * 160 + x] - frame[(y - 1) * 160 + x]
+                       - frame[(y + 1) * 160 + x]) > 150
+                   for frame in frames for y in range(35, 85) for x in range(160))
+
     def test_grain_goes_and_edges_stay(self):
         source = "color=0x606060:s=160x120:d=1:r=10,drawbox=x=80:w=80:h=120:color=0xc0c0c0:t=fill"
         noisy = self.clip("noisy.mp4", "-f", "lavfi", "-i", source + ",noise=alls=16:allf=t+u", "-f", "lavfi", "-i",
@@ -6181,6 +6217,521 @@ class CleanUpTests(VideoFixture):
         self.assertFalse(self.clean(whole)["props"]["comb_lines_removed"])
         with self.assertRaisesRegex(adapter.Stop, "turned off"):
             self.clean(whole, noise=0)
+
+    def _make_progressive_section(self, duration, rate=50):
+        """Create a progressive video section of the given duration."""
+        source = ("color=0x303030:s=160x120:d=" + str(duration) + ":r=" + str(rate) + ",format=yuv420p")
+        return self.clip("progressive.mkv", "-f", "lavfi", "-i", source, "-c:v", "ffv1")
+
+    def _make_interlaced_section(self, duration, rate=50):
+        """Create an interlaced video section of the given duration."""
+        source = ("color=0x303030:s=160x120:d=" + str(duration) + ":r=" + str(rate) + "[b];"
+                  "color=0xe0e0e0:s=30x60:d=" + str(duration) + ":r=" + str(rate) + "[w];"
+                  "[b][w]overlay=x=n*2.5:y=30:eval=frame,format=yuv420p,interlace=lowpass=off")
+        return self.clip("interlaced.mkv", "-f", "lavfi", "-i", source, "-c:v", "ffv1")
+
+    def test_comb_lines_detected_beyond_first_300_frames(self):
+        # Progressive intro: 12 seconds at 50fps = 600 frames (>300)
+        intro = self._make_progressive_section(duration=12, rate=50)
+        # The interlace filter weaves 50 source pictures per second into 25 frames.
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        made = self.clean(mixed, noise=0.4)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_progressive_frames_not_flagged_as_interlaced(self):
+        # Fully progressive video with texture
+        source = ("color=0x303030:s=160x120:d=3:r=50,format=yuv420p,"
+                  "geq=lum='128+50*sin(2*PI*Y/20)':cb=128:cr=128")
+        path = self.clip("progressive.mkv", "-f", "lavfi", "-i", source, "-c:v", "ffv1")
+        made = self.clean(path, noise=0.4)
+        self.assertFalse(made["props"]["comb_lines_removed"])
+
+    def test_comb_lines_detects_brief_sustained_section(self):
+        # Ten interlaced input frames are enough evidence even in a short section.
+        progressive = self._make_progressive_section(duration=3, rate=50)
+        interlaced_brief = self._make_interlaced_section(duration=0.2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", progressive, "-i", interlaced_brief,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        made = self.clean(mixed, noise=0.4)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_selective_filter_preserves_progressive_bytes_and_cleans_tail(self):
+        intro = self.clip("intro.mkv", "-f", "lavfi", "-i",
+                          "testsrc=size=160x120:rate=50:duration=3,format=yuv420p", "-c:v", "ffv1")
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        segments = list(adapter._comb_lines_segments(mixed))
+        self.assertEqual(len(segments), 1)
+        self.assertAlmostEqual(segments[0][0], 3.0, delta=0.15)
+        filtered = self.render_comb_graph(mixed, segments, False)[0]
+        before = self.frames_without_rate_conversion(mixed)
+        after = filtered
+        self.assertEqual(len(before), len(after))
+        self.assertEqual(before[:150], after[:150])
+        stripes_before = self.comb_artifacts(before[155:-3])
+        stripes_after = self.comb_artifacts(after[155:-3])
+        self.assertGreater(stripes_before, 500)
+        self.assertLess(stripes_after, stripes_before * 0.25)
+
+    def test_complete_pipeline_preserves_intro_and_timestamps(self):
+        intro = self.clip("intro.mkv", "-f", "lavfi", "-i",
+                          "testsrc=size=160x120:rate=50:duration=3,format=yuv420p", "-c:v", "ffv1")
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        unchanged = self.clean(mixed, noise=0.4, comb_lines="keep")
+        repaired = self.clean(mixed, noise=0.4)
+        expected_times = self.presentation_times(mixed)
+        actual_times = self.presentation_times(repaired["path"])
+        self.assertEqual(len(expected_times), len(actual_times))
+        self.assertLess(max(abs(a - b) for a, b in zip(expected_times, actual_times)), 0.011)
+        reference = self.frames_without_rate_conversion(unchanged["path"])
+        output = self.frames_without_rate_conversion(repaired["path"])
+        self.assertGreaterEqual(len(reference), 150)
+        total_absolute = total_squared = pixels = 0
+        for before, after in zip(reference[:150], output[:150]):
+            for a, b in zip(before, after):
+                difference = abs(a - b)
+                total_absolute += difference
+                total_squared += difference ** 2
+                pixels += 1
+        mse = total_squared / pixels
+        mae = total_absolute / pixels
+        self.assertLess(mae, 1.5)
+        self.assertGreater(10 * math.log10(255 ** 2 / max(mse, 1e-12)), 40)
+        self.assertLess(self.comb_artifacts(output[155:-3]),
+                        0.3 * self.comb_artifacts(reference[155:-3]))
+
+    def test_smooth_motion_send_field_with_selective(self):
+        intro = self._make_progressive_section(duration=12, rate=50)
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        made = self.clean(mixed, noise=0, smooth_motion=True)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_explicit_remove_unchanged(self):
+        section = self._make_interlaced_section(duration=3, rate=50)
+        removed = self.clean(section, noise=0.4, comb_lines="remove")
+        kept = self.clean(section, noise=0.4, comb_lines="keep")
+        self.assertTrue(removed["props"]["comb_lines_removed"])
+        self.assertFalse(kept["props"]["comb_lines_removed"])
+        self.assertLess(self.comb_artifacts(self.frames_without_rate_conversion(removed["path"])),
+                        self.comb_artifacts(self.frames_without_rate_conversion(kept["path"])) * 0.3)
+
+    def test_explicit_keep_unchanged(self):
+        section = self._make_interlaced_section(duration=3, rate=50)
+        made = self.clean(section, noise=0.4, comb_lines="keep")
+        self.assertFalse(made["props"]["comb_lines_removed"])
+
+    def test_duration_preserved_in_selective_correction(self):
+        intro = self._make_progressive_section(duration=12, rate=50)
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        made = self.clean(mixed, noise=0.4)
+        # Duration should match input (14 seconds)
+        self.assertAlmostEqual(made["props"]["duration"], 14, delta=0.5)
+
+    def test_short_recording_detects_interlacing(self):
+        # A short interlaced clip must be detected without a duration threshold.
+        section = self._make_interlaced_section(duration=2, rate=50)
+        made = self.clean(section, noise=0)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_very_short_recording_detects_interlacing(self):
+        # Short clips are still checked when they contain a sustained run.
+        section = self._make_interlaced_section(duration=0.3, rate=50)
+        made = self.clean(section, noise=0.4)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_comb_lines_removed_with_audio_sync(self):
+        # Video with audio
+        source = ("color=0x303030:s=160x120:d=2:r=50[b];color=0xe0e0e0:s=30x60:d=2:r=50[w];"
+                  "[b][w]overlay=x=n*2.5:y=30:eval=frame,format=yuv420p,interlace=lowpass=off")
+        path = self.clip("interlaced.mkv", "-f", "lavfi", "-i", source,
+                         "-f", "lavfi", "-i", "sine=d=2",
+                         "-c:v", "ffv1", "-c:a", "pcm_s16le", "-shortest")
+        made = self.clean(path, noise=0)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+        self.assertTrue(made["props"]["has_audio"])
+        input_info = adapter._probe(path)
+        output_info = adapter._probe(made["path"])
+        self.assertAlmostEqual(output_info["duration"], input_info["duration"], delta=0.05)
+        self.assertEqual(len(self.presentation_times(path)), len(self.presentation_times(made["path"])))
+
+    def test_flicker_with_selective_comb_lines(self):
+        intro = self._make_progressive_section(duration=3, rate=50)
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        made = self.clean(mixed, noise=0.4, flicker=True)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_blocks_with_selective_comb_lines(self):
+        intro = self._make_progressive_section(duration=3, rate=50)
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        made = self.clean(mixed, noise=0.4, blocks=True)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_progressive_clip_is_not_deinterlaced(self):
+        source = "color=0x303030:s=160x120:d=1:r=10,format=yuv420p"
+        path = self.clip("simple.mkv", "-f", "lavfi", "-i", source, "-c:v", "ffv1")
+        made = self.clean(path, noise=0.4)
+        self.assertFalse(made["props"]["comb_lines_removed"])
+
+    def test_segment_boundaries_use_first_qualifying_frame(self):
+        labels = "ppiiipiiipppiiip"
+        frames = (("tff" if label == "i" else "progressive", index / 10, "T" if label == "i" else "P")
+                  for index, label in enumerate(labels))
+        with patch.object(adapter, "_iter_idet_frames", return_value=frames):
+            self.assertEqual(list(adapter._comb_lines_segments("unused")), [(0.2, 0.9), (1.2, None)])
+
+    def test_segment_finalizes_at_end_of_stream_and_rejects_singletons(self):
+        labels = "ipppiiipppiii"
+        frames = (("bff" if label == "i" else "progressive", index / 10, "B" if label == "i" else "P")
+                  for index, label in enumerate(labels))
+        with patch.object(adapter, "_iter_idet_frames", return_value=frames):
+            self.assertEqual(list(adapter._comb_lines_segments("unused")), [(0.4, 0.7), (1.0, None)])
+
+    def test_original_progressive_flags_reject_false_idet_runs(self):
+        with patch.object(adapter, "_iter_idet_frames",
+                          return_value=iter(("tff", index / 30, "P") for index in range(40))):
+            self.assertEqual(list(adapter._comb_lines_segments("unused")), [])
+        with patch.object(adapter, "_iter_idet_frames",
+                          return_value=iter(("tff", index / 30, "?") for index in range(40))):
+            self.assertEqual(list(adapter._comb_lines_segments("unused")), [(0, None)])
+
+    def test_explicit_remove_handles_incorrect_progressive_field_flags(self):
+        woven = self._make_interlaced_section(duration=2, rate=50)
+        mislabeled = self.clip("mislabeled.mkv", "-i", woven, "-vf", "setfield=prog", "-c:v", "ffv1")
+        automatic = self.clean(mislabeled, noise=0.4)
+        kept = self.clean(mislabeled, noise=0.4, comb_lines="keep")
+        removed = self.clean(mislabeled, noise=0.4, comb_lines="remove")
+        self.assertFalse(automatic["props"]["comb_lines_removed"])
+        self.assertTrue(removed["props"]["comb_lines_removed"])
+        self.assertLess(self.comb_artifacts(self.frames_without_rate_conversion(removed["path"])),
+                        0.3 * self.comb_artifacts(self.frames_without_rate_conversion(kept["path"])))
+
+    def test_metadata_uses_its_own_signed_variable_timestamps(self):
+        lines = ["[Parsed_showinfo_0] n: 0 pts: -3 pts_time:-12.5 i:T ",
+                 "[Parsed_showinfo_0] n: 1 pts: 2 pts_time:0.025 i:P ",
+                 "[Parsed_showinfo_0] n: 2 pts: 9 pts_time:3.7 i:B ",
+                 "frame:0 pts:-3 pts_time:-1.25e+01", "lavfi.idet.single.current_frame=tff",
+                 "frame:1 pts:2 pts_time:2.5e-2", "lavfi.idet.single.current_frame=progressive",
+                 "frame:2 pts:9 pts_time:3.7", "lavfi.idet.single.current_frame=bff"]
+        self.assertEqual(list(adapter._parse_idet_lines(lines)),
+                         [("tff", -12.5, "T"), ("progressive", 0.025, "P"), ("bff", 3.7, "B")])
+        for bad in (["frame:0 pts:0", "lavfi.idet.single.current_frame=tff"],
+                    ["frame:0 pts:0 pts_time:0"],
+                    ["frame:0 pts:0 pts_time:1", "lavfi.idet.single.current_frame=tff",
+                     "frame:1 pts:1 pts_time:0", "lavfi.idet.single.current_frame=bff"]):
+            with self.subTest(lines=bad), self.assertRaises(adapter.Stop):
+                list(adapter._parse_idet_lines(bad))
+        delayed = [f"[Parsed_showinfo_0] n: {index} pts: {index} pts_time:{index} i:P "
+                   for index in range(65)]
+        with self.assertRaisesRegex(adapter.Stop, "delayed picture field metadata"):
+            list(adapter._parse_idet_lines(delayed))
+
+    def test_detector_uses_real_variable_frame_timestamps(self):
+        path = self.clip("variable.mkv", "-f", "lavfi", "-i",
+                         "testsrc=size=160x120:rate=10:duration=1,format=yuv420p",
+                         "-vf", "setpts=PTS+0.1/TB*gte(N\\,5)", "-fps_mode", "passthrough",
+                         "-c:v", "ffv1")
+        expected = self.presentation_times(path)
+        detected = [timestamp for _, timestamp, _ in adapter._iter_idet_frames(path)]
+        self.assertEqual(len(expected), 10)
+        self.assertEqual(detected, expected)
+        self.assertGreater(expected[5] - expected[4], 0.15)
+
+    def test_variable_frame_rate_output_keeps_input_timestamps(self):
+        intro = self._make_progressive_section(duration=3, rate=50)
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        variable = self.clip("variable.mkv", "-i", mixed, "-vf",
+                             "setpts=PTS+0.08/TB*gte(N\\,120)", "-fps_mode", "passthrough", "-c:v", "ffv1")
+        expected = self.presentation_times(variable)
+        self.assertGreater(expected[120] - expected[119], 0.09)
+        made = self.clean(variable, noise=0.4)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+        actual = self.presentation_times(made["path"])
+        self.assertEqual(len(actual), len(expected))
+        self.assertLess(max(abs(a - b) for a, b in zip(actual, expected)), 0.011)
+
+    def test_detection_process_exit_stall_and_interruption_cleanup(self):
+        class Pipe:
+            def __init__(self, data=b"", stalled=False):
+                self.data = io.BytesIO(data)
+                self.stalled = stalled
+                self.released = threading.Event()
+                self.closed = False
+
+            def read(self, size):
+                if self.stalled:
+                    self.released.wait(5)
+                    return b""
+                return self.data.read(size)
+
+            def close(self):
+                self.closed = True
+                self.released.set()
+
+        class Process:
+            def __init__(self, data=b"", code=0, stalled=False):
+                self.stdout = Pipe(data, stalled)
+                self.code = code
+                self.killed = False
+                self.waited = False
+
+            def poll(self):
+                return self.code if self.waited or self.killed else None
+
+            def wait(self, timeout=None):
+                self.waited = True
+                return self.code
+
+            def kill(self):
+                self.killed = True
+                self.stdout.released.set()
+
+        data = (b"[Parsed_showinfo_0] n: 0 pts: 0 pts_time:0 i:T \n"
+                b"frame:0 pts:0 pts_time:0\nlavfi.idet.single.current_frame=tff\n")
+        for code in (0, 7):
+            proc = Process(data, code)
+            with patch.object(adapter.subprocess, "Popen", return_value=proc):
+                if code:
+                    with self.assertRaisesRegex(adapter.Stop, "Interlacing detection failed"):
+                        list(adapter._iter_idet_frames("unused"))
+                else:
+                    self.assertEqual(list(adapter._iter_idet_frames("unused")), [("tff", 0, "T")])
+            self.assertTrue(proc.stdout.closed)
+            self.assertTrue(proc.waited)
+        proc = Process(stalled=True)
+        with patch.object(adapter.subprocess, "Popen", return_value=proc), \
+             patch.object(adapter, "_IDET_IDLE_TIMEOUT", 0.01):
+            with self.assertRaises(adapter.Stop) as caught:
+                list(adapter._iter_idet_frames("unused"))
+        self.assertEqual(caught.exception.code, "video.detect-stalled")
+        self.assertTrue(proc.killed)
+        self.assertTrue(proc.stdout.closed)
+        proc = Process(b"x" * (adapter._IDET_MAX_LINE + 1))
+        with patch.object(adapter.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(adapter.Stop) as caught:
+                list(adapter._iter_idet_frames("unused"))
+        self.assertEqual(caught.exception.code, "video.detect-failed")
+        self.assertTrue(proc.killed)
+        self.assertTrue(proc.stdout.closed)
+        proc = Process(data)
+        with patch.object(adapter.subprocess, "Popen", return_value=proc), \
+             patch.object(adapter, "_parse_idet_lines", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                list(adapter._iter_idet_frames("unused"))
+        self.assertTrue(proc.killed)
+        self.assertTrue(proc.stdout.closed)
+
+    def test_fragmented_segments_stream_to_command_file(self):
+        for count in (29, 30, 31, 100):
+            labels = ("iiippp" * count)
+            frames = (("tff" if label == "i" else "progressive", index / 10, "T" if label == "i" else "P")
+                      for index, label in enumerate(labels))
+            with self.subTest(count=count), patch.object(adapter, "_iter_idet_frames", return_value=frames):
+                path = os.path.join(self.dir, f"commands-{count}.txt")
+                self.assertEqual(adapter._write_comb_commands("unused", path, False), count)
+                with open(path, encoding="utf-8") as commands:
+                    self.assertEqual(len(commands.readlines()), count)
+        path = os.path.join(self.dir, "short-times.txt")
+        with patch.object(adapter, "_comb_lines_segments", return_value=iter([(1e-5, 2e-5)])):
+            self.assertEqual(adapter._write_comb_commands("unused", path, False), 1)
+        with open(path, encoding="utf-8") as commands:
+            self.assertTrue(commands.read().startswith("0.00001-0.00002 "))
+
+    def test_long_alternating_and_progressive_clips_finish(self):
+        progressive = self.clip("one-progressive.mkv", "-f", "lavfi", "-i",
+                                "color=c=gray:s=160x120:r=30:d=1", "-c:v", "ffv1")
+        interlaced = self.clip("one-interlaced.mkv", "-f", "lavfi", "-i",
+                               "testsrc2=s=160x120:r=60:d=1,interlace=lowpass=off", "-c:v", "ffv1")
+        manifest = os.path.join(self.dir, "alternating.txt")
+        with open(manifest, "w", encoding="utf-8") as listing:
+            for _ in range(31):
+                listing.write(f"file '{progressive}'\nfile '{interlaced}'\n")
+        alternating = self.clip("alternating.mkv", "-f", "concat", "-safe", "0", "-i", manifest,
+                                "-c", "copy")
+        self.assertEqual(len(list(adapter._comb_lines_segments(alternating))), 31)
+        repaired = self.clean(alternating, noise=0.4)
+        self.assertTrue(repaired["props"]["comb_lines_removed"])
+        self.assertAlmostEqual(repaired["props"]["duration"], 62, delta=0.1)
+        kept = self.clean(alternating, noise=0.4, comb_lines="keep")
+
+        def first_sixty(path):
+            raw = subprocess.run([FFMPEG, "-v", "error", "-i", path, "-frames:v", "60",
+                                  "-pix_fmt", "gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+                                 capture_output=True, check=True).stdout
+            return [raw[index:index + 19200] for index in range(0, len(raw), 19200)]
+
+        original, selected = first_sixty(kept["path"]), first_sixty(repaired["path"])
+        self.assertEqual(len(original), len(selected))
+        self.assertEqual(len(selected), 60)
+        progressive_mae = sum(abs(a - b) for before, after in zip(original[:30], selected[:30])
+                              for a, b in zip(before, after)) / (30 * 19200)
+        self.assertLess(progressive_mae, 1.5)
+        self.assertLess(self.comb_artifacts(selected[33:59]),
+                        0.4 * self.comb_artifacts(original[33:59]))
+        smooth = self.clean(alternating, noise=0.4, smooth_motion=True)
+        self.assertTrue(smooth["props"]["comb_lines_removed"])
+        self.assertAlmostEqual(smooth["props"]["duration"], 62, delta=0.1)
+        self.assertGreater(len(self.presentation_times(smooth["path"])),
+                           len(self.presentation_times(repaired["path"])))
+
+        pattern = self.clip("long-progressive.mkv", "-f", "lavfi", "-i",
+                            "testsrc2=s=64x64:r=30:d=70", "-c:v", "ffv1")
+        self.assertEqual(list(adapter._comb_lines_segments(pattern)), [])
+        unchanged = self.clean(pattern, noise=0.4)
+        self.assertFalse(unchanged["props"]["comb_lines_removed"])
+        self.assertAlmostEqual(unchanged["props"]["duration"], 70, delta=0.1)
+
+    def test_interlaced_majority_keeps_progressive_intro(self):
+        intro = self.clip("intro.mkv", "-f", "lavfi", "-i",
+                          "testsrc2=s=160x120:r=25:d=6", "-c:v", "ffv1")
+        tail = self.clip("tail.mkv", "-f", "lavfi", "-i",
+                         "testsrc2=s=160x120:r=50:d=16,interlace=lowpass=off", "-c:v", "ffv1")
+        mixed = self.clip("mostly-interlaced.mkv", "-i", intro, "-i", tail,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        repaired = self.clean(mixed, noise=0.4)
+        kept = self.clean(mixed, noise=0.4, comb_lines="keep")
+        fully = self.clean(mixed, noise=0.4, comb_lines="remove")
+        self.assertTrue(repaired["props"]["comb_lines_removed"])
+        before = self.frames_without_rate_conversion(kept["path"])
+        after = self.frames_without_rate_conversion(repaired["path"])
+        self.assertEqual(len(before), len(after))
+        changed = sum(abs(a - b) > 40 for old, new in zip(before[:120], after[:120])
+                      for a, b in zip(old, new))
+        self.assertEqual(changed, 0)
+        selected_artifacts = self.comb_artifacts(after[155:])
+        self.assertLess(selected_artifacts, 0.5 * self.comb_artifacts(before[155:]))
+        self.assertLess(selected_artifacts,
+                        1.1 * self.comb_artifacts(self.frames_without_rate_conversion(fully["path"])[155:]))
+
+    def test_selective_frames_match_lossless_references_at_every_boundary(self):
+        source = self.clip("moving.mkv", "-f", "lavfi", "-i",
+                           "testsrc2=s=160x120:r=30:d=0.6", "-c:v", "ffv1")
+        source_times = self.presentation_times(source)
+        for smooth in (False, True):
+            plain, plain_times = self.render_comb_graph(source, [(1e9, None)], smooth)
+            full, full_times = self.render_comb_graph(source, [(source_times[0], None)], smooth)
+            plain_by_time = dict(zip(plain_times, plain))
+            full_by_time = dict(zip(full_times, full))
+            cases = {
+                "frames-6-9": [(6, 10)], "frames-2-4": [(2, 5)],
+                "disjoint": [(2, 5), (9, 11)], "adjacent": [(2, 5), (5, 8)],
+                "beginning": [(0, 3)], "end": [(15, len(source_times))],
+            }
+            for name, spans in cases.items():
+                intervals = [(source_times[start], source_times[end] if end < len(source_times) else None)
+                             for start, end in spans]
+                selected, selected_times = self.render_comb_graph(source, intervals, smooth)
+                selected_by_time = dict(zip(selected_times, selected))
+                targeted = {index for start, end in spans for index in range(start, end)}
+                with self.subTest(smooth=smooth, case=name):
+                    self.assertEqual(len(selected_times), len(source_times) + (len(targeted) if smooth else 0))
+                    self.assertEqual(len(selected_times), len(selected_by_time))
+                    for index, timestamp in enumerate(source_times):
+                        expected = full_by_time[timestamp] if index in targeted else plain_by_time[timestamp]
+                        self.assertEqual(hashlib.sha256(selected_by_time[timestamp]).digest(),
+                                         hashlib.sha256(expected).digest(),
+                                         f"frame {index} at {timestamp}s")
+                    if smooth:
+                        extras = set(selected_times) - set(source_times)
+                        expected_extras = {timestamp for timestamp in full_times
+                                           if timestamp not in source_times and
+                                           any(source_times[start] <= timestamp <
+                                               (source_times[end] if end < len(source_times) else float("inf"))
+                                               for start, end in spans)}
+                        self.assertEqual(extras, expected_extras)
+                        for timestamp in extras:
+                            self.assertEqual(hashlib.sha256(selected_by_time[timestamp]).digest(),
+                                             hashlib.sha256(full_by_time[timestamp]).digest())
+
+    def test_variable_rate_and_nonzero_origin_match_lossless_references(self):
+        source = self.clip("offset-variable.mkv", "-f", "lavfi", "-i",
+                           "testsrc2=s=160x120:r=30:d=0.6", "-vf",
+                           "setpts=PTS+0.1/TB*gte(N\\,7)", "-fps_mode", "passthrough",
+                           "-output_ts_offset", "7", "-c:v", "ffv1")
+        times = self.presentation_times(source)
+        self.assertGreater(times[7] - times[6], 0.04)
+        for smooth in (False, True):
+            plain, plain_times = self.render_comb_graph(source, [(1e9, None)], smooth)
+            full, full_times = self.render_comb_graph(source, [(times[0], None)], smooth)
+            selected, selected_times = self.render_comb_graph(source, [(times[6], times[10])], smooth)
+            plain_by_time = dict(zip(plain_times, plain))
+            full_by_time = dict(zip(full_times, full))
+            selected_by_time = dict(zip(selected_times, selected))
+            with self.subTest(smooth=smooth):
+                self.assertEqual(len(selected_times), len(times) + (4 if smooth else 0))
+                for index, timestamp in enumerate(times):
+                    expected = full_by_time[timestamp] if 6 <= index <= 9 else plain_by_time[timestamp]
+                    self.assertEqual(hashlib.sha256(selected_by_time[timestamp]).digest(),
+                                     hashlib.sha256(expected).digest(), f"frame {index}")
+                for timestamp in set(selected_times) - set(times):
+                    self.assertTrue(times[6] <= timestamp < times[10])
+                    self.assertEqual(selected_by_time[timestamp], full_by_time[timestamp])
+
+    def test_detection_thresholds_short_recording(self):
+        # Detection is based on classified frames, not an arbitrary duration.
+        section = self._make_interlaced_section(duration=0.4, rate=50)
+        made = self.clean(section, noise=0.4)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+
+    def test_detection_thresholds_high_motion_progressive(self):
+        # High-motion progressive content should not trigger false positives
+        source = ("color=0x303030:s=160x120:d=3:r=50,format=yuv420p,"
+                  "drawbox=x='10+mod(t*40,140)':y=30:w=20:h=20:color=0xe0e0e0:t=fill")
+        path = self.clip("motion.mkv", "-f", "lavfi", "-i", source, "-c:v", "ffv1")
+        made = self.clean(path, noise=0.4)
+        self.assertFalse(made["props"]["comb_lines_removed"])
+
+    def test_detection_thresholds_textured_progressive(self):
+        # Textured/progressive noise should not trigger false positives
+        source = ("color=0x303030:s=160x120:d=3:r=50,format=yuv420p,"
+                  "geq=lum='128+50*sin(2*PI*Y/20)':cb=128:cr=128")
+        path = self.clip("texture.mkv", "-f", "lavfi", "-i", source, "-c:v", "ffv1")
+        made = self.clean(path, noise=0.4)
+        self.assertFalse(made["props"]["comb_lines_removed"])
+
+    def test_send_field_timing_preserved(self):
+        # send_field mode (smooth_motion=True) doubles frame count only in
+        # interlaced segments; progressive sections pass through at original
+        # rate, total duration preserved.
+        intro = self._make_progressive_section(duration=12, rate=50)
+        section = self._make_interlaced_section(duration=2, rate=50)
+        mixed = self.clip("mixed.mkv", "-i", intro, "-i", section,
+                          "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "ffv1")
+        made = self.clean(mixed, noise=0, smooth_motion=True)
+        self.assertTrue(made["props"]["comb_lines_removed"])
+        self.assertAlmostEqual(made["props"]["duration"], 14, delta=0.5)
+        self.assertEqual(made["props"]["width"], 160)
+        input_times = self.presentation_times(mixed)
+        output_times = self.presentation_times(made["path"])
+        self.assertEqual(output_times[:600], input_times[:600])
+        self.assertGreater(len(output_times), len(input_times))
+        self.assertAlmostEqual(output_times[-1], input_times[-1], delta=0.05)
+
+    def test_progressive_frames_preserve_dimensions_when_no_interlacing(self):
+        # Fully progressive video through selective pipeline should preserve
+        # dimensions and not be flagged as interlaced.
+        source = ("color=0x303030:s=160x120:d=3:r=25,format=yuv420p,"
+                  "geq=lum='128+60*sin(2*PI*Y/10)':cb=128:cr=128")
+        path = self.clip("progressive.mkv", "-f", "lavfi", "-i", source, "-c:v", "ffv1")
+        made = self.clean(path, noise=0.4)
+        self.assertFalse(made["props"]["comb_lines_removed"])
+        # Output should preserve progressive content; frame dimensions unchanged
+        self.assertEqual(made["props"]["width"], 160)
+        self.assertEqual(made["props"]["height"], 120)
 
     def test_flicker_is_evened_out(self):
         path = self.clip("flicker.mp4", "-f", "lavfi", "-i", "color=gray:s=160x120:d=2:r=10,geq=lum=110+30*mod(N\\,2):cb=128:cr=128",
