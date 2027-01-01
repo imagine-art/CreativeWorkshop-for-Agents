@@ -1986,7 +1986,8 @@ def video_format_to_animation(inp, s, out_dir):
     width = int(s.get("width", 320))
     out = os.path.join(out_dir, f"animation.{fmt}")
     info = _probe(inp)
-    source, look = _picture(inp, info), f"fps={fps},{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
+    # eof_action=pass keeps the last picture, so that a clip shorter than one frame of the animation is not empty.
+    source, look = _picture(inp, info), f"fps={fps}:eof_action=pass,{_sdr(info)}{_square(info)}scale={width}:-1:flags=lanczos"
     if fmt == "gif":
         vf = f"{look},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
         _run(source + ["-vf", vf, "-loop", "0", out])
