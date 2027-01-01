@@ -601,6 +601,36 @@ def composite_clean_plate(inp, s, out_dir, middle, last):
     return _save_png(first, None, out_dir, icc=icc, dpi=_resolution(inp))
 
 
+def convert_watercolor(inp, s, out_dir):
+    import watercolor
+    watercolor.settings_of(s)
+    try:
+        deep = watercolor.read_png16(inp)
+        if deep is not None:
+            rgb, alpha = deep
+            sixteen = True
+            with Image.open(inp) as source:
+                turn = UPRIGHT.get(source.getexif().get(ExifTags.Base.Orientation))
+            if turn:
+                rgb = turn(rgb)
+                alpha = None if alpha is None else turn(alpha)
+        else:
+            arr, _ = _read(inp)
+            sixteen = (arr.dtype.kind in "iu" and arr.dtype.itemsize >= 2) or arr.dtype.kind == "f"
+            del arr
+            rgb, alpha = _load_rgb(inp)
+    except (OSError, SyntaxError) as exc:
+        raise ValueError(f"cannot read the picture: {exc}") from exc
+    painting, notes, details = watercolor.draw(rgb, alpha, s, sixteen=sixteen)
+    out = os.path.join(out_dir, "watercolor.png")
+    watercolor.save(out, painting, icc=_profile(inp), dpi=_resolution(inp))
+    h, w = painting.shape[:2]
+    props = {"width": int(w), "height": int(h), "format": "png", **details}
+    if notes:
+        props["warnings"] = notes
+    return {"image": {"path": out, "format": "png", "props": props}}
+
+
 def restore_deblur(inp, s, out_dir):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
     import deblur
@@ -681,6 +711,7 @@ HANDLERS = {
     "material.texture.maps": texture_maps,
     "material.generate.procedural": surface_maker.make,
     "image.enhance.low-light": enhance_low_light,
+    "image.convert.watercolor": convert_watercolor,
 }
 
 

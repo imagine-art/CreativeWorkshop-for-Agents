@@ -38,6 +38,7 @@ bindings:
   - image.geometry.perspective@1
   - image.geometry.straighten@1
   - image.enhance.low-light@1
+  - image.convert.watercolor@1
 
 version: 0.11.2
 status: experimental
