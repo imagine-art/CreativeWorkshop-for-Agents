@@ -29,7 +29,7 @@ bindings:
   - color.palette.dark-mode@1
   - color.palette.convert-format@1
   - color.generate.pattern@1
-version: 0.5.1
+version: 0.5.3
 status: experimental
 license: Apache-2.0
 maintainers: []

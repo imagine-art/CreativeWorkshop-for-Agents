@@ -189,6 +189,15 @@ class FitMusicTests(unittest.TestCase):
             f.write("not a sound")
         self.assertEqual(self.stopped(30, text).code, "audio.no-sound")
 
+    def test_a_zero_frame_recording_is_silent_not_a_crash(self):
+        from unittest.mock import patch
+        # A structurally valid WAV with no frames decodes to an empty array, in either channel shape.
+        for empty in (np.zeros((0, 2), dtype="float32"), np.zeros((0,), dtype="float32")):
+            self.assertEqual(fit_music._without_silence(empty, 22050).shape[0], 0)
+        empty = np.zeros((0, 2), dtype="float32")
+        with patch.object(fit_music, "_read", return_value=(empty, 22050)):
+            self.assertEqual(self.stopped(30, "empty.wav").code, "audio.silent")
+
     def test_opposite_channels_and_other_rates(self):
         left = song("ABAB", 44100)[:, 0]
         path = self.save("mirrored.flac", np.stack([left, -left], axis=1), 44100)
