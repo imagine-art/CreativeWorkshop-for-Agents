@@ -375,6 +375,22 @@ def long_exposure_photo(path, settings, out_dir):
         raise ProviderError("input.invalid", str(exc), "give times in seconds within the length of the video") from exc
 
 
+def take_slides(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import slides
+    import surface
+    try:
+        return slides.take(path, settings, out_dir)
+    except surface.DecodeError as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the source video or export it again") from exc
+    except slides.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "lower 'min_seconds', or give the part of the picture with the slides as 'box'") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "give 'box' in pixels of the video, such as 0,0,1440,1080") from exc
+
+
 def brighten_faces(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -433,6 +449,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.effects.motion-blur": ("video", add_motion_blur),
             "video.composite.twin-takes": ("video", twin_takes),
             "video.frames.long-exposure": ("video", long_exposure_photo),
+            "video.frames.slides": ("video", take_slides),
             "video.effects.lens-look": ("video", lens_look),
             "video.generate.blocking": ("plan", preview),
             "video.restore.lock-background": ("video", lock_background),

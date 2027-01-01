@@ -47,6 +47,7 @@ CAPABILITY_FIXTURES = {
     "video.restore.color-drift": os.path.join(ROOT, "conformance", "fixtures", "video", "color-drift.mkv"),
     "audio.analyze.chords": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "video.frames.action-photo": os.path.join(ROOT, "conformance", "fixtures", "video", "thrown-ball.mp4"),
+    "video.frames.slides": os.path.join(ROOT, "conformance", "fixtures", "video", "talk.mp4"),
     "video.generate.animatic": os.path.join(ROOT, "conformance", "fixtures", "data", "shots.json"),
     "image.segment.sheet-panels": os.path.join(ROOT, "conformance", "fixtures", "image", "sheet-panels.png"),
     "design.chart.from-table": os.path.join(ROOT, "conformance", "fixtures", "data", "visitors.csv"),

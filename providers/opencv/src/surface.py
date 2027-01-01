@@ -98,15 +98,20 @@ class Clip:
         self.bt709 = "bt709" in next((line for line in about.splitlines() if "Video:" in line), "")
 
     def __iter__(self):
-        width, height = self.size
+        return self.pictures(["-r", f"{self.fps:.6f}"], self.size, "bgr24")
+
+    def pictures(self, options, size, form):
+        """The pictures of this size and form that FFmpeg gives with these options."""
+        shape = (size[1], size[0], 3) if form == "bgr24" else (size[1], size[0])
+        length = int(np.prod(shape))
         args = [ffmpeg(), "-v", "error", "-xerror", "-abort_on", "empty_output", "-i", self.path,
-                "-map", "0:v:0", "-r", f"{self.fps:.6f}", *EXACT, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+                "-map", "0:v:0", *options, *EXACT, "-f", "rawvideo", "-pix_fmt", form, "-"]
         with tempfile.TemporaryFile() as log, subprocess.Popen(args, stdout=subprocess.PIPE, stderr=log) as process:
             try:
-                while raw := process.stdout.read(width * height * 3):
-                    if len(raw) != width * height * 3:
+                while raw := process.stdout.read(length):
+                    if len(raw) != length:
                         raise DecodeError("the video ended in the middle of a frame")
-                    yield np.frombuffer(raw, np.uint8).reshape(height, width, 3)
+                    yield np.frombuffer(raw, np.uint8).reshape(shape)
                 failed = process.wait()
                 log.seek(0)
                 if failed or b"ended prematurely" in log.read():     # a cut MKV or WebM still ends with success

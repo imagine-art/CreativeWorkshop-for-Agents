@@ -1,0 +1,14 @@
+capability: video.frames.slides
+version: 1.0.0
+summary: Take the slides out of a recorded lecture, meeting or screen share and save them as a PDF with one page per slide.
+inputs:
+  video: { type: Video, primary: true, description: "a recording that shows slides, with or without a small camera picture of the speaker" }
+outputs:
+  document: { type: Document, primary: true, description: "PDF with the slides in the order they were shown; a slide that is shown again is not repeated" }
+  times: { type: Data, description: "JSON with count and slides, a list with the page and shown, the [start, end] seconds of every time it was on screen" }
+settings:
+  steps:       { type: string, enum: [last, all], default: last, description: "for slides that fill up point by point: last keeps only the full slide, all makes a page for every step" }
+  min_seconds: { type: number, minimum: 1, maximum: 60, default: 2, description: "seconds a slide has to stand still; raise it to leave out slides that were only flicked past" }
+  change:      { type: number, minimum: 0.2, maximum: 50, default: 1, description: "how much of the picture has to change for a new slide, in percent; lower it when slides that look alike are missing, raise it when one slide comes out twice" }
+  box:         { type: string, default: "", description: "where the slides are, as x,y,width,height in pixels of the video, to leave out a speaker beside them; empty takes the whole picture" }
+deterministic: true
