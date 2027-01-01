@@ -1,0 +1,13 @@
+capability: image.background.color-to-transparent
+version: 1.0.0
+summary: Color to alpha - make one colour of a picture transparent, such as a white background, with soft edges and no halo.
+inputs:
+  image: { type: Image, primary: true, description: "a picture with a plain colour to remove, such as a logo, a drawing or a scan on white" }
+outputs:
+  image: { type: Image, primary: true, description: "PNG the size of the input, with the colour turned into transparency" }
+settings:
+  color:     { type: string, default: white, description: "the colour to remove: white, black or a colour such as #00ff00" }
+  area:      { type: string, default: everywhere, description: "everywhere removes the colour wherever it is, also from shades that hold some of it; outside removes only the background around the subject and keeps the colours inside it" }
+  tolerance: { type: number, minimum: 0.0, maximum: 1.0, default: 0.02, description: "how close to the colour still counts as the colour: raise it for a noisy or uneven background" }
+  solid_at:  { type: number, minimum: 0.0, maximum: 1.0, default: 1.0, description: "how far from the colour a pixel is fully solid: lower it if light parts of the subject look see-through" }
+deterministic: true
