@@ -39,6 +39,7 @@ import mono_compat  # noqa: E402
 import package_stream as streams  # noqa: E402
 import sprite_sheet as sprites  # noqa: E402
 import speed_ramp as ramps  # noqa: E402
+import timecode_burn  # noqa: E402
 import camera_move as moves  # noqa: E402
 import auto_clip as clipping  # noqa: E402
 import slideshow as slides  # noqa: E402
@@ -4265,6 +4266,10 @@ def video_composite_titles(inp, s, out_dir, titles=None, font=None):
     return {"video": made}
 
 
+def video_composite_timecode(inp, s, out_dir):
+    return timecode_burn.render(inp, s, out_dir, sys.modules[__name__])
+
+
 def video_subtitle_sync(inp, s, out_dir, video=None):
     if not video:
         raise ValueError("give the video whose soundtrack the captions should follow")
@@ -5742,6 +5747,7 @@ HANDLERS = {
     "video.composite.stack": ("video", video_composite_stack),
     "video.composite.titles": ("video", video_composite_titles),
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
+    "video.composite.timecode": ("video", video_composite_timecode),
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),
     "video.effects.frame-screen": ("video", video_effects_frame_screen),

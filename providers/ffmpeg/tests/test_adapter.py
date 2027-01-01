@@ -7096,5 +7096,8 @@ class PercentInFolderNameTests(VideoFixture):
         self.assertEqual(path % 7, os.path.join("/tmp", "100% done %d", "frame_0007.png"))
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_timecode_burn import CountTests, TimecodeTests  # noqa: E402, F401
+
 if __name__ == "__main__":
     unittest.main()
