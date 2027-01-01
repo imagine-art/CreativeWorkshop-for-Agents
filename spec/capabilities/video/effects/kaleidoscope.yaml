@@ -1,0 +1,48 @@
+capability: video.effects.kaleidoscope
+version: 1.0.0
+summary: Turn a video into a kaleidoscope or a mirrored pattern, still or spinning, for music clips and visuals behind a DJ.
+inputs:
+  video:
+    type: Video
+    primary: true
+outputs:
+  video:
+    type: Video
+    primary: true
+settings:
+  mode:
+    type: string
+    enum: [kaleidoscope, mirror-left, mirror-right, mirror-top, mirror-bottom, quad, diagonal]
+    default: kaleidoscope
+    description: a ring of mirrored segments, or one side of the picture mirrored onto the rest (quad mirrors the top left quarter)
+  segments:
+    type: integer
+    minimum: 2
+    maximum: 24
+    default: 8
+    description: how many times the pattern repeats around the centre in a kaleidoscope
+  angle:
+    type: number
+    minimum: -180
+    maximum: 180
+    default: 0
+    description: degrees to turn the picture under the mirrors, which brings another part of it into view
+  spin:
+    type: number
+    minimum: -360
+    maximum: 360
+    default: 0
+    description: degrees per second that the picture keeps turning under the mirrors
+  center_x:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.5
+    description: centre of the pattern from the left (0) to the right (1)
+  center_y:
+    type: number
+    minimum: 0
+    maximum: 1
+    default: 0.5
+    description: centre of the pattern from the top (0) to the bottom (1)
+deterministic: true

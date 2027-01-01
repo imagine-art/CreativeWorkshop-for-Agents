@@ -31,6 +31,7 @@ import camera  # noqa: E402
 import color_look  # noqa: E402
 import color_scopes  # noqa: E402
 import edit_blueprint as edits  # noqa: E402
+import kaleidoscope  # noqa: E402
 import shot_overlap  # noqa: E402
 import subtitle_readable  # noqa: E402
 import subtitle_sync  # noqa: E402
@@ -1689,6 +1690,10 @@ def video_effects_fade(inp, s, out_dir):
     args += _video_encode_args() + _keep_tracks(inp) + [out]
     _run(args)
     return {"video": _video_out(out, "mp4")}
+
+
+def video_effects_kaleidoscope(inp, s, out_dir):
+    return kaleidoscope.render(inp, s, out_dir, sys.modules[__name__])
 
 
 def _run_with_pictures(args, pictures, out_dir, coverage, offset, ticks):
@@ -5744,6 +5749,7 @@ HANDLERS = {
     "video.composite.text-overlay": ("video", video_composite_text_overlay),
     "video.effects.camera-move": ("video", video_effects_camera_move),
     "video.effects.fade": ("video", video_effects_fade),
+    "video.effects.kaleidoscope": ("video", video_effects_kaleidoscope),
     "video.effects.frame-screen": ("video", video_effects_frame_screen),
     "video.effects.hide-areas": ("video", video_effects_hide_areas),
     "video.encode.change-frame-rate": ("video", video_encode_change_fps),
