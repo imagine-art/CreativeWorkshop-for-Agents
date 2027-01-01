@@ -1,0 +1,9 @@
+# Ocean
+shark
+whale
+octopus
+coral reef
+# Fruit
+apple
+banana
+cherry

@@ -143,6 +143,12 @@ HANDLERS = {
 }
 
 
+def word_search(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
+    import word_search as puzzles
+    return puzzles.write(_read_text(inp), s, out_dir, UNDATED, _language)
+
+
 def photo_calendar(inp, s, out_dir, events=None):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
     import photo_calendar as calendar_pages
@@ -184,6 +190,8 @@ def invoke(params):
         return {"outputs": photo_calendar(inputs["photos"]["path"], params.get("settings") or {}, params["output_dir"],
                                           (inputs.get("events") or {}).get("path"))}
     cap = params["capability"].split("@")[0]
+    if cap == "document.generate.word-search":
+        return {"outputs": word_search(params["inputs"]["words"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap == "document.generate.flipbook":
         return {"outputs": flipbook(params["inputs"]["frames"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap == "design.template.render":

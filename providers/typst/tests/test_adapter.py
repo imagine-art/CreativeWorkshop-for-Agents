@@ -615,6 +615,173 @@ class FlipbookTests(unittest.TestCase):
         return self.run_it({})
 
 
+class WordSearchTests(unittest.TestCase):
+    AROUND = [(r, c) for r in (-1, 0, 1) for c in (-1, 0, 1) if r or c]
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def make(self, text, **settings):
+        path = os.path.join(self.tmp, "words.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {"capability": "document.generate.word-search@1",
+                           "settings": settings, "inputs": {"words": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}}) + "\n"
+        done = subprocess.run([sys.executable, "-I", "-X", "utf8", ADAPTER], input=line, capture_output=True, text=True, encoding="utf-8")
+        reply = json.loads(done.stdout)
+        return reply["error"]["message"] if "error" in reply else reply["result"]["outputs"]["document"]
+
+    def solve(self, square, word):
+        """Every way to read a word, found without the code that hid it: start and direction of each."""
+        size, found = len(square), []
+        for r in range(size):
+            for c in range(size):
+                for way in self.AROUND:
+                    cells = [(r + way[0] * n, c + way[1] * n) for n in range(len(word))]
+                    if all(0 <= y < size and 0 <= x < size and square[y][x] == letter for (y, x), letter in zip(cells, word)):
+                        found.append((way, cells))
+        return found
+
+    def test_every_word_is_hidden_once_in_the_directions_of_its_level(self):
+        import random
+        import word_search as w
+        words = [tuple(word) for word in "SHARK WHALE OCTOPUS CORAL SQUID ANCHOR LEVEL CRAB TIDE SEAL".split()]
+        allowed = {"easy": {(0, 1), (1, 0)}, "medium": {(0, 1), (1, 0), (1, 1), (-1, 1)}, "hard": set(self.AROUND)}
+        for level, ways in allowed.items():
+            used = set()
+            for seed in range(12):
+                square, places = w._made("Sea", words, 0, w.WAYS[level], random.Random(seed))
+                self.assertTrue(all(letter for row in square for letter in row))
+                for word in words:
+                    right = [(way, cells) for way, cells in self.solve(square, word) if way in ways]
+                    # LEVEL reads the same backwards, over the same letters.
+                    self.assertEqual({frozenset(cells) for _, cells in right}, {frozenset(cells) for cells in places[word]}, (level, seed, word))
+                    used.update(way for way, _ in right)
+            self.assertEqual(used, ways)
+
+    def test_a_word_inside_another_is_not_hidden_a_second_time(self):
+        import random
+        import word_search as w
+        words = [tuple("SUN"), tuple("SUNFLOWER"), tuple("WOLF")]
+        for seed in range(8):
+            square, places = w._made("Garden", words, 0, w.WAYS["hard"], random.Random(seed))
+            for word in (words[0], words[2]):       # WOLF stands backwards in SUNFLOWER
+                self.assertEqual(len(self.solve(square, word)), 1)
+                self.assertLess(set(places[word][0]), set(places[words[1]][0]))
+        square, places = w._made("Garden", words, 0, w.WAYS["easy"], random.Random(1))
+        self.assertFalse(set(places[words[2]][0]) <= set(places[words[1]][0]))
+
+    def test_the_answers_show_every_place_inside_a_longer_word(self):
+        import random
+        import word_search as w
+        words = [tuple("BANANA"), tuple("AN"), tuple("CHERRY")]
+        square, places = w._made("Fruit", words, 0, w.WAYS["easy"], random.Random(1))
+        self.assertEqual(len(places[words[1]]), 2)
+        self.assertTrue(all(set(cells) < set(places[words[0]][0]) for cells in places[words[1]]))
+
+    def test_words_of_very_few_letters(self):
+        for text in ("11\n111", "اا\nااا", "ΑΑ\nΑΒ", "ТТ\nТО", "אא", "ÉTÉ"):
+            with self.subTest(text=text):
+                self.assertEqual(self.make(text)["props"]["puzzles"], 1)
+        self.assertIn("too few different letters", self.make("ああ"))
+
+    def test_words_as_people_write_them(self):
+        import word_search as w
+        self.assertEqual("".join(w._letters("Crème brûlée")), "CRÈMEBRÛLÉE")
+        self.assertEqual("".join(w._letters("Rock 'n' roll-Straße")), "ROCKNROLLSTRASSE")
+        self.assertEqual(len(w._letters("हिंदी")), 2)
+        puzzles, again = w._puzzles("cat, dog\r\nCAT\n\n# Sea  life\nice cream;crab\n# Empty\n", "Pets")
+        self.assertEqual([(name, list(words.values())) for name, words in puzzles], [("Pets", ["cat", "dog"]), ("Sea life", ["ice cream", "crab"])])
+        self.assertEqual(again, 1)
+
+    def test_pages_answers_and_the_same_file_each_time(self):
+        text = "".join(f"# Puzzle {n}\nshark\nwhale\noctopus\n" for n in range(5))
+        made = self.make(text)
+        self.assertEqual({key: made["props"][key] for key in ("puzzles", "words", "pages")}, {"puzzles": 5, "words": 15, "pages": 7})
+        bodies = []
+        for document in (made, self.make(text), self.make(text, arrangement=2)):
+            with open(document["path"], "rb") as f:
+                bodies.append(f.read())
+        self.assertTrue(bodies[0].startswith(b"%PDF"))
+        self.assertEqual(bodies[0], bodies[1])
+        self.assertNotEqual(bodies[0], bodies[2])
+        self.assertEqual(self.make(text, answers=False)["props"]["pages"], 5)
+
+    def test_a_full_page_on_every_paper(self):
+        words = [a + b + c for a in "bcdfg" for b in "aeio" for c in ("rnel", "stom")]
+        for paper in ("a4", "a5", "letter", "6x9"):
+            self.assertEqual(self.make("\n".join(words), paper=paper, level="hard")["props"]["words"], 40)
+        self.assertEqual(self.make("shark\nwhale", size=20)["props"]["sizes"], [20])
+
+    def test_right_to_left_words_run_from_the_right(self):
+        import adapter
+        import word_search as w
+        written = []
+
+        def keep(path):
+            with open(path, encoding="utf-8") as f:
+                written.append(f.read())
+            return b"%PDF"
+
+        with mock.patch.object(w.typst, "compile", keep):
+            for word, mirrored in (("ٹوپی", True), ("BOOK", False)):
+                across = 0
+                for arrangement in range(1, 13):
+                    w.write(word, {"level": "easy", "arrangement": arrangement}, self.tmp, "", adapter._language)
+                    x1, y1, x2, y2 = map(float, re.search(r"line\(start: \(([\d.]+)mm, ([\d.]+)mm\), end: \(([\d.]+)mm, ([\d.]+)mm\)", written[-1]).groups())
+                    if y1 == y2:
+                        across += 1
+                        self.assertEqual(x2 < x1, mirrored)
+                    else:
+                        self.assertGreater(y2, y1)
+                self.assertGreater(across, 0)
+        self.assertIn('text(lang: "ur", "ٹوپی")', written[0])
+
+    def test_each_word_of_a_mixed_puzzle_runs_its_own_way(self):
+        import adapter
+        import word_search as w
+        made, hide = [], w._made
+
+        def keep(*args):
+            made.append(hide(*args))
+            return made[-1]
+
+        right = {(0, 1), (1, 0), (1, 1), (-1, 1)}
+        allowed = {"easy": {(0, 1), (1, 0)}, "medium": right, "hard": set(self.AROUND)}
+        for level, ways in allowed.items():
+            used = {True: set(), False: set()}
+            for arrangement in range(1, 25):
+                with mock.patch.object(w, "_made", keep), mock.patch.object(w.typst, "compile", lambda path: b"%PDF"):
+                    w.write("cat\nقط\nbook\nكتاب\nשלום", {"level": level, "arrangement": arrangement}, self.tmp, "", adapter._language)
+                square, places = made[-1]
+                for word, leftward in (("CAT", False), ("BOOK", False), ("قط", True), ("كتاب", True), ("שלום", True)):
+                    own = {(row, -column) for row, column in ways} if leftward else ways
+                    found = [(way, cells) for way, cells in self.solve(square, word) if way in own]
+                    self.assertEqual([cells for _, cells in found], places[tuple(word)], (level, arrangement, word))
+                    self.assertEqual(len(found), 1)
+                    used[leftward].add(found[0][0])
+            self.assertEqual(used, {True: {(row, -column) for row, column in ways}, False: ways})
+
+    def test_a_number_inside_a_word_that_runs_the_other_way(self):
+        import random
+        import word_search as w
+        longer, number = tuple("كتاب123"), tuple("123")
+        for level in w.WAYS:
+            for seed in range(12):
+                square, places = w._made("Mixed", [longer, number], 0, w.WAYS[level], random.Random(seed), {longer})
+                self.assertEqual(len(places[number]), 1)
+                self.assertEqual(len([way for way, _ in self.solve(square, number) if way in w.WAYS[level]]), 1)
+
+    def test_what_cannot_be_made_is_explained(self):
+        self.assertIn("no words", self.make("\n# Only a title\n"))
+        self.assertIn("fewer than two letters", self.make("a\n"))
+        self.assertIn("31 letters", self.make("x" * 31))
+        self.assertIn("does not fit a size of 5", self.make("octopus", size=5))
+        self.assertIn("Choose a larger size", self.make("\n".join(a + b + "xyz" for a in "abcde" for b in "fghi"), size=6))
+        self.assertIn("41 words", self.make("\n".join(f"word{n}" for n in range(41))))
+
+
 class FillDesignTests(unittest.TestCase):
     """The pages are drawn and looked at. They are 200 x 100 pixels."""
 

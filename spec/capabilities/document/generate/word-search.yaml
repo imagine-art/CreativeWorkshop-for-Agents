@@ -1,0 +1,16 @@
+capability: document.generate.word-search
+version: 1.0.0
+summary: Make word search puzzles to print from your own list of words, with the answers on pages at the end.
+inputs:
+  words: { type: Text, primary: true, description: "one word or name on each line; a line such as # Animals begins another puzzle with that title" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with one puzzle on each page, then the answers" }
+settings:
+  title: { type: string, default: "Word search", description: "for words that stand before the first # line" }
+  level: { type: string, enum: [easy, medium, hard], default: medium, description: "easy hides words across and down, medium also diagonally, hard also backwards" }
+  size: { type: integer, minimum: 0, maximum: 30, default: 0, description: "letters on each side of the square; 0 chooses a size that suits the words" }
+  arrangement: { type: integer, minimum: 1, maximum: 9999, default: 1, description: "another number hides the same words in other places" }
+  answers: { type: boolean, default: true, description: "add pages that show where the words are" }
+  answers_title: { type: string, default: "Answers" }
+  paper: { type: string, enum: [a4, a5, letter, 6x9], default: a4, description: "6x9 inches is a common size for printed activity books" }
+deterministic: true

@@ -22,6 +22,7 @@ fusable: false
 bindings:
   - document.generate.typeset@1
   - document.generate.from-template@1
+  - document.generate.word-search@1
   - document.generate.crossword@1
   - document.generate.photo-calendar@1
   - document.generate.labels@1
