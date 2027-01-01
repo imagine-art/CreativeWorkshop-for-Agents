@@ -1,0 +1,11 @@
+capability: video.analyze.track-area
+version: 1.0.0
+summary: Follow a marked part of a video, such as a number plate, screen or logo, and write where it is over time.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  areas: { type: Data, primary: true, description: "JSON with one area for each unbroken stretch, boxes [seconds, x, y, width, height] in picture fractions, and the stretches where it was lost. Give it to video.effects.hide-areas as areas" }
+settings:
+  box: { type: string, default: "0.3,0.3 0.7,0.7", description: "x,y of two opposite corners of a box around the thing in the frame at 'at', as shares of the picture (0 to 1) or in pixels on a full-size thumbnail" }
+  at:  { type: number, minimum: 0, default: 0, description: "second at which the box was read; the thing is followed forwards and backwards from there" }
+deterministic: true
