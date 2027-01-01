@@ -3331,6 +3331,45 @@ class CrossStitchTests(AdapterTestCase):
             with self.subTest(mode=mode, value=value):
                 self.assertIn("for black", self.stitch(Image.new(mode, (40, 40), value), "odd.tif"))
 
+    def test_threads_have_the_colours_that_the_picture_shows(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        turned = srgb.replace(b"rXYZ", b"????", 1).replace(b"gXYZ", b"rXYZ", 1).replace(b"????", b"gXYZ", 1)     # its red is our green
+        for name, profile, seen in (("plain", None, (220, 30, 30)), ("srgb", srgb, (220, 30, 30)), ("turned", turned, (30, 220, 30)),
+                                    ("damaged", srgb[:40] + b"\0" * 60, (220, 30, 30))):
+            for mode in ("RGB", "RGBA", "P") if name == "turned" else ("RGB",):
+                with self.subTest(profile=name, mode=mode):
+                    logo = Image.new("RGBA", (100, 100), (0, 0, 0, 0) if mode == "RGBA" else "white")
+                    logo.paste((220, 30, 30, 255), (10, 10, 90, 90))
+                    # A palette made from RGBA carries a transparency table even when every entry is opaque.
+                    if mode == "P":
+                        logo = logo.convert("RGB").quantize()
+                    logo = logo.convert(mode)
+                    if profile:
+                        logo.info["icc_profile"] = profile
+                    out = self.stitch(logo, width_stitches=20)
+                    self.assertEqual((out["document"]["props"]["stitches_total"], out["document"]["props"]["colors"]),
+                                     (256, 1) if mode == "RGBA" else (400, 2))
+                    with fitz.open(out["document"]["path"]) as doc:
+                        thread = re.search(r"#(\w{6})", doc[1].get_text())[1]
+                    self.assertLessEqual(max(abs(a - b) for a, b in zip(bytes.fromhex(thread), seen)), 1, thread)
+
+    def test_gray_with_see_through_parts_is_as_light_as_it_looks(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        curve = srgb.index(b"para") + 8
+        gray = srgb[:curve] + b"\0\0\0\0\0\1\0\0" + srgb[curve + 8:]        # a straight line, so 128 looks like 188
+        gray = gray.replace(b"RGB XYZ ", b"GRAYXYZ ", 1).replace(b"rTRC", b"kTRC", 1)
+        for mode, clear, color, seen in (("LA", (0, 0), (128, 255), "bcbcbc"), ("L", 255, 128, "bcbcbc"),
+                                         ("I;16", 65535, 128 * 257, "bcbcbc"),
+                                         ("RGBA", (0, 0, 0, 0), (220, 30, 30, 255), "dc1e1e")):     # a gray profile does not fit colours
+            with self.subTest(mode=mode):
+                logo = Image.new(mode, (100, 100), clear)
+                logo.paste(color, (10, 10, 90, 90))
+                logo.info.update({"icc_profile": gray} if "A" in mode else {"icc_profile": gray, "transparency": clear})
+                out = self.stitch(logo, width_stitches=20)["document"]
+                with fitz.open(out["path"]) as doc:
+                    threads = re.findall(r"#(\w{6})", doc[1].get_text())
+                self.assertEqual((out["props"]["stitches_total"], threads), (256, [seen]))
+
     def test_an_animation_is_refused_and_a_phone_photo_is_not(self):
         frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]
         for name, save in (("moving.gif", {"save_all": True}), ("phone.jpg", {"format": "MPO", "save_all": True})):

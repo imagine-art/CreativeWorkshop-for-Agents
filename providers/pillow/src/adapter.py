@@ -35,7 +35,8 @@ from PIL import (
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dither as dither_mod  # noqa: E402
 import duotone as duotone_mod  # noqa: E402
-from image_inputs import _float_to_16bit, _int_to_16bit, _open, _plain_16bit, _reading, _several_frames, _text_font, _to_8bit  # noqa: E402
+from image_inputs import (_convert_to_srgb_losslessly, _float_to_16bit, _int_to_16bit, _open, _optimize_color_mode_losslessly,  # noqa: E402
+                          _plain_16bit, _reading, _several_frames, _text_font, _to_8bit)
 from brand_kit import design_brand_apply_kit, design_brand_extract_kit  # noqa: E402
 import jigsaw  # noqa: E402
 from print_sheet import print_sheet  # noqa: E402
@@ -1411,9 +1412,11 @@ def analyze_histogram(image, output_dir):
 
 def analyze_palette(image, s, output_dir):
     n_colors = int(s.get("colors", 6))
-    rgb = image.convert("RGBA" if _has_alpha(image) else "RGB")
+    rgb = _optimize_color_mode_losslessly(image)
     # Downscale very large images for fast median-cut quantisation.
     if max(rgb.size) > 512:
+        if rgb is image:
+            rgb = rgb.copy()
         rgb.thumbnail((512, 512), Image.Resampling.BILINEAR)
     if rgb.mode == "RGBA":
         # Fully transparent pixels are not part of the picture, whatever colour they store.
@@ -2060,41 +2063,6 @@ def inspect_color_profile(icc_path, output_dir):
         json.dump(data, f, indent=2, ensure_ascii=False)
     return {"path": out, "format": "json",
             "props": {"color_space": data["color_space"], "description": data["description"]}}
-
-
-def _convert_to_srgb_losslessly(img):
-    """Convert embedded CMYK or wide-gamut ICC profiles to sRGB so colors stay true after stripping ICC."""
-    icc_bytes = img.info.get("icc_profile")
-    if icc_bytes:
-        try:
-            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
-            srgb_profile = ImageCms.createProfile("sRGB")
-            return ImageCms.profileToProfile(img, src_profile, srgb_profile, outputMode="RGB")
-        except Exception:
-            pass
-    return img
-
-
-def _optimize_color_mode_losslessly(img):
-    """Normalize color mode to sRGB RGB/RGBA and drop fully opaque redundant alpha channels."""
-    alpha = None
-    if img.mode == "I;16" and "transparency" in img.info:
-        opacity = [255] * 65536
-        opacity[img.info["transparency"]] = 0
-        alpha = img.convert("I").point(opacity, mode="L")
-        img = img.convert("L")
-        img.info.pop("transparency", None)
-    elif _has_alpha(img):
-        if img.mode not in ("LA", "RGBA"):
-            img = img.convert("LA" if img.mode in ("1", "L") else "RGBA")
-        alpha = img.getchannel("A")
-        img = img.getchannel("L") if img.mode == "LA" else img.convert("RGB")
-    img = _convert_to_srgb_losslessly(img)
-    if img.mode != "RGB":
-        img = img.convert("RGB")
-    if alpha is not None and alpha.getextrema()[0] < 255:
-        img.putalpha(alpha)
-    return img
 
 
 def _encode_webp_bytes(img, **webp_kwargs):

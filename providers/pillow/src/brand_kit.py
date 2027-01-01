@@ -10,7 +10,7 @@ import zipfile
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from image_inputs import _open, _text_font, _to_8bit
+from image_inputs import _open, _optimize_color_mode_losslessly, _text_font, _to_8bit
 
 
 _BRAND_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
@@ -151,7 +151,7 @@ def _brand_fit_text(text, max_width, max_lines, start_size, min_size=14):
 
 def _extract_brand_dna(image, brand_name="", mode="auto"):
     src_w, src_h = image.size
-    rgba = image.convert("RGBA")
+    rgba = _optimize_color_mode_losslessly(image).convert("RGBA")
     scale = min(1.0, 180.0 / max(src_w, src_h, 1))
     sw, sh = max(1, int(round(src_w * scale))), max(1, int(round(src_h * scale)))
     small = rgba.resize((sw, sh), Image.Resampling.LANCZOS)
@@ -646,7 +646,7 @@ def _load_brand_source(source_path):
     except (OSError, ValueError):
         pass                        # not a picture: read it as a text brief
     else:
-        return ({}, _to_8bit(im))   # outside the try, so a picture that cannot be read says why
+        return ({}, _optimize_color_mode_losslessly(_to_8bit(im)))   # outside the try, so a picture that cannot be read says why
 
     if os.path.getsize(source_path) > 1024 * 1024:
         raise ValueError("The brief exceeds 1 MB")

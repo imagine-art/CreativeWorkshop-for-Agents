@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 import cv2
 import numpy as np
-from PIL import ExifTags, Image, ImageDraw, ImageOps
+from PIL import ExifTags, Image, ImageCms, ImageColor, ImageDraw, ImageOps
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADAPTER = os.path.join(HERE, "src", "adapter.py")
@@ -163,6 +163,45 @@ class Adapter(unittest.TestCase):
             with open(vector["path"], encoding="utf-8") as f:
                 traced.append(f.read())
         self.assertEqual(*traced)
+
+    def test_shapes_have_the_colours_that_the_picture_shows(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        turned = srgb.replace(b"rXYZ", b"????", 1).replace(b"gXYZ", b"rXYZ", 1).replace(b"????", b"gXYZ", 1)     # its red is our green
+        for name, profile, seen in (("plain", None, "#dc1e1e"), ("srgb", srgb, "#dc1e1e"), ("turned", turned, "#1edc1e"),
+                                    ("damaged", srgb[:40] + b"\0" * 60, "#dc1e1e")):
+            for mode in ("RGB", "RGBA", "P") if name == "turned" else ("RGB",):
+                with self.subTest(profile=name, mode=mode):
+                    logo = Image.new("RGBA", (60, 40), (0, 0, 0, 0) if mode == "RGBA" else "white")
+                    logo.paste((220, 30, 30, 255), (10, 10, 40, 30))
+                    path = os.path.join(self.tmp, "logo.png")
+                    # A palette made from RGBA carries a transparency table even when every entry is opaque.
+                    if mode == "P":
+                        logo = logo.convert("RGB").quantize()
+                    logo.convert(mode).save(path, **({"icc_profile": profile} if profile else {}))
+                    settings = {"palette": "color", "curves": "polygon", "ignore_specks": 4, "color_detail": 6}
+                    out = self.invoke("image.vectorize.trace@1", settings, self.tmp, path)["result"]["outputs"]["vector"]
+                    with open(out["path"], encoding="utf-8") as f:
+                        fills = [ImageColor.getrgb(fill) for fill in re.findall(r'fill="(#\w+)"', f.read())]
+                    self.assertEqual(len(fills), 1 if mode == "RGBA" else 2)                 # what is see-through gets no shape
+                    self.assertLessEqual(max(abs(a - b) for a, b in zip(fills[-1], ImageColor.getrgb(seen))), 1, fills)
+
+    def test_gray_with_see_through_parts_is_as_light_as_it_looks(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        curve = srgb.index(b"para") + 8
+        gray = srgb[:curve] + b"\0\0\0\0\0\1\0\0" + srgb[curve + 8:]        # a straight line, so 128 looks like 188
+        gray = gray.replace(b"RGB XYZ ", b"GRAYXYZ ", 1).replace(b"rTRC", b"kTRC", 1)
+        for mode, clear, color, seen in (("LA", (0, 0), (128, 255), "#BCBCBC"), ("L", 255, 128, "#BCBCBC"),
+                                         ("I;16", 65535, 128 * 257, "#BCBCBC"),
+                                         ("RGBA", (0, 0, 0, 0), (220, 30, 30, 255), "#DC1E1E")):    # a gray profile does not fit colours
+            with self.subTest(mode=mode):
+                logo = Image.new(mode, (60, 40), clear)
+                logo.paste(color, (10, 10, 40, 30))
+                path = os.path.join(self.tmp, "logo.png")
+                logo.save(path, icc_profile=gray, **({} if "A" in mode else {"transparency": clear}))
+                settings = {"palette": "color", "curves": "polygon", "ignore_specks": 4, "color_detail": 6}
+                out = self.invoke("image.vectorize.trace@1", settings, self.tmp, path)["result"]["outputs"]["vector"]
+                with open(out["path"], encoding="utf-8") as f:
+                    self.assertEqual(re.findall(r'fill="(#\w+)"', f.read()), [seen])
 
     def test_pictures_with_the_wrong_extension_are_traced(self):
         settings = {"palette": "color", "curves": "polygon", "ignore_specks": 4, "color_detail": 6}
