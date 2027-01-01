@@ -68,6 +68,13 @@ def _read(path, name):
     try:
         with Image.open(path) as im:
             picture = ImageOps.exif_transpose(im)
+            if picture.mode.startswith("I;16"):         # Pillow's own conversion turns nearly every gray white
+                # A transparent PNG sample and an opaque neighbour may round to the same gray.
+                values = np.asarray(picture)
+                gray = ((values.astype(np.uint32) + 128) // 257).astype(np.uint8)
+                if "transparency" in picture.info:
+                    gray[values == picture.info["transparency"]] = 255
+                picture = Image.fromarray(gray)
             if picture.has_transparency_data:
                 picture = picture.convert("RGBA")
                 picture = Image.alpha_composite(Image.new("RGBA", picture.size, "white"), picture)

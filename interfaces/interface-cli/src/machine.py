@@ -38,6 +38,75 @@ HELP = """{b}cw{r} · CreativeWorkshop
 """
 
 
+# What `cw <verb> --help` shows. The first lines match the overview in HELP.
+VERB_HELP = {
+    "search": """{b}cw search{r} · find blocks
+
+  {b}search{r}   [words] [--in Type] [--out Type]
+
+  words            what you want to do, in plain words; without words, every block is listed
+  --in Type        only blocks that take this type, e.g. --in Image
+  --out Type       only blocks that make this type, e.g. --out Vector
+
+{d}examples{r}
+  cw search blur
+  cw search --out Vector
+  cw search blur --in Video
+""",
+    "describe": """{b}cw describe{r} · what a block does, its inputs and settings
+
+  {b}describe{r} <block> [--explain]
+
+  block            a block id, e.g. image.adjust.invert
+  --explain        also show which tool does it, its version and license
+
+{d}examples{r}
+  cw describe image.adjust.invert
+  cw describe image.adjust.invert --explain
+""",
+    "plan": """{b}cw plan{r} · what will happen, before it happens
+
+  {b}plan{r}     <block|recipe.yaml> <files…> [--setting value …] [--explain]
+
+  --setting value  a setting of the block, as shown by cw describe
+  --explain        also show which tool does each step, its version and license
+
+{d}examples{r}
+  cw plan image.geometry.scale photo.png --factor 3
+""",
+    "run": """{b}cw run{r} · run a block or recipe and write the results
+
+  {b}run{r}      <block|recipe.yaml> <files…> [-o path] [--setting value …] [--explain]
+
+  -o path          a named file is replaced, and its ending picks the format when the block has a choice.
+                    Recipes that make several files take a folder.
+                    Generated names are numbered on conflicts.
+  --setting value  a setting of the block, as shown by cw describe; --setting=value for a value
+                    that begins with a dash; --port file.srt passes an extra input
+  --explain        also show which tool did each step, its version and license
+
+{d}examples{r}
+  cw run image.adjust.invert photo.png
+  cw run image.geometry.scale photo.png --factor 3 -o big.png
+  cw run video.subtitle.burn-in clip.mp4 --subtitle words.srt
+""",
+    "inspect": """{b}cw inspect{r} · a file's properties
+
+  {b}inspect{r}  <file>
+
+{d}examples{r}
+  cw inspect photo.png
+""",
+    "add": """{b}cw add{r} · prepare a tool's environment ahead of time
+
+  {b}add{r}      <tool…>
+
+{d}examples{r}
+  cw add pillow
+""",
+}
+
+
 class CLI:
     def __init__(self, pipeline, registry, runtime):
         self.pipeline, self.registry, self.runtime = pipeline, registry, runtime
@@ -51,6 +120,9 @@ class CLI:
             print(HELP.format(**self.c))
             return 0
         verb, args = argv[0], argv[1:]
+        if verb in VERB_HELP and _asks_for_help(args):
+            print(VERB_HELP[verb].format(**self.c))
+            return 0
         handler = getattr(self, f"cmd_{verb}", None)
         if handler is None:
             return self._fail({"code": "cli.unknown-verb", "message": f"unknown command {verb!r}",
@@ -77,6 +149,12 @@ class CLI:
     def cmd_search(self, words, options):
         in_type = self._type(options.get("in"))
         out_type = self._type(options.get("out"))
+        known = {_primary(b[side]) for b in self.registry.blocks() for side in ("inputs", "outputs")}
+        unknown = [t for t in (in_type, out_type) if t and t not in known and not self.registry.media_type(t)]
+        if unknown:
+            print(f"{self.c['d']}no blocks match{self.c['r']}")
+            return self._fail({"code": "argument.invalid", "message": f"there is no media type called {unknown[0]}",
+                               "fix": "use one of: " + ", ".join(sorted(known))})
         found = self.registry.search(" ".join(words), in_type, out_type)
         if not found:
             print(f"{self.c['d']}no blocks match{self.c['r']}")
@@ -364,6 +442,19 @@ class CLI:
         if error.get("fix"):
             print(f"  {c['d']}fix:{c['r']} {error['fix']}", file=sys.stderr)
         return 1
+
+
+def _asks_for_help(args):
+    """Whether -h or --help is given as a flag, not as the value of an option such as -o or --title."""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("-h", "--help"):
+            return True
+        flag = arg.partition("=")[0]
+        takes_value = arg in ("-o", "--output") or (flag.startswith("--") and "=" not in arg and flag != "--explain")
+        i += 2 if takes_value else 1
+    return False
 
 
 def _check_search_flags(args):

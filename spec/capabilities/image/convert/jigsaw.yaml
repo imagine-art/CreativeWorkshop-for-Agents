@@ -1,0 +1,15 @@
+capability: image.convert.jigsaw
+version: 1.0.0
+title: Make a jigsaw puzzle from a picture
+summary: Cut a picture into interlocking puzzle pieces, with a cutting file in millimetres for a craft or laser cutter and a preview of the cuts.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with cut.svg, the cut lines, print.png, the picture to stick on the board, preview.png, the cuts drawn over it, and report.json" }
+settings:
+  pieces: { type: integer, minimum: 4, maximum: 1000, default: 48, description: "about how many pieces" }
+  width:  { type: integer, minimum: 80, maximum: 1500, default: 280, description: "finished width in millimetres; the height follows the picture" }
+  knob:   { type: integer, minimum: 14, maximum: 26, default: 21, description: "how big the tabs are, in percent of a piece side" }
+  wobble: { type: integer, minimum: 0, maximum: 100, default: 60, description: "how much the pieces differ from each other" }
+  seed:   { type: integer, minimum: 0, maximum: 999999, default: 1, description: "another number gives another cut" }
+deterministic: true

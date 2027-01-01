@@ -1,0 +1,18 @@
+capability: design.typeset.sheet-music
+version: 1.0.0
+summary: Draw sheet music from written notes. Engraves songs and scores with lyrics and chord names, in any key, for print, lessons and videos.
+inputs:
+  music: { type: Any, primary: true, description: "notes as ABC text, or a MusicXML, MXL, MEI or Humdrum file from a music program" }
+  font: { type: Font, optional: true, description: "font for titles and lyrics, such as one with the letters of your language" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the notes and words as outlines" }
+settings:
+  transpose:  { type: integer, minimum: -24, maximum: 24, default: 0, description: "semitones up or down; key and chord names follow" }
+  size:       { type: number, minimum: 30, maximum: 300, default: 100, description: "size of the notes in percent; 100 is usual for print" }
+  paper:      { type: string, enum: [none, a4, us-letter], default: none, description: "none puts everything into one picture; a sheet of paper gives one page at a time" }
+  page:       { type: integer, minimum: 1, maximum: 1000, default: 1, description: "which page to draw, when there is paper" }
+  width:      { type: integer, minimum: 200, maximum: 8000, default: 1000, description: "width of the picture in pixels, when there is no paper" }
+  breaks:     { type: string, enum: [auto, written], default: auto, description: "auto fills each line; written starts new lines where the file does" }
+  title:      { type: boolean, default: true, description: "show the title and names above the music" }
+  background: { type: string, enum: [solid, transparent], default: solid, description: "solid is white" }
+deterministic: true

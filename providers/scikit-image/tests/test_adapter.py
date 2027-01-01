@@ -8,13 +8,19 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from xml.etree import ElementTree
 
 import numpy as np
+import skimage
 from PIL import ExifTags, Image, ImageChops, ImageCms, ImageDraw, ImageOps, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))       # tests run isolated: name our own folder
+from test_coloring_page import ColoringPageTests  # noqa: E402,F401
 from test_screen_print import ScreenPrintTests  # noqa: E402,F401
+from test_surface_maker import SurfaceMakerTests  # noqa: E402,F401
+from test_connect_dots import ConnectDots  # noqa: E402,F401
+from test_string_art import StringArt  # noqa: E402,F401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -41,6 +47,77 @@ class AdapterTestCase(unittest.TestCase):
             "capability": cap, "settings": settings or {},
             "inputs": {"image": {"path": path, "format": "png"}}, "output_dir": out_dir,
         }})[0]
+
+
+class BracketInFolderTests(unittest.TestCase):
+    def test_pictures_are_read_when_the_install_folder_has_brackets(self):
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+        with tempfile.TemporaryDirectory() as folder:
+            site = os.path.join(folder, "Projects [old]")
+            os.mkdir(site)
+            try:        # the same installed library, reached through a folder with brackets in its name
+                os.symlink(os.path.dirname(skimage.__file__), os.path.join(site, "skimage"), target_is_directory=True)
+            except OSError:
+                self.skipTest("cannot make a link here")
+            picture = os.path.join(folder, "picture.png")
+            Image.new("RGB", (8, 6), "red").save(picture)
+            script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; import adapter; "
+                      "assert adapter.skimage.__file__.startswith(sys.argv[1]); "
+                      "print(adapter._load_rgb(sys.argv[3])[0].shape)")
+            done = subprocess.run([sys.executable, "-I", "-B", "-c", script, site, source, picture],
+                                  capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("(6, 8, 3)", done.stdout)
+
+    def test_pictures_are_read_when_nested_install_folders_have_brackets(self):
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+        with tempfile.TemporaryDirectory() as folder:
+            site = os.path.join(folder, "Work [2026]", "sub [a]")
+            os.makedirs(site)
+            try:
+                os.symlink(os.path.dirname(skimage.__file__), os.path.join(site, "skimage"), target_is_directory=True)
+            except OSError:
+                self.skipTest("cannot make a link here")
+            picture = os.path.join(folder, "picture.png")
+            Image.new("RGB", (6, 4), "blue").save(picture)
+            script = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; import adapter; "
+                      "assert adapter.skimage.__file__.startswith(sys.argv[1]); "
+                      "print(adapter._load_rgb(sys.argv[3])[0].shape)")
+            done = subprocess.run([sys.executable, "-I", "-B", "-c", script, site, source, picture],
+                                  capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("(4, 6, 3)", done.stdout)
+
+
+class ReaderSearchTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        self.addCleanup(sys.path.remove, os.path.dirname(ADAPTER))
+        import adapter
+        self.adapter = adapter
+        self.plugins = getattr(adapter.io, "manage_plugins", None)
+        if self.plugins is None:
+            self.skipTest("this scikit-image has no plugins")
+
+    def test_the_search_function_is_put_back_when_searching_fails(self):
+        search = self.plugins.glob
+        with mock.patch.dict(self.plugins.plugin_meta_data, clear=True), \
+                mock.patch.object(self.plugins, "_scan_plugins", side_effect=OSError("unreadable")):
+            with self.assertRaises(OSError):
+                self.adapter._find_picture_readers()
+        self.assertIs(self.plugins.glob, search)
+
+    def test_readers_that_are_already_registered_are_left_alone(self):
+        search = self.plugins.glob
+        readers = {kind: list(found) for kind, found in self.plugins.plugin_store.items()}
+        self.assertTrue(readers["imread"])
+        with mock.patch.object(self.plugins, "_scan_plugins") as scan, \
+                mock.patch.object(self.plugins, "reset_plugins") as reset:
+            self.adapter._find_picture_readers()
+        scan.assert_not_called()
+        reset.assert_not_called()
+        self.assertIs(self.plugins.glob, search)
+        self.assertEqual({kind: list(found) for kind, found in self.plugins.plugin_store.items()}, readers)
 
 
 class ScikitImageTests(AdapterTestCase):
@@ -321,7 +398,7 @@ class ScikitImageTests(AdapterTestCase):
                 self.assertIsNone(edges.crop((20, 0, 80, 32)).getbbox())
                 self.assertIsNotNone(edges.crop((5, 0, 15, 32)).getbbox())
 
-    def test_animations_and_pages_are_read_by_their_first_picture(self):
+    def test_measurements_read_the_first_picture_of_animations_and_pages(self):
         with Image.open(IMG) as im:
             first = im.convert("RGB").resize((72, 48))
         other = Image.new("RGB", first.size, (255, 0, 0))
@@ -335,9 +412,60 @@ class ScikitImageTests(AdapterTestCase):
                 first.save(path, save_all=True, append_images=[other, other.rotate(90)], **options)
                 got = self.invoke("image.analyze.sharpness@1", {}, path)["result"]["outputs"]["report"]["props"]
                 self.assertAlmostEqual(got["blur_score"], want["blur_score"], delta=0.05)
-                denoised = self.pictures(("image.filter.denoise@1", {"strength": 0.02}, path))[0].convert("RGB")
-                self.assertEqual(denoised.size, first.size)
-                self.assertLess(max(ImageStat.Stat(ImageChops.difference(denoised, first)).mean), 12)
+                for image, reference in ((path, single), (single, path)):
+                    with self.subTest(image=os.path.basename(image), reference=os.path.basename(reference)):
+                        compare = self.invoke("image.analyze.compare@1", {"reference": reference}, image)
+                        self.assertIn("result", compare, compare)
+                        self.assertGreater(compare["result"]["outputs"]["report"]["props"]["ssim"], 0.9)
+
+    def test_picture_tools_refuse_multiple_frames_before_writing(self):
+        with Image.open(IMG) as im:
+            first = im.convert("RGB").resize((72, 48))
+        other = Image.new("RGB", first.size, "red")
+        single = os.path.join(self.tmp, "single.png")
+        first.save(single)
+        jobs = []
+        cases = (
+            "image.filter.denoise", "image.restore.deblur", "image.filter.edge-detect",
+            "image.enhance.low-light", "image.geometry.perspective", "image.geometry.straighten",
+            "material.texture.maps", "image.convert.coloring-page", "image.convert.paint-by-numbers",
+            "image.convert.connect-the-dots", "image.convert.screen-print", "image.convert.string-art",
+        )
+        for ext in ("png", "tiff", "webp", "gif"):
+            path = os.path.join(self.tmp, f"moving.{ext}")
+            first.save(path, save_all=True, append_images=[other, first], **({"lossless": True} if ext == "webp" else {}))
+            with Image.open(path) as im:
+                self.assertGreater(im.n_frames, 1)
+            for cap in cases:
+                jobs.append((cap, ext, "image", {"image": {"path": path}}))
+            for cap, port in (("image.color.match", "reference"), ("image.composite.mockup", "artwork")):
+                jobs.extend((cap, ext, failed, {"image": {"path": a}, port: {"path": b}})
+                            for failed, a, b in (("image", path, single), (port, single, path)))
+
+        requests = [{"method": "invoke", "params": {
+            "capability": cap + "@1", "inputs": inputs, "settings": {},
+            "output_dir": tempfile.mkdtemp(dir=self.tmp),
+        }} for cap, _, _, inputs in jobs]
+        replies = self.call(*requests)
+        self.assertEqual(len(replies), len(jobs))
+        for (cap, ext, failed, _), request, reply in zip(jobs, requests, replies):
+            with self.subTest(cap=cap, ext=ext, failed=failed):
+                self.assertIn("error", reply, reply)
+                self.assertIn(f"single-frame image for {failed!r}", reply["error"]["message"])
+                self.assertIn("frame", reply["error"]["data"]["fix"])
+                self.assertEqual(os.listdir(request["params"]["output_dir"]), [])
+
+    def test_picture_tools_accept_phone_previews_but_not_stereo_views(self):
+        first = Image.new("RGB", (48, 32), "blue")
+        path = os.path.join(self.tmp, "phone.jpg")
+        first.save(path, "MPO", save_all=True, append_images=[Image.new("RGB", (9, 9), "lime")])
+        reply = self.invoke("image.filter.denoise@1", path=path)
+        self.assertIn("result", reply, reply)
+        self.assertEqual(reply["result"]["outputs"]["image"]["props"]["width"], 48)
+        first.save(path, "MPO", save_all=True, append_images=[Image.new("RGB", first.size, "lime")])
+        reply = self.invoke("image.filter.denoise@1", path=path)
+        self.assertIn("error", reply, reply)
+        self.assertIn("single-frame image for 'image'", reply["error"]["message"])
 
     def test_a_gif_with_one_picture_is_read_like_a_png(self):
         image = Image.new("RGB", (64, 48), (250, 250, 250))
