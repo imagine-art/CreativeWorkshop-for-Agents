@@ -3447,8 +3447,8 @@ def video_timeline_chapters(inp, s, out_dir, chapters):
             f.write(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(start * 1000)}\nEND={round(end * 1000)}\n"
                     f"title={re.sub(r'([=;#\\])', r'\\\1', title)}\n")
     # Picture and sound are copied as they are, so this takes seconds and loses nothing.
-    _run(["-i", inp, "-f", "ffmetadata", "-i", notes, "-map", "0:v?", "-map", "0:a?", "-map", "0:s?", "-map_metadata", "0",
-          "-map_chapters", "1", "-c", "copy", *(["-movflags", "+faststart"] if fmt in ("mp4", "mov", "m4v") else []), out])
+    _run(["-i", inp, "-f", "ffmetadata", "-i", notes, "-map", "0:v?", "-map", "0:a?", "-map", "0:s?",
+          *(["-map", "0:t?"] if fmt == "mkv" else []), "-map_metadata", "0", "-map_chapters", "1", "-c", "copy", *(["-movflags", "+faststart"] if fmt in ("mp4", "mov", "m4v") else []), out])
     os.remove(notes)
     lengths = [end - start for (start, _), end in zip(listed, ends)]
     made = _video_out(out, fmt)

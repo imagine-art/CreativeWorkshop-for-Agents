@@ -6757,6 +6757,20 @@ class ChapterTests(VideoFixture):
                           re.sub(r"\\(.)", r"\1", values["title"])))
         return found
 
+    def test_chapters_keep_matroska_attachments(self):
+        note = os.path.join(self.dir, "notes.txt")
+        with open(note, "wb") as f:
+            f.write(b"Production notes")
+        video = self.clip("attached.mkv", "-i", self.video, "-c", "copy", "-attach", note,
+                          "-metadata:s:t:0", "mimetype=text/plain")
+        out = self.add("0:00 Start", video)["path"]
+        self.assertEqual(self.read(out)[0][2], "Start")
+        saved = os.path.join(self.dir, "saved.txt")
+        subprocess.run([FFMPEG, "-v", "error", "-dump_attachment:t:0", saved, "-i", out,
+                        "-map", "0:v", "-c", "copy", "-f", "null", "-"], check=True)
+        with open(saved, "rb") as f:
+            self.assertEqual(f.read(), b"Production notes")
+
     def test_a_youtube_description_becomes_chapters(self):
         text = ("My trip, filmed in 4K!\n\n0:00 Intro\n00:12 - Größe = 5; #1\n[0:00:25.5] Straße\n\nMusic: 3 songs\n")
         for encoding in ("utf-8-sig", "utf-16"):
