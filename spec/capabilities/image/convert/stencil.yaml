@@ -1,0 +1,16 @@
+capability: image.convert.stencil
+version: 1.0.0
+title: Turn a picture into a cut-out stencil
+summary: Turn a logo, lettering or photo into a one-colour stencil to cut and spray through, with bridges that keep the middle of letters and other islands from falling out.
+inputs:
+  image: { type: Image, primary: true, description: "a logo, lettering or a photo with a clear subject; transparent parts are not cut" }
+outputs:
+  archive: { type: Archive, primary: true, description: "ZIP with stencil.svg, the cut lines at actual size, preview.png, which shows the sheet after cutting, and report.json, which counts the holes and bridges" }
+settings:
+  width:    { type: number, minimum: 30, maximum: 2000, default: 200, description: "width of the picture on the sheet in millimetres" }
+  margin:   { type: number, minimum: 5, maximum: 100, default: 20, description: "uncut sheet around the picture in millimetres, to catch overspray" }
+  bridge:   { type: number, minimum: 0.5, maximum: 20, default: 2.5, description: "width of the strips that hold islands, in millimetres" }
+  bridges:  { type: integer, minimum: 1, maximum: 4, default: 2, description: "strips per island, spread around it; small islands get what fits" }
+  cut:      { type: string, enum: [dark, light], default: dark, description: "which part of the picture is cut away and takes the paint" }
+  smallest: { type: number, minimum: 0, maximum: 20, default: 2, description: "holes and islands narrower than this many millimetres are dropped, as they cannot be cut" }
+deterministic: true

@@ -358,6 +358,17 @@ def twin_takes(path, settings, out_dir, second):
         raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
 
 
+def convert_stencil(path, settings, out_dir):
+    # The isolated protocol process does not include the adapter's directory on sys.path.
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import stencil
+    try:
+        return stencil.convert_stencil(path, settings, out_dir)
+    except ValueError as exc:
+        raise ProviderError("input.unusable", str(exc), "use a picture with clear dark and light parts") from exc
+
+
 def long_exposure_photo(path, settings, out_dir):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -425,6 +436,7 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),
+            "image.convert.stencil": ("image", convert_stencil),
             "image.composite.panorama": ("image", stitch_panorama),
             "video.analyze.global-motion": ("video", global_motion_report),
             "video.frames.action-photo": ("video", action_photo),
