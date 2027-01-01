@@ -2329,7 +2329,8 @@ class FillFormTests(AdapterTestCase):
 
     def test_mail_merge_reads_what_excel_saves(self):
         plain = "name,code\r\nZo\u00eb,0012\r\nAda,0042\r\n"
-        for title, csv_text, encoding in (("quoted header", plain.replace("name,code", '"name","code"').replace(",", ";"), "utf-8"),
+        for title, csv_text, encoding in (("Excel separator", "sep=;\r\n" + plain.replace(",", ";"), "utf-8-sig"),
+                                          ("quoted header", plain.replace("name,code", '"name","code"').replace(",", ";"), "utf-8"),
                                           ("quoted tabs", plain.replace("name,code", '"name","code"').replace(",", "\t"), "utf-8"),
                                           ("semicolons", plain.replace(",", ";"), "utf-8-sig"),
                                           ("Unicode Text", plain.replace(",", "\t"), "utf-16")):

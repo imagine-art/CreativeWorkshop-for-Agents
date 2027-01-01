@@ -2054,6 +2054,12 @@ def _csv_rows(path):
     def read(separator):
         return csv.reader(io.StringIO(text, newline=""), strict=True, delimiter=separator)
 
+    declaration = re.match(r"(?i)sep=([,;\t])(?:\r\n|\r|\n)", text)
+    if declaration:
+        rows = read(declaration[1])
+        next(rows)
+        return rows
+
     # A quoted semicolon or tab header can be invalid under the comma dialect.
     for separator in ",;\t":
         try:
