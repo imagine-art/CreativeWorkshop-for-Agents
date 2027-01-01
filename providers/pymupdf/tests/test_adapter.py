@@ -1265,6 +1265,113 @@ class InterleaveTests(AdapterTestCase):
                                  (fitz.LINK_GOTO, second, expected["from"], expected["to"]))
                 self.assertEqual(external["uri"], "https://example.com")
 
+    def test_title_bookmarks_and_attached_files_are_kept(self):
+        def book(name, numbers, bookmarks, files):
+            path = self.scan(name, numbers)
+            with fitz.open(path) as doc:
+                doc.set_metadata({"title": name, "author": "Ann"})
+                doc.set_toc(bookmarks)
+                for key, data in files.items():
+                    doc.embfile_add(key, data, filename=key, desc="about " + key)
+                doc.saveIncr()
+            return path
+
+        fronts = book("fronts", [1, 3, 5], [[1, "One", 1], [2, "Five", 3], [1, "Three", 2]],
+                      {"data.csv": b"front", "same.txt": b"same"})
+        backs = book("backs", [6, 4, 2], [[1, "Six", 1], [1, "Two", 3], [2, "Four", 2]],
+                     {"data.csv": b"back", "same.txt": b"same", "back.txt": b"only back"})
+        result = self.interleave(fronts, backs, back_order="reversed")["result"]["outputs"]["document"]
+        with fitz.open(result["path"]) as doc:
+            self.assertEqual([page.get_text().strip() for page in doc], list("123456"))
+            self.assertEqual((doc.metadata["title"], doc.metadata["author"]), ("fronts", "Ann"))
+            self.assertEqual(doc.get_toc(), [[1, "One", 1], [2, "Five", 5], [1, "Two", 2], [2, "Four", 4],
+                                             [1, "Three", 3], [1, "Six", 6]])
+            self.assertEqual({key: doc.embfile_get(key) for key in doc.embfile_names()},
+                             {"data.csv": b"front", "same.txt": b"same", "data (2).csv": b"back",
+                              "back.txt": b"only back"})
+            with fitz.open(backs) as source:
+                kept, before = doc.embfile_info("back.txt"), source.embfile_info("back.txt")
+                for key in ("description", "filename", "creationDate", "modDate"):
+                    self.assertEqual(kept[key], before[key])
+
+    def test_bookmarks_keep_their_place_on_the_page(self):
+        def book(name, named, rotation, cropped):
+            path = os.path.join(self.tmp, name + ".pdf")
+            with fitz.open() as doc:
+                for number in range(2):
+                    page = doc.new_page(width=400, height=600)
+                    if cropped:
+                        doc.xref_set_key(page.xref, "MediaBox", "[50 -30 450 570]")
+                        page.set_cropbox(fitz.Rect(70, 10, 420, 550))
+                    page.set_rotation(rotation)
+                doc.set_toc([[1, name + " A", 1, {"kind": fitz.LINK_GOTO, "bold": True, "color": (1, 0, 0)}],
+                             [2, name + " B", 1], [1, name + " C", 2]])
+                for xref, page, view in zip(doc.get_outline_xrefs(), (0, 0, 1), ("/XYZ 70 500 0", "/XYZ 70 100 2", "/FitH 330")):
+                    doc.xref_set_key(xref, "A/D", f"[{doc.page_xref(page)} 0 R{view}]")
+                if named:
+                    doc.xref_set_key(doc.pdf_catalog(), "Names", "<</Dests<</Names[(there)"
+                                     f"[{doc.page_xref(0)} 0 R/XYZ 70 100 2]]>>>>")
+                    doc.xref_set_key(doc.get_outline_xrefs()[1], "A/D", "(there)")
+                doc.save(path)
+            return path
+
+        def places(path):
+            with fitz.open(path) as doc:
+                raw = [doc.xref_get_key(xref, "A/D")[1].split("R", 1)[-1].strip() for xref in doc.get_outline_xrefs()]
+                return {title: (place, number, {key: value for key, value in dest.items() if key not in ("xref", "page")})
+                        for (_, title, number, dest), place in zip(doc.get_toc(simple=False), raw)}
+
+        for rotation in (0, 90, 180, 270):
+            for cropped in (False, True):
+                for order, pages in (("same", {1: 2, 2: 4}), ("reversed", {1: 4, 2: 2})):
+                    with self.subTest(rotation=rotation, cropped=cropped, order=order):
+                        front, back = (book(name, False, rotation, cropped) for name in ("front", "back"))
+                        expected = {title: (place, 2 * number - 1, dest) for title, (place, number, dest) in places(front).items()}
+                        expected.update({title: (place, pages[number], dest)
+                                         for title, (place, number, dest) in places(back).items()})
+                        named = book("front", True, rotation, cropped)
+                        made = self.interleave(named, back, back_order=order)["result"]["outputs"]["document"]["path"]
+                        self.assertEqual(places(made), expected)
+
+    def test_bookmarks_keep_named_views_and_stay_open_or_closed(self):
+        path, back = (os.path.join(self.tmp, name) for name in ("front.pdf", "back.pdf"))
+        with fitz.open() as doc:
+            for _ in range(2):
+                doc.new_page(width=400, height=600)
+            doc.save(back)
+            # Open, closed inside open, and closed; a heading without a page and a website can be closed or open too.
+            doc.set_toc([[1, "Open", 1], [2, "Closed inside", 1], [3, "Deep", 2], [2, "View", 2], [1, "Closed", 2],
+                         [2, "Open inside", 2], [3, "Deeper", 1], [1, "Heading", 1], [2, "Below", 2],
+                         [1, "Site", -1, {"kind": fitz.LINK_URI, "uri": "https://example.org"}], [2, "Under", 2]])
+            xrefs = dict(zip([item[1] for item in doc.get_toc()], doc.get_outline_xrefs()))
+            for title, count in (("Open", 2), ("Closed inside", -1), ("Closed", -2), ("Open inside", 1), ("Heading", -1),
+                                 ("Site", 1)):
+                doc.xref_set_key(xrefs[title], "Count", str(count))
+            doc.xref_set_key(xrefs["Heading"], "A", "null")
+            doc.xref_set_key(xrefs["Heading"], "Dest", "null")
+            doc.xref_set_key(xrefs["Heading"], "F", "2")
+            views = {"Open": "/FitH 500", "View": "/FitR 10 20 300 400", "Deep": "/Fit", "Deeper": "/XYZ 30 400 2",
+                     "Closed inside": "/XYZ null null null", "Open inside": "/XYZ null 300 null"}
+            doc.xref_set_key(doc.pdf_catalog(), "Names", "<</Dests<</Names[%s]>>>>" % "".join(
+                f"(go{title})[{doc.page_xref(0)} 0 R{view}]" for title, view in sorted(views.items())))
+            for title in views:
+                doc.xref_set_key(xrefs[title], "A/D", f"(go{title})")
+            doc.save(path)
+        for order in ("same", "reversed"):
+            made = self.interleave(path, back, back_order=order)["result"]["outputs"]["document"]["path"]
+            with fitz.open(path) as old, fitz.open(made) as doc:
+                before, after = old.get_toc(simple=False), doc.get_toc(simple=False)
+                self.assertEqual([item[:2] for item in after], [item[:2] for item in before])
+                for (_, title, _, was), (_, _, number, now) in zip(before, after):
+                    with self.subTest(order=order, title=title):
+                        self.assertEqual([now.get(key) for key in ("collapse", "bold", "uri")],
+                                         [was.get(key) for key in ("collapse", "bold", "uri")])
+                        self.assertEqual(doc.xref_get_key(now["xref"], "Count"), old.xref_get_key(was["xref"], "Count"))
+                        if title in views:
+                            place = doc.xref_get_key(now["xref"], "A/D")[1]
+                            self.assertEqual(place.split("R", 1)[1].strip(" ]"), views[title])
+                            self.assertEqual(number, 1)
+
     def test_mismatches_report_both_counts_before_writing(self):
         for a, b in [(1, 2), (3, 1)]:
             fronts = self.scan("fronts", range(a))

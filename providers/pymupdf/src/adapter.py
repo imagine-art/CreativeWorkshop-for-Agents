@@ -814,6 +814,86 @@ def pdf_split_spreads(inp, s, out_dir):
     return {"document": {"path": path, "format": "pdf", "props": props}}
 
 
+def _bookmark_view(doc, xref):
+    """The place on its page that a bookmark leads to, as the PDF writes it, such as /XYZ 0 500 null. Reading it as a
+    point and writing that again moves it on pages that are turned, cropped or do not start at 0, and a null, which
+    leaves the view of the reader as it is, would become a 0."""
+    mu = fitz.mupdf
+    pdf = mu.pdf_document_from_fz_document(doc)
+    bookmark = mu.pdf_load_object(pdf, xref)
+    place = mu.pdf_dict_gets(bookmark, "Dest")
+    if not place.m_internal:
+        place = mu.pdf_dict_gets(mu.pdf_dict_gets(bookmark, "A"), "D")
+    if mu.pdf_is_name(place) or mu.pdf_is_string(place):
+        name = place
+        place = mu.pdf_lookup_dest(pdf, name)
+        if mu.pdf_is_string(name) and not place.m_internal:     # not found when the PDF has an old list of names as well
+            names = mu.pdf_load_name_tree(pdf, mu.pdf_new_name("Dests"))
+            place = mu.pdf_dict_gets(names, mu.pdf_to_text_string(name))
+    if mu.pdf_is_dict(place):
+        place = mu.pdf_dict_gets(place, "D")
+    parts = [mu.pdf_array_get(place, at) for at in range(1, mu.pdf_array_len(place))]
+    if not parts or not mu.pdf_is_name(parts[0]):
+        return None
+    return " ".join(["/" + mu.pdf_to_name(parts[0]),
+                     *("%g" % mu.pdf_to_real(part) if mu.pdf_is_number(part) else "null" for part in parts[1:])])
+
+
+def _set_bookmarks(doc, bookmarks):
+    # PyMuPDF closes the bookmark above the one that was closed, so that is written here as well.
+    doc.set_toc([[*item, {key: value for key, value in dest.items() if key != "collapse"}] for *item, dest in bookmarks],
+                collapse=0)
+    shown = {}          # for each level, how many bookmarks are in sight when the one above it is open
+    for xref, (level, _, number, dest) in reversed(list(zip(doc.get_outline_xrefs(), bookmarks))):
+        below = shown.pop(level + 1, 0)
+        if below:
+            doc.xref_set_key(xref, "Count", str(-below if dest.get("collapse") else below))
+        shown[level] = shown.get(level, 0) + 1 + (0 if dest.get("collapse") else below)
+        if dest.get("view"):
+            doc.xref_set_key(xref, "A/D", f"[{doc.page_xref(number - 1)} 0 R {dest['view']}]")
+
+
+def _interleaved_bookmarks(docs, places):
+    """The bookmarks of both PDFs in the order of the pages they now lead to. A chapter keeps what is below it."""
+    chapters = []
+    for doc, moved in zip(docs, places):
+        for level, title, number, dest in doc.get_toc(simple=False):
+            if dest.get("kind") == fitz.LINK_URI:
+                item = [level, title, -1, dest]
+            else:
+                look = {key: dest[key] for key in ("color", "bold", "italic", "collapse") if key in dest}
+                item = [level, title, -1, {**look, "kind": fitz.LINK_NONE}]
+                if 0 < number <= len(moved):
+                    item[2:] = [moved[number - 1] + 1,
+                                {**look, "kind": fitz.LINK_GOTO, "view": _bookmark_view(doc, dest["xref"])}]
+            if level == 1 or not chapters:
+                chapters.append([])
+            chapters[-1].append(item)
+
+    def first(chapter):
+        return next((item[2] for item in chapter if item[2] > 0), len(docs[0]) + len(docs[1]) + 1)
+
+    return [item for chapter in sorted(chapters, key=first) for item in chapter]
+
+
+def _add_files(source, target):
+    """Attach the files of a second PDF as well. A different file with a name that is taken gets a number."""
+    for key in source.embfile_names():
+        info, data = source.embfile_info(key), source.embfile_get(key)
+        taken = target.embfile_names()
+        if key in taken and target.embfile_get(key) == data:
+            continue
+        shown = info["ufilename"] or info["filename"] or key
+        name, (stem, extension), number = key, os.path.splitext(shown), 2
+        while name in taken:
+            name = shown = f"{stem} ({number}){extension}"
+            number += 1
+        xref = target.embfile_add(name, data, filename=shown, ufilename=shown, desc=info["description"])
+        for key, date in (("CreationDate", info.get("creationDate")), ("ModDate", info.get("modDate"))):
+            # The file keeps its own dates, not the time of this run.
+            target.xref_set_key(xref, "Params/" + key, fitz.get_pdf_str(date) if date else "null")
+
+
 def pdf_interleave(inp, s, out_dir, backs):
     order = s.get("back_order", "same")
     if order not in ("same", "reversed"):
@@ -840,6 +920,14 @@ def pdf_interleave(inp, s, out_dir, backs):
                 j = len(back) - 1 - i if order == "reversed" else i
                 pages.append(len(front) + j)
         result.select(pages)
+        # A new document only gets the pages, so what belongs to the whole of each PDF has to be carried over.
+        result.set_metadata(front.metadata)
+        places = {page: place for place, page in enumerate(pages)}
+        _set_bookmarks(result, _interleaved_bookmarks((front, back), (
+            [places[i] for i in range(len(front))], [places[len(front) + i] for i in range(len(back))])))
+        _copy_files_and_xmp(front, result)
+        _add_files(back, result)
+        _clear_split_claims(result)
         result.save(out, deflate=True, garbage=3, no_new_id=True)
         props = {"format": "pdf", "pages": len(result), "front_pages": len(front),
                  "back_pages": len(back), "bytes": os.path.getsize(out)}
