@@ -1,7 +1,9 @@
 """Pandoc provider: speaks provider-protocol@1 via the single prebuilt Pandoc binary (GPL process boundary)."""
 import base64
 import codecs
+import csv
 import html
+import io
 import json
 import mimetypes
 import os
@@ -32,6 +34,11 @@ PACKED = (".docx", ".odt", ".epub", ".rtf")     # documents that carry their pic
 MARKDOWN = (".md", ".markdown", ".txt")
 STARTS_BLOCK = re.compile(rb"[^\n]\r?\n[ >]*([-*+#>]|\d+[.)])")
 TEXT = (".md", ".markdown", ".html", ".htm", ".rst", ".tex", ".txt", ".org", ".csv")
+CHARSET = re.compile(rb"""(?:<meta[^>]+charset|^\s*<\?xml[^>]+encoding)\s*=\s*["']?\s*([\w.:-]+)""", re.I)
+# Browsers read these names as the larger Windows encoding, or know them where Python does not.
+CHARSETS = {"ascii": "cp1252", "iso8859-1": "cp1252", "iso8859-9": "cp1254", "shift_jis": "cp932", "gb2312": "gb18030",
+            "gbk": "gb18030", "euc_kr": "cp949", "windows-31j": "cp932", "windows-874": "cp874", "windows-949": "cp949",
+            "iso-8859-8-i": "iso8859-8", "big5": "cp950", "tis-620": "cp874", "iso8859-11": "cp874"}
 
 
 def _bin():
@@ -57,23 +64,76 @@ class MissingResource(ValueError):
         self.fix = fix
 
 
+def _named_encoding(page):
+    """The encoding that a web page names for itself, or Windows-1252 when it names none that can be right."""
+    named = CHARSET.search(page[:4096])
+    label = named[1].decode("ascii", "replace").lower().removeprefix("x-") if named else "cp1252"
+    try:
+        name = codecs.lookup(CHARSETS.get(label, label)).name
+        name = CHARSETS.get(name, name)
+        # The name itself was read as ASCII, which rules out UTF-16 and the like.
+        return name if name != "utf-8" and b"<meta charset+=>".decode(name, "replace") == "<meta charset+=>" else "cp1252"
+    except (LookupError, UnicodeError):
+        return "cp1252"
+
+
 def _as_utf8(inp, folder):
-    """Pandoc only reads UTF-8. Windows programs also save UTF-16 and, for older files, Windows-1252."""
+    """Pandoc only reads UTF-8. Windows programs also save UTF-16. Older files use Windows-1252, or what a web page names."""
     if not inp.lower().endswith(TEXT):
         return inp
     with open(inp, "rb") as f:
         data = f.read()
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         text = data.decode("utf-16", "replace")
+    elif (b"\x1b" in data and data.isascii() and inp.lower().endswith((".html", ".htm"))
+          and _named_encoding(data) == "iso2022_jp"):
+        # Japanese escape sequences are also valid ASCII. A UTF-8 check alone would leave them in the document.
+        text = data.decode("iso2022_jp", "replace")
     else:
         try:
             data.decode("utf-8")
             return inp
         except UnicodeDecodeError:
-            text = data.decode("cp1252", "replace")
+            text = data.decode(_named_encoding(data) if inp.lower().endswith((".html", ".htm")) else "cp1252", "replace")
     copy = os.path.join(folder, "source" + os.path.splitext(inp)[1].lower())
     with open(copy, "w", encoding="utf-8", newline="") as f:
         f.write(text)
+    return copy
+
+
+def _csv_rows(text):
+    """The rows of a table. Excel separates columns with semicolons where the comma is the decimal mark, or with tabs."""
+    def read(separator):
+        lines = csv.reader(io.StringIO(text, newline=""), delimiter=separator, skipinitialspace=True)
+        return [row for row in lines if row]
+
+    named = re.match(r"sep=([^\r\n])[\r\n]+", text, re.IGNORECASE)      # a note to Excel, not a row
+    if named:
+        text = text[named.end():]
+        return read(named[1])
+    def score(rows):
+        # A separator inside quoted fields can also yield a rectangular table.
+        # Prefer the parse that consumed the quotes, even for uneven rows.
+        quotes = sum(cell.count('"') for row in rows for cell in row)
+        regular = all(len(row) == len(rows[0]) for row in rows)
+        return -quotes, regular, len(rows[0])
+
+    # Prefer commas on a tie. A heading alone is not evidence of a separator.
+    tables = (rows for rows in map(read, ",;\t") if rows and len(rows[0]) > 1 and any(len(row) > 1 for row in rows[1:]))
+    return max(tables, key=score, default=None) or read(",")
+
+
+def _with_commas(source, folder):
+    """Pandoc only separates columns at commas, and drops the cells of a row that is longer than the first."""
+    csv.field_size_limit(2 ** 31 - 1)       # a cell can hold a whole article
+    with open(source, encoding="utf-8-sig", newline="") as f:
+        rows = _csv_rows(f.read())
+    if not rows:
+        return source
+    rows[0] += [""] * (max(map(len, rows)) - len(rows[0]))
+    copy = os.path.join(folder, "table.csv")
+    with open(copy, "w", encoding="utf-8", newline="") as f:
+        csv.writer(f, lineterminator="\n", quoting=csv.QUOTE_ALL).writerows(rows)
     return copy
 
 
@@ -230,6 +290,8 @@ def convert_markup(inp, s, out_dir):
         staged = os.path.join(tmp, f"document.{fmt}")
         log = os.path.join(tmp, "messages.json")
         source = _as_utf8(os.path.abspath(inp), tmp)
+        if source.lower().endswith(".csv"):
+            source = _with_commas(source, tmp)
         args = [_bin(), "--sandbox", "--log", log, source, "-t", to_fmt, "-o", staged]
         if source.lower().endswith(MARKDOWN):
             args[args.index(source)] = _with_empty_lines(source, tmp)
@@ -240,6 +302,10 @@ def convert_markup(inp, s, out_dir):
             for name in ("markdown.lua", "direction.lua"):
                 shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), os.path.join(tmp, name))
                 args.append(f"--lua-filter={name}")
+        if fmt == "md" and source.lower().endswith((".html", ".htm")):
+            shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_meta.lua"),
+                            os.path.join(tmp, "page_meta.lua"))
+            args.append("--lua-filter=page_meta.lua")
         unpack = fmt in ("html", "md", "rst", "tex") and source.lower().endswith(PACKED)
         if unpack:
             # Only replace paths generated for this conversion, never literal paths in the author's text.

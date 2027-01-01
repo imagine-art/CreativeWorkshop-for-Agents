@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
-import wave
 import zipfile
 import zlib
 from fractions import Fraction
@@ -122,7 +121,7 @@ def _seek(info, at):
 
 
 def _measure(path):
-    """Seconds of media in a file whose header has no duration: read every packet, decode none."""
+    """Seconds of media in a file whose header has no duration, or none to trust: read every packet, decode none."""
     proc = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-i", path, "-map", "0:v?", "-map", "0:a?",
                            "-c", "copy", "-f", "null", "-"], capture_output=True, text=True,
                           encoding="utf-8", errors="replace")
@@ -168,11 +167,19 @@ def _fullest_wav(infos):
     return "pcm_f64le" if {"pcm_s32le", "pcm_f32le"} <= codecs else max(codecs, key=WAV_CODECS.index)
 
 
-def _probe(path, *, exclude_cover_art=False):
+def _probe(path, *, exclude_cover_art=False, select_audio=False):
     """Extract duration, resolution, sample rate, and stream presence via `ffmpeg -i`."""
-    proc = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True,
+    # The default audio stream can be a later track with a different depth, rate and speaker layout.
+    selection = ["-vn", "-frames:a", "1", "-f", "null", "-"] if select_audio else []
+    proc = subprocess.run([FFMPEG, "-hide_banner", "-i", path, *selection], capture_output=True, text=True,
                           encoding="utf-8", errors="replace")
     text = proc.stderr or ""
+    stream = r"\d+:\d+"
+    if select_audio:
+        text, _, mapping = text.partition("\nStream mapping:")
+        chosen = re.search(r"Stream #(\d+:\d+) -> #0:0", mapping)
+        if chosen:
+            stream = chosen[1]
     if exclude_cover_art:
         text = "\n".join(line for line in text.splitlines() if "(attached pic)" not in line)
     info = {"duration": 0.0, "width": 0, "height": 0, "sample_rate": 44100, "has_video": False, "has_audio": False,
@@ -181,8 +188,10 @@ def _probe(path, *, exclude_cover_art=False):
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
     if m:
         info["duration"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
-    elif "Duration: N/A" in text:  # browser and live recordings never go back to write it
-        info["duration"] = _measure(path)
+    # Browser and live recordings never go back to write the duration. Without one, FFmpeg guesses it for MP3 and AAC
+    # from the bitrate at the start, and can be several times too long or too short.
+    if "Duration: N/A" in text or "Estimating duration from bitrate" in text:
+        info["duration"] = _measure(path) or info["duration"]
     source = re.search(r"^Input #0, (\S+), from", text, re.MULTILINE)
     info["exact_seek"] = not source or source.group(1) not in ("mpegts", "mpeg", "ogg", "flv")
     vm = re.search(r"Stream #\d+:\d+[^:]*: Video:.*?,\s*([1-9]\d{0,4})x([1-9]\d{0,4})\b", text)
@@ -210,7 +219,7 @@ def _probe(path, *, exclude_cover_art=False):
         if turned and round(abs(float(turned.group(1)))) % 180 == 90:     # a phone held upright
             info["width"], info["height"] = info["height"], info["width"]
             info["pixel_aspect"] = 1 / info["pixel_aspect"]
-    am = re.search(r"Stream #\d+:\d+[^:]*: Audio:.*?,\s*(\d+)\s*Hz", text)
+    am = re.search(rf"Stream #{stream}[^:\n]*: Audio:.*?,\s*(\d+)\s*Hz", text)
     if am:
         info["has_audio"] = True
         info["sample_rate"] = int(am.group(1))
@@ -291,14 +300,17 @@ def _audio_out(path, fmt="wav"):
 
 
 def _common_sound(infos):
-    """Bring every clip to the fullest layout and rate among them. Left alone, FFmpeg follows the first
-    clip, so one mono voice note turns all the music after it mono and dull."""
+    """The common rate, and for each clip the filter that brings it to the fullest layout and rate among them.
+    Left alone, FFmpeg follows the first clip, so one mono voice note turns all the music after it mono and dull."""
     heard = [info for info in infos if info["has_audio"]] or infos
     if any(info["has_audio"] and not info.get("channel_layout") for info in heard):
         raise ValueError("unknown channel layout. Set the input speaker layout before combining these clips")
-    layout = max(heard, key=lambda info: info["channels"]).get("channel_layout", "mono")
+    fullest = max(heard, key=lambda info: info["channels"])
+    layout = fullest.get("channel_layout", "mono")
     rate = max(info["sample_rate"] for info in heard)
-    return rate, f"aresample={rate},aformat=channel_layouts={layout}"
+    # FFmpeg would put a single channel on both sides 3 dB quieter. Both sides get it as loud as it is.
+    return rate, [f"aresample={rate}," + (f"pan={layout}|c0=c0|c1=c0" if info["channels"] == 1 and fullest["channels"] == 2
+                                          else f"aformat=channel_layouts={layout}") for info in infos]
 
 
 def _video_out(path, fmt="mp4"):
@@ -308,9 +320,9 @@ def _video_out(path, fmt="mp4"):
                                                    "has_audio": info["has_audio"], "format": fmt}}
 
 
-def _audio_filter(inp, af, out_dir, name="audio"):
+def _audio_filter(inp, af, out_dir, name="audio", *, codec=None):
     out = os.path.join(out_dir, f"{name}.wav")
-    _run(["-i", inp, "-vn", "-af", af, "-c:a", _probe(inp)["wav_codec"], out])
+    _run(["-i", inp, "-vn", "-af", af, "-c:a", codec or _probe(inp)["wav_codec"], out])
     return _audio_out(out, "wav")
 
 
@@ -769,11 +781,23 @@ def audio_effects_distort(inp, s, out_dir):
     return {"audio": _audio_filter(inp, af, out_dir)}
 
 
+def _limit_peaks(codec):
+    """A floating-point WAV can store values above full scale without clipping."""
+    return "" if codec.startswith("pcm_f") else ",alimiter=limit=1:level=0:latency=1"
+
+
+def _repeats(inp, af, out_dir):
+    """Lay copies of a sound over itself without cutting off the peaks. aecho does that above full scale even in
+    floating point, so it works on a quiet copy. Whole numbers cannot store more than full scale either."""
+    codec = _probe(inp, select_audio=True)["wav_codec"]
+    return _audio_filter(inp, f"volume={1 / 64}:precision=double,{af},volume=64:precision=double{_limit_peaks(codec)}",
+                         out_dir, codec=codec)
+
+
 def audio_effects_echo(inp, s, out_dir):
     delay = int(s.get("delay_ms", 250))
     decay = float(s.get("decay", 0.4))
-    af = f"aecho=0.8:0.88:{delay}:{decay}"
-    return {"audio": _audio_filter(inp, af, out_dir)}
+    return {"audio": _repeats(inp, f"aecho=0.8:0.88:{delay}:{decay}", out_dir)}
 
 
 def audio_effects_modulate(inp, s, out_dir):
@@ -786,7 +810,7 @@ def audio_effects_modulate(inp, s, out_dir):
         "tremolo": f"tremolo=f=5.0:d={d:.2f}",
         "vibrato": f"vibrato=f=5.0:d={d:.2f}",
     }
-    return {"audio": _audio_filter(inp, table[eff], out_dir)}
+    return {"audio": (_repeats if eff == "chorus" else _audio_filter)(inp, table[eff], out_dir)}
 
 
 def audio_effects_reverb(inp, s, out_dir):
@@ -796,7 +820,7 @@ def audio_effects_reverb(inp, s, out_dir):
     decays = {"small": f"{wet:.2f}|{wet * 0.7:.2f}|{wet * 0.45:.2f}",
               "medium": f"{wet:.2f}|{wet * 0.75:.2f}|{wet * 0.5:.2f}|{wet * 0.3:.2f}",
               "hall": f"{wet:.2f}|{wet * 0.8:.2f}|{wet * 0.6:.2f}|{wet * 0.4:.2f}"}[room]
-    return {"audio": _audio_filter(inp, f"aecho=0.8:0.9:{delays}:{decays}", out_dir)}
+    return {"audio": _repeats(inp, f"aecho=0.8:0.9:{delays}:{decays}", out_dir)}
 
 
 def audio_format_channels(inp, s, out_dir):
@@ -827,6 +851,14 @@ def _audio_codec(fmt, inp):
     return (_probe(inp)["wav_codec"] if fmt == "wav" else codec), lossy
 
 
+def _ogg_rate(inp, codec):
+    """The bundled Vorbis encoder accepts rates through 50 kHz. Resample only higher rates."""
+    if codec != "libvorbis":
+        return []
+    rate = _probe(inp, select_audio=True)["sample_rate"]
+    return ["-ar", "48000"] if rate > 50000 else []
+
+
 def _encode_lossy(args, codec, bitrate, out, after=()):
     try:
         _run(args + ["-b:a", bitrate, out, *after])
@@ -842,7 +874,7 @@ def audio_format_convert(inp, s, out_dir):
     bitrate = str(s.get("bitrate", "192k"))
     codec, lossy = _audio_codec(fmt, inp)
     out = os.path.join(out_dir, f"audio.{fmt}")
-    args = ["-i", inp, "-vn"] + (OPUS_SOUND if codec == "libopus" else ["-c:a", codec])
+    args = ["-i", inp, "-vn"] + (OPUS_SOUND if codec == "libopus" else ["-c:a", codec]) + _ogg_rate(inp, codec)
     if lossy:
         _encode_lossy(args, codec, bitrate, out)
     else:
@@ -896,13 +928,34 @@ def audio_master_normalize(inp, s, out_dir):
     return {"audio": _audio_filter(inp, af, out_dir)}
 
 
+def _pan_surround(layout, pan):
+    """Turn down the speakers on one side. The ones in the middle and every channel stay."""
+    layouts = subprocess.run([FFMPEG, "-hide_banner", "-layouts"], capture_output=True, text=True).stdout
+    names = re.search(rf"^{re.escape(layout or '')}\s+(\w+(?:\+\w+)+)\s*$", layouts, re.MULTILINE)
+    if not names:
+        raise Stop("audio.unnamed-speakers", "the left and right speakers could not be identified for this channel layout",
+                   "make it stereo with audio.format.channels first, or leave pan at 0")
+    gains = {"L": 1 - max(0.0, pan), "R": 1 + min(0.0, pan)}
+    # FL, BL and SL are on the left. So is FLC, left of the center.
+    # The pan filter reads LFE2 as LFE. Address the speakers by index
+    # in the order given by FFmpeg, using their names only for the gains.
+    speakers = names[1].split("+")
+    return f"pan={layout}|" + "|".join(
+        f"c{i}={gains.get(name.rstrip('C')[-1:], 1):.3f}*c{i}" for i, name in enumerate(speakers))
+
+
 def audio_mix_volume(inp, s, out_dir):
     gain = float(s.get("gain_db", 3.0))
     pan = float(s.get("pan", 0.0))
     parts = [f"volume={gain}dB:precision=double"]
+    info = _probe(inp, select_audio=True)
     if pan != 0.0:
-        parts.append(f"stereotools=balance_out={pan:.3f}")
-    return {"audio": _audio_filter(inp, ",".join(parts), out_dir)}
+        if info["channels"] == 1:
+            # FFmpeg would put a single channel on both sides 3 dB quieter. Both sides start as loud as it is.
+            parts.append("pan=stereo|c0=c0|c1=c0")
+        # stereotools would mix surround sound down to stereo
+        parts.append(_pan_surround(info["channel_layout"], pan) if info["channels"] > 2 else f"stereotools=balance_out={pan:.3f}")
+    return {"audio": _audio_filter(inp, ",".join(parts), out_dir, codec=info["wav_codec"])}
 
 
 def audio_restore_declick(inp, s, out_dir):
@@ -1258,7 +1311,7 @@ def video_audio_extract(inp, s, out_dir):
     codec, lossy = _audio_codec(fmt, inp)
     out = os.path.join(out_dir, f"audio.{fmt}")
     # Sound that starts after the picture keeps the silence before it, so that captions made from it fit the video.
-    args = ["-i", inp, "-vn", "-af", SOUND_FROM_START, "-c:a", codec]
+    args = ["-i", inp, "-vn", "-af", SOUND_FROM_START, "-c:a", codec] + _ogg_rate(inp, codec)
     if lossy:
         _encode_lossy(args, codec, "192k", out, _picture_in_play())
     else:
@@ -1391,6 +1444,27 @@ def _readable_still(path):
     """True when FFmpeg can decode a picture from the file. With -loop 1, FFmpeg retries a picture that it cannot
     decode forever, so a damaged one has to be found before that."""
     return _camera_picture_frames(["-i", path]) >= 1
+
+
+def _progress_frame_count(output):
+    """The last frame count on FFmpeg's -progress pipe. An earlier count, or the word frame= in stderr, is not enough."""
+    counts = re.findall(r"^frame=\s*(\d+)\s*$", output or "", re.MULTILINE)
+    return int(counts[-1]) if counts else 0
+
+
+def _loopable_background(path):
+    """Refuse a video background with no decodable frame: -stream_loop -1 would reopen it forever."""
+    try:
+        probe = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", path,
+                               "-map", "0:V:0", "-frames:v", "1", "-progress", "pipe:1", "-f", "null", "-"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except subprocess.TimeoutExpired:
+        raise Stop("video.no-background", "no picture can be decoded from the background video",
+                   "choose a complete video, or download or copy it again") from None
+    # Progress reports the count after every block, so only the final one says whether a frame was decoded.
+    if _progress_frame_count(probe.stdout) < 1:
+        raise Stop("video.no-background", "no picture can be decoded from the background video",
+                   "choose a complete video, or download or copy it again")
 
 
 def image_effects_camera_move(inp, s, out_dir):
@@ -1761,8 +1835,13 @@ def video_encode_compress(inp, s, out_dir):
     max_w = int(s.get("max_width", 0))
     out = os.path.join(out_dir, "video.mp4")
     args = ["-i", inp]
+    if max_w == 1:
+        raise Stop("video.width-too-small", "The output needs at least two pixels across",
+                   "Set max_width to 2 or more, or use 0 to keep the original size")
     if max_w > 0:
-        args += ["-vf", f"scale='min({max_w},iw)':-2:flags=lanczos"]
+        info = _probe(inp, exclude_cover_art=True)
+        if max(info["width"], _shown_width(info)) > max_w:
+            args += ["-vf", f"{_square(info)}scale='min({max_w},iw)':-2:flags=lanczos,setsar=1"]
     args += _video_encode_args("mp4", crf=crf, preset=preset) + _keep_tracks(inp) + [out]
     _run(args)
     return {"video": _video_out(out, "mp4")}
@@ -1998,6 +2077,25 @@ _CAPTION_COMMANDS = {
     ".vtt": r"</?[a-z][^<>]*>|<[\d:.]+>", ".ass": _ASS_COMMANDS, ".ssa": _ASS_COMMANDS}
 
 
+def _without_drawings(text):
+    """ASS text without its vector drawings, which other subtitle formats would show as letters and numbers."""
+    def line(found):
+        parts, drawing, shown = re.split(r"(\{[^{}]*\})", found[2]), False, []
+        for part in parts:
+            if part.startswith("{"):
+                for scale in re.findall(r"\\p(\d+)", part):        # \p1 starts a drawing and \p0 ends it
+                    drawing = int(scale) > 0
+                shown.append(part)
+            elif not drawing:
+                shown.append(part)
+        kept = "".join(shown)
+        if kept != found[2] and not re.sub(r"\{[^{}]*\}|\\[Nnh]|\s", "", kept):
+            return ""                   # the line was nothing but a drawing
+        return found[1] + kept + found[3]
+
+    return re.sub(r"(?m)^(Dialogue:(?:[^,\n]*,){9})([^\n]*)(\n?)", line, text)
+
+
 def _free_characters(text):
     """Private characters that this text does not use itself, to stand for the ones FFmpeg would act on."""
     start = next(start for start in range(0x10FF00, 0x100000, -6) if not re.search(f"[{chr(start)}-{chr(start + 5)}]", text))
@@ -2048,6 +2146,8 @@ def video_subtitle_convert(inp, s, out_dir):
         source, ext, shields = inp, os.path.splitext(inp)[1].lower(), {}
         if ext in _CAPTION_COMMANDS:
             text, source = _read_subtitles(inp), os.path.join(stage, f"subtitles{ext}")
+            if ext in (".ass", ".ssa") and fmt != "ass":
+                text = _without_drawings(text)
             shields = _free_characters(text)
             with open(source, "w", encoding="utf-8", newline="\n") as f:
                 f.write(_shield_captions(text, ext, shields))
@@ -2785,14 +2885,14 @@ def _trim_limits(start, end, rest):
 
 
 def video_transform_crop(inp, s, out_dir):
-    info = _probe(inp)
-    w = _even(min(int(s.get("width", 120)), info["width"] or int(s.get("width", 120))))
+    info = _probe(inp, exclude_cover_art=True)
+    w = _even(min(int(s.get("width", 120)), _shown_width(info) or int(s.get("width", 120))))
     h = _even(min(int(s.get("height", 90)), info["height"] or int(s.get("height", 90))))
     x, y = int(s.get("x", -1)), int(s.get("y", -1))
     x_expr = "(iw-ow)/2" if x < 0 else str(x)
     y_expr = "(ih-oh)/2" if y < 0 else str(y)
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", f"crop={w}:{h}:{x_expr}:{y_expr}:exact=1"] + _video_encode_args() + _keep_tracks(inp) + [out])
+    _run(["-i", inp, "-vf", f"{_square(info)}crop={w}:{h}:{x_expr}:{y_expr}:exact=1"] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -2906,6 +3006,7 @@ def video_transform_scale(inp, s, out_dir):
     w = int(s.get("width", 120))
     h = int(s.get("height", 0))
     factor = float(s.get("factor", 0))
+    info = _probe(inp, exclude_cover_art=True)
     if w > 0 and h > 0:
         expr = f"{_even(w)}:{_even(h)}"
     elif w > 0:
@@ -2913,12 +3014,12 @@ def video_transform_scale(inp, s, out_dir):
     elif h > 0:
         expr = f"-2:{_even(h)}"
     elif factor > 0:
-        info = _probe(inp)
-        expr = f"{_even((info['width'] or 160) * factor)}:{_even((info['height'] or 120) * factor)}"
+        expr = f"{_even((_shown_width(info) or 160) * factor)}:{_even((info['height'] or 120) * factor)}"
     else:
         raise ValueError("provide width, height, or factor")
     out = os.path.join(out_dir, "video.mp4")
-    _run(["-i", inp, "-vf", f"scale={expr}:flags=lanczos"] + _video_encode_args() + _keep_tracks(inp) + [out])
+    # Without setsar, FFmpeg keeps the old shape through the shape of the pixels: 300x300 would play as 533x300.
+    _run(["-i", inp, "-vf", f"{_square(info)}scale={expr}:flags=lanczos,setsar=1"] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
 
 
@@ -3029,35 +3130,39 @@ def audio_edit_split_pauses(inp, s, out_dir):
     with tempfile.TemporaryDirectory(dir=out_dir) as work:
         # Decode once to get a sample clock even for sources without a duration header.
         source = os.path.join(work, "recording.wav")
-        _run(["-i", inp, "-map", "0:a:0", "-c:a", "pcm_s16le", source])
+        codec = _probe(inp)["wav_codec"]
+        _run(["-i", inp, "-map", "0:a:0", "-map_metadata", "-1", "-c:a", codec, source])
         result = audio_analyze_silence(source, {"threshold_db": threshold, "min_duration": minimum}, work)
         with open(result["silences"]["path"], encoding="utf-8") as f:
             gaps = json.load(f)["silences"]
         stage = os.path.join(work, "clips")
         os.mkdir(stage)
         takes = []
-        with wave.open(source, "rb") as audio:
-            rate, total = audio.getframerate(), audio.getnframes()
-            first = 0
+        with open(source, "rb") as file:
+            audio = bleeps.Wav(file, codec)
+            rate, total = audio.rate, audio.frames
+            first, parts = 0, []
             for gap in gaps + [{"start": total / rate, "end": total / rate}]:
                 start = min(total, max(first, round(gap["start"] * rate)))
                 end = min(total, max(start, round(gap["end"] * rate)))
                 pad = min(round(padding * rate), (end - start) // 2)
                 if start > first:
-                    stop = start + pad
-                    name = f"take-{len(takes) + 1:04d}.wav"
-                    audio.setpos(first)
-                    with wave.open(os.path.join(stage, name), "wb") as clip:
-                        clip.setnchannels(audio.getnchannels())
-                        clip.setsampwidth(audio.getsampwidth())
-                        clip.setframerate(rate)
-                        while audio.tell() < stop:
-                            data = audio.readframes(min(65536, stop - audio.tell()))
-                            if not data:
-                                raise ValueError("recording ended before the last take")
-                            clip.writeframesraw(data)
-                    takes.append({"file": name, "start": first / rate, "end": stop / rate})
+                    parts.append((first, start + pad))
                 first = end if end == total else end - pad
+            for first, stop in parts:
+                if not audio.fits(stop - first):
+                    begin, finish = (f"{int(at // 3600)}:{int(at // 60 % 60):02d}:{int(at % 60):02d}" for at in (first / rate, stop / rate))
+                    raise Stop("audio.take-too-long", f"the take from {begin} to {finish} is too long for a WAV file, which holds 4 GB at most",
+                               "split at more pauses with a lower min_duration or a higher threshold_db, or cut the recording "
+                               "into shorter ones with audio.edit.trim first")
+            for first, stop in parts:
+                name = f"take-{len(takes) + 1:04d}.wav"
+                with open(os.path.join(stage, name), "wb") as clip:
+                    clip.write(audio.header(stop - first))
+                    for at in range(first, stop, 65536):
+                        clip.write(audio.read(at, min(65536, stop - at)))
+                    clip.write(bytes((stop - first) * audio.block % 2))
+                takes.append({"file": name, "start": first / rate, "end": stop / rate})
         if not takes:
             raise ValueError("no takes found, try a lower silence threshold")
         _pack_zip(stage, out, {"takes": takes})
@@ -3529,7 +3634,7 @@ def video_timeline_concat(inp, s, out_dir):
     w = max(2, (_shown_width(info0) or 320) // 2 * 2)
     h = max(2, (info0["height"] or 240) // 2 * 2)
     has_audio = any(info["has_audio"] for info in streams)
-    sound = _common_sound(streams)[1]
+    sounds = _common_sound(streams)[1]
     args = []
     for c in clips:
         args += ["-i", c]
@@ -3539,10 +3644,10 @@ def video_timeline_concat(inp, s, out_dir):
         filters.append(f"[{idx}:v]{_sdr(info)}{_square(info)}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{idx}]")
         v_labels.append(f"[v{idx}]")
         if info["has_audio"]:
-            filters.append(f"[{idx}:a]{sound}[sound{idx}]")
+            filters.append(f"[{idx}:a]{sounds[idx]}[sound{idx}]")
             v_labels.append(f"[sound{idx}]")
         elif has_audio:
-            filters.append(f"anullsrc=d={info['duration']},{sound}[silence{idx}]")
+            filters.append(f"anullsrc=d={info['duration']},{sounds[idx]}[silence{idx}]")
             v_labels.append(f"[silence{idx}]")
     a_flag = int(has_audio)
     out_pads = "[vout][aout]" if has_audio else "[vout]"
@@ -3589,7 +3694,7 @@ def video_transition_crossfade(inp, s, out_dir):
                        f"clip {idx + 1} is too short: it lasts {length / fps:.2f} s and its transitions need "
                        f"{overlap * fades / fps:.2f} s", "use a shorter duration or a longer clip")
     has_audio = any(info["has_audio"] for info in streams)
-    rate, common = _common_sound(streams)
+    rate, sounds = _common_sound(streams)
     args, filters = [], []
     for idx, (clip, info, length) in enumerate(zip(clips, streams, lengths)):
         args += ["-i", clip]
@@ -3601,7 +3706,7 @@ def video_transition_crossfade(inp, s, out_dir):
                        f"trim=end_frame={length}[v{idx}]")
         if has_audio:
             source = f"[{idx}:a:0]aresample=async=1:first_pts=0" if info["has_audio"] else f"anullsrc=r={rate}"
-            filters.append(f"{source},{common},aformat=sample_fmts=fltp,apad,atrim=end={seconds}[a{idx}]")
+            filters.append(f"{source},{sounds[idx]},aformat=sample_fmts=fltp,apad,atrim=end={seconds}[a{idx}]")
     picture, sound, end = "[v0]", "[a0]", lengths[0]
     for idx in range(1, len(clips)):
         filters.append(f"{picture}[v{idx}]xfade=transition={transition}:duration={overlap / fps:.6f}:"
@@ -3845,11 +3950,16 @@ def video_composite_green_screen(inp, s, out_dir, background=None):
     wide, high = _even(_shown_width(info)), _even(info["height"])
     fps = _playback_rate(info)
     still = scene["video_codec"] in ("png", "mjpeg", "webp", "bmp", "tiff") and scene["duration"] < 0.1
-    if still and not _readable_still(background):
-        raise Stop("video.no-background", "the background picture cannot be read: it may be damaged or cut off",
-                   "save the picture again as a JPEG or PNG, or choose a video")
     # A short background starts again, and a picture stays, until the main video ends.
-    source = (["-loop", "1", "-framerate", f"{fps:g}"] if still else ["-stream_loop", "-1"]) + ["-i", background]
+    if still:
+        if not _readable_still(background):
+            raise Stop("video.no-background", "the background picture cannot be read: it may be damaged or cut off",
+                       "save the picture again as a JPEG or PNG, or choose a video")
+        source = ["-loop", "1", "-framerate", f"{fps:g}"]
+    else:
+        _loopable_background(background)
+        source = ["-stream_loop", "-1"]
+    source += ["-i", background]
     graph = (f"[1:V:0]{_sdr(scene)}{_square(scene)}scale={wide}:{high}:force_original_aspect_ratio=increase:flags=lanczos,"
              f"crop={wide}:{high},setsar=1,fps={fps:g}:start_time=0,format=yuv420p[scene];"
              f"{keyed},scale={wide}:{high},setsar=1,fps={fps:g}:start_time=0[person];"
@@ -4658,11 +4768,11 @@ def audio_edit_concat(inp, s, out_dir):
     for c in clips:
         args += ["-i", c]
     infos = [_probe(c) for c in clips]
-    rate, sound = _common_sound(infos)
+    rate, sounds = _common_sound(infos)
     wav = _fullest_wav(infos)
-    if wav == "pcm_f64le":      # left alone, FFmpeg joins integers and floats as 32-bit floats
-        sound += ",aformat=sample_fmts=dblp"
-    filters = [f"[{idx}:a]{sound}[s{idx}]" for idx in range(len(clips))]
+    # Left alone, FFmpeg joins integers and floats as 32-bit floats.
+    digits = ",aformat=sample_fmts=dblp" if wav == "pcm_f64le" else ""
+    filters = [f"[{idx}:a]{sound}{digits}[s{idx}]" for idx, sound in enumerate(sounds)]
     if xfade > 0.0 and len(clips) >= 2:
         samples = max(1, round(xfade * rate))
         last_sample = f"aresample={rate},atrim=start_sample={samples - 1}:end_sample={samples}"
@@ -4697,18 +4807,21 @@ def audio_mix_tracks(inp, s, out_dir):
     for t in tracks:
         args += ["-i", t]
     infos = [_probe(t) for t in tracks]
-    sound = _common_sound(infos)[1] + ",aformat=sample_fmts=dblp"      # 32-bit floats would round 32-bit integers
-    filters = [f"[0:a]{sound}[a0]"]
+    sounds = [f"{sound},aformat=sample_fmts=dblp" for sound in _common_sound(infos)[1]]    # 32-bit floats would round 32-bit integers
+    filters = [f"[0:a]{sounds[0]}[a0]"]
     labels = ["[a0]"]
     for idx in range(1, len(tracks)):
-        chain = [sound, f"volume={vol:.3f}:precision=double"]
+        chain = [sounds[idx], f"volume={vol:.3f}:precision=double"]
         if delay_ms > 0:
             chain.append(f"adelay={delay_ms}:all=1")
         filters.append(f"[{idx}:a]{','.join(chain)}[a{idx}]")
         labels.append(f"[a{idx}]")
-    filters.append(f"{''.join(labels)}amix=inputs={len(tracks)}:duration=longest:normalize=0[aout]")
+    wav = _fullest_wav(infos)
+    # Loud tracks add up to more than whole numbers can store, and the peaks would be cut off flat. Floats can store it.
+    limit = _limit_peaks(wav)
+    filters.append(f"{''.join(labels)}amix=inputs={len(tracks)}:duration=longest:normalize=0{limit}[aout]")
     out = os.path.join(out_dir, "mixed.wav")
-    args += ["-filter_complex", ";".join(filters), "-map", "[aout]", "-c:a", _fullest_wav(infos), out]
+    args += ["-filter_complex", ";".join(filters), "-map", "[aout]", "-c:a", wav, out]
     _run(args)
     return {"audio": _audio_out(out, "wav")}
 
@@ -4717,14 +4830,7 @@ def audio_mix_duck(inp, s, out_dir, music, *, original_volume=1.0):
     voice_info, music_info = _probe(inp), _probe(music)
     if not voice_info["has_audio"] or not music_info["has_audio"]:
         raise Stop("audio.no-sound", "both tracks need sound", "choose a voice and music file with audio")
-    rate, common = _common_sound([voice_info, music_info])
-    stereo = max(voice_info["channels"], music_info["channels"]) == 2
-
-    def even_out(info):
-        # Preserve speaker positions. When mixing mono and stereo, keep the mono level unchanged.
-        if stereo and info["channels"] == 1:
-            return f"aresample={rate},aformat=sample_fmts=dblp,pan=stereo|c0=c0|c1=c0"
-        return f"{common},aformat=sample_fmts=dblp"
+    voice_sound, music_sound = (f"{sound},aformat=sample_fmts=dblp" for sound in _common_sound([voice_info, music_info])[1])
 
     # Loudness ignores the pauses, so a quiet recording ducks the music as much as a loud one.
     found = re.findall(r"I:\s*(-?[\d.]+) LUFS", _run(["-i", inp, "-map", "0:a:0", "-af", "apad=pad_dur=0.5,ebur128",
@@ -4743,8 +4849,8 @@ def audio_mix_duck(inp, s, out_dir, music, *, original_volume=1.0):
     block = "asetnsamples=n=1024:p=0"
     # Adjust the original independently of the signal that triggers ducking.
     voice = "[voice]" if original_volume == 1 else f"[dry];[dry]volume={original_volume:.5f}:precision=double[voice]"
-    graph = (f"[0:a:0]{even_out(voice_info)},asplit[words]{voice};[words]{key},{block}[key];"
-             f"[1:a:0]{even_out(music_info)},volume={float(s.get('music_volume', 1.0)):.4f}:precision=double,{block}[bed];"
+    graph = (f"[0:a:0]{voice_sound},asplit[words]{voice};[words]{key},{block}[key];"
+             f"[1:a:0]{music_sound},volume={float(s.get('music_volume', 1.0)):.4f}:precision=double,{block}[bed];"
              f"[bed][key]sidechaincompress=threshold=0.001:ratio=20:attack=20:release={release:.1f}:mix={1 - keep:.5f}[under];"
              f"[voice][under]amix=inputs=2:duration={ends}:normalize=0,alimiter=limit=0.98:level=0:latency=1[aout]")
     out = os.path.join(out_dir, "ducked.wav")

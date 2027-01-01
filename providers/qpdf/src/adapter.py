@@ -377,21 +377,23 @@ def decrypt(inp, s, out_dir):
 
 
 def _selected_pages(spec, total):
-    raw = str(spec or "").strip()
+    """The chosen pages, counted from 0, in the words the other PDF tools understand."""
+    raw = re.sub("[\u2010-\u2015]", "-", str(spec or "").strip().lower())      # phones and word processors change the dash
     if not raw:
         return list(range(total))
     picked = set()
     for part in raw.split(","):
-        part = part.strip().lower()
+        part = part.strip()
         if part in ("odd", "even"):
             picked.update(range(0 if part == "odd" else 1, total, 2))
             continue
-        if re.fullmatch(r"\d+", part):
-            start = end = int(part)
-        elif re.fullmatch(r"\d+-\d+", part):
-            start, end = map(int, part.split("-"))
-        else:
-            raise ValueError(f"invalid page selection {part!r}")
+        found = re.fullmatch(r"(\d+|l)?(?:\s*(-)\s*(\d+|l)?)?", part)
+        if not found or not (found[1] or found[3]):
+            raise ValueError(f"invalid page selection {part!r}. Write pages and ranges with commas, such as 1,3-5. "
+                             "4- means page 4 to the end, l means the last page, and odd or even work too")
+        first, last = (total if end == "l" else int(end) if end else None for end in found.group(1, 3))
+        start = 1 if first is None else first
+        end = (total if last is None else last) if found[2] else start
         if start < 1 or end < start or end > total:
             raise ValueError(f"invalid page selection {part!r} (PDF has {total} pages)")
         picked.update(range(start - 1, end))
@@ -498,6 +500,8 @@ def extract_annotations(inp, s, out_dir):
         for page_index in pages:
             page = pdf.pages[page_index]
             for annot in page.obj.get("/Annots", []):
+                if annot.get("/Subtype") == pikepdf.Name.Popup:
+                    continue                # the window of another comment, with nothing of its own
                 item = {"page": page_index + 1,
                         "type": str(annot.get("/Subtype", "")).lstrip("/"),
                         "rect": [float(v) for v in annot.get("/Rect", [])]}

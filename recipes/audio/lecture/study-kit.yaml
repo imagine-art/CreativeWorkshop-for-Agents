@@ -1,0 +1,15 @@
+recipe: audio.lecture.study-kit
+version: 1.0.0
+summary: "One lecture recording in, study material out: cleaned audio, a plain text transcript and SRT subtitles. Pauses stay, so the subtitles also fit the original recording."
+inputs: { recording: Audio }
+outputs:
+  audio:      { type: Audio,    from: $audio }
+  transcript: { type: Text,     from: $transcript }
+  subtitles:  { type: Subtitle, from: $subtitles }
+steps:
+  voice:      { use: audio.restore.enhance-speech, in: $inputs.recording, with: { reduction_db: 12 } }
+  clean:      { use: audio.master.normalize,       in: $voice, with: { target_lufs: -16, true_peak_db: -1.5 } }
+  audio:      { use: audio.format.convert,         in: $clean, with: { format: mp3, bitrate: 128k } }
+  transcript: { use: audio.transcribe.text,        in: $clean }
+  words:      { use: audio.transcribe.subtitles,   in: $clean, with: { words: false } }
+  subtitles:  { use: video.subtitle.convert,       in: $words, with: { format: srt } }

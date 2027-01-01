@@ -215,6 +215,11 @@ def _layout(size, across_most, shape, longest):
 def build(source, photos, settings, out_dir, prepare):
     shape = SHAPES[str(settings.get("photo_shape", "square"))]
     tint = float(settings.get("tint", 0.3))
+    with Image.open(source) as image:       # opened on its own, as looking through an MPO can change what is read later
+        if album._several_frames(image):
+            kind = {"TIFF": "pages", "MPO": "pictures"}.get(image.format, "frames")
+            raise ValueError(f"this file has {image.n_frames} {kind}, and a mosaic is made from one still picture. "
+                             "Use a single frame, page or view, saved as a picture of its own")
     with Image.open(source) as image:
         picture = prepare(image, flatten=False)
         if "icc_profile" in image.info:
