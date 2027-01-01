@@ -19,19 +19,25 @@ PICTURES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 PACKED = PICTURES - {".tif", ".tiff"} | {".heic", ".heif", ".avif", ".gif", ".mp4", ".mov", ".m4v"}
 # 20240315_101500, 2024-03-15 at 10.15.00, IMG-20240315-WA0001
 IN_NAME = re.compile(r"(?<!\d)((?:19|20)\d\d)([-_.]?)(\d\d)\2(\d\d)"
-                     r"(?:(?: at |[-_ T])?(\d\d)([-_.h:]?)(\d\d)(?:\6|m)?(\d\d)(?:\d{3})?)?(?!\d)")
+                     r"(?:(?: at |[-_ T])?(\d{1,2})([-_.h:]?)(\d\d)(?:\6|m)?(\d\d)(?:\d{3})?(?: *([AaPp][Mm])\b)?)?(?!\d)")
 FIXED = (2020, 1, 1, 0, 0, 0)
 
 
 def date_in_name(name):
     """(moment, has a time of day) from a file name, or (None, False)."""
     for found in IN_NAME.finditer(name):
-        year, _, month, day, hour, _, minute, second = found.groups()
+        year, _, month, day, hour, separator, minute, second, period = found.groups()
         try:
             date = datetime.datetime(int(year), int(month), int(day))
         except ValueError:
             continue
         try:
+            if period:
+                if not 1 <= int(hour) <= 12:
+                    return date, False
+                hour = int(hour) % 12 + (12 if period.lower() == "pm" else 0)
+            elif hour and len(hour) == 1 and not separator:
+                return date, False
             return date.replace(hour=int(hour), minute=int(minute), second=int(second)), True
         except (TypeError, ValueError):
             return date, False

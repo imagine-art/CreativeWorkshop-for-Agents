@@ -61,6 +61,14 @@ class SortByDateTests(unittest.TestCase):
         self.assertEqual(out["2024-03/2024-03-15_10-15-00_a.jpg"], earlier)
         self.assertEqual((report["dated"], report["files"][0]["source"]), (2, "camera"))
 
+    def test_twelve_hour_times_in_picture_names(self):
+        for moment, expected in (("10.15.00 PM", "22-15-00"), ("3.15.00 pm", "15-15-00"),
+                                 ("12.05.12 AM", "00-05-12"), ("12.05.12 PM", "12-05-12")):
+            with self.subTest(moment=moment):
+                name = "WhatsApp Image 2024-03-15 at " + moment + ".jpeg"
+                _, out = self.sort([(name, photo())], folders="none")
+                self.assertEqual(list(out), [f"2024-03-15_{expected}_" + name])
+
     def test_dates_written_in_names(self):
         report, out = self.sort([("IMG-20240315-WA0001.jpg", photo()), ("VID_20240316_181502.mp4", b"video"),
                                  ("Screenshot 2024-03-17 at 08.05.09.png", b"x")], folders="none")
