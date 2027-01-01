@@ -2,6 +2,7 @@
 import math
 import os
 import fitz
+from pymupdf import mupdf
 
 
 def _fallback_entries(doc):
@@ -100,6 +101,73 @@ def _add_contents_bookmark(doc, title, entries, toc_pages):
         doc.xref_set_key(root, "Count", str(int(count) + 1))
 
 
+def _label_rules(doc):
+    """(first page, label dictionary) of each numbering range, sorted. The dictionaries are the document's own."""
+    pdf = mupdf.pdf_specifics(doc.this)
+    trailer = mupdf.pdf_trailer(pdf)
+    root = mupdf.pdf_dict_get(trailer, mupdf.pdf_new_name("Root"))
+    pending, rules, seen = [mupdf.pdf_dict_get(root, mupdf.pdf_new_name("PageLabels"))], [], set()
+    while pending:
+        node = pending.pop()
+        number = mupdf.pdf_to_num(node)
+        if number:
+            if number in seen:
+                continue
+            seen.add(number)
+        nums = mupdf.pdf_dict_get(node, mupdf.pdf_new_name("Nums"))
+        for i in range(0, mupdf.pdf_array_len(nums) - 1, 2):
+            rules.append((mupdf.pdf_to_int(mupdf.pdf_array_get(nums, i)), mupdf.pdf_array_get(nums, i + 1)))
+        kids = mupdf.pdf_dict_get(node, mupdf.pdf_new_name("Kids"))
+        pending.extend(mupdf.pdf_array_get(kids, i) for i in range(mupdf.pdf_array_len(kids)))
+    return sorted(rules, key=lambda rule: rule[0])
+
+
+def _roman(number):
+    text = ""
+    for value, letters in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+                           (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+        count, number = divmod(number, value)
+        text += letters * count
+    return text
+
+
+def _label(rules, index):
+    """The label of a page as readers show it, or nothing when no range covers the page."""
+    covering = [rule for rule in rules if rule[0] <= index]
+    if not covering:
+        return ""
+    first, rule = covering[-1]
+    get = lambda key: mupdf.pdf_dict_get(rule, mupdf.pdf_new_name(key))
+    text = mupdf.pdf_to_text_string(get("P"))
+    style = mupdf.pdf_to_name(get("S"))
+    start = get("St")
+    number = index - first + (mupdf.pdf_to_int(start) if mupdf.pdf_is_int(start) else 1)
+    if style == "D":
+        return text + str(number)
+    if style in ("R", "r"):
+        return text + (_roman(number).upper() if style == "R" else _roman(number))
+    if style in ("A", "a"):     # a to z, then aa to zz
+        letter = chr(ord(style) + (number - 1) % 26) * ((number - 1) // 26 + 1)
+        return text + letter
+    return text
+
+
+def _move_labels(doc, rules, added):
+    """Number the new pages toc-i, toc-ii and so on, and move the document's own ranges along unchanged."""
+    pdf = mupdf.pdf_specifics(doc.this)
+    nums = mupdf.pdf_new_array(pdf, 2 * len(rules) + 2)
+    front = mupdf.pdf_new_dict(pdf, 2)
+    mupdf.pdf_dict_put(front, mupdf.pdf_new_name("P"), mupdf.pdf_new_text_string("toc-"))
+    mupdf.pdf_dict_put(front, mupdf.pdf_new_name("S"), mupdf.pdf_new_name("r"))
+    for start, rule in [(0, front)] + [(start + added, rule) for start, rule in rules]:
+        mupdf.pdf_array_push(nums, mupdf.pdf_new_int(start))
+        mupdf.pdf_array_push(nums, rule)
+    tree = mupdf.pdf_new_dict(pdf, 1)
+    mupdf.pdf_dict_put(tree, mupdf.pdf_new_name("Nums"), nums)
+    root = mupdf.pdf_dict_get(mupdf.pdf_trailer(pdf), mupdf.pdf_new_name("Root"))
+    mupdf.pdf_dict_put(root, mupdf.pdf_new_name("PageLabels"), tree)
+
+
 def build(inp, settings, out_dir):
     title = str(settings.get("title", "Table of Contents") or "Table of Contents").strip()
     max_depth = int(settings.get("max_depth", 3))
@@ -157,9 +225,15 @@ def build(inp, settings, out_dir):
             idx += per_page
         toc_pages = len(pages_entries)
 
+        rules = _label_rules(doc)
+        labels = [_label(rules, index) for index in range(len(doc))]
+
         # Insert blank TOC pages at the front
         for p_idx in range(toc_pages):
             doc.new_page(pno=p_idx, width=page_w, height=page_h)
+
+        if rules:       # the document's own numbering moves along, and the new pages get their own
+            _move_labels(doc, rules, toc_pages)
 
         # Draw each TOC page with clickable GOTO links
         right_x = page_w - margin_x
@@ -192,8 +266,10 @@ def build(inp, settings, out_dir):
                 text_x = margin_x + indent
                 baseline = y + row_size
 
-                num_str = str(shown_page)
-                num_w = fitz.get_text_length(num_str, fontname=font_name, fontsize=row_size)
+                num_str = labels[orig_page - 1] or str(shown_page)
+                # the plain fonts only have Western letters; a label such as a chapter in Chinese needs another
+                num_font = font_name if all(ord(c) < 256 for c in num_str) else "china-s"
+                num_w = fitz.get_text_length(num_str, fontname=num_font, fontsize=row_size)
                 avail_w = max(40.0, right_x - text_x - num_w - 14.0)
 
                 # Trim label if wider than available space
@@ -227,7 +303,7 @@ def build(inp, settings, out_dir):
                 page.insert_text(
                     fitz.Point(right_x - num_w, baseline),
                     num_str,
-                    fontname=font_name,
+                    fontname=num_font,
                     fontsize=row_size,
                     color=(0.15, 0.25, 0.50),
                 )

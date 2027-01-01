@@ -20,6 +20,48 @@ class PdfTableOfContentsTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_listed_numbers_are_the_page_labels(self):
+        path = self._make_pdf("labelled.pdf", 4, toc=[[1, "Preface", 2], [1, "Start", 3]])
+        labelled = os.path.join(self.tmp, "numbered.pdf")
+        with fitz.open(path) as doc:
+            doc.set_page_labels([{"startpage": 0, "style": "r", "firstpagenum": 1},
+                                 {"startpage": 2, "style": "D", "firstpagenum": 1}])
+            doc.save(labelled)
+        out = self.invoke(labelled)["result"]["outputs"]["document"]["path"]
+        with fitz.open(out) as result:
+            words = result[0].get_text().split()
+            self.assertIn("ii", words)
+            self.assertIn("1", words)
+            self.assertEqual([page.get_label() for page in result], ["toc-i", "i", "ii", "1", "2"])
+
+    def labelled_with(self, prefix):
+        """A two-page PDF whose label prefix is written as this PDF string."""
+        path = self._make_pdf("prefix.pdf", 2, toc=[[1, "Start", 2]])
+        target = os.path.join(self.tmp, "prefixed.pdf")
+        with fitz.open(path) as doc:
+            doc.xref_set_key(doc.pdf_catalog(), "PageLabels", f"<</Nums[0<</P {prefix}/S/D>>]>>")
+            doc.save(target)
+        return target
+
+    def test_label_prefixes_are_kept_and_shown_as_text(self):
+        for prefix, label in ((r"(Part A\(ii\)-)", "Part A(ii)-2"), ("<FEFF7AE0>", "\u7ae02")):
+            out = self.invoke(self.labelled_with(prefix))["result"]["outputs"]["document"]["path"]
+            with fitz.open(out) as result:
+                text = result[0].get_text()
+                self.assertIn(label, text)
+                self.assertNotIn("\\", text)
+                self.assertIn("toc-", result.xref_object(result.pdf_catalog(), compressed=True)
+                              + result[0].get_label())
+                kept = result.xref_get_key(result.pdf_catalog(), "PageLabels")[1]
+                self.assertIn(prefix.strip("<>()")[:4], kept)
+
+    def test_page_labels_win_over_page_offset(self):
+        source = self.labelled_with("(p-)")
+        for offset in (True, False):
+            out = self.invoke(source, {"page_offset": offset})["result"]["outputs"]["document"]["path"]
+            with fitz.open(out) as result:
+                self.assertIn("p-2", result[0].get_text().split())
+
     def _make_pdf(self, name, num_pages, toc=None):
         path = os.path.join(self.tmp, name)
         doc = fitz.open()
