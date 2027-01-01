@@ -115,6 +115,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "document.generate.labels": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
     "document.generate.photo-calendar": {"events": os.path.join(ROOT, "conformance", "fixtures", "data", "dates.csv")},
     "video.timeline.chapters": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
+    "video.composite.progress-bar": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},
     "video.composite.twin-takes": {"second": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-second.mp4")},
     "font.merge.combine": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},

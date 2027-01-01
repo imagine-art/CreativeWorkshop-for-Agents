@@ -56,6 +56,17 @@ class PictureTests(unittest.TestCase):
         r, g, b = raw[(y * 640 + x) * 3:(y * 640 + x) * 3 + 3]
         return r > 180 and g < 90 and b < 110
 
+    def test_bar_keeps_a_late_picture_in_sync_with_the_sound(self):
+        late = os.path.join(self.temp.name, "late.mp4")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", self.video, "-vf", "setpts=PTS+0.48/TB",
+                        "-fps_mode", "passthrough", "-c:v", "libx264", "-c:a", "copy", late],
+                       check=True, capture_output=True)
+        made = adapter.invoke({"capability": "video.composite.progress-bar@1",
+                               "inputs": {"video": {"path": late}}, "settings": {},
+                               "output_dir": tempfile.mkdtemp(dir=self.temp.name)})["outputs"]["video"]
+        self.assertTrue(made["props"]["has_audio"])
+        self.assertAlmostEqual(float(adapter._edit_video_info(made["path"])["start"]), 0.48, delta=0.02)
+
     def test_the_bar_fills_as_the_video_plays(self):
         made = self.draw(show_titles=False, thickness=0.05)
         self.assertEqual((made["props"]["has_audio"], made["props"]["parts"]), (True, 1))

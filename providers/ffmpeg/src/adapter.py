@@ -1724,7 +1724,7 @@ def video_composite_progress_bar(inp, s, out_dir, chapters=None):
         raise Stop("video.bad-progress-bar", str(exc), "give fewer chapters, or colours such as #FF0033")
     out = os.path.join(out_dir, "progress-bar.mp4")
     matrix = "bt709" if info["bt709"] else "bt601"
-    look = (f"{_sdr(info)}{_square(info)}setpts=PTS-STARTPTS,scale={width}:{height}:in_color_matrix={matrix},"
+    look = (f"{_sdr(info)}{_square(info)}scale={width}:{height}:in_color_matrix={matrix},"
             "format=gbrp,ass=bar.ass,scale=out_color_matrix=bt709,format=yuv420p,setsar=1")
     with tempfile.TemporaryDirectory(dir=out_dir) as stage:
         with open(os.path.join(stage, "bar.ass"), "w", encoding="utf-8", newline="\n") as f:
