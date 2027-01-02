@@ -287,6 +287,17 @@ def lift_signature(path, settings, out_dir):
         raise ProviderError("input.invalid", str(exc), "check the settings and the size of the photo") from exc
 
 
+def place_subtitle(path, settings, out_dir, subtitle=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import place_subtitle as placer
+    try:
+        placed, report = placer.apply(path, subtitle, settings, out_dir)
+    except placer.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
+    return {"placement": {"path": report, "format": "json"}, "subtitle": {"path": placed, "format": "ass"}}
+
+
 def join_continuation(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -440,7 +451,8 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.restore.color-drift": ("video", correct_color_drift),
             "video.restore.texture-shimmer": ("video", reduce_texture_shimmer),
             "video.restore.repair-frames": ("video", repair_frames),
-            "video.timeline.join-continuation": ("video", join_continuation)}
+            "video.timeline.join-continuation": ("video", join_continuation),
+            "video.subtitle.place": ("video", place_subtitle)}
 
 
 def describe(_params):

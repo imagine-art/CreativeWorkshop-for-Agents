@@ -1,0 +1,16 @@
+capability: video.subtitle.place
+version: 1.0.0
+summary: Put each caption line where it covers no face, lettering or busy area, and say when there is no free place.
+inputs:
+  video:    { type: Video, primary: true }
+  subtitle: { type: Subtitle }
+outputs:
+  placement: { type: Data, primary: true, description: "where each line was put, what it avoided, and whether no free place was found" }
+  subtitle:  { type: Subtitle, description: "the same words and times, with each line placed" }
+settings:
+  prefer: { type: string, enum: [auto, bottom, top], default: auto, description: "where lines should sit when that place is free" }
+  avoid:  { type: string, default: "faces,text,busy", description: "what a line must not cover: faces, text, busy, or a list of those" }
+  margin: { type: number, minimum: 0, maximum: 20, default: 4, description: "smallest gap from the picture edge, in percent of the height" }
+  stay:   { type: number, minimum: 0, maximum: 1, default: 0.7, description: "how strongly to keep the next line near the last one; 0 lets it jump" }
+  style:  { type: string, enum: [boxed, plain], default: boxed, description: "boxed sits on a dark plate; plain is white text with a dark outline" }
+deterministic: true
