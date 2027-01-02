@@ -163,13 +163,39 @@ def _sheet_rows(ws, path):
     return [list(r) + [None] * (width - len(r)) for r in rows]
 
 
+def _links(path):
+    """The web addresses behind cells, by sheet and place. Read-only mode does not see them."""
+    with zipfile.ZipFile(path) as package:
+        if not any(name.startswith("xl/worksheets/_rels/") and b"/hyperlink" in package.read(name)
+                   for name in package.namelist()):
+            return {}
+    wb = openpyxl.load_workbook(path)
+    try:
+        return {ws.title: {(cell.row, cell.column): cell.hyperlink.target
+                           for row in ws.iter_rows() for cell in row if cell.hyperlink and cell.hyperlink.target}
+                for ws in wb.worksheets}
+    finally:
+        wb.close()
+
+
+def _link(value, url):
+    text = _one_line(value).replace("[", "\\[").replace("]", "\\]")
+    for mark, code in ((" ", "%20"), ("(", "%28"), (")", "%29"), ("|", "%7C")):
+        url = url.replace(mark, code)
+    return f"[{text}]({url})"
+
+
 def _xlsx_to_markdown(path):
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     try:
-        sections = []
+        sections, links = [], _links(path)
         for name in [ws.title for ws in wb.worksheets]:  # chart sheets have no cells
             ws = wb[name]
-            sections.append(_sheet_markdown(name, _sheet_rows(ws, path)))
+            rows = _sheet_rows(ws, path)
+            for (row, column), url in links.get(name, {}).items():
+                if row <= len(rows) and column <= len(rows[row - 1]) and rows[row - 1][column - 1] not in (None, ""):
+                    rows[row - 1][column - 1] = _link(rows[row - 1][column - 1], url)
+            sections.append(_sheet_markdown(name, rows))
         return "\n\n".join(sections).strip() + "\n"
     finally:
         wb.close()
