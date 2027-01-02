@@ -25,6 +25,7 @@ design.code.barcode: Generate a barcode
 design.code.qr: Generate a QR code
 design.template.render: Make a card for every name on a list
 document.generate.crossword: Make a crossword puzzle
+document.generate.sudoku: Make Sudoku puzzles
 document.generate.typeset: Typeset a PDF
 document.pdf.attach: Attach files to a PDF
 document.pdf.letterhead: Add letterhead to a PDF

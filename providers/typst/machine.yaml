@@ -23,6 +23,7 @@ bindings:
   - document.generate.typeset@1
   - document.generate.from-template@1
   - document.generate.crossword@1
+  - document.generate.sudoku@1
   - document.generate.photo-calendar@1
   - document.generate.labels@1
   - document.generate.flipbook@1

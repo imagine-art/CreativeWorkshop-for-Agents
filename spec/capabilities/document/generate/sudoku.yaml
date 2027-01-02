@@ -1,0 +1,13 @@
+capability: document.generate.sudoku
+version: 1.0.0
+summary: Make Sudoku puzzles to print, from easy to expert, with the answers at the end. Every puzzle has exactly one solution.
+inputs:
+  heading: { type: Text, primary: true, description: "the first line stands above every puzzle, and more lines are a note under it, such as Name and Class; the file may be empty" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF with one puzzle on each page, then the answers" }
+settings:
+  difficulty: { type: string, enum: [easy, medium, hard, expert], default: medium, description: "easy needs only a look at where a digit still fits; medium also at which digit is left for a square; hard also at pairs and groups of squares; expert needs more than that" }
+  puzzles: { type: integer, minimum: 1, maximum: 200, default: 6, description: "how many puzzles to make" }
+  paper: { type: string, enum: [a4, a5, letter, 6x9], default: a4, description: "6x9 inches is a common size for printed activity books" }
+  seed: { type: integer, minimum: 1, maximum: 999999, default: 1, description: "the same number makes the same puzzles again, and another number makes new ones" }
+deterministic: true

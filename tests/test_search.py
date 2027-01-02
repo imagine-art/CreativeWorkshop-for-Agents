@@ -19,6 +19,8 @@ FIRST = {
     "convert nef to png": "image.format.develop-raw",
     "develop raw photo": "image.format.develop-raw",
     "make a crossword": "document.generate.crossword",
+    "make a sudoku": "document.generate.sudoku",
+    "printable sudoku puzzles with answers": "document.generate.sudoku",
     "make image smaller": ("image.geometry.resize", "image.compress.optimize", "image.compress.lossy",
                            "image.web.hero-compress", "image.compress.web-budget"),
     "merge pdfs": "document.pdf.merge",

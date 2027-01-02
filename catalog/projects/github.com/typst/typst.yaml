@@ -19,6 +19,7 @@ activity:
 status: integrated
 selected_for:
 - document.generate.crossword
+- document.generate.sudoku
 - document.generate.from-template
 - document.generate.typeset
 - design.template.render

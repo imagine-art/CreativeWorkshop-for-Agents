@@ -176,6 +176,12 @@ def crossword(inp, s, out_dir):
     return puzzles.write(_read_text(inp), s, out_dir, UNDATED, _language)
 
 
+def sudoku(inp, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import sudoku as puzzles
+    return puzzles.write(_read_text(inp), s, out_dir, UNDATED, _language)
+
+
 def invoke(params):
     if params["capability"].split("@")[0] == "document.generate.labels":
         return {"outputs": labels(params)}
@@ -190,6 +196,8 @@ def invoke(params):
         return {"outputs": fill_design(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap == "document.generate.crossword":
         return {"outputs": crossword(params["inputs"]["words"]["path"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "document.generate.sudoku":
+        return {"outputs": sudoku(params["inputs"]["heading"]["path"], params.get("settings") or {}, params["output_dir"])}
     if cap not in HANDLERS:
         raise LookupError(cap)
     port = "text" if cap == "document.generate.typeset" else "data"

@@ -21,6 +21,7 @@ ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.dirname(ADAPTER))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_crossword import CrosswordTests  # noqa: E402,F401
+from test_sudoku import SudokuTests  # noqa: E402,F401
 
 
 class TypstTests(unittest.TestCase):
