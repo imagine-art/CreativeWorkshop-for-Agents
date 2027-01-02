@@ -62,6 +62,35 @@ class Img2TextureTests(unittest.TestCase):
                 }})[0]
                 self.assertIn(note, reply.get("error", {}).get("message", ""))
 
+    def test_animations_and_pages_are_refused_before_writing(self):
+        frames = [Image.new("RGB", (40, 30), c) for c in ("red", "blue", "green")]
+        for ext in ("gif", "webp", "png", "tiff", "mpo"):
+            with self.subTest(ext=ext):
+                path = os.path.join(self.tmp, f"moving.{ext}")
+                frames[0].save(path, save_all=True, append_images=frames[1:], duration=100)
+                out_dir = os.path.join(self.tmp, f"out-{ext}")
+                os.makedirs(out_dir)
+                reply = self.call({"method": "invoke", "params": {
+                    "capability": "material.texture.make-tileable@1", "inputs": {"image": {"path": path}},
+                    "output_dir": out_dir,
+                }})[0]
+                self.assertIn("single-frame", reply.get("error", {}).get("message", ""))
+                self.assertEqual(os.listdir(out_dir), [])
+
+    def test_a_phone_photo_with_a_small_preview_is_still_read(self):
+        photo, plain = os.path.join(self.tmp, "phone.jpg"), os.path.join(self.tmp, "plain.jpg")
+        picture = Image.new("RGB", (40, 30), (128, 128, 128))
+        picture.save(photo, "MPO", save_all=True, append_images=[Image.new("RGB", (8, 6), "red")])
+        picture.save(plain)
+        sizes = []
+        for path in (photo, plain):
+            out = self.call({"method": "invoke", "params": {
+                "capability": "material.texture.make-tileable@1", "inputs": {"image": {"path": path}},
+                "output_dir": self.tmp,
+            }})[0]["result"]["outputs"]["image"]
+            sizes.append((out["props"]["width"], out["props"]["height"]))
+        self.assertEqual(sizes[0], sizes[1])
+
     def test_a_picture_too_thin_to_blend_says_why(self):
         for size, overlap in (((2000, 3), 0.2), ((7, 5), 0.05), ((1, 1), 0.45)):
             with self.subTest(size=size, overlap=overlap):

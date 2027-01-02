@@ -8,6 +8,8 @@ import io
 
 from PIL import Image, ImageDraw, ImageOps
 
+from image_inputs import _float_to_16bit, _int_to_16bit
+
 # One edge from (0, 0) to (1, 0) with a tab toward +y, as cubic curves; y is in units of the knob size.
 TAB = (((0.00, 0.00), (0.20, 0.00), (0.42, -0.10), (0.40, 0.20)),
        ((0.40, 0.20), (0.38, 0.45), (0.26, 0.55), (0.29, 0.75)),
@@ -90,11 +92,11 @@ def make(path, settings, out_dir):
     with Image.open(path) as im:
         im.seek(0)
         im = ImageOps.exif_transpose(im)
+        if im.mode in ("I", "F"):           # whole numbers 0 to 65535, or 0 (black) to 1 (white), as the other tools read them
+            im = _int_to_16bit(im) if im.mode == "I" else _float_to_16bit(im)
         if im.mode.startswith("I;16"):
             data = im.tobytes()                       # two bytes a pixel: the upper one is the 8-bit shade
             im = Image.frombytes("L", im.size, data[0 if im.mode == "I;16B" else 1::2])
-        elif im.mode in ("I", "F"):
-            raise ValueError("a 32-bit gray picture does not say which value is white; save it with 8 or 16 bits first")
         rgba = im.convert("RGBA")
     if min(rgba.size) < 16:
         raise ValueError("the picture is too small to cut into pieces")

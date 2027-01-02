@@ -43,6 +43,14 @@ def _flatten(path, out, *options):
     return [re.sub(r"^.*?\): ", "", line).rstrip(".") for line in run.stderr.splitlines() if "usvg::text" in line]
 
 
+def utf8(data):
+    """The SVG in UTF-8, because usvg reads nothing else. PowerShell saves UTF-16."""
+    try:
+        return data.decode("utf-16").encode() if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data
+    except UnicodeError:
+        return data             # damaged, and usvg says so
+
+
 def simplify(path, folder):
     """The same picture as plain paths. Lettering whose font is missing is refused.
 
@@ -50,29 +58,35 @@ def simplify(path, folder):
     second run takes that stand-in away, so both cases are noticed. A drawing that itself allows any serif or
     sans-serif font gets one.
     """
-    out, trial = os.path.join(folder, "plain.svg"), os.path.join(folder, "trial.svg")
+    source, out, trial = (os.path.join(folder, name) for name in ("source.svg", "plain.svg", "trial.svg"))
+    links = "--resources-dir", os.path.dirname(os.path.abspath(path))       # for pictures next to the drawing
+    with open(path, "rb") as f:
+        data = utf8(f.read())
     try:
-        lost = _flatten(path, out)
-        with open(path, "rb") as f:
-            has_text = b"text" in f.read()
-        if has_text and not lost:
-            lost = [line for line in _flatten(path, trial, "--serif-family", "no stand-in")
+        with open(source, "wb") as f:
+            f.write(data)
+        lost = _flatten(source, out, *links)
+        if b"text" in data and not lost:
+            lost = [line for line in _flatten(source, trial, *links, "--serif-family", "no stand-in")
                     if not re.search(ANY_FONT, line)]
         if lost:
             raise ValueError(f"some lettering has no font on this computer ({lost[0]}). "
                              "Convert the text to outlines in the design app, or install the font")
         return ET.parse(out).getroot()
     finally:
-        for name in (out, trial):
+        for name in (source, out, trial):
             if os.path.exists(name):
                 os.remove(name)
 
 
 def labels(path):
     """{group id: the layer name the person typed}, which usvg does not keep."""
+    with open(path, "rb") as f:
+        data = utf8(f.read())
     try:
-        return {e.get("id"): e.get(LABEL) for e in ET.parse(path).iter(f"{SVG}g") if e.get("id") and e.get(LABEL)}
-    except ET.ParseError:           # a compressed SVG
+        drawing = ET.fromstring(data.decode())           # as text, or the parser believes a first line that says UTF-16
+        return {e.get("id"): e.get(LABEL) for e in drawing.iter(f"{SVG}g") if e.get("id") and e.get(LABEL)}
+    except (ET.ParseError, UnicodeError):       # a compressed SVG
         return {}
 
 

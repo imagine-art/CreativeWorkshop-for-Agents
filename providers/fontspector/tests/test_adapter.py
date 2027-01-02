@@ -76,6 +76,23 @@ class Adapter(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return [json.loads(line) for line in proc.stdout.splitlines()]
 
+    def test_a_collection_is_not_sent_to_a_converter_that_refuses_it(self):
+        self.require_binary()
+        path = os.path.join(self.tmp, "two.ttc")
+        with open(FONT, "rb") as f:
+            font = f.read()
+        # Two entries that share one font: a collection header, then the font with its table offsets moved.
+        start, data = 20, bytearray(font)
+        for n in range(int.from_bytes(font[4:6], "big")):
+            at = 12 + 16 * n + 8
+            data[at:at + 4] = (int.from_bytes(font[at:at + 4], "big") + start).to_bytes(4, "big")
+        with open(path, "wb") as f:
+            f.write(b"ttcf" + (0x00010000).to_bytes(4, "big") + (2).to_bytes(4, "big")
+                    + start.to_bytes(4, "big") * 2 + bytes(data))
+        message = self.invoke(path)[0]["error"]["message"]
+        self.assertIn("collection of 2 fonts", message)
+        self.assertNotIn("font.convert.desktop", message)
+
     def invoke(self, font_path, profile="universal", out_dir=None):
         out_dir = out_dir or tempfile.mkdtemp(dir=self.tmp)
         response = self.call(
