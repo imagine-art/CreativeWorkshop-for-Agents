@@ -48,6 +48,48 @@ def profile(data):
     return None
 
 
+def _exif_density(tiff):
+    """(x, y) dots per metre from the TIFF block inside EXIF, or None."""
+    order = "<" if tiff[:2] == b"II" else ">"
+    try:
+        start = struct.unpack_from(order + "I", tiff, 4)[0]
+        found, unit, turned = {}, 2, False
+        for n in range(struct.unpack_from(order + "H", tiff, start)[0]):
+            at = start + 2 + 12 * n
+            tag = struct.unpack_from(order + "H", tiff, at)[0]
+            if tag in (0x11A, 0x11B):
+                top, bottom = struct.unpack_from(order + "II", tiff, struct.unpack_from(order + "I", tiff, at + 8)[0])
+                found[tag] = top / bottom
+            elif tag == 0x128:
+                unit = struct.unpack_from(order + "H", tiff, at + 8)[0]
+            elif tag == 0x112:
+                turned = struct.unpack_from(order + "H", tiff, at + 8)[0] >= 5
+        per_metre = {2: 1 / 0.0254, 3: 100}[unit]
+        size = tuple(round(found[tag] * per_metre) for tag in (0x11A, 0x11B))
+        return size[::-1] if turned else size
+    except (struct.error, KeyError, ZeroDivisionError):
+        return None
+
+
+def print_size(data):
+    """(x, y) dots per metre that a JPEG or PNG asks to be printed at, turned as the picture is shown, or None."""
+    size = None
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        for kind, body in _chunks(data):
+            if kind == b"pHYs" and len(body) == 9 and body[8] == 1:
+                size = struct.unpack(">II", body[:8])
+    elif data[:2] == b"\xff\xd8":
+        exif = turned = None
+        for marker, body in _segments(data):
+            if marker == 0xE0 and body[:5] == b"JFIF\0" and len(body) >= 12 and body[7] in (1, 2):
+                per_metre = 1 / 0.0254 if body[7] == 1 else 100
+                size = tuple(round(n * per_metre) for n in struct.unpack(">HH", body[8:12]))
+            elif marker == 0xE1 and body[:6] == b"Exif\0\0":
+                exif = _exif_density(body[6:])
+        size = size or exif
+    return size if size and all(0 < n < 2**31 for n in size) else None
+
+
 def read(path):
     """(picture as BGR, colour profile). A photo taken with the phone upright comes back upright."""
     if not os.path.isfile(path):
@@ -60,11 +102,15 @@ def read(path):
     return picture, profile(data)
 
 
-def write(path, picture, icc=None):
+def write(path, picture, icc=None, size=None):
     done, data = cv2.imencode(".png", picture)
     if not done:
         raise OSError("the picture could not be written as PNG")
     data = data.tobytes()
+    if size:
+        body = struct.pack(">IIB", *size, 1)
+        chunk = struct.pack(">I", len(body)) + b"pHYs" + body + struct.pack(">I", zlib.crc32(b"pHYs" + body))
+        data = data[:33] + chunk + data[33:]
     if icc and icc[16:20] == b"RGB ":
         body = b"icc\0\0" + zlib.compress(icc)
         chunk = struct.pack(">I", len(body)) + b"iCCP" + body + struct.pack(">I", zlib.crc32(b"iCCP" + body))
