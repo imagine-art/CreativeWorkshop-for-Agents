@@ -20,6 +20,7 @@ status: integrated
 selected_for:
 - document.generate.crossword
 - document.generate.from-template
+- document.generate.photo-book
 - document.generate.typeset
 - design.template.render
 could_add:

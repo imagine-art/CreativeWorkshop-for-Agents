@@ -149,6 +149,13 @@ def photo_calendar(inp, s, out_dir, events=None):
     return calendar_pages.write(inp, _read_text(events) if events else "", s, out_dir, UNDATED)
 
 
+def photo_book(inputs, s, out_dir):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import photo_book as book
+    captions = (inputs.get("captions") or {}).get("path")
+    return book.write(inputs["photos"]["path"], _read_text(captions) if captions else "", s, out_dir, UNDATED, _language)
+
+
 def labels(params):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
     import labels as sheets
@@ -186,6 +193,8 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap == "document.generate.flipbook":
         return {"outputs": flipbook(params["inputs"]["frames"]["path"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "document.generate.photo-book":
+        return {"outputs": photo_book(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap == "design.template.render":
         return {"outputs": fill_design(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap == "document.generate.crossword":

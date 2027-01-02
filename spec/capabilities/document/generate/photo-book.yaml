@@ -1,0 +1,21 @@
+capability: document.generate.photo-book
+version: 1.0.0
+summary: Make a photo book from a folder of photos. Each page is arranged to suit the shapes of its photos, and no photo is cropped.
+inputs:
+  photos: { type: Archive, primary: true, description: "ZIP of photos; each folder in it becomes a chapter with the name of the folder" }
+  captions: { type: Document, optional: true, description: "CSV with the file name of a photo and the words to print under it, such as beach.jpg,Our first evening" }
+outputs:
+  document: { type: Document, primary: true, description: "a PDF, ready to print or to send" }
+settings:
+  title: { type: string, default: "", description: "words on the cover; empty makes no cover" }
+  subtitle: { type: string, default: "", description: "smaller words on the cover, such as a year or names" }
+  photos_per_page: { type: integer, minimum: 1, maximum: 6, default: 3, description: "about how many; pages have a few more or fewer where that suits the photos" }
+  order: { type: string, enum: [name, date], default: name, description: "date is the day and time the photo was taken" }
+  paper: { type: string, enum: [a4, a3, a5, letter, square], default: a4 }
+  orientation: { type: string, enum: [landscape, portrait], default: landscape }
+  margin: { type: number, minimum: 5, maximum: 40, default: 12, description: "empty edge around each page, in mm" }
+  gap: { type: number, minimum: 0, maximum: 20, default: 4, description: "space between photos, in mm" }
+  background: { type: string, default: "#ffffff", description: "colour of the pages; the words turn light on a dark colour" }
+  page_numbers: { type: boolean, default: false }
+  dpi: { type: integer, minimum: 72, maximum: 600, default: 300, description: "larger photos are reduced to this many dots per inch, so the file stays small; 150 is enough for screens" }
+deterministic: true
