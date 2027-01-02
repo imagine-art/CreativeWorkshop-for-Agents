@@ -420,6 +420,17 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
+def virtual_multicam(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import virtual_multicam as multicam
+    try:
+        video, shots = multicam.apply(path, settings, out_dir)
+    except multicam.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
+    return {"video": {"path": video, "format": "mp4"}, "shots": {"path": shots, "format": "json"}}
+
+
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
@@ -440,7 +451,8 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.restore.color-drift": ("video", correct_color_drift),
             "video.restore.texture-shimmer": ("video", reduce_texture_shimmer),
             "video.restore.repair-frames": ("video", repair_frames),
-            "video.timeline.join-continuation": ("video", join_continuation)}
+            "video.timeline.join-continuation": ("video", join_continuation),
+            "video.timeline.virtual-multicam": ("video", virtual_multicam)}
 
 
 def describe(_params):

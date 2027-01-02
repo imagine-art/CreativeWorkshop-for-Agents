@@ -1,0 +1,16 @@
+capability: video.timeline.virtual-multicam
+version: 1.0.0
+summary: Turn one wide recording of a talk into an edit of wide, medium and close shots.
+inputs:
+  video: { type: Video, primary: true, description: "one wide recording with one to four faces" }
+outputs:
+  video: { type: Video, primary: true, description: "the edited picture, with the original sound" }
+  shots: { type: Data, description: "JSON shot list with the start, end, kind and face of each shot" }
+settings:
+  aspect: { type: string, default: "16:9", description: "picture shape of the edit, as width:height" }
+  shots: { type: string, default: "wide medium close", description: "shot kinds to use, from wide, medium and close" }
+  minimum_shot: { type: number, minimum: 0.4, maximum: 8, default: 1.2, description: "shortest shot, in seconds" }
+  pace: { type: string, enum: [slow, medium, fast], default: medium, description: "how soon a new speaker may take the shot" }
+  follow: { type: boolean, default: true, description: "cut to the face whose mouth is moving" }
+  maximum_zoom: { type: number, minimum: 1, maximum: 4, default: 2.2, description: "largest zoom used for a close shot" }
+deterministic: true
