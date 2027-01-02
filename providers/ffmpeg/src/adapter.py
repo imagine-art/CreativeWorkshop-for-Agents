@@ -3264,9 +3264,25 @@ def audio_edit_split_pauses(inp, s, out_dir):
                 takes.append({"file": name, "start": first / rate, "end": stop / rate})
         if not takes:
             raise ValueError("no takes found, try a lower silence threshold")
+        _tag_takes(inp, stage, [take["file"] for take in takes])
         _pack_zip(stage, out, {"takes": takes})
     return {"archive": {"path": out, "format": "zip",
                         "props": {"format": "zip", "count": len(takes), "bytes": os.path.getsize(out)}}}
+
+
+def _tag_takes(inp, stage, names):
+    """Give each take the title, artist and other tags of the recording. The samples are copied as they are."""
+    info = _probe(inp, select_audio=True)
+    tags = f":s:{info['comment_stream']}" if "comment_stream" in info else ""
+    for at in range(0, len(names), 50):  # many takes a run, within the command line limit of Windows
+        batch = names[at:at + 50]
+        _run([arg for name in batch for arg in ("-i", name)] + ["-i", os.path.abspath(inp)] +
+             [arg for i, name in enumerate(batch) for arg in (
+                 "-map", str(i), "-map_metadata", str(len(batch)) + tags, "-map_chapters", "-1",
+                 "-c", "copy", "-rf64", "auto", "tagged-" + name)],
+             cwd=stage)
+        for name in batch:
+            os.replace(os.path.join(stage, "tagged-" + name), os.path.join(stage, name))
 
 
 def _cut_parts(inp, seconds, codec, quality, stage, fmt):
