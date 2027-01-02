@@ -26,7 +26,7 @@ def shot(path):
         raw = f.read(65537)
     if len(raw) > 65536:
         raise ValueError("Shot plan exceeds 64 KiB")
-    plan = json.loads(raw.decode("utf-8-sig"))
+    plan = json.loads(raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"))
     if not isinstance(plan, dict):
         raise ValueError("Expected a shot object")
     seconds = number(plan.get("duration"), 0.25, 15)

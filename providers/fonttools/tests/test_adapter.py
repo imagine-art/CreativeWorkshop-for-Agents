@@ -895,7 +895,15 @@ class FontToolsTests(unittest.TestCase):
             with self.subTest(codes=codes):
                 self.assertIn(message, self.error({"home.svg": SQUARE}, codes=codes))
 
-    def test_typing_a_name_gives_the_icon(self):
+    def test_an_icon_map_saved_as_utf16_keeps_its_codes(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        import icon_font
+        path = os.path.join(tempfile.mkdtemp(), "icons.json")
+        with open(path, "w", encoding="utf-16") as f:
+            json.dump({"icons": {"home": "e000"}}, f)
+        self.assertEqual(icon_font.read_codes(path)[0], {"home": 0xE000})
+
+
         icons = {"arrow.svg": SQUARE, "arrow-left.svg": SQUARE, "\u062e\u0627\u0646\u0647.svg": SQUARE}
         files, _ = self.files(icons)
         with TTFont(io.BytesIO(files["icons.ttf"])) as font:
