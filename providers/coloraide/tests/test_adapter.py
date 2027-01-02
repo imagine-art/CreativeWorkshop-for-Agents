@@ -530,6 +530,34 @@ class Adapter(unittest.TestCase):
         self.assertEqual(kept["before"], kept["after"])
         self.assertEqual(kept["ratio_before"], kept["ratio_after"])
 
+    def test_fix_contrast_agrees_with_the_checker_for_translucent_text(self):
+        # Rounding the blend to a solid hex code first puts these on the wrong side of the threshold.
+        for ink, paper, level, flag in (("#0053cccc", "white", "text", "aa_normal"),
+                                        ("#00dd9999", "black", "text", "aa_normal"),
+                                        ("rgb(0 0 0 / 65%)", "white", "strict", "aaa_normal")):
+            with self.subTest(ink=ink, paper=paper):
+                def measure(foreground):
+                    pair = self.write("pair.json", {"foreground": foreground, "background": paper})
+                    return self.read(self.output("color.accessibility.contrast@1", {}, pair, "colors", "report"))
+
+                before = measure(ink)
+                self.assertFalse(before["passes"][flag])
+                fixed, report = self.readable([ink], background=paper, level=level)
+                row = report["colors"][0]
+                self.assertEqual(row["ratio_before"], before["ratio"])
+                self.assertTrue(row["changed"])
+                self.assertNotIn("alpha", fixed[0])
+                after = measure(fixed[0]["hex"])
+                self.assertTrue(after["passes"][flag])
+                self.assertEqual(row["ratio_after"], after["ratio"])
+
+    def test_fix_contrast_keeps_passing_text_even_if_its_hex_preview_fails(self):
+        fixed, report = self.readable([{"hex": "#000000", "alpha": 0.535}])
+        row = report["colors"][0]
+        self.assertFalse(row["changed"])
+        self.assertEqual((fixed[0]["hex"], fixed[0]["alpha"]), ("#000000", 0.535))
+        self.assertEqual((row["ratio_before"], row["ratio_after"]), (4.5, 4.5))
+
     def grid(self, colors, **settings):
         path = self.write("brand.json", {"colors": colors})
         reply = self.invoke("color.accessibility.contrast-grid@1", settings, path, "palette")
