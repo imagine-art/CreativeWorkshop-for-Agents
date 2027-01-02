@@ -28,6 +28,8 @@ from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
+import svg_variables
+
 SVG = "{http://www.w3.org/2000/svg}"
 XLINK = "{http://www.w3.org/1999/xlink}href"
 EM = 2048                       # height of an icon in font units
@@ -71,7 +73,7 @@ def utf8(data):
 def _simplify(data, folder):
     source, out = os.path.join(folder, "icon.svg"), os.path.join(folder, "plain.svg")
     with open(source, "wb") as file:
-        file.write(utf8(data))
+        file.write(svg_variables.write(utf8(data)))
     run = subprocess.run([_usvg(), "--indent", "none", "--resources-dir", folder, source, out],
                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     if run.returncode:

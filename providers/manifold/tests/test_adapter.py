@@ -204,6 +204,11 @@ class ManifoldTests(AdapterCase):
         self.assertIn(out["props"]["colors"][0], ("#800080", "#7f007f", "#7f0080", "#80007f"))
         self.assertEqual(len(out["props"]["warnings"]), 2)
 
+    def test_css_variables_keep_their_colours(self):
+        out = self.make('<style>:root{--brand:#ff0066;--ink:#0044cc}.b{fill:var(--ink)}</style>'
+                        '<rect width="20" height="20" fill="var(--brand)"/><rect class="b" x="40" width="20" height="20"/>')
+        self.assertEqual(set(out["props"]["colors"]), {"#ff0066", "#0044cc"})
+
     def test_lettering_without_its_font_is_refused(self):
         error = self.ask('<text x="5" y="50" font-family="No Such Font">Hi</text>')["error"]
         self.assertIn("outlines", error["message"])

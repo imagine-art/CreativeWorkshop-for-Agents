@@ -13,6 +13,8 @@ import numpy as np
 import pathops
 from manifold3d import CrossSection, JoinType, OpType
 
+import svg_variables
+
 SVG = "{http://www.w3.org/2000/svg}"
 XLINK = "{http://www.w3.org/1999/xlink}href"
 FINENESS = 10000        # a curve strays from the drawing by at most this fraction of the longest side
@@ -59,7 +61,7 @@ def simplify(path, folder):
     source, out, trial = (os.path.join(folder, name) for name in ("source.svg", "plain.svg", "trial.svg"))
     links = "--resources-dir", os.path.dirname(os.path.abspath(path))       # for pictures next to the drawing
     with open(path, "rb") as f:
-        data = utf8(f.read())
+        data = svg_variables.write(utf8(f.read()))
     try:
         with open(source, "wb") as f:
             f.write(data)

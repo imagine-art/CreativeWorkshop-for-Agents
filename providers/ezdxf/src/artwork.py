@@ -13,6 +13,8 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
+import svg_variables
+
 SVG = "{http://www.w3.org/2000/svg}"
 XLINK = "{http://www.w3.org/1999/xlink}href"
 LABEL = "{http://www.inkscape.org/namespaces/inkscape}label"
@@ -61,7 +63,7 @@ def simplify(path, folder):
     source, out, trial = (os.path.join(folder, name) for name in ("source.svg", "plain.svg", "trial.svg"))
     links = "--resources-dir", os.path.dirname(os.path.abspath(path))       # for pictures next to the drawing
     with open(path, "rb") as f:
-        data = utf8(f.read())
+        data = svg_variables.write(utf8(f.read()))
     try:
         with open(source, "wb") as f:
             f.write(data)

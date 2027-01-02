@@ -1973,6 +1973,12 @@ class SimplifyTests(unittest.TestCase):
             here = points[-1] if points else here
         return found
 
+    def test_css_variables_keep_their_colours(self):
+        parts, props = self.run_on('<style>:root{--brand:#ff0066;--ink:#0044cc}.b{fill:var(--ink)}</style>'
+                                   '<rect width="20" height="20" fill="var(--brand)"/><rect class="b" x="40" width="20" height="20"/>')
+        self.assertIsNotNone(props, parts)
+        self.assertEqual([look["fill"] for _, look in parts], ["#ff0066", "#0044cc"])
+
     def test_a_circle_of_a_thousand_points_becomes_a_few_curves(self):
         ring = [(50 + 40 * math.cos(a * math.tau / 1000), 50 + 40 * math.sin(a * math.tau / 1000)) for a in range(1000)]
         ((shape, look),), props = self.run_on(self.polygon(ring))

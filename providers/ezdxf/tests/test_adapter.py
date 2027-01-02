@@ -309,6 +309,19 @@ class DxfTests(unittest.TestCase):
             self.assertIn("photo", self.warnings(f'<rect width="9" height="9" {RED}/><image width="20" height="20" href="{link}"/>'))
         self.assertIn("outside the page", self.warnings(f'<rect x="80" width="50" height="9" {RED}/>'))
 
+    def test_css_variables_keep_their_colours(self):
+        shapes = ('<style>:root{--brand:#ff0066;--ink:#0044cc}.b{fill:var(--ink)}</style><rect width="20" height="20" fill="var(--brand)"/>'
+                  '<rect class="b" x="40" width="20" height="20"/><circle cx="80" cy="10" r="9" style="fill:var(--none, #00aa00)"/>')
+        _, props, _ = self.make(shapes)
+        self.assertEqual({layer["color"] for layer in props["layers"]}, {"#ff0066", "#0044cc", "#00aa00"})
+        # A first line that says UTF-16 in a file that is not. Editors leave it when they save such a file as UTF-8.
+        path = os.path.join(self.tmp, "said.svg")
+        for encoding in ("utf-8", "utf-16"):
+            with open(path, "w", encoding=encoding) as f:
+                f.write('<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">'
+                        '<rect width="5" height="5" fill="var(--x, #ff0066)"/></svg>')
+            self.assertEqual(self.make(path)[1]["layers"][0]["color"], "#ff0066")
+
     def test_lettering_without_its_font_is_refused(self):
         error = self.ask('<text x="5" y="50" font-family="No Such Font">Hi</text>')["error"]
         self.assertIn("outlines", error["message"])
