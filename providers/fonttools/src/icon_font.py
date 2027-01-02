@@ -414,7 +414,7 @@ def read_codes(path):
     if not path:
         return {}, {}
     try:
-        with open(path, encoding="utf-8-sig") as file:
+        with open(path, "rb") as file:       # json finds out by itself whether it is UTF-8 or UTF-16
             saved = json.load(file)
         icons, retired = saved["icons"], saved.get("retired", {})
         known = {name: int(code, 16) for name, code in (retired | icons).items()}

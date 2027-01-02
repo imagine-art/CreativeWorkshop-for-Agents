@@ -87,7 +87,10 @@ def count(root, name):
 
 
 class MusicTests(Files):
-    def test_higher_notes_lie_higher(self):
+    def test_a_tune_saved_as_utf16_is_read(self):
+        self.assertEqual(self.draw(tune("CDEF|").encode("utf-16"))[2]["notes"], 4)
+
+
         found = heights(self.draw(tune("CDEF|GABc|"))[0])
         self.assertEqual(len(found), 8)
         steps = [b - a for a, b in zip(found, found[1:])]

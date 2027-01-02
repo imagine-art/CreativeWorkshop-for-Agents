@@ -596,7 +596,18 @@ class Blocking(unittest.TestCase):
         finally:
             capture.release()
 
-    def test_tilt_keeps_feet_on_target(self):
+    def test_a_plan_saved_as_utf16_is_read(self):
+        import blocking
+        path = os.path.join(self.out, "plan.json")
+        plan = {"duration": 1, "actors": [[[0, 0, 0], [1, 0, 0]]]}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(plan, f)
+        expected = blocking.shot(path)
+        with open(path, "w", encoding="utf-16") as f:
+            json.dump(plan, f)
+        self.assertEqual(repr(blocking.shot(path)), repr(expected))
+
+
         import blocking
         import numpy as np
         camera = np.array([[0, 1, 6], [0, 6, 2]])

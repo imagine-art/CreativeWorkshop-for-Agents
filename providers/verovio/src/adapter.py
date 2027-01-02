@@ -91,7 +91,7 @@ def read(path):
             ET.register_namespace("", root.tag[1:].split("}")[0])
         return ET.tostring(root, encoding="unicode")
     try:
-        text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as exc:
         raise Stop("music.unknown-format", "this is neither text nor a score", FORMATS) from exc
     if re.search(r"^\*\*\w", text, re.M):
