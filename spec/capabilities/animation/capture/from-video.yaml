@@ -1,0 +1,22 @@
+capability: animation.capture.from-video
+version: 1.0.0
+summary: Mocap without a suit. Film a person walking, dancing or fighting, and get the motion as a BVH file for a 3D character in an animation program or a game engine.
+inputs:
+  video:  { type: Video, primary: true, description: "one or more people who can be seen from head to toe; the camera may stand still or move" }
+  second: { type: Video, optional: true, description: "the same moment filmed from another side, best about 90 degrees around the person; makes the depth much better, and the two need not start together" }
+outputs:
+  motion:   { type: Text, primary: true, description: "BVH file with the movement of the person who fills most of the video: 3D skeleton with common bone names, in centimetres" }
+  everyone: { type: Archive, description: "ZIP with one BVH file for each person, all in the same scene" }
+  report:   { type: Data, description: "how long each person was in view, and the moments in which an arm or a leg was hidden and had to be guessed" }
+settings:
+  people:      { type: integer, minimum: 1, maximum: 4, default: 1, description: "how many people to follow" }
+  height:      { type: number, minimum: 50, maximum: 250, default: 170, description: "how tall the person is in centimetres; it sets the size of the skeleton and of the steps" }
+  smoothness:  { type: number, minimum: 0, maximum: 1, default: 0.5, description: "0 keeps every small movement and some trembling, 1 is very calm and may soften quick moves" }
+  steady_feet: { type: boolean, default: true, description: "hold a foot in place while it stands on the floor" }
+  fingers:     { type: boolean, default: true, description: "read the fingers where the hands are large enough in the picture; otherwise they are relaxed" }
+  travel:      { type: boolean, default: true, description: "move through the scene as the person did; turn it off to stay on the spot, for games" }
+  start:       { type: number, minimum: 0, default: 0, description: "where to begin in the video, in seconds" }
+  end:         { type: number, minimum: 0, default: 0, description: "where to stop, in seconds; 0 goes on to the end" }
+  fps:         { type: integer, minimum: 10, maximum: 60, default: 30, description: "how many poses are saved for each second" }
+  view_angle:  { type: number, minimum: 20, maximum: 120, default: 65, description: "how wide the camera sees along the longer side of the picture, in degrees; about 65 for a phone, 40 when zoomed in twice, 100 for an action camera" }
+deterministic: true

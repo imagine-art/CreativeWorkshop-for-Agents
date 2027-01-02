@@ -3,6 +3,7 @@
 3d.mesh.boolean: Join, cut or intersect 3D meshes
 3d.print.ready-mesh: Prepare a mesh for 3D printing
 3d.uv.unwrap: Unwrap and paint a 3D model
+animation.capture.from-video: Motion capture from a video
 animation.character.rig-after-effects: Rig a layered PSD for After Effects
 animation.rig-2d.after-effects: Create a 2D rig for After Effects
 audio.edit.pitch-shift: Shift audio pitch

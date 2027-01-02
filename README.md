@@ -205,6 +205,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/fgnt"><img src="https://github.com/fgnt.png?size=52" width="26" height="26" alt="fgnt" title="fgnt: nara_wpe · powers 1 utility"></a>
 <a href="https://github.com/fonttools"><img src="https://github.com/fonttools.png?size=52" width="26" height="26" alt="fonttools" title="fonttools: fonttools, fontspector, fonttools, skia-pathops, fonttools, skia-pathops, skia-pathops, fonttools · powers 45 utilities"></a>
 <a href="https://github.com/geographiclib"><img src="https://github.com/geographiclib.png?size=52" width="26" height="26" alt="geographiclib" title="geographiclib: geographiclib-python · powers 1 utility"></a>
+<a href="https://github.com/google-ai-edge"><img src="https://github.com/google-ai-edge.png?size=52" width="26" height="26" alt="google-ai-edge" title="google-ai-edge: mediapipe · powers 22 utilities"></a>
 <a href="https://github.com/googlefonts"><img src="https://github.com/googlefonts.png?size=52" width="26" height="26" alt="googlefonts" title="googlefonts: comicneue, bangers · powers 2 utilities"></a>
 <a href="https://github.com/h2non"><img src="https://github.com/h2non.png?size=52" width="26" height="26" alt="h2non" title="h2non: filetype.py · powers 2 utilities"></a>
 <a href="https://github.com/harfbuzz"><img src="https://github.com/harfbuzz.png?size=52" width="26" height="26" alt="harfbuzz" title="harfbuzz: uharfbuzz, uharfbuzz, uharfbuzz, harfbuzz, uharfbuzz, uharfbuzz · powers 25 utilities"></a>
@@ -236,13 +237,13 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/ocrmypdf"><img src="https://github.com/ocrmypdf.png?size=52" width="26" height="26" alt="ocrmypdf" title="ocrmypdf: OCRmyPDF · powers 1 utility"></a>
 <a href="https://github.com/open-mmlab"><img src="https://github.com/open-mmlab.png?size=52" width="26" height="26" alt="open-mmlab" title="open-mmlab: mmpose · powers 1 utility"></a>
 <a href="https://github.com/openai"><img src="https://github.com/openai.png?size=52" width="26" height="26" alt="openai" title="openai: whisper · powers 4 utilities"></a>
-<a href="https://github.com/opencv"><img src="https://github.com/opencv.png?size=52" width="26" height="26" alt="opencv" title="opencv: opencv-python, opencv-python · powers 24 utilities"></a>
+<a href="https://github.com/opencv"><img src="https://github.com/opencv.png?size=52" width="26" height="26" alt="opencv" title="opencv: opencv-python, opencv-python · powers 25 utilities"></a>
 <a href="https://github.com/OpenNMT"><img src="https://github.com/OpenNMT.png?size=52" width="26" height="26" alt="OpenNMT" title="OpenNMT: CTranslate2 · powers 4 utilities"></a>
 <a href="https://github.com/Pacidus"><img src="https://github.com/Pacidus.png?size=52" width="26" height="26" alt="Pacidus" title="Pacidus: py-ssimulacra2 · powers 1 utility"></a>
 <a href="https://github.com/pdfcpu"><img src="https://github.com/pdfcpu.png?size=52" width="26" height="26" alt="pdfcpu" title="pdfcpu: pdfcpu · powers 12 utilities"></a>
 <a href="https://github.com/PeterL1n"><img src="https://github.com/PeterL1n.png?size=52" width="26" height="26" alt="PeterL1n" title="PeterL1n: RobustVideoMatting · powers 2 utilities"></a>
 <a href="https://github.com/psd-tools"><img src="https://github.com/psd-tools.png?size=52" width="26" height="26" alt="psd-tools" title="psd-tools: psd-tools · powers 1 utility"></a>
-<a href="https://github.com/PyAV-Org"><img src="https://github.com/PyAV-Org.png?size=52" width="26" height="26" alt="PyAV-Org" title="PyAV-Org: PyAV · powers 21 utilities"></a>
+<a href="https://github.com/PyAV-Org"><img src="https://github.com/PyAV-Org.png?size=52" width="26" height="26" alt="PyAV-Org" title="PyAV-Org: PyAV · powers 22 utilities"></a>
 <a href="https://github.com/pymupdf"><img src="https://github.com/pymupdf.png?size=52" width="26" height="26" alt="pymupdf" title="pymupdf: PyMuPDF · powers 25 utilities"></a>
 <a href="https://github.com/pypdfium2-team"><img src="https://github.com/pypdfium2-team.png?size=52" width="26" height="26" alt="pypdfium2-team" title="pypdfium2-team: pypdfium2 · powers 2 utilities"></a>
 <a href="https://github.com/python-pillow"><img src="https://github.com/python-pillow.png?size=52" width="26" height="26" alt="python-pillow" title="python-pillow: Pillow · powers 57 utilities"></a>
@@ -261,7 +262,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/scour-project"><img src="https://github.com/scour-project.png?size=52" width="26" height="26" alt="scour-project" title="scour-project: scour · powers 5 utilities"></a>
 <a href="https://github.com/Inochi2D"><img src="https://github.com/Inochi2D.png?size=52" width="26" height="26" alt="seagetch (via Inochi2D)" title="seagetch (via Inochi2D): example-models · powers 1 utility"></a>
 <a href="https://github.com/shapely"><img src="https://github.com/shapely.png?size=52" width="26" height="26" alt="shapely" title="shapely: shapely · powers 2 utilities"></a>
-<a href="https://github.com/ShiqiYu"><img src="https://github.com/ShiqiYu.png?size=52" width="26" height="26" alt="ShiqiYu" title="ShiqiYu: libfacedetection · powers 21 utilities"></a>
+<a href="https://github.com/ShiqiYu"><img src="https://github.com/ShiqiYu.png?size=52" width="26" height="26" alt="ShiqiYu" title="ShiqiYu: libfacedetection · powers 22 utilities"></a>
 <a href="https://github.com/SYSTRAN"><img src="https://github.com/SYSTRAN.png?size=52" width="26" height="26" alt="SYSTRAN" title="SYSTRAN: faster-whisper · powers 4 utilities"></a>
 <a href="https://github.com/Tau-J"><img src="https://github.com/Tau-J.png?size=52" width="26" height="26" alt="Tau-J" title="Tau-J: rtmlib · powers 1 utility"></a>
 <a href="https://github.com/thorvg"><img src="https://github.com/thorvg.png?size=52" width="26" height="26" alt="thorvg" title="thorvg: thorvg · powers 3 utilities"></a>
@@ -273,7 +274,7 @@ Every utility here exists because these people and projects built it first. Than
 <a href="https://github.com/zxing-cpp"><img src="https://github.com/zxing-cpp.png?size=52" width="26" height="26" alt="zxing-cpp" title="zxing-cpp: zxing-cpp · powers 1 utility"></a>
 </p>
 
-<sub>83 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
+<sub>84 pioneers · who built what: [PIONEERS.md](PIONEERS.md)</sub>
 <!-- pioneers:end -->
 
 ## License

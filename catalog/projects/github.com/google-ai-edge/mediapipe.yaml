@@ -18,6 +18,7 @@ activity:
   archived: false
 status: triaged
 selected_for:
+- animation.capture.from-video
 - image.analyze.detect-faces
 - image.analyze.face-landmarks
 - image.analyze.pose

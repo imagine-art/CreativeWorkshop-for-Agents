@@ -12,6 +12,9 @@ sys.path.insert(0, os.path.join(ROOT, "assembly"))
 from compose import compose  # noqa: E402
 
 FIRST = {
+    "motion capture": "animation.capture.from-video",
+    "motion capture from video": "animation.capture.from-video",
+    "video to bvh": "animation.capture.from-video",
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
     "brighten a dark photo": "image.enhance.low-light",

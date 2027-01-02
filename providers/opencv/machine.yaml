@@ -1,7 +1,7 @@
 machine: opencv
 kind: provider
 implements: provider-protocol@1
-summary: Track faces with YuNet, pin artwork to moving surfaces, remove passers-by, add motion blur, redraw bad frames, render 3D shot previews, make action sequence photos and join generated continuations with OpenCV on the CPU.
+summary: Track faces with YuNet, pin artwork to moving surfaces, remove passers-by, add motion blur, redraw bad frames, render 3D shot previews, make action sequence photos, capture the movement of people and join generated continuations with OpenCV on the CPU.
 
 upstream:
   repo: https://github.com/opencv/opencv-python
@@ -13,6 +13,9 @@ upstream:
     - repo: https://github.com/ShiqiYu/libfacedetection
       version: YuNet 2023mar weights
       license: MIT
+    - repo: https://github.com/google-ai-edge/mediapipe
+      version: Pose Landmarker heavy and Hand Landmarker weights
+      license: Apache-2.0
     - repo: https://github.com/PyAV-Org/PyAV
       version: "16.1.0"
       license: BSD-3-Clause
@@ -27,10 +30,20 @@ runtime:
     - path: yunet.onnx
       url: https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx
       sha256: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+    - path: person_finder.onnx              # MediaPipe's own, as published by the OpenCV model zoo
+      url: https://huggingface.co/opencv/person_detection_mediapipe/resolve/531b6da87204aa40aa5cc680b4d032dd09b5055e/person_detection_mediapipe_2023mar.onnx
+      sha256: 47fd5599d6fa17608f03e0eb0ae230baa6e597d7e8a2c8199fe00abea55a701f
+    - path: pose_landmarker.task            # MediaPipe's own files; OpenCV runs the networks in them
+      url: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task
+      sha256: 64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b
+    - path: hand_landmarker.task
+      url: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+      sha256: fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1
 entry: src/adapter.py
 fusable: false
 
 bindings:
+  - animation.capture.from-video@1
   - image.adjust.brighten-faces@1
   - image.composite.long-screenshot@1
   - image.background.signature@1
