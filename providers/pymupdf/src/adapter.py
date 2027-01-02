@@ -2048,8 +2048,9 @@ def pdf_make_fillable(inp, s, out_dir):
         if not doc.is_pdf:
             raise ValueError("the document is not a PDF")
         _require_unlocked(doc)
-        if doc.get_sigflags() > 0:
-            raise ValueError("this PDF is signed, and new fields would break the signature")
+        _check_form(doc)
+        # Adobe's stamp for extra rights in Reader. Reader will not let people fill in a changed file that still has it.
+        doc.xref_set_key(doc.pdf_catalog(), "Perms", "null")
         counts, without, empty = make_fillable.add_fields(doc, s)
         if not sum(counts.values()):
             raise ValueError("found no line, box or tick box to fill in" + (

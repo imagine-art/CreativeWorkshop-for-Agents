@@ -149,6 +149,21 @@ class MakeFillableTests(unittest.TestCase):
         self.assertNotIn("Full name", found)
         self.assertIn("City 2", found)
 
+    def test_a_signed_pdf_is_refused_but_rights_for_reader_are_not_a_signature(self):
+        doc = form(sample)
+        rights = doc.get_new_xref()
+        doc.update_object(rights, "<</Type/Sig/Filter/Adobe.PPKLite>>")
+        doc.xref_set_key(doc.pdf_catalog(), "Perms", f"<</UR3 {rights} 0 R>>")
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", "<</Fields[]/SigFlags 2>>")
+        self.assertEqual(len(self.fields(doc)), 6)
+        with fitz.open(self.made) as result:
+            self.assertEqual(result.xref_get_key(result.pdf_catalog(), "Perms")[0], "null")
+        doc.xref_set_key(doc.pdf_catalog(), "Perms", "null")
+        field = doc.get_new_xref()
+        doc.update_object(field, f"<</FT/Sig/T(Signature)/V {rights} 0 R>>")
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<</Fields[{field} 0 R]/SigFlags 3>>")
+        self.assertIn("signed", self.fields(doc))
+
     def test_pages_and_letter_size(self):
         doc = form(sample)
         doc.insert_pdf(form(sample))
