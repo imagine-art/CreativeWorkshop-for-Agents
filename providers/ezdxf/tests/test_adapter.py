@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import ezdxf
 import numpy as np
@@ -309,9 +310,42 @@ class DxfTests(unittest.TestCase):
             self.assertIn("photo", self.warnings(f'<rect width="9" height="9" {RED}/><image width="20" height="20" href="{link}"/>'))
         self.assertIn("outside the page", self.warnings(f'<rect x="80" width="50" height="9" {RED}/>'))
 
+    def test_lettering_in_any_font_of_a_kind_gets_one(self):
+        for look in ("", 'font-family="sans-serif"', 'font-family="No Such Font, monospace"', 'font-family="cursive"'):
+            text = f'<text x="5" y="50" font-size="30" {look}>Hi</text>'
+            self.assertTrue(self.make(text)[0], look)
+
     def test_lettering_without_its_font_is_refused(self):
-        error = self.ask('<text x="5" y="50" font-family="No Such Font">Hi</text>')["error"]
-        self.assertIn("outlines", error["message"])
+        named = '<text x="5" y="50" font-family="No Such Font">Hi</text>'
+        for drawing in (named, named + '<text x="5" y="90" font-family="sans-serif">Hi</text>'):
+            self.assertIn("outlines", self.ask(drawing)["error"]["message"])
+
+    def test_a_missing_font_is_noticed_in_a_compressed_svg_too(self):
+        page = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">%s</svg>'
+        text = '<text x="5" y="50" font-size="30" font-family="%s">Hi</text>'
+        missing, spare = text % "No Such Font", text % "No Such Font, sans-serif"
+        for kind, pack in (("plain", bytes), ("compressed", gzip.compress)):
+            for drawing, fine in ((missing, False), (missing + spare, False), (spare, True)):
+                with self.subTest(kind=kind, drawing=drawing):
+                    path = os.path.join(self.tmp, "packed.svg")
+                    with open(path, "wb") as f:
+                        f.write(pack((page % drawing).encode()))
+                    reply = self.ask(path)
+                    self.assertEqual("result" in reply, fine, reply)
+                    if not fine:
+                        self.assertIn("outlines", reply["error"]["message"])
+
+    def test_the_spare_font_does_not_depend_on_the_order_of_the_list(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        self.addCleanup(sys.path.remove, os.path.dirname(ADAPTER))
+        import artwork
+        names = ["Wingdings", "Noto Color Emoji", "Zapfino", "Blackadder", "Courier New"]
+        for order in (names, names[::-1]):
+            listed = "\n".join(f"/fonts/{n}.ttf: '{name} (English, United States)', 0, Normal, 400, Normal" for n, name in enumerate(order))
+            with mock.patch.object(artwork, "_usvg", return_value="usvg"), \
+                    mock.patch.object(artwork.subprocess, "run", return_value=mock.Mock(stdout=listed)):
+                kinds = artwork._any_of_a_kind("a.svg", "b.svg")
+            self.assertEqual((kinds["--sans-serif-family"], kinds["--monospace-family"]), ("Blackadder", "Courier New"))
 
     def test_a_drawing_with_nothing_to_cut_is_refused(self):
         self.assertIn("no shapes", self.ask('<rect width="20" height="20" fill="none"/>')["error"]["message"])

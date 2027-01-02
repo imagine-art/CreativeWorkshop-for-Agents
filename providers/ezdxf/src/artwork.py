@@ -23,6 +23,14 @@ IDENTITY = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 NOTHING = Polygon()
 CAPS = {"butt": "flat", "round": "round", "square": "square"}
 ANY_FONT = r"[' ](serif|sans-serif|cursive|fantasy|monospace)\b"
+# The font to use where a drawing allows any of a kind. usvg itself knows only the first of each, and Linux has none of those.
+KINDS = {
+    "serif": ("Times New Roman", "Liberation Serif", "Tinos", "Times", "Noto Serif", "DejaVu Serif", "FreeSerif"),
+    "sans-serif": ("Arial", "Liberation Sans", "Arimo", "Helvetica", "Noto Sans", "DejaVu Sans", "FreeSans"),
+    "monospace": ("Courier New", "Liberation Mono", "Cousine", "Menlo", "Noto Sans Mono", "DejaVu Sans Mono", "FreeMono"),
+    "cursive": ("Comic Sans MS", "Comic Neue", "Apple Chancery", "URW Chancery L", "Z003"),
+    "fantasy": ("Impact", "Anton", "Papyrus"),
+}
 
 
 def _usvg():
@@ -41,6 +49,24 @@ def _flatten(path, out, *options):
     if run.returncode:
         raise ValueError(f"cannot read this SVG: {(run.stderr or run.stdout).strip()[-300:]}")
     return [re.sub(r"^.*?\): ", "", line).rstrip(".") for line in run.stderr.splitlines() if "usvg::text" in line]
+
+
+def _any_of_a_kind(path, out):
+    """The usvg options that name an installed font for each kind, and for lettering that names no font at all."""
+    run = subprocess.run([_usvg(), "--list-fonts", path, out], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    # usvg lists them in another order on every computer. Fonts of symbols come last, because they have no letters.
+    installed = sorted(set(re.findall(r"'([^']+) \([^()']*\)'", run.stdout)),
+                       key=lambda name: (bool(re.search("dingbat|emoji|icon|symbol|webding|wingding|^D0500", name, re.I)), name))
+    found = {kind: next((name for name in names if name in installed), None) for kind, names in KINDS.items()}
+    spare = found["sans-serif"] or found["serif"] or next(iter(installed), None)
+    if not spare:
+        return {}
+    return {"--font-family": found["serif"] or spare, **{f"--{kind}-family": name or spare for kind, name in found.items()}}
+
+
+def _can_have_text(data):
+    """Whether there may be lettering in an SVG, which can also be compressed."""
+    return data.startswith(b"\x1f\x8b") or b"text" in data
 
 
 def utf8(data):
@@ -65,9 +91,12 @@ def simplify(path, folder):
     try:
         with open(source, "wb") as f:
             f.write(data)
-        lost = _flatten(source, out, *links)
-        if b"text" in data and not lost:
-            lost = [line for line in _flatten(source, trial, *links, "--serif-family", "no stand-in")
+        lost, kinds = _flatten(source, out, *links), {}
+        if lost:
+            kinds = _any_of_a_kind(source, out)
+            lost = _flatten(source, out, *links, *sum(kinds.items(), ()))
+        if _can_have_text(data) and not lost:
+            lost = [line for line in _flatten(source, trial, *links, *sum({**kinds, "--serif-family": "no stand-in"}.items(), ()))
                     if not re.search(ANY_FONT, line)]
         if lost:
             raise ValueError(f"some lettering has no font on this computer ({lost[0]}). "

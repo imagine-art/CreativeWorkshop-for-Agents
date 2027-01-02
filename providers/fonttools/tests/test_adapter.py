@@ -1,5 +1,6 @@
 """Provider tests for fontTools adapter."""
 import copy
+import gzip
 import io
 import json
 import math
@@ -15,6 +16,7 @@ import time
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
+from unittest import mock
 
 import pathops
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
@@ -2063,6 +2065,8 @@ from test_edit_metrics import FontMetricsTests  # noqa: E402,F401
 class OffsetTests(unittest.TestCase):
     page = 'viewBox="0 0 100 100" width="100" height="100"'
 
+    packed = staticmethod(bytes)
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -2072,8 +2076,8 @@ class OffsetTests(unittest.TestCase):
         inputs = {}
         for port, body in zip(("vector", "other"), drawings):
             path = os.path.join(self.tmp, port + ".svg")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" {self.page}>{body}</svg>')
+            with open(path, "wb") as f:
+                f.write(self.packed(f'<svg xmlns="http://www.w3.org/2000/svg" {self.page}>{body}</svg>'.encode()))
             inputs[port] = {"path": path}
         line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
             "capability": "vector.path.offset@1", "settings": settings, "inputs": inputs, "output_dir": self.tmp}}) + "\n"
@@ -2089,6 +2093,32 @@ class OffsetTests(unittest.TestCase):
             parse_path(element.get("d"), path.getPen(glyphSet=None))
             parts.append((path, element.attrib))
         return parts, out["props"]
+
+    def test_lettering_in_any_font_of_a_kind_gets_one(self):
+        text = '<text x="5" y="50" font-size="30" {}>Hi</text>'
+        for look in ("", 'font-family="sans-serif"', 'font-family="No Such Font, monospace"', 'font-family="cursive"'):
+            parts, props = self.run_on(text.format(look))
+            self.assertIsNotNone(props, parts)
+            self.assertEqual(len(parts), 2, look)       # the line around the letters, and the letters
+        named = text.format('font-family="No Such Font"')
+        for drawing in (named, named + text.format('font-family="sans-serif"')):
+            self.assertIn("convert the text to outlines", self.run_on(drawing)[0])
+        self.packed = gzip.compress         # the same has to go for a compressed SVG
+        for drawing in (named, named + text.format('font-family="sans-serif"')):
+            self.assertIn("convert the text to outlines", self.run_on(drawing)[0])
+        self.assertIsNotNone(self.run_on(text.format('font-family="No Such Font, sans-serif"'))[1])
+
+    def test_the_spare_font_does_not_depend_on_the_order_of_the_list(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        self.addCleanup(sys.path.remove, os.path.dirname(ADAPTER))
+        import icon_font
+        names = ["Wingdings", "Noto Color Emoji", "Zapfino", "Blackadder", "Courier New"]
+        for order in (names, names[::-1]):
+            listed = "\n".join(f"/fonts/{n}.ttf: '{name} (English, United States)', 0, Normal, 400, Normal" for n, name in enumerate(order))
+            with mock.patch.object(icon_font, "_usvg", return_value="usvg"), \
+                    mock.patch.object(icon_font.subprocess, "run", return_value=mock.Mock(stdout=listed)):
+                kinds = icon_font._any_of_a_kind("a.svg", "b.svg")
+            self.assertEqual((kinds["--sans-serif-family"], kinds["--monospace-family"]), ("Blackadder", "Courier New"))
 
     def test_a_border_has_the_exact_width(self):
         circle, square = '<circle cx="50" cy="50" r="30"/>', '<rect x="30" y="30" width="40" height="40"/>'

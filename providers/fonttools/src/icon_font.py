@@ -41,6 +41,15 @@ CAPS = {"butt": pathops.LineCap.BUTT_CAP, "round": pathops.LineCap.ROUND_CAP, "s
 JOINS = {"miter": pathops.LineJoin.MITER_JOIN, "round": pathops.LineJoin.ROUND_JOIN,
          "bevel": pathops.LineJoin.BEVEL_JOIN}
 UNION, CUT, SHARED = pathops.PathOp.UNION, pathops.PathOp.DIFFERENCE, pathops.PathOp.INTERSECTION
+ANY_FONT = r"[' ](serif|sans-serif|cursive|fantasy|monospace)\b"
+# The font to use where a drawing allows any of a kind. usvg itself knows only the first of each, and Linux has none of those.
+KINDS = {
+    "serif": ("Times New Roman", "Liberation Serif", "Tinos", "Times", "Noto Serif", "DejaVu Serif", "FreeSerif"),
+    "sans-serif": ("Arial", "Liberation Sans", "Arimo", "Helvetica", "Noto Sans", "DejaVu Sans", "FreeSans"),
+    "monospace": ("Courier New", "Liberation Mono", "Cousine", "Menlo", "Noto Sans Mono", "DejaVu Sans Mono", "FreeMono"),
+    "cursive": ("Comic Sans MS", "Comic Neue", "Apple Chancery", "URW Chancery L", "Z003"),
+    "fantasy": ("Impact", "Anton", "Papyrus"),
+}
 
 
 def slug(text):
@@ -68,15 +77,47 @@ def utf8(data):
         return data             # damaged, and usvg says so
 
 
-def _simplify(data, folder):
-    source, out = os.path.join(folder, "icon.svg"), os.path.join(folder, "plain.svg")
-    with open(source, "wb") as file:
-        file.write(utf8(data))
-    run = subprocess.run([_usvg(), "--indent", "none", "--resources-dir", folder, source, out],
+def _flatten(source, out, options):
+    """Run usvg and return its complaints about fonts."""
+    run = subprocess.run([_usvg(), "--indent", "none", "--resources-dir", os.path.dirname(source), *sum(options.items(), ()), source, out],
                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     if run.returncode:
         raise ValueError(f"cannot be read as an SVG ({(run.stderr or run.stdout).strip()[-200:]})")
-    if "usvg::text" in run.stderr:
+    return [line for line in run.stderr.splitlines() if "usvg::text" in line]
+
+
+def _any_of_a_kind(path, out):
+    """The usvg options that name an installed font for each kind, and for lettering that names no font at all."""
+    run = subprocess.run([_usvg(), "--list-fonts", path, out], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    # usvg lists them in another order on every computer. Fonts of symbols come last, because they have no letters.
+    installed = sorted(set(re.findall(r"'([^']+) \([^()']*\)'", run.stdout)),
+                       key=lambda name: (bool(re.search("dingbat|emoji|icon|symbol|webding|wingding|^D0500", name, re.I)), name))
+    found = {kind: next((name for name in names if name in installed), None) for kind, names in KINDS.items()}
+    spare = found["sans-serif"] or found["serif"] or next(iter(installed), None)
+    if not spare:
+        return {}
+    return {"--font-family": found["serif"] or spare, **{f"--{kind}-family": name or spare for kind, name in found.items()}}
+
+
+def _can_have_text(data):
+    """Whether there may be lettering in an SVG, which can also be compressed."""
+    return data.startswith(b"\x1f\x8b") or b"text" in data
+
+
+def _simplify(data, folder):
+    """The drawing as plain paths. Lettering gets any font of its kind where it allows one, such as sans-serif. Lettering
+    that names only fonts that are not installed is refused, because usvg leaves it out or draws it in a serif font."""
+    source, out, trial = (os.path.join(folder, name) for name in ("icon.svg", "plain.svg", "trial.svg"))
+    data = utf8(data)
+    with open(source, "wb") as file:
+        file.write(data)
+    lost, kinds = _flatten(source, out, {}), {}
+    if lost:
+        kinds = _any_of_a_kind(source, out)
+        lost = _flatten(source, out, kinds)
+    if not lost and _can_have_text(data):
+        lost = [line for line in _flatten(source, trial, {**kinds, "--serif-family": "no stand-in"}) if not re.search(ANY_FONT, line)]
+    if lost:
         raise ValueError("has lettering whose font is not on this computer; convert the text to outlines")
     return ET.parse(out).getroot()
 
