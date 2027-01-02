@@ -167,6 +167,28 @@ class FramesTests(unittest.TestCase):
                 frame = self.render(_with_picture(u="", p=inside, **flag), fps=1)[0]
                 self.assertEqual(frame.getpixel((20, 20)), (0, 0, 255, 255))
 
+    def test_half_transparent_pictures_keep_their_colors(self):
+        mixed = Image.new("RGBA", (40, 40), (204, 128, 60, 255))
+        mixed.paste((204, 128, 60, 135), (20, 0, 40, 40))
+        palette = Image.new("P", (40, 40), 0)
+        palette.putpalette([204, 128, 60] * 2)
+        palette.paste(1, (20, 0, 40, 40))
+        grey = Image.new("LA", (40, 40), (128, 255))
+        grey.paste((128, 135), (20, 0, 40, 40))
+        brown = (204, 128, 60)
+        for name, picture, color, options in (("mixed", mixed, brown, {}), ("grey", grey, (128,) * 3, {}),
+                                              ("palette", palette, brown, {"transparency": bytes([255, 135])})):
+            with self.subTest(name):
+                data = io.BytesIO()
+                picture.save(data, "PNG", **options)
+                inside = "data:image/png;base64," + base64.b64encode(data.getvalue()).decode()
+                frame = self.render(_with_picture(u="", p=inside), fps=1)[0]
+                self.assertEqual(frame.getpixel((10, 20)), (*color, 255))
+                seen = frame.getpixel((30, 20))
+                self.assertEqual(seen[3], 135)
+                for got, wanted in zip(seen, color):
+                    self.assertAlmostEqual(got, wanted, delta=2)
+
     def test_other_visible_layers_cannot_hide_a_missing_picture(self):
         for uri in ("data:image/png," + urllib.parse.quote_from_bytes(_picture()),
                     "data:application/octet-stream;base64," + base64.b64encode(_picture()).decode()):
