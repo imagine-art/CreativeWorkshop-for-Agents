@@ -86,7 +86,32 @@ class PandocTests(unittest.TestCase):
         self.assertNotIn("viewport", text.lower())
         self.assertNotIn("generator", text.lower())
 
-    def test_html_uses_the_title_of_the_document(self):
+    def test_html_takes_the_title_from_the_properties_of_a_word_file(self):
+        source = os.path.join(self.tmp, "report.md")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write("Hello\n")
+
+        def convert(path, fmt):
+            return self.call({"method": "invoke", "params": {
+                "capability": "document.convert.markup@1", "settings": {"format": fmt},
+                "inputs": {"document": {"path": path}}, "output_dir": self.tmp,
+            }})[0]["result"]["outputs"]["document"]["path"]
+
+        word = convert(source, "docx")
+        titled = os.path.join(self.tmp, "titled.docx")
+        with zipfile.ZipFile(word) as made, zipfile.ZipFile(titled, "w") as copy:
+            for name in made.namelist():
+                if name != "docProps/core.xml":
+                    copy.writestr(name, made.read(name))
+            copy.writestr("docProps/core.xml", '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/'
+                          '2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                          '<dc:title>Fair report</dc:title></cp:coreProperties>')
+        with open(convert(titled, "html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("<title>Fair report</title>", page)
+        self.assertNotIn("<h1", page)
+
+
         for front, title in (("---\ntitle: Annual report\n---\n\n", "Annual report"), ("", "Document")):
             source = os.path.join(self.tmp, "report.md")
             with open(source, "w", encoding="utf-8") as f:
