@@ -303,6 +303,16 @@ class Handwriting(unittest.TestCase):
         self.assertEqual(sheet.clean_name("x" * 90), "x" * sheet.LONGEST_NAME)
         self.assertEqual(sheet.clean_name(" \n\t\n"), "")
 
+    def test_the_name_can_be_saved_in_utf16(self):
+        path = os.path.join(self.dir, "powershell.txt")
+        for encoding in ("utf-16-le", "utf-16-be"):             # PowerShell saves the first one
+            with self.subTest(encoding=encoding):
+                with open(path, "wb") as f:
+                    f.write("\ufeffAnna's Hand\r\n".encode(encoding))
+                result = self.call("font.generate.handwriting-sheet", "name", path)
+                self.assertIn("document", result)
+                self.assertEqual(result["document"]["props"]["name"], "Anna's Hand")
+
     def test_every_box_has_a_label_that_any_viewer_can_print(self):
         import handwriting_sheet as sheet
         self.assertEqual(len(set(sheet.CHARACTERS)), len(sheet.CHARACTERS))

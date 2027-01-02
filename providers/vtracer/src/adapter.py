@@ -219,10 +219,12 @@ def handwriting_sheet(params):
     _own_folder()
     import handwriting_sheet as sheet
     try:
-        with open(params["inputs"]["name"]["path"], encoding="utf-8") as f:
+        with open(params["inputs"]["name"]["path"], "rb") as f:
+            wide = f.read(2) in (b"\xff\xfe", b"\xfe\xff")          # PowerShell saves UTF-16
+        with open(params["inputs"]["name"]["path"], encoding="utf-16" if wide else "utf-8") as f:
             name = sheet.clean_name(f.read(4096))
     except UnicodeDecodeError as exc:
-        raise Refused("input.unreadable", "the name is not plain text", "save it as a UTF-8 text file") from exc
+        raise Refused("input.unreadable", "the name is not plain text", "save it as a UTF-8 or UTF-16 text file") from exc
     return {"outputs": {"document": sheet.write(name, params.get("settings") or {}, params["output_dir"])}}
 
 

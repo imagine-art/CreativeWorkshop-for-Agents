@@ -165,6 +165,11 @@ def _decoded(name):
 class Design:
     def __init__(self, data):
         try:
+            # As text, or the parser believes the first line. PowerShell saves UTF-16 and keeps a line that says UTF-8.
+            data = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8")
+        except UnicodeDecodeError:
+            pass                # an older encoding, which only the first line names
+        try:
             self.root = ET.fromstring(data)
         except (ET.ParseError, LookupError, ValueError) as exc:
             raise ValueError(f"the design is not a readable SVG: {exc}") from exc
