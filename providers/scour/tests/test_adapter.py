@@ -1120,6 +1120,28 @@ class TestScourAdapter(unittest.TestCase):
         self.assertHolds('<text x="50" y="50" text-anchor="end">\n   some\n   text   \n  </text>', -11.8, 36, 50.6, 53)
         self.assertHolds('<text x="50" y="50">\u65e5\u672c\u8a9e</text>', 50, 36, 99, 53)
 
+    def test_crop_does_not_widen_right_to_left_letters_to_the_other_side(self):
+        # A browser draws these to the right of x = 100, or to the left of it when anchored at the end.
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg"><text x="100" y="50" font-size="20" text-anchor="{}">'
+               '\u0633\u0644\u0627\u0645</text></svg>')
+        for anchor, left, right in ("start", 100, 128), ("end", 72, 100):
+            x, _, width, _ = map(float, adapter._crop_svg(svg.format(anchor), 0)[1].split())
+            self.assertLessEqual(x, left)
+            self.assertGreaterEqual(x + width, right)
+            if anchor == "start":
+                self.assertGreaterEqual(x, left - 10, "nothing is drawn to the left of the start")
+            else:
+                self.assertLessEqual(x + width, right + 10, "nothing is drawn to the right of the end")
+
+    def test_crop_respects_direction_on_a_positioned_span(self):
+        for attr in ('direction="rtl"', 'style="direction:rtl"'):
+            with self.subTest(attr=attr):
+                svg = ('<svg xmlns="http://www.w3.org/2000/svg" font-size="20"><text>'
+                       f'<tspan x="100" y="50" {attr}>\u0633\u0644\u0627\u0645</tspan></text></svg>')
+                x, _, width, _ = map(float, adapter._crop_svg(svg, 0)[1].split())
+                self.assertLessEqual(x, 72)
+                self.assertGreaterEqual(x + width, 100)
+
     def test_crop_reads_the_size_of_text_wherever_it_is_set(self):
         for body in ('<text x="5" y="50" font-size="48">Wide</text>', '<g font-size="48"><text x="5" y="50">Wide</text></g>',
                      '<text x="5" y="50" style="font: bold 48px/1.2 Arial">Wide</text>',

@@ -60,10 +60,18 @@ def _usvg():
     return path
 
 
+def utf8(data):
+    """The SVG in UTF-8, because usvg reads nothing else. PowerShell saves UTF-16."""
+    try:
+        return data.decode("utf-16").encode() if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data
+    except UnicodeError:
+        return data             # damaged, and usvg says so
+
+
 def _simplify(data, folder):
     source, out = os.path.join(folder, "icon.svg"), os.path.join(folder, "plain.svg")
     with open(source, "wb") as file:
-        file.write(data)
+        file.write(utf8(data))
     run = subprocess.run([_usvg(), "--indent", "none", "--resources-dir", folder, source, out],
                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     if run.returncode:

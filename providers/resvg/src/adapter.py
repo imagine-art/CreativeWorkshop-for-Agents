@@ -1,4 +1,5 @@
 """resvg provider: speaks provider-protocol@1 for SVG rasterization, path normalization, and text outlining."""
+import base64
 import codecs
 import contextlib
 import gzip
@@ -18,6 +19,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import resvg_py
+from PIL import ExifTags, Image, ImageCms, ImageOps
 
 PROVIDER = "resvg"
 MAX_PIXELS = 32768 * 32768  # 4 GiB of RGBA
@@ -129,6 +131,25 @@ def _leads_outside(link, folder):
         return True
 
 
+def _picture_links(root):
+    """(element, attribute, link) for every picture in the drawing that has a file or data of its own."""
+    for elem in root.iter():
+        if not isinstance(elem.tag, str) or elem.tag.rpartition("}")[2] not in ("image", "feImage"):
+            continue
+        for key in ("href", f"{{{XLINK_NS}}}href"):
+            link = elem.get(key, "").strip()
+            if link and not link.startswith("#"):
+                yield elem, key, link
+
+
+def _write_copy(root, folder):
+    ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", XLINK_NS)
+    copy = os.path.join(folder, "copy.svg")
+    ET.ElementTree(root).write(copy, encoding="utf-8", xml_declaration=True)
+    return copy
+
+
 @contextlib.contextmanager
 def _contained(svg_path, out_dir, base_dir=None):
     """An SVG that only shows pictures from its own folder, and a warning for each one that was left out.
@@ -137,25 +158,60 @@ def _contained(svg_path, out_dir, base_dir=None):
     """
     folder = (base_dir or Path(svg_path).parent).resolve()
     root, dropped = _read_svg(svg_path), []
-    for elem in root.iter():
-        if not isinstance(elem.tag, str) or elem.tag.rpartition("}")[2] not in ("image", "feImage"):
-            continue
-        for key in ("href", f"{{{XLINK_NS}}}href"):
-            link = elem.get(key, "").strip()
-            if link and not link.startswith("#") and link[:5].lower() != "data:" and _leads_outside(link, folder):
-                del elem.attrib[key]
-                dropped.append(link)
+    for elem, key, link in _picture_links(root):
+        if link[:5].lower() != "data:" and _leads_outside(link, folder):
+            del elem.attrib[key]
+            dropped.append(link)
     if not dropped:
         yield svg_path, []
         return
-    ET.register_namespace("", SVG_NS)
-    ET.register_namespace("xlink", XLINK_NS)
     with tempfile.TemporaryDirectory(dir=out_dir) as work:
-        copy = os.path.join(work, "contained.svg")
-        ET.ElementTree(root).write(copy, encoding="utf-8", xml_declaration=True)
         # Web addresses were never drawn, so nothing changed for them.
         local = [link for link in dict.fromkeys(dropped) if not re.match(r"//|[a-zA-Z][a-zA-Z0-9+.-]+:", link)]
-        yield copy, [f"Left out a linked picture outside the SVG's folder: {link[:200]!r}" for link in local]
+        yield _write_copy(root, work), [f"Left out a linked picture outside the SVG's folder: {link[:200]!r}" for link in local]
+
+
+def _as_shown(data):
+    """A picture as browsers show it, or None if resvg does too.
+
+    resvg takes the four inks of a print (CMYK) JPEG for red, green, blue and opacity, and leaves a turned phone photo on its side.
+    """
+    try:
+        with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as picture:
+            if picture.mode != "CMYK" and picture.getexif().get(ExifTags.Base.Orientation) not in range(2, 9):
+                return None
+            icc = picture.info.get("icc_profile", b"")
+            picture = ImageOps.exif_transpose(picture)
+            if picture.mode == "CMYK":
+                try:
+                    picture = ImageCms.profileToProfile(picture, io.BytesIO(icc), ImageCms.createProfile("sRGB"), outputMode="RGB")
+                except (ImageCms.PyCMSError, OSError):      # no profile, or a damaged one
+                    picture = picture.convert("RGB")
+            shown = io.BytesIO()
+            picture.save(shown, "PNG", compress_level=1)
+            return shown.getvalue()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None         # not such a picture, or a damaged one: resvg leaves it out
+
+
+@contextlib.contextmanager
+def _with_pictures_as_shown(svg_path, base_dir, out_dir):
+    """The SVG, with the pictures that resvg would show wrong replaced. The links in it must be contained already."""
+    root, changed = _read_svg(svg_path), False
+    for elem, key, link in _picture_links(root):
+        embedded = re.match(r"data:image/(?!svg)[^,]*;base64,", link, re.I)
+        try:
+            shown = _as_shown(base64.b64decode(link[embedded.end():]) if embedded else (base_dir / link).read_bytes())
+        except (OSError, ValueError):       # a file that is missing gets a warning later
+            continue
+        if shown:
+            elem.set(key, "data:image/png;base64," + base64.b64encode(shown).decode())
+            changed = True
+    if not changed:
+        yield svg_path
+        return
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        yield _write_copy(root, work)
 
 
 def _find_missing_linked_images(svg_path, base_dir):
@@ -391,7 +447,8 @@ def render_raster(inp, s, out_dir):
     base_dir = Path(inp).parent.resolve()
     with _readable(inp, out_dir) as readable, _contained(readable, out_dir, base_dir) as (drawing, warnings):
         _check_size(drawing, width, height, zoom, out_dir)
-        png_bytes = resvg_py.svg_to_bytes(svg_path=drawing, **kwargs)
+        with _with_pictures_as_shown(drawing, base_dir, out_dir) as shown:
+            png_bytes = resvg_py.svg_to_bytes(svg_path=shown, **kwargs)
         missing = _find_missing_linked_images(drawing, base_dir)
     out = os.path.join(out_dir, "rendered.png")
     with open(out, "wb") as f:

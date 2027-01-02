@@ -38,6 +38,10 @@ The title utility (video.effects.text-behind-subject) draws text with Noto Sans 
 Noto Project Authors and Vazirmatn by the Vazirmatn Project Authors (all SIL Open Font License 1.1). They are
 checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
 
+Text on pictures (image.composite.text, image.composite.watermark, design.typeset.text-image and the brand kit
+utilities) is drawn with Noto Sans by the Noto Project Authors (SIL Open Font License 1.1) when it has letters that
+Pillow's own font lacks. It is checked by SHA-256, kept in the local .cw folder, and never stored in this repository.
+
 Test speech: conformance/fixtures/audio/speech.flac is an excerpt of President John F. Kennedy's
 inaugural address, January 20, 1961, a work of the United States government in the public domain.
 

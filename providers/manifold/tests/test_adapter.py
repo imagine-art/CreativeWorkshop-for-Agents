@@ -2,6 +2,7 @@
 
     .cw/envs/manifold/bin/python -I providers/manifold/tests/test_adapter.py
 """
+import base64
 import json
 import math
 import os
@@ -206,6 +207,31 @@ class ManifoldTests(AdapterCase):
     def test_lettering_without_its_font_is_refused(self):
         error = self.ask('<text x="5" y="50" font-family="No Such Font">Hi</text>')["error"]
         self.assertIn("outlines", error["message"])
+
+    def test_drawings_saved_in_utf_16(self):
+        drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><title>45\u00b0</title><rect x="10" y="10" width="80" height="40"/></svg>'
+        path = os.path.join(self.tmp, "saved.svg")
+
+        def save(data):
+            with open(path, "wb") as f:
+                f.write(data)
+
+        for encoding in ("utf-16-le", "utf-16-be"):             # PowerShell saves the first one
+            with self.subTest(encoding=encoding):
+                save(("\ufeff" + drawing).encode(encoding))
+                low, high = self.solid(path).bounds
+                np.testing.assert_allclose((high - low)[:2], [100, 50], atol=1e-3)           # the longer side is 100 mm
+        save(drawing.replace("<rect", '<text x="5" y="50" font-family="No Such Font">Hi</text><rect').encode("utf-16"))
+        self.assertIn("outlines", self.ask(path)["error"]["message"])
+        save(drawing.encode("utf-16")[:-1])
+        self.assertIn("cannot read this SVG", self.ask(path)["error"]["message"])
+        self.assertEqual([name for *_, names in os.walk(self.tmp) for name in names if name.endswith(".svg")], ["saved.svg"])
+
+    def test_a_photo_next_to_the_drawing_is_reported(self):
+        with open(os.path.join(self.tmp, "pixel.png"), "wb") as f:
+            f.write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+        out = self.make('<rect width="9" height="9"/><image width="20" height="20" href="pixel.png"/>')
+        self.assertIn("photo", " ".join(out["props"]["warnings"]))
 
     def test_a_drawing_with_nothing_solid_is_refused(self):
         for drawing in ("", '<rect width="9" height="9" fill="none"/>'):

@@ -2,6 +2,8 @@
 
     .cw/envs/ezdxf/bin/python -I providers/ezdxf/tests/test_adapter.py
 """
+import base64
+import gzip
 import json
 import math
 import os
@@ -277,9 +279,34 @@ class DxfTests(unittest.TestCase):
                 files.append(f.read())
         self.assertEqual(*files)
 
+    def test_drawings_saved_in_utf_16(self):
+        drawing = ('<?xml version="1.0" encoding="{}"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
+                   'width="100mm" height="100mm" viewBox="0 0 100 100"><g id="layer1" inkscape:label="Cut 45\u00b0"><circle cx="50" cy="50" r="9"/></g></svg>')
+        path = os.path.join(self.tmp, "saved.svg")
+
+        def save(data):
+            with open(path, "wb") as f:
+                f.write(data)
+
+        # PowerShell makes the first one: UTF-16 under a line that says UTF-8. An editor that saves UTF-16 again as UTF-8 makes the last one.
+        for said, encoding in (("UTF-8", "utf-16-le"), ("UTF-16", "utf-16-be"), ("UTF-16", "utf-8")):
+            with self.subTest(said=said, encoding=encoding):
+                save(("\ufeff" + drawing.format(said)).encode(encoding))
+                self.assertEqual([(cut.kind, cut.layer) for cut in self.cuts(path, layers="group")], [("CIRCLE", "Cut 45\u00b0")])
+        save(drawing.format("UTF-8").replace("<circle", '<text x="5" y="50" font-family="No Such Font">Hi</text><circle').encode("utf-16"))
+        self.assertIn("outlines", self.ask(path)["error"]["message"])
+        save(drawing.format("UTF-16").encode("utf-16")[:-1])
+        self.assertIn("cannot read this SVG", self.ask(path)["error"]["message"])
+        save(gzip.compress(drawing.format("UTF-8").encode()))
+        self.assertEqual([cut.layer for cut in self.cuts(path, layers="group")], ["layer1"])          # the names stay unread, as before
+        self.assertEqual([name for *_, names in os.walk(self.tmp) for name in names if name.endswith(".svg")], ["saved.svg"])
+
     def test_what_cannot_be_cut_is_reported(self):
-        pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-        self.assertIn("photo", self.warnings(f'<rect width="9" height="9" {RED}/><image width="20" height="20" href="{pixel}"/>'))
+        pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        with open(os.path.join(self.tmp, "pixel.png"), "wb") as f:          # next to the drawing
+            f.write(base64.b64decode(pixel))
+        for link in ("data:image/png;base64," + pixel, "pixel.png"):
+            self.assertIn("photo", self.warnings(f'<rect width="9" height="9" {RED}/><image width="20" height="20" href="{link}"/>'))
         self.assertIn("outside the page", self.warnings(f'<rect x="80" width="50" height="9" {RED}/>'))
 
     def test_lettering_without_its_font_is_refused(self):

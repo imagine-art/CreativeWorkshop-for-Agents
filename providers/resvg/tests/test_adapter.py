@@ -1,6 +1,7 @@
 """Provider tests for resvg adapter."""
 import base64
 import gzip
+import io
 import json
 import os
 import shutil
@@ -9,6 +10,8 @@ import sys
 import tempfile
 import time
 import unittest
+
+from PIL import Image, ImageColor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
@@ -292,6 +295,36 @@ class ResvgTests(unittest.TestCase):
                 with open(output["path"], encoding="utf-8") as f:
                     self.assertIn("data:image/png", f.read())
                 self.assertNotIn("warnings", output["props"])
+
+    def test_photos_look_as_in_a_browser(self):
+        def saved(image, kind, **options):
+            data = io.BytesIO()
+            image.save(data, kind, **options)
+            return data.getvalue()
+
+        halves = Image.new("RGB", (32, 16), "blue")
+        halves.paste("red", (0, 0, 16, 16))
+        turned = Image.Exif()
+        turned[0x0112] = 6                  # a phone photo: turn it to the right to look at it
+        source = os.path.join(self.tmp, "card.svg")
+        for name, data, size in (("print.jpg", saved(halves.convert("CMYK"), "JPEG", quality=95), (32, 16)),
+                                 ("phone.jpg", saved(halves, "JPEG", quality=95, exif=turned), (16, 32)),
+                                 ("both.jpg", saved(halves.convert("CMYK"), "JPEG", quality=95, exif=turned), (16, 32)),
+                                 ("phone.webp", saved(halves, "WEBP", lossless=True, exif=turned), (16, 32))):
+            with open(os.path.join(self.tmp, name), "wb") as f:
+                f.write(data)
+            embedded = f"data:image/{name[-4:].strip('.').replace('jpg', 'jpeg')};base64,{base64.b64encode(data).decode()}"
+            for link in (name, embedded):
+                with self.subTest(name=name, link=link[:20]):
+                    with open(source, "w", encoding="utf-8") as f:
+                        f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}"><image href="{link}"/></svg>')
+                    output = self.call({"method": "invoke", "params": {
+                        "capability": "vector.render.raster@1", "settings": {},
+                        "inputs": {"vector": {"path": source}}, "output_dir": self.tmp}})[0]["result"]["outputs"]["image"]
+                    with Image.open(output["path"]) as shown:
+                        for spot, colour in (((2, 2), "red"), ((size[0] - 3, size[1] - 3), "blue")):
+                            distance = max(abs(a - b) for a, b in zip(shown.getpixel(spot), ImageColor.getcolor(colour, "RGBA")))
+                            self.assertLess(distance, 6, colour)
 
     def test_an_unreadable_svg_is_refused(self):
         source = os.path.join(self.tmp, "broken.svg")

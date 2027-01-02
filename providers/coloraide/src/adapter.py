@@ -681,8 +681,10 @@ def accessibility_contrast_grid(params):
     """Every colour as text on every other one, as a table to look at and as data."""
     names, colors = [], []
     for color, item in _load_palette(params["inputs"]["palette"]["path"]):
-        solid = Color.layer([color, "white"]) if color.alpha(nans=False) < 1 else color
-        code = _hex(_rgb8(_to_srgb(solid)))
+        alpha = round(color.alpha(nans=False) * 255)
+        code = _hex(_rgb8(_to_srgb(color)))
+        if alpha < 255:
+            code += f"{alpha:02x}"
         if code not in colors:              # the same colour twice would only repeat a row
             colors.append(code)
             names.append(str((item or {}).get("name") or "").strip())
@@ -692,7 +694,14 @@ def accessibility_contrast_grid(params):
             names.append({"#ffffff": "White", "#000000": "Black"}[code])
     if not 2 <= len(colors) <= 40:
         raise ValueError(f"a grid needs 2 to 40 different colours, and this palette has {len(colors)}")
-    values = [Color(code) for code in colors]
+    # Use the same eight-bit values for deduplication, blending and the report.
+    originals = [Color(code) for code in colors]
+    # A see-through colour has no contrast of its own: as a background it is shown on the page's white,
+    # and as text it is blended with whichever background it sits on.
+    values = [Color.layer([color, "white"]) if color.alpha(nans=False) < 1 else color for color in originals]
+    fills = [_hex(_rgb8(_to_srgb(value))) for value in values]
+    # Score the exact eight-bit colours shown in the SVG, including blended text.
+    backgrounds = [Color(fill) for fill in fills]
     pairs, cell, side, top = [], 96, 190, 96
     width, height = side + cell * len(colors), top + cell * len(colors) + 58
     svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width=str(width), height=str(height),
@@ -711,28 +720,30 @@ def accessibility_contrast_grid(params):
     write(16, 54, "Text \u2193", 13)
     for i, (code, name) in enumerate(zip(colors, names)):
         x, y = side + i * cell, top + i * cell
-        ET.SubElement(svg, "rect", x=str(x + 4), y="16", width=str(cell - 8), height="44", rx="6", fill=code,
+        ET.SubElement(svg, "rect", x=str(x + 4), y="16", width=str(cell - 8), height="44", rx="6", fill=fills[i],
                       stroke="#000000", attrib={"stroke-opacity": "0.15"})
         write(x + cell / 2, 80, code.upper(), 12, text_anchor="middle")
-        ET.SubElement(svg, "rect", x="16", y=str(y + 26), width="36", height="44", rx="6", fill=code,
+        ET.SubElement(svg, "rect", x="16", y=str(y + 26), width="36", height="44", rx="6", fill=fills[i],
                       stroke="#000000", attrib={"stroke-opacity": "0.15"})
         write(62, y + 46, short(name) or code.upper(), 13)
         if name:
             write(62, y + 63, code.upper(), 12)
-    for row, front in enumerate(values):
-        for column, back in enumerate(values):
+    for row, original in enumerate(originals):
+        for column, back in enumerate(backgrounds):
             x, y = side + column * cell, top + row * cell
             if row == column:
                 ET.SubElement(svg, "rect", x=str(x + 4), y=str(y + 4), width=str(cell - 8), height=str(cell - 8), rx="8",
                               fill="none", stroke="#cccccc")
                 continue
-            ratio = front.contrast(back)
+            front = Color.layer([original, back]) if original.alpha(nans=False) < 1 else original
+            ink = _hex(_rgb8(_to_srgb(front)))
+            ratio = Color(ink).contrast(back)
             grade, shown = _grade(ratio), math.floor(ratio * 100 + 1e-9) / 100      # 4.499 must not read as 4.5
             pairs.append({"text": colors[row], "background": colors[column], "ratio": shown, "use": grade})
             tile = ET.SubElement(svg, "g", id=f"pair-{row + 1}-{column + 1}")
             ET.SubElement(tile, "rect", x=str(x + 4), y=str(y + 4), width=str(cell - 8), height=str(cell - 8), rx="8",
-                          fill=colors[column], stroke="#000000", attrib={"stroke-opacity": "0.15"})
-            ET.SubElement(tile, "text", x=str(x + cell / 2), y=str(y + 46), fill=colors[row],
+                          fill=fills[column], stroke="#000000", attrib={"stroke-opacity": "0.15"})
+            ET.SubElement(tile, "text", x=str(x + cell / 2), y=str(y + 46), fill=ink,
                           attrib={"font-size": "26", "font-weight": "bold", "text-anchor": "middle"}).text = "Aa"
             # The verdict has to be readable on every tile, so it does not use the colours it judges.
             ET.SubElement(tile, "rect", x=str(x + 12), y=str(y + 60), width=str(cell - 24), height="22", rx="11", fill="#ffffff")
