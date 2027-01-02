@@ -269,5 +269,9 @@ class ExportLayersTests(unittest.TestCase):
         self.assertEqual(self.call(psd)["error"]["data"]["code"], "image.no-visible-layers")
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_resize_set import ResizeSetTests  # noqa: E402,F401
+
+
 if __name__ == "__main__":
     unittest.main()

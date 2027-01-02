@@ -21,6 +21,7 @@ fusable: false
 
 bindings:
   - image.layers.export@1
+  - design.layout.resize-set@1
 
 version: 0.1.0
 status: experimental

@@ -159,7 +159,20 @@ def export_layers(inp, s, out_dir):
                         "props": {"layers": len(saved), "skipped": len(skipped), "width": psd.width, "height": psd.height}}}
 
 
-CAPABILITIES = {"image.layers.export": export_layers}
+def resize_ad(inp, s, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import resize_set
+    try:
+        return resize_set.apply(inp, s, out_dir)
+    except resize_set.Unreadable as exc:
+        code = "image.not-a-psd" if "Photoshop" in str(exc) or "flat" in str(exc) else "input.unreadable"
+        raise Stop(code, str(exc), exc.fix) from exc
+    except resize_set.Unsuitable as exc:
+        raise Stop("design.unsuitable", str(exc), exc.fix) from exc
+
+
+CAPABILITIES = {"image.layers.export": export_layers, "design.layout.resize-set": resize_ad}
 
 
 def invoke(params):

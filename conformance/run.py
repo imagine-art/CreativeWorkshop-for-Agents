@@ -79,6 +79,7 @@ CAPABILITY_FIXTURES = {
     "document.scan.searchable-copy": os.path.join(ROOT, "conformance", "fixtures", "document", "scan.pdf"),
     "vector.convert.icon-font": os.path.join(ROOT, "conformance", "fixtures", "archive", "icons.zip"),
     "image.layers.to-psd": os.path.join(ROOT, "conformance", "fixtures", "layered", "character.ai"),
+    "design.layout.resize-set": os.path.join(ROOT, "conformance", "fixtures", "layered", "ad.psd"),
     "audio.mix.match-room": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),
     "audio.edit.fit-length": os.path.join(ROOT, "conformance", "fixtures", "audio", "music.ogg"),
     "audio.edit.bleep": os.path.join(ROOT, "conformance", "fixtures", "audio", "speech.flac"),

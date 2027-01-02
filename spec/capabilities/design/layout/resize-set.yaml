@@ -1,0 +1,16 @@
+capability: design.layout.resize-set
+version: 1.0.0
+summary: Turn one layered ad into many sizes by moving and scaling each layer. Message layers keep their proportions. The background fills the new canvas.
+inputs:
+  layered: { type: LayeredImage, primary: true, description: "a layered ad whose layer names show the role of each part" }
+outputs:
+  archive: { type: Archive, primary: true, description: "one PNG per size, plus layout.json with the place of every layer" }
+  layout: { type: Data, description: "the same layout report as a JSON file" }
+settings:
+  sizes: { type: string, default: "160x600 300x250 336x280 728x90 970x250 1080x1080 1080x1920 1200x628 1280x720 1600x900 1920x1080 300x600", description: "output sizes as widthxheight, separated by spaces, up to 24" }
+  roles: { type: string, default: "", description: "optional map such as headline=Title product=Bottle logo=Mark button=Buy background=Sky. Empty reads the role from each layer name" }
+  minimum_text: { type: integer, minimum: 8, maximum: 96, default: 12, description: "smallest height in pixels for the headline layer" }
+  safe_area: { type: number, minimum: 0, maximum: 0.2, default: 0.06, description: "margin as a share of the shorter side; layers stay inside it" }
+  keep: { type: string, default: "headline product logo button background", description: "roles that must stay on every size" }
+  drop_order: { type: string, default: "button logo", description: "roles that may be dropped, first to last, when a size cannot hold every kept layer" }
+deterministic: true
