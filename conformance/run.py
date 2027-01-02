@@ -89,6 +89,7 @@ CAPABILITY_FIXTURES = {
     "document.convert.html-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.html"),
     "document.convert.office-format": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.xlsx"),
     "document.generate.photo-calendar": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),
+    "document.generate.instant-prints": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),
     "document.generate.crossword": os.path.join(ROOT, "conformance", "fixtures", "text", "crossword.txt"),
     "document.pdf.fill-form": os.path.join(ROOT, "conformance", "fixtures", "document", "form.pdf"),
     "document.pdf.mail-merge": os.path.join(ROOT, "conformance", "fixtures", "document", "form.pdf"),
@@ -120,6 +121,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "font.inspect.compare": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},
     # the sample font names itself for old Macs only; nearly every font, and this copy, also does for Windows
     "document.generate.labels": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
+    "document.generate.instant-prints": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
     "document.generate.photo-calendar": {"events": os.path.join(ROOT, "conformance", "fixtures", "data", "dates.csv")},
     "video.timeline.chapters": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},

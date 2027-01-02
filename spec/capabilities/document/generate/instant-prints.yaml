@@ -1,0 +1,20 @@
+capability: document.generate.instant-prints
+version: 1.0.0
+summary: Turn your photos into Polaroid and Instax style instant prints with a white frame and a thick bottom edge, laid out at real size on A4 or Letter with bleed and cut marks, ready to print and cut.
+inputs:
+  photos: { type: Archive, primary: true, description: "a ZIP with one or more photos, printed in the order of their names (2 before 10)" }
+  captions: { type: Text, optional: true, description: "captions, one line for each photo in the same order, or a CSV with a caption column and optionally a photo column that names the file" }
+  font: { type: Font, optional: true, description: "a TTF or OTF for the captions; without one they use a handwritten style when such a font is installed" }
+outputs:
+  document: { type: Document, primary: true, description: "a print-ready PDF in sRGB, to print at actual size (100 percent)" }
+  preview: { type: Image, description: "a PNG preview of every sheet, one under the other" }
+settings:
+  film: { type: string, enum: [classic, mini, wide], default: classic, description: "classic is the square Polaroid print, 88 by 107 mm; mini is Instax mini, 54 by 86 mm; wide is Instax Wide, 108 by 86 mm" }
+  paper: { type: string, enum: [a4, letter], default: a4, description: "the sheet" }
+  orientation: { type: string, enum: [auto, portrait, landscape], default: auto, description: "auto turns the sheet when more prints fit that way" }
+  frame_color: { type: string, default: white, description: "colour of the frame: white, cream, black, kraft, pink, blue, mint, yellow, or a colour such as #f6c6d3" }
+  tone: { type: string, enum: [none, instant, warm, mono], default: none, description: "none keeps the photo as it is; instant gives a soft instant-film look, warm a warm one, mono a grey one" }
+  caption_text: { type: string, default: "", description: "captions written here instead of a file, one for each photo, separated by | or by \\n" }
+  bleed_mm: { type: number, minimum: 0, maximum: 5, default: 2, description: "how far the frame colour runs past each cut line, so a cut slightly off leaves no white edge" }
+  cut_marks: { type: boolean, default: true, description: "short lines in the margin of the sheet that show where to cut" }
+deterministic: true

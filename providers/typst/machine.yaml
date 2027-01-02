@@ -24,6 +24,7 @@ bindings:
   - document.generate.from-template@1
   - document.generate.crossword@1
   - document.generate.photo-calendar@1
+  - document.generate.instant-prints@1
   - document.generate.labels@1
   - document.generate.flipbook@1
   - design.template.render@1
