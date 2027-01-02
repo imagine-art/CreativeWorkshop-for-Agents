@@ -212,7 +212,7 @@ def _arrange(shapes, words, width, height, gap):
         if min(min(box[2:]) for box in boxes) < min(SMALLEST, 0.2 * min(width, height)) and len(shapes) > 1 or min(min(box[2:]) for box in boxes) <= 1:
             continue
         areas = [box[2] * box[3] for box in boxes]
-        bad = 1 - sum(areas) / (width * height) + 0.35 * (1 - min(areas) * len(areas) / sum(areas))
+        bad = 1 - sum(areas) / (width * height) + 0.7 * (1 - min(areas) * len(areas) / sum(areas))
         if best is None or bad < best[0] - 1e-9:
             best = bad, boxes
     return best
@@ -245,7 +245,7 @@ def _pages(photos, about, width, height, gap, heading):
             found = _page(photos[start:end], width, height - (heading if start == 0 else 0), gap)
             if found:
                 # The weight of a page is its photos, so that pages with few of them are not a cheap way out.
-                options.append((best[start][0] + (found[0] + 1.0 * ((end - start - about) / about) ** 2) * (end - start), start, found[1]))
+                options.append((best[start][0] + (found[0] + 2 * ((end - start - about) / about) ** 2) * (end - start), start, found[1]))
         best.append(min(options, key=lambda option: option[0]) if options else None)
     if best[-1] is None:
         long = max(photos, key=lambda photo: len(photo.caption))
