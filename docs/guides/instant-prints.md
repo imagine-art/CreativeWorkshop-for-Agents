@@ -81,8 +81,10 @@ lines, so that it fits the bottom edge. A caption that still does not fit at
 6 points stops the run and names the photo. Captions use a handwritten style
 (Caveat or Patrick Hand) when such a font is installed, and otherwise the
 usual document font. Persian, Arabic and Hebrew captions are set from right
-to left. A letter that no installed font has stops the run instead of
-printing an empty box; give a font that has it with `--font`.
+to left. A letter that the chosen font does not have is taken from another font that
+has it. If no font has that letter, the prints are still made and a warning
+names it, because it may print as an empty box; give a font that has it with
+`--font` to print every letter.
 
 ## Frames and film look
 

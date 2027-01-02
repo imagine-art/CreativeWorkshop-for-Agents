@@ -52,7 +52,7 @@ PICTURES = re.compile(r"\.(jpe?g|png|webp|gif|tiff?|bmp|mpo)$", re.I)
 # Captions arrive as data, never as markup, so "#1 @mum" is printed as it is.
 SOURCE = r"""
 #let data = json("prints.json")
-#set text(font: data.fonts, top-edge: "ascender", bottom-edge: "descender")
+#set text(font: data.fonts, fallback: true, top-edge: "ascender", bottom-edge: "descender")
 #set par(leading: 0.35em)
 // The largest size up to the one asked for at which the caption fits its space, lines and longest word alike.
 #let caption(c, width, height) = context {
@@ -507,8 +507,8 @@ def write(source, s, out_dir, captions_path=None, font=None, undated="", languag
         missing = labels._missing(letters, fonts, font_paths, folder) if letters else []
         if missing:
             shown = " ".join(missing[:20]) + (f" and {len(missing) - 20} more" if len(missing) > 20 else "")
-            raise ValueError(f"no font on this computer has these letters, so they would print as empty boxes: {shown}. "
-                             "Give a font that has them with --font")
+            warnings.append(f"no font on this computer has these letters of the captions, so they may print as empty boxes: "
+                            f"{shown}. To print every letter, give a font that has them with --font")
         per_page = lay["per_page"]
         sheets = []
         for start in range(0, len(prints), per_page):

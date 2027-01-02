@@ -16,6 +16,7 @@ from PIL import Image, ImageCms, ImageDraw
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 sys.path.insert(0, os.path.dirname(ADAPTER))
 import instant_prints  # noqa: E402
+import labels  # noqa: E402
 
 RED, GREEN, BLUE, YELLOW = (220, 30, 30), (30, 170, 60), (30, 60, 220), (240, 200, 20)
 MM = 72 / 25.4
@@ -78,6 +79,88 @@ def pdf_pages(path):
         pages.append({"size": (width, height), "frames": frames, "pictures": pictures, "marks": marks,
                       "srgb": srgb})
     return pages
+
+
+def pdf_caption_runs(path):
+    """Caption text drawn on the first page, read from the PDF itself without an outside program: (x, y, text, rtl),
+    with x and y in mm from the top left. Typst writes each run at its own place and maps its glyphs to Unicode."""
+    objects = pdf_objects(path)
+    page = next(objects[n][0] for n in sorted(objects) if re.search(rb"/Type\s*/Page\b", objects[n][0]))
+    height = float(re.search(rb"/MediaBox\s*\[([^\]]*)\]", page).group(1).split()[3])
+    content = objects[int(re.search(rb"/Contents (\d+) 0 R", page).group(1))][1]
+    resources = objects[int(re.search(rb"/Resources (\d+) 0 R", page).group(1))][0]
+    fonts = {}
+    listed = re.search(rb"/Font\s*<<(.*?)>>", resources, re.S)
+    for name, number in re.findall(rb"/(\w+)\s+(\d+) 0 R", listed.group(1) if listed else b""):
+        font = objects[int(number)][0]
+        mapping = {}
+        unicode = re.search(rb"/ToUnicode (\d+) 0 R", font)
+        if unicode:
+            cmap = objects[int(unicode.group(1))][1]
+            for chars in re.findall(rb"beginbfchar(.*?)endbfchar", cmap, re.S):
+                for code, value in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>", chars):
+                    mapping[int(code, 16)] = bytes.fromhex(value.decode()).decode("utf-16-be")
+            for ranges in re.findall(rb"beginbfrange(.*?)endbfrange", cmap, re.S):
+                for low, high, value in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", ranges):
+                    for offset in range(int(high, 16) - int(low, 16) + 1):
+                        start = int(value, 16) + offset
+                        mapping[int(low, 16) + offset] = start.to_bytes(len(value) // 2, "big").decode("utf-16-be")
+        fonts[name] = mapping
+
+    token = re.compile(
+        rb"/\w+\s*<<.*?>>\s*BDC|/\w+\s+BMC|EMC|"
+        rb"/\w+\s+[-\d.]+\s+Tf|"
+        rb"\((?:\\[\s\S]|[^()\\]|\((?:\\[\s\S]|[^()\\])*\))*\)|"
+        rb"<[0-9A-Fa-f\s]*>", re.S)
+    runs = []
+    for run in re.finditer(rb"q 1 0 0 -1 ([-\d.]+) ([-\d.]+) cm[^\n]*\n(BT[\s\S]*?\nET)", content):
+        body = run.group(3)
+        if b"BT" not in body:
+            continue
+        x, y = float(run.group(1)) * PT, (height - float(run.group(2))) * PT
+        current, output, marked = {}, [], []
+
+        def emit(value):
+            if not any(entry["actual"] is not None for entry in marked):
+                output.append(value)
+
+        for match in token.finditer(body[body.index(b"BT"):]):
+            part = match.group(0)
+            if part.endswith(b"BDC") or part.endswith(b"BMC"):
+                actual = re.search(rb"/ActualText\s*<([0-9A-Fa-f]*)>", part)
+                if actual:
+                    value = bytes.fromhex(actual.group(1).decode())
+                    decoded = value[2:].decode("utf-16-be") if value.startswith(b"\xfe\xff") else value.decode("latin1")
+                    emit(decoded)
+                marked.append({"actual": actual.group(1) if actual else None,
+                               "reversed": b"/ReversedChars" in part, "start": len(output)})
+            elif part == b"EMC":
+                if marked:
+                    entry = marked.pop()
+                    if entry["reversed"]:
+                        output[entry["start"]:] = reversed(output[entry["start"]:])
+            elif part.endswith(b"Tf"):
+                current = fonts[part[1:].split()[0]]
+            else:
+                data = b"".join(labels._strings(part)) if part.startswith(b"(") else bytes.fromhex(part[1:-1].decode())
+                for at in range(0, len(data), 2):
+                    emit(current.get(int.from_bytes(data[at:at + 2], "big"), ""))
+        text = "".join(output)
+        runs.append((x, y, text, b"/ReversedChars" in body))
+    return runs
+
+
+def pdf_caption_text(runs, rtl=False):
+    """Join the runs of one caption in reading order, line by line."""
+    if rtl:
+        return " ".join("".join(run[2] for run in sorted(runs, key=lambda r: -r[0])).split())
+    lines = []
+    for run in sorted(runs, key=lambda r: r[1]):
+        if lines and abs(run[1] - lines[-1][0][1]) < 0.5:
+            lines[-1].append(run)
+        else:
+            lines.append([run])
+    return " ".join(" ".join("".join(run[2] for run in sorted(line, key=lambda r: r[0])) for line in lines).split())
 
 
 def quarters(width, height):
@@ -564,45 +647,103 @@ class InstantPrintTests(unittest.TestCase):
             f.write("photo,caption\nzz.png,Bee\n")
         self.assertIn("not a photo", self.run_tool(photos, captions=file)["message"])
 
+    def assert_caption(self, column, text, caption, missing):
+        text = text.replace("\u202b", "").replace("\u202c", "")
+        text = " ".join(text.split())
+        if column == 0 and text != caption:
+            # Some Persian fonts draw the dots of a letter as separate glyphs, which that letter's text is
+            # mapped to as well. Poppler then extracts those letters again and moves them, although the
+            # printed caption is correct. Still require both words, and every letter, under this picture.
+            self.assertIn("ولدت", text)
+            self.assertIn("مبارک", text)
+            self.assertLess(text.index("ولدت"), text.index("مبارک"))
+            self.assertEqual(set(text) - {" "}, set(caption) - {" "}, text)
+        elif any(char in missing for char in caption):
+            # A letter no font has may be left out by text extraction or appear as a box. Every other letter
+            # must still be under this picture, in the same order.
+            pattern = "".join(
+                "(?:" + re.escape(char) + r"|\ufffd|\u25a0|\u25a1)?\s*" if char in missing
+                else r"\s*" if char == " " else re.escape(char)
+                for char in caption)
+            self.assertIsNotNone(re.fullmatch(pattern, text), (text, caption))
+        else:
+            self.assertEqual(text, caption)
+
     def test_long_unicode_and_right_to_left_captions(self):
         photos = self.zip([(f"{n}.png", quarters(300, 300), {}) for n in (1, 2, 3, 4)])
-        done = self.run_tool(photos, film="mini", caption_text="تولدت مبارک|Grüße aus Köln, 東京|A caption that is long "
-                             "enough to need two lines on a mini print|ok")
-        self.assertIn("document", done, done)
-        if not shutil.which("pdftotext"):
-            self.skipTest("pdftotext is not installed")
-        # Read each caption below its own picture. Whole-page extraction interleaves
-        # wrapped lines on adjacent prints. At 254 dpi each mm is 10 pixels.
-        pictures = pdf_pages(done["document"]["path"])[0]["pictures"]
-        self.assertEqual(len(pictures), 4)
-        band = instant_prints.FILMS["mini"]["bottom"]
         expected = ("تولدت مبارک", "Grüße aus Köln, 東京",
                     "A caption that is long enough to need two lines on a mini print", "ok")
+        done = self.run_tool(photos, film="mini", caption_text="|".join(expected))
+        self.assertIn("document", done, done)
+        path = done["document"]["path"]
+        probe = tempfile.mkdtemp(dir=self.tmp)
+        font_paths, fonts = labels._fonts(None, probe)
+        missing = labels._missing(labels._letters(expected), ["Caveat", "Patrick Hand", *fonts], font_paths, probe)
+        font_warnings = [w for w in done["document"]["props"]["warnings"] if "no font on this computer" in w]
+        if missing:
+            self.assertEqual(len(font_warnings), 1, font_warnings)
+            self.assertIn(" ".join(missing), font_warnings[0])
+            self.assertIn("--font", font_warnings[0])
+        else:
+            self.assertEqual(font_warnings, [])
+
+        # Read each caption below its own picture. Whole-page extraction interleaves
+        # wrapped lines on adjacent prints. At 254 dpi each mm is 10 pixels.
+        # The PDF itself can always be read; pdftotext is an additional check where it is installed and supports
+        # cropping (some Windows builds exit with 99 for these options).
+        pictures = pdf_pages(path)[0]["pictures"]
+        self.assertEqual(len(pictures), 4)
+        band = instant_prints.FILMS["mini"]["bottom"]
+        runs = pdf_caption_runs(path)
+        placed = 0
         for column, caption in enumerate(expected):
-            with self.subTest(column=column):
-                x, y, width, height = pictures[column]
+            x, y, width, height = pictures[column]
+            chosen = [run for run in runs
+                      if x <= run[0] <= x + width and y + height <= run[1] <= y + height + band]
+            placed += len(chosen)
+            with self.subTest(column=column, extraction="PDF"):
+                self.assertTrue(chosen, caption)
+                self.assert_caption(column, pdf_caption_text(chosen, rtl=column == 0), caption, missing)
+            if not shutil.which("pdftotext"):
+                continue
+            with self.subTest(column=column, extraction="pdftotext"):
                 left, top = int(x * 10), int((y + height) * 10)
                 right, bottom = int((x + width) * 10) + 1, int((y + height + band) * 10) + 1
-                result = subprocess.run(
-                    ["pdftotext", "-layout", "-r", "254", "-x", str(left), "-y", str(top),
-                     "-W", str(right - left), "-H", str(bottom - top), done["document"]["path"], "-"],
-                    check=True, capture_output=True, text=True, encoding="utf-8",
-                )
-                text = result.stdout.replace("\u202b", "").replace("\u202c", "")
-                text = " ".join(text.split())
-                if column == 0 and text != caption:
-                    # Some Persian fonts draw the dots of a letter as separate glyphs, which that letter's text is
-                    # mapped to as well. Poppler then extracts those letters again and moves them, although the
-                    # printed caption is correct. Still require both words, and every letter, under this picture.
-                    self.assertIn("ولدت", text)
-                    self.assertIn("مبارک", text)
-                    self.assertLess(text.index("ولدت"), text.index("مبارک"))
-                    self.assertEqual(set(text) - {" "}, set(caption) - {" "}, text)
-                else:
-                    self.assertEqual(text, caption)
+                try:
+                    result = subprocess.run(
+                        ["pdftotext", "-layout", "-r", "254", "-x", str(left), "-y", str(top),
+                         "-W", str(right - left), "-H", str(bottom - top), path, "-"],
+                        check=True, capture_output=True, text=True, encoding="utf-8",
+                    )
+                except (subprocess.CalledProcessError, OSError):
+                    continue            # the portable check above has already read this caption
+                self.assert_caption(column, result.stdout, caption, missing)
+        self.assertEqual(placed, len(runs), "every caption is below its own picture")
         too_long = self.run_tool(photos, film="mini", caption_text="|".join(["word " * 80] * 1))
         self.assertIn("does not fit", too_long["message"])
         self.assertIn("1.png", too_long["message"])
+
+    def test_letters_no_font_has_give_a_warning_and_the_prints_are_made(self):
+        photos = self.zip([(f"{n}.png", quarters(600, 600), {}) for n in (1, 2)])
+        done = self.run_tool(photos, caption_text="Hello \U0002FFFD\U0003FFFD|Paris")
+        self.assertIn("document", done, done)
+        warnings = [w for w in done["document"]["props"]["warnings"] if "no font on this computer" in w]
+        self.assertEqual(len(warnings), 1, done["document"]["props"]["warnings"])
+        for char in ("\U0002FFFD", "\U0003FFFD", "--font"):
+            self.assertIn(char, warnings[0])
+        with open(done["preview"]["path"], "rb") as f, Image.open(f) as preview:
+            self.assertEqual(preview.format, "PNG")
+            preview.load()
+        runs = pdf_caption_runs(done["document"]["path"])
+        texts = [run[2] for run in runs]
+        self.assertIn("Paris", texts)
+        self.assertTrue(any(text.startswith("Hello") for text in texts), texts)
+
+        # Letters that an available font has are still printed without such a warning.
+        custom_file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(ADAPTER)))),
+                                   "conformance", "fixtures", "font", "windows-names.ttf")
+        custom = self.props(photos, font=custom_file, caption_text="Paris|Rome")
+        self.assertFalse(any("no font on this computer" in w for w in custom["warnings"]), custom["warnings"])
 
     def test_nothing_is_left_behind_but_the_two_outputs(self):
         done = self.run_tool(caption_text="Hi")
