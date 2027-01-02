@@ -386,5 +386,159 @@ class Layout(unittest.TestCase):
         self.assertEqual((moved[0][2], moved[1][1]), (1.25, 1.75))
 
 
+class WordTimes(unittest.TestCase):
+    """WebVTT order, compared in whole milliseconds as written: cue start < every word tag < cue end, tags strictly
+    rising, cue starts never falling. No model is needed. How a bad time is repaired (moved, or its tag left out)
+    is not prescribed; the words must stay and times that were already good must not change.
+
+    test_control_* pass before the fix; every other test fails before it."""
+
+    STAMP = r"(\d{2,}):([0-5]\d):([0-5]\d)\.(\d{3})"
+
+    def vtt(self, recognized, **settings):
+        from unittest import mock
+        with mock.patch.object(adapter, "listen", return_value=(recognized, "en")):
+            return self.written(**settings)
+
+    def written(self, **settings):
+        with tempfile.TemporaryDirectory() as folder:
+            out = adapter.transcribe_subtitles("speech.wav", settings, folder)["subtitle"]
+            with open(out["path"], encoding="utf-8") as f:
+                return f.read()
+
+    def milliseconds(self, parts):
+        hours, minutes, seconds, ms = map(int, parts)
+        return ((hours * 60 + minutes) * 60 + seconds) * 1000 + ms
+
+    def cues(self, vtt):
+        """[(start, [word tags], end, text)], times in whole milliseconds."""
+        import html
+        header, *blocks = vtt.strip().split("\n\n")
+        self.assertEqual(header, "WEBVTT")
+        found = []
+        for block in blocks:
+            timing, body = block.split("\n", 1)
+            match = re.fullmatch(self.STAMP + " --> " + self.STAMP, timing)
+            self.assertIsNotNone(match, timing)
+            tags = [self.milliseconds(parts) for parts in re.findall("<" + self.STAMP + ">", body)]
+            text = re.sub("<" + self.STAMP + ">", "", body)
+            self.assertNotIn("<", text, "a tag that is not a timestamp")
+            found.append((self.milliseconds(match.groups()[:4]), tags, self.milliseconds(match.groups()[4:]),
+                          html.unescape(text)))
+        return found
+
+    def assert_valid(self, vtt, words):
+        cues = self.cues(vtt)
+        self.assertEqual(" ".join(cue[3] for cue in cues), "".join(word[0] for word in words).strip())
+        for start, tags, end, _ in cues:
+            times = [start, *tags, end]
+            self.assertTrue(all(a < b for a, b in zip(times, times[1:])), f"times do not rise: {times}\n{vtt}")
+        starts = [cue[0] for cue in cues]
+        self.assertEqual(starts, sorted(starts), f"a cue starts before the one above it\n{vtt}")
+        return cues
+
+    def check(self, cases, **settings):
+        for name, words in cases.items():
+            with self.subTest(name):
+                self.assert_valid(self.vtt(words, **settings), words)
+
+    def test_words_that_start_together(self):
+        self.check({
+            "at the cue start": [(" Hello", 0, .4), (" world", 0, .5)],
+            "inside the cue": [(" one", 1.0, 1.2), (" two", 1.3, 1.5), (" three", 1.3, 1.8)],
+            "escaped text": [(" R&D", 1.0, 1.4), (" <now>", 1.0, 1.5)],
+            "no spaces": [("今日", 1.0, 1.3), ("は", 1.0, 1.5)],
+        })
+
+    def test_different_times_that_round_to_the_same_millisecond(self):
+        self.check({
+            "two words": [(" one", 1.0, 1.2), (" two", 1.2001, 1.2003), (" three", 1.2004, 1.5)],
+            "word and cue start": [(" one", 1.0, 1.0002), (" two", 1.0003, 1.5)],
+            "word and cue end": [(" one", 1.0, 1.4), (" two", 1.4998, 1.5001)],
+        })
+
+    def test_words_that_go_back_in_time(self):
+        self.check({
+            "before the previous word": [(" one", 1.0, 1.3), (" two", 1.6, 1.7), (" three", 1.4, 1.9)],
+            "before the cue": [(" one", 1.0, 1.4), (" two", 0.9, 1.5)],
+        })
+
+    def test_a_last_word_that_ends_too_early(self):
+        self.check({
+            "as it starts": [(" one", 1.0, 1.3), (" two", 1.5, 1.5)],
+            "before it starts": [(" one", 1.0, 1.3), (" two", 1.5, 1.9), (" three", 1.7, 1.6)],
+        })
+
+    def test_a_very_short_cue(self):
+        self.check({"all at one instant": [(" " + word, 2.0, 2.0) for word in "a b c d e".split()]})
+        # more words than the 50 ms a cue lasts at least has milliseconds for
+        self.check({"more words than milliseconds": [(" a", 2.0, 2.0)] * 60}, max_chars=200)
+
+    def test_a_next_cue_that_starts_before_the_last_one(self):
+        cases = {
+            "overlapping": [(" First.", 1.0, 2.0), (" Second", 0.8, 1.2), (" line", 0.95, 1.5)],
+            "entirely earlier": [(" First.", 1.0, 2.0), (" Second", 0.5, 0.6), (" line", 0.6, 0.7)],
+        }
+        for with_words in (True, False):
+            with self.subTest(words=with_words):
+                self.check(cases, words=with_words)
+
+    def test_moving_words_onto_a_pause_keeps_them_in_order(self):
+        # The model's own times are in order. The pause at 1.2-1.4 s pulls "two" back to 1.4 s, before "one" at 1.5 s.
+        from unittest import mock
+        words = [(" one", 1.5, 1.7), (" two", 1.7, 2.0)]
+        segment = types.SimpleNamespace(words=[
+            types.SimpleNamespace(word=text, start=start, end=end, probability=.9) for text, start, end in words])
+        model = types.SimpleNamespace(
+            transcribe=lambda *_args, **_settings: ([segment], types.SimpleNamespace(language="en")))
+        with mock.patch.multiple(adapter, decode=lambda _path: np.zeros(32000, dtype=np.float32),
+                                 find_speech=lambda _sound: [(1.0, 1.2), (1.4, 2.0)], _model=lambda: model):
+            vtt = self.written(language="en")
+        self.assert_valid(vtt, words)
+
+    def test_repairing_one_cue_leaves_a_later_good_one_alone(self):
+        words = [(" Hello", 0, .4), (" world", 0, .5), (" Fine", 5.0, 5.3), (" now", 5.3, 5.6)]
+        cues = self.assert_valid(self.vtt(words), words)
+        self.assertEqual(cues[-1], (5000, [5300], 5600, "Fine now"))
+
+    def test_control_good_times_are_written_as_they_are(self):
+        words = [(" Hello", 0.0, 0.4), (" brave", 0.4, 0.75), (" world.", 0.8, 1.2),
+                 (" Next", 1.5, 1.8), (" one", 1.8, 2.1)]
+        vtt = self.vtt(words)
+        self.assert_valid(vtt, words)
+        self.assertEqual(vtt, "WEBVTT\n\n"
+                              "00:00:00.000 --> 00:00:01.200\n"
+                              "Hello <00:00:00.400>brave <00:00:00.800>world.\n\n"
+                              "00:00:01.500 --> 00:00:02.100\n"
+                              "Next <00:00:01.800>one\n")
+
+    def test_control_words_one_millisecond_apart_are_already_good(self):
+        words = [(" one", 1.0, 1.001), (" two", 1.001, 1.002), (" three", 1.002, 1.5)]
+        self.assertEqual(self.assert_valid(self.vtt(words), words), [(1000, [1001, 1002], 1500, "one two three")])
+
+    def test_control_without_word_times_there_are_no_tags(self):
+        words = [(" Hello", 0, .4), (" world.", 0, .5), (" Next", 1.0, 1.3), (" one", 1.3, 1.6)]
+        vtt = self.vtt(words, words=False)
+        self.assert_valid(vtt, words)
+        self.assertEqual(vtt, "WEBVTT\n\n"
+                              "00:00:00.000 --> 00:00:00.500\nHello world.\n\n"
+                              "00:00:01.000 --> 00:00:01.600\nNext one\n")
+
+
+    def test_a_corrupt_last_end_keeps_the_good_times_before_it(self):
+        cases = {
+            "last word reversed": (1.9, 1.9, 1.001),
+            "last word starts far too early": (1.9, 0.1, 0.05),
+            "last word starts far too late": (1.9, 60.0, 1.001),
+            "word before it ends far too late": (60.0, 1.9, 1.001),
+        }
+        for name, (three_end, last_start, last_end) in cases.items():
+            with self.subTest(name):
+                words = [(" one", 1.0, 1.2), (" two", 1.3, 1.7), (" three", 1.8, three_end),
+                         (" last", last_start, last_end)]
+                start, tags, end, _ = self.assert_valid(self.vtt(words), words)[0]
+                self.assertEqual((start, tags[:2], end), (1000, [1300, 1800], 1900))
+
+
 if __name__ == "__main__":
     unittest.main()
