@@ -197,6 +197,8 @@ class PhotoBookTests(unittest.TestCase):
                               ({"a.jpg": good[:200]}, "a.jpg is damaged"), ({"a.jpg": b"hello"}, "a.jpg is damaged")):
             self.assertIn(words, self.ask(photos))
         self.assertIn("background", self.ask({"a.jpg": good}, background="blue"))
+        for other in ("%PDF-1.7\n", "PK\x03\x04\0\0"):      # a PDF and a spreadsheet
+            self.assertIn("Save the table as CSV", self.ask({"a.jpg": good}, other))
 
     def test_the_same_photos_give_the_same_book(self):
         photos = {"a.jpg": photo(900, 600), "b.jpg": photo(600, 900)}

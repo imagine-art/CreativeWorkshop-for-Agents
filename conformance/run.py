@@ -121,6 +121,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "font.inspect.compare": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},
     # the sample font names itself for old Macs only; nearly every font, and this copy, also does for Windows
     "document.generate.labels": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
+    "document.generate.photo-book": {"captions": os.path.join(ROOT, "conformance", "fixtures", "data", "captions.csv")},
     "document.generate.photo-calendar": {"events": os.path.join(ROOT, "conformance", "fixtures", "data", "dates.csv")},
     "video.timeline.chapters": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},

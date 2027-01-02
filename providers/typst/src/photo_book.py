@@ -110,6 +110,8 @@ def _chapters(archive, order):
 
 def _caption(text, photos):
     """Give each photo its words from rows of a file name and a caption."""
+    if "\0" in text or text.startswith(("%PDF", "PK")):
+        raise ValueError("the captions are not a list. Save the table as CSV, with a file name and a caption in each row")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     mark = max(",;\t", key=text.split("\n", 1)[0].count)
     known = {}
