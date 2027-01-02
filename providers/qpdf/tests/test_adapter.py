@@ -706,7 +706,17 @@ class PosterTests(unittest.TestCase):
                 found.append(([float(n) / mm for n in page.MediaBox[2:]], scale, x / mm, y / mm, words.decode()))
         return found
 
-    def test_poster_keeps_printable_annotations_without_form_fields(self):
+    def test_poster_keeps_the_title_and_author(self):
+        source = os.path.join(self.tmp, "described.pdf")
+        with pikepdf.new() as pdf:
+            pdf.add_blank_page()
+            pdf.docinfo["/Title"], pdf.docinfo["/Author"] = "Fair map", "Sara"
+            pdf.save(source)
+        poster, _ = self.poster(source, columns=1)
+        with pikepdf.open(poster) as pdf:
+            self.assertEqual((str(pdf.docinfo["/Title"]), str(pdf.docinfo["/Author"])), ("Fair map", "Sara"))
+
+
         source = os.path.join(self.tmp, "annotated.pdf")
         with pikepdf.new() as pdf:
             page = pdf.add_blank_page()
