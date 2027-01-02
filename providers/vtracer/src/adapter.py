@@ -3,9 +3,11 @@
 Maps the tool-neutral contract settings (palette, curves …) to vtracer's own options.
 """
 import json
+import math
 import os
 import re
 import sys
+from array import array
 from importlib.metadata import version
 
 import vtracer
@@ -19,17 +21,35 @@ NEARLY_SOLID = 247
 EXTENSIONS = {"PNG": (".png",), "JPEG": (".jpg", ".jpeg"), "WEBP": (".webp",), "BMP": (".bmp",), "GIF": (".gif",), "TIFF": (".tif", ".tiff")}
 
 
+def _from_32bit(image):
+    """32-bit grays as 16-bit ones: whole numbers 0 to 65535, or decimals from 0 (black) to 1 (white)."""
+    low, high = image.getextrema()
+    if image.mode == "I":
+        if low < 0 or high > 65535:
+            raise ValueError("this picture has whole-number values outside 0 to 65535, so it cannot be read as a "
+                             "16-bit gray. Save it as an unsigned 16-bit TIFF")
+        return image.convert("I;16")
+    # The extrema skip values that are not a number; one of those spoils the sum.
+    if not (math.isfinite(sum(array("f", image.tobytes()))) and low >= -0.125 and high <= 2.0):
+        raise ValueError("this picture's float values are not all between -0.125 and 2: 0 is black and 1 is white. "
+                         "Save it with values from 0 to 1, or as a 16-bit TIFF")
+    return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")     # both conversions clip
+
+
 def _readable(path, folder):
     """The picture as vtracer can read it.
 
     It ignores the EXIF orientation tag phones write, and goes by the extension, which is often wrong on pictures from the web.
+    It cannot read 32-bit grays at all.
     """
     try:
         with Image.open(path) as im:
             named_right = path.lower().endswith(EXTENSIONS.get(im.format, ()))
-            if named_right and im.getexif().get(ExifTags.Base.Orientation, 1) == 1:
+            if named_right and im.mode not in ("I", "F") and im.getexif().get(ExifTags.Base.Orientation, 1) == 1:
                 return path
             turned = ImageOps.exif_transpose(im)
+            if turned.mode in ("I", "F"):
+                turned = _from_32bit(turned)
     except (OSError, Image.DecompressionBombError):     # leave unreadable and huge files to vtracer
         return path
     copy = os.path.join(folder, "upright.png")
@@ -199,10 +219,12 @@ def handwriting_sheet(params):
     _own_folder()
     import handwriting_sheet as sheet
     try:
-        with open(params["inputs"]["name"]["path"], encoding="utf-8") as f:
+        with open(params["inputs"]["name"]["path"], "rb") as f:
+            wide = f.read(2) in (b"\xff\xfe", b"\xfe\xff")          # PowerShell saves UTF-16
+        with open(params["inputs"]["name"]["path"], encoding="utf-16" if wide else "utf-8") as f:
             name = sheet.clean_name(f.read(4096))
     except UnicodeDecodeError as exc:
-        raise Refused("input.unreadable", "the name is not plain text", "save it as a UTF-8 text file") from exc
+        raise Refused("input.unreadable", "the name is not plain text", "save it as a UTF-8 or UTF-16 text file") from exc
     return {"outputs": {"document": sheet.write(name, params.get("settings") or {}, params["output_dir"])}}
 
 

@@ -787,6 +787,20 @@ class PyMuPdfTests(AdapterTestCase):
                 halves = (fitz.Rect(x, 0, x + 421, 595) for x in (0, 421))
                 self.assertEqual(tuple(page.get_text(clip=r).strip() for r in halves), pair)
 
+    def test_print_layouts_keep_the_title_and_author(self):
+        source = os.path.join(self.tmp, "titled.pdf")
+        with fitz.open() as doc:
+            doc.new_page().insert_text((50, 50), "Hello")
+            doc.set_metadata({"title": "Annual report", "author": "Sara", "subject": "Sales", "keywords": "a, b"})
+            doc.save(source)
+        for layout in ("booklet", "impose", "mini-zine"):
+            reply = self.call({"method": "invoke", "params": {
+                "capability": f"document.pdf.{layout}@1", "settings": {},
+                "inputs": {"document": {"path": source, "format": "pdf"}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})[0]
+            with fitz.open(reply["result"]["outputs"]["document"]["path"]) as made:
+                told = [made.metadata[key] for key in ("title", "author", "subject", "keywords")]
+            self.assertEqual(told, ["Annual report", "Sara", "Sales", "a, b"], layout)
+
     def test_booklet_produces_identical_pdf_bytes(self):
         source = self.numbered_pdf(4)
         replies = self.call(*(self.booklet_request(source, tempfile.mkdtemp(dir=self.tmp)) for _ in range(2)))
@@ -2345,9 +2359,9 @@ class FillFormTests(AdapterTestCase):
                 self.assertIn(message, reply["error"]["message"])
                 self.assertEqual(os.listdir(out), [])
 
-    def fill(self, data, form=None, settings=None):
+    def fill(self, data, form=None, settings=None, encoding="utf-8"):
         answers = os.path.join(tempfile.mkdtemp(dir=self.tmp), "answers.json")
-        with open(answers, "w", encoding="utf-8") as f:
+        with open(answers, "w", encoding=encoding) as f:
             f.write(data if isinstance(data, str) else json.dumps(data))
         return self.call({"method": "invoke", "params": {
             "capability": "document.pdf.fill-form@1", "settings": settings or {}, "output_dir": tempfile.mkdtemp(dir=self.tmp),
@@ -2381,6 +2395,14 @@ class FillFormTests(AdapterTestCase):
                 self.assertEqual(self.seen(path, "name"), number)
         conflict = '{"name":123456789012345.68,"name":123456789012345.69}'
         self.assertIn("more than one answer", self.fill(conflict)["error"]["message"])
+
+    def test_fill_reads_answers_saved_by_windows_programs(self):
+        for encoding in ("utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding):
+                reply = self.fill('{"name": "Zo\u00eb", "code": 1.50}', encoding=encoding)
+                self.assertIn("result", reply, reply)
+                stored = self.stored(reply["result"]["outputs"]["document"]["path"])
+                self.assertEqual((stored["name"], stored["code"]), ("Zo\u00eb", "1.50"))
 
     def test_fill_text_checkbox_and_choices(self):
         out = self.filled({"name": "Ayesha Khan", "notes": "Line one\nLine two", "agree": True, "country": "Japan", "code": 42})
@@ -3179,6 +3201,36 @@ class BlankPageTests(AdapterTestCase):
             with self.subTest(page=name):
                 self.assertEqual(self.cleaned(self.text(), paint, None, tolerance=0), [3])
         self.assertEqual(self.cleaned(self.text(), None, self.scan(255), self.scan(200), tolerance=0), [2, 3, 4])
+
+    def test_light_text_on_gray_paper_survives_blank_removal(self):
+        def gray(page):
+            page.draw_rect(page.rect, color=None, fill=(0.55, 0.55, 0.55))
+
+        def title(page):
+            gray(page)
+            self.text("Section two", 30, (1, 1, 1))(page)
+
+        self.assertEqual(self.cleaned(self.text(), gray, title, None), [2, 4])
+
+    def test_colour_only_marks_on_a_scan_keep_the_sheet(self):
+        def chart(page):
+            image = Image.new("RGB", (600, 800), "white")
+            draw = ImageDraw.Draw(image)
+            for x, height in enumerate((80, 180, 120)):
+                left = 100 + 100 * x
+                draw.rectangle((left, 500 - height, left + 60, 500), fill="cyan")
+            data = io.BytesIO()
+            image.save(data, "PNG")
+            page.insert_image(page.rect, stream=data.getvalue())
+
+        self.assertEqual(self.cleaned(self.text(), None, chart, None, None, None, keep_pairs=True), [5, 6])
+
+    def test_tinted_paper_with_faint_show_through_is_still_blank(self):
+        def paper(page):
+            page.draw_rect(page.rect, color=None, fill=(1, 0.9, 0.65))
+            self.text("other side", 20, (0.9, 0.8, 0.55))(page)
+
+        self.assertEqual(self.cleaned(self.text(), paper), [2])
 
     def test_tolerance_pairs_and_nothing_left(self):
         number = self.text("12", 9)

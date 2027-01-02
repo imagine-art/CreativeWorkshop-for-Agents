@@ -108,7 +108,7 @@ def _save(image, output_dir, fmt="png", quality=90, name="image", resolution=Non
     path = os.path.join(output_dir, f"{name}.{'jpg' if fmt == 'jpeg' else fmt}")
     options = _profile_options(image, fmt)
     image = _for_export(image, fmt)
-    if image.mode in ("1", "L", "LA") and (image.info.get("icc_profile") or b"")[16:20] == b"RGB ":
+    if image.mode in ("1", "L", "LA", "I;16") and (image.info.get("icc_profile") or b"")[16:20] == b"RGB ":
         image.info.pop("icc_profile")  # it describes colours that a gray picture no longer has
     if fmt in ("jpeg", "webp"):
         options["quality"] = quality
@@ -255,6 +255,26 @@ def auto_orient(image, s):
     return ImageOps.exif_transpose(image)
 
 
+def _on_canvas(image, size, color):
+    """The picture in the middle of a larger canvas. On a gray one, a gray picture stays gray and keeps its 16 bits."""
+    image = _to_rgb(image)
+    gray = image.mode in ("1", "L", "LA", "I;16") and len(set(color[:3])) == 1
+    at = (size[0] - image.width) // 2, (size[1] - image.height) // 2
+    if color[3] < 255 or _has_alpha(image):
+        canvas = Image.new("RGBA", size, color)
+        canvas.alpha_composite(_to_8bit(image).convert("RGBA"), at)
+        canvas = canvas.convert("LA") if gray else canvas
+    elif gray:
+        canvas = Image.new(image.mode, size, color[0] * 257 if image.mode == "I;16" else color[0])
+        canvas.paste(image, at)
+    else:
+        canvas = Image.new("RGB", size, color[:3])
+        canvas.paste(_to_8bit(image).convert("RGB"), at)
+    if gray and image.info.get("icc_profile"):
+        canvas.info["icc_profile"] = image.info["icc_profile"]
+    return canvas
+
+
 def pad(image, s):
     w, h = image.size
     target_w = int(s.get("width") or 0)
@@ -282,15 +302,7 @@ def pad(image, s):
     else:
         target_w, target_h = w + padding * 2, h + padding * 2
     rgba_color = _parse_color(s.get("color", "#ffffff"))
-    use_alpha = rgba_color[3] < 255 or _has_alpha(image)
-    canvas = Image.new("RGBA" if use_alpha else "RGB", (target_w, target_h),
-                       rgba_color if use_alpha else rgba_color[:3])
-    paste_x, paste_y = (target_w - w) // 2, (target_h - h) // 2
-    if use_alpha:
-        canvas.alpha_composite(image.convert("RGBA"), (paste_x, paste_y))
-    else:
-        canvas.paste(image.convert("RGB"), (paste_x, paste_y))
-    return canvas
+    return _on_canvas(image, (target_w, target_h), rgba_color)
 
 
 # ---------------------------------------------------------------- adjustments
@@ -1187,7 +1199,7 @@ def _undated_profile(profile):
 # ---------------------------------------------------------------- composite & typeset
 
 def _round_corners(image, radius):
-    rgba = image.convert("RGBA")
+    rgba = _to_8bit(image).convert("RGBA")
     mask = Image.new("L", rgba.size, 255)
     across = min(2 * radius, *rgba.size)
     side = (across + 1) // 2
@@ -1201,7 +1213,7 @@ def _round_corners(image, radius):
                        ((0, bottom), ImageOps.flip(corner)), ((right, bottom), ImageOps.flip(ImageOps.mirror(corner)))):
         mask.paste(turned, at)
     rgba.putalpha(ImageChops.darker(rgba.getchannel("A"), mask))
-    return rgba
+    return rgba.convert("LA") if image.mode in ("1", "L", "LA", "I;16") else rgba
 
 
 def border(image, s):
@@ -1213,13 +1225,7 @@ def border(image, s):
         src = _round_corners(src, radius)
     if bw <= 0:
         return src
-    use_alpha = rgba_color[3] < 255 or _has_alpha(src)
-    canvas = Image.new("RGBA" if use_alpha else "RGB", (src.width + bw * 2, src.height + bw * 2),
-                       rgba_color if use_alpha else rgba_color[:3])
-    if use_alpha:
-        canvas.alpha_composite(src.convert("RGBA"), (bw, bw))
-    else:
-        canvas.paste(src.convert("RGB"), (bw, bw))
+    canvas = _on_canvas(src, (src.width + bw * 2, src.height + bw * 2), rgba_color)
     return _round_corners(canvas, radius) if radius > 0 else canvas
 
 
@@ -1955,7 +1961,7 @@ def _sprite_filename(name):
 
 
 def _sprite_frames(atlas_path, size):
-    with open(atlas_path, encoding="utf-8-sig") as source:
+    with open(atlas_path, "rb") as source:      # json finds out by itself whether it is UTF-8 or UTF-16
         atlas = json.load(source)
     if isinstance(atlas, dict):
         atlas = atlas.get("atlas")
@@ -2222,6 +2228,8 @@ KEEPS_16_BIT = (
     "image.geometry.flip",
     "image.geometry.trim",
     "image.geometry.auto-orient",
+    "image.geometry.pad",
+    "image.composite.border",
     "image.analyze.properties",
 )
 

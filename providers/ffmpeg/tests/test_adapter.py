@@ -35,6 +35,8 @@ from test_mono_compatibility import MonoCompatibilityTests  # noqa: E402,F401
 import areas  # noqa: E402
 import camera  # noqa: E402
 import adapter  # noqa: E402
+import animatic  # noqa: E402
+import sound_mix  # noqa: E402
 import speed_ramp  # noqa: E402
 import camera_move  # noqa: E402
 import slideshow  # noqa: E402
@@ -1111,6 +1113,15 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertEqual(data["cuts_seconds"], [0.6])
         self.assertAlmostEqual(data["audio"]["onset_peaks_seconds"][0], 0.27, delta=0.06)
         self.assertTrue(all(level is None or level < -65 for level in data["audio"]["energy_dbfs"][14:]))
+
+    def test_apply_blueprint_reads_one_saved_by_windows_programs(self):
+        clip = self.make_edit_clip("clip", "color=black:s=96x64:r=10:d=1")
+        blueprint, data = self.extract_edit(clip)
+        for encoding in ("utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding):
+                with open(blueprint["path"], "w", encoding=encoding) as f:
+                    json.dump(data, f)
+                self.assertIn("result", self.apply_edit(clip, blueprint))
 
     def test_apply_blueprint_retimes_a_single_silent_clip_at_fractional_rate(self):
         reference = self.make_edit_clip(
@@ -2751,7 +2762,7 @@ class FFmpegAdapterTests(unittest.TestCase):
         subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", shot.format("red", 40), "-f", "lavfi", "-i",
                         shot.format("blue", 260), "-f", "lavfi", "-i", "color=green:s=320x180:r=10:d=1",
                         "-filter_complex", "concat=n=3", "-pix_fmt", "yuv420p", clip], check=True, capture_output=True)
-        with open(faces, "w", encoding="utf-8") as f:
+        with open(faces, "w", encoding="utf-16") as f:      # as PowerShell saves it
             json.dump({"width": 320, "height": 180, "duration": 3.0, "faces": [
                 {"boxes": [[n / 10, 40 / 320, 80 / 180, 20 / 320, 20 / 180] for n in range(10)]},
                 {"boxes": [[1 + n / 10, 260 / 320, 80 / 180, 20 / 320, 20 / 180] for n in range(10)]}]}, f)
@@ -4163,6 +4174,25 @@ class FFmpegAdapterTests(unittest.TestCase):
         audio = self.invoke("audio.synthesize.tone@1", "spec", spec)["result"]["outputs"]["audio"]
         self.assertAlmostEqual(audio["props"]["duration"], 0.5, delta=0.05)
 
+    def test_json_saved_by_windows_programs_is_read(self):
+        def spec(path):
+            return self.invoke("audio.synthesize.tone@1", "spec", path)["result"]["outputs"]["audio"]["props"]
+
+        path = os.path.join(self.tmp, "saved.json")
+        for read, data in (
+                (spec, {"duration": 0.5}),
+                (slideshow.read_beats, {"beats_sec": [0.5, 1]}),
+                (animatic.read_shots, [{"seconds": 3, "dialogue": "Caf\u00e9"}]),
+                (adapter._area_tracks, {"areas": [{"boxes": [[0, 0.1, 0.2, 0.3, 0.4]]}]}),
+                (lambda path: adapter._transcript_words(path, 1), {"segments": [{"words": [{"text": "Caf\u00e9", "start": 0, "end": 1}]}]}),
+                (sound_mix.read_blueprint, {"kind": "sound-blueprint", "loudness": {"lufs": -14}, "spectrum": {"low_db": -20}})):
+            found = []
+            for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+                with open(path, "w", encoding=encoding) as f:
+                    json.dump(data, f, ensure_ascii=False)
+                found.append(read(path))
+            self.assertEqual(found, found[:1] * 3)
+
     def test_limit_keeps_the_sound_in_time(self):
         beep = os.path.join(self.tmp, "peak.wav")
         subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
@@ -4735,6 +4765,15 @@ class ColorLookTests(unittest.TestCase):
         after = self.chroma(reply["result"]["outputs"]["video"]["path"])
         want = self.chroma(self.reference_color)
         self.assertLess(self.distance(after, want), self.distance(self.chroma(self.neutral), want))
+
+    def test_a_look_saved_by_windows_programs_is_read(self):
+        _, _, data, _ = self.blueprint(self.reference_color)
+        path, found = os.path.join(self.tmp, "look.json"), []
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            with open(path, "w", encoding=encoding) as f:
+                json.dump(data, f)
+            found.append(adapter._read_look_blueprint(path))
+        self.assertEqual(found, found[:1] * 3)
 
     def test_zero_strength_keeps_the_target_colors(self):
         reply = self.call("video.color.match-look@1", {"video": self.neutral, "reference": self.reference_color},
@@ -6626,6 +6665,61 @@ class CleanUpTests(VideoFixture):
         self.assertFalse(self.clean(whole)["props"]["comb_lines_removed"])
         with self.assertRaisesRegex(adapter.Stop, "turned off"):
             self.clean(whole, noise=0)
+
+    def test_a_short_woven_section_can_cross_a_second_boundary(self):
+        from unittest.mock import patch
+
+        for length in (12, 18):
+            for first in range(25, 50):
+                with self.subTest(length=length, first=first):
+                    frames = [(i / 25, "tff" if first <= i < first + length else "progressive")
+                              for i in range(100)]
+                    with patch.object(adapter, "_frame_kinds", return_value=frames):
+                        spans = adapter._comb_lines("clip")
+                    if length == 12:
+                        self.assertIsNone(spans)
+                    else:
+                        self.assertIsNotNone(spans)
+                        self.assertTrue(any(a <= first / 25 and b >= (first + length) / 25 for a, b in spans))
+
+    def test_comb_lines_that_start_late_are_removed_only_where_they_are(self):
+        def moving(seconds, rate):
+            return (f"color=0x303030:s=160x120:d={seconds}:r={rate}[b];color=0xe0e0e0:s=30x60:d={seconds}:r={rate}[w];"
+                    "[b][w]overlay=x=mod(n*2.5\\,130):y=30:eval=frame,format=yuv420p")
+
+        self.clip("first.mkv", "-filter_complex", moving(16, 25), "-c:v", "ffv1")        # 400 whole pictures
+        self.clip("then.mkv", "-filter_complex", moving(6, 50) + ",interlace=lowpass=off", "-c:v", "ffv1")
+        listing = os.path.join(self.dir, "parts.txt")
+        with open(listing, "w") as f:
+            f.write("file 'first.mkv'\nfile 'then.mkv'\n")
+        mixed = self.clip("mixed.mkv", "-f", "concat", "-safe", "0", "-i", listing, "-c", "copy")
+
+        def stripes(frames):
+            return sum(abs(2 * p[y * 160 + x] - p[(y - 1) * 160 + x] - p[(y + 1) * 160 + x]) > 150
+                       for p in frames for y in range(35, 85) for x in range(160))
+
+        before = self.gray(mixed)
+        made = self.clean(mixed, noise=0)
+        after = self.gray(made["path"])
+        self.assertTrue(made["props"]["comb_lines_removed"])
+        self.assertEqual(len(after), len(before))
+        self.assertLess(stripes(after[405:]), 0.1 * stripes(before[405:]))
+        untouched = self.gray(self.clean(mixed, noise=0.01, comb_lines="keep")["path"])
+        changed = sum(abs(a - b) > 40 for one, two in zip(after[:350], untouched[:350]) for a, b in zip(one, two))
+        self.assertEqual(changed, 0)                    # the whole pictures before are not deinterlaced
+
+        self.clip("short.mkv", "-filter_complex", moving(6, 25), "-c:v", "ffv1")        # 150 whole pictures
+        self.clip("long.mkv", "-filter_complex", moving(16, 50) + ",interlace=lowpass=off", "-c:v", "ffv1")
+        with open(listing, "w") as f:
+            f.write("file 'short.mkv'\nfile 'long.mkv'\n")
+        mostly = self.clip("mostly.mkv", "-f", "concat", "-safe", "0", "-i", listing, "-c", "copy")
+        before = self.gray(mostly)
+        after = self.gray(self.clean(mostly, noise=0)["path"])
+        untouched = self.gray(self.clean(mostly, noise=0.01, comb_lines="keep")["path"])
+        self.assertEqual(len(after), len(before))
+        self.assertLess(stripes(after[155:]), 0.1 * stripes(before[155:]))
+        changed = sum(abs(a - b) > 40 for one, two in zip(after[:120], untouched[:120]) for a, b in zip(one, two))
+        self.assertEqual(changed, 0)                    # nor when most of the video is woven
 
     def test_flicker_is_evened_out(self):
         path = self.clip("flicker.mp4", "-f", "lavfi", "-i", "color=gray:s=160x120:d=2:r=10,geq=lum=110+30*mod(N\\,2):cb=128:cr=128",

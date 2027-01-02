@@ -204,6 +204,9 @@ def render_time_slice(inp, settings, out_dir, ffmpeg_bin, probe_fn, sdr_fn, squa
 
     src_w = int(info.get("display_width") or info.get("width") or 320)
     src_h = int(info.get("display_height") or info.get("height") or 240)
+    pixel = float(info.get("pixel_aspect") or 1.0)
+    if abs(pixel - 1) >= 0.01:          # DV and DVD footage: show it in the shape players do
+        src_w = round(src_w * pixel)
     out_w = min(src_w, max_width)
     out_w = max(2, out_w)
     out_h = max(2, int(round(src_h * (out_w / float(src_w)))))

@@ -1,4 +1,5 @@
 """Extract a palette and export a design token archive or a branded layout."""
+import codecs
 import colorsys
 import io
 import json
@@ -633,7 +634,7 @@ def _load_brand_source(source_path):
     if ext == ".json":
         if os.path.getsize(source_path) > 1024 * 1024:
             raise ValueError("The brief exceeds 1 MB")
-        with open(source_path, "r", encoding="utf-8") as f:
+        with open(source_path, "rb") as f:      # json finds out by itself whether it is UTF-8 or UTF-16
             data = json.load(f)
         if not isinstance(data, dict):
             raise ValueError("JSON brief must be a JSON object")
@@ -649,8 +650,9 @@ def _load_brand_source(source_path):
 
     if os.path.getsize(source_path) > 1024 * 1024:
         raise ValueError("The brief exceeds 1 MB")
-    with open(source_path, "r", encoding="utf-8") as f:
-        raw = f.read().strip()
+    with open(source_path, "rb") as f:
+        raw = f.read()
+    raw = raw.decode("utf-16" if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig").strip()
     if raw.startswith("{"):
         data = json.loads(raw)
         if isinstance(data, dict):

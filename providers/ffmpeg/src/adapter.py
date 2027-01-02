@@ -3,6 +3,7 @@
 Calls the bundled FFmpeg binary strictly as a separate subprocess (process boundary for LGPL/GPL).
 Knows only FFmpeg and the protocol; knows nothing about the rest of CreativeWorkshop.
 """
+import collections
 import functools
 import html
 import json
@@ -662,7 +663,7 @@ def audio_analyze_waveform(inp, s, out_dir):
 def _transcript_words(path, length):
     """The words of a transcript as (text, start, end). It must belong to this recording."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, "rb") as f:
             data = json.load(f)
         words = [(word["text"], word["start"], word["end"]) for part in data["segments"] for word in part["words"]]
         for text, start, end in words:
@@ -1026,7 +1027,7 @@ def audio_restore_denoise(inp, s, out_dir):
 
 
 def audio_synthesize_tone(spec_path, s, out_dir):
-    with open(spec_path, encoding="utf-8-sig") as f:
+    with open(spec_path, "rb") as f:
         overrides = json.load(f)
     if not isinstance(overrides, dict):
         raise ValueError("tone spec must be a JSON object")
@@ -1279,7 +1280,7 @@ def _edit_shot_filters(index, video_input, audio_input, info, trim, start, end, 
 
 def video_timeline_apply_edit_blueprint(inp, s, out_dir, blueprint):
     try:
-        with open(blueprint, encoding="utf-8") as stream:
+        with open(blueprint, "rb") as stream:
             data = json.load(stream)
     except (OSError, ValueError) as exc:
         raise Stop("video.invalid-blueprint", "The edit blueprint could not be read as JSON",
@@ -1733,7 +1734,7 @@ def _run_with_pictures(args, pictures, out_dir, coverage, offset, ticks):
 def _area_tracks(path):
     """Each row is time, x, y, width, height. Partially visible boxes may extend over an edge."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, "rb") as f:
             data = json.load(f)
         areas = data["faces"] + data.get("brief", []) if "faces" in data else data["areas"]
         tracks = []
@@ -2062,14 +2063,61 @@ def video_frames_thumbnail(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
+COMB_WINDOW = 1.0        # seconds looked at together, so that one odd picture does not count
+COMB_FRAMES = 5          # fewest woven pictures that make a window woven
+COMB_PAD = 0.5           # seconds added around a stretch: the detector is a few pictures late
+
+
+def _frame_kinds(inp):
+    """Yield (seconds, kind) for each picture as the detector reads it, keeping only the last lines of its log."""
+    cmd = [FFMPEG, "-hide_banner", "-nostdin", "-nostats", "-i", inp, "-map", "0:V:0", "-vf",
+           "idet,metadata=mode=print:key=lavfi.idet.multiple.current_frame", "-f", "null", "-"]
+    last = collections.deque(maxlen=8)          # to say what went wrong
+    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                          errors="replace") as proc:
+        at = None
+        for line in proc.stderr:
+            last.append(line.rstrip())
+            time = re.search(r"pts_time:(\S+)", line)
+            kind = re.search(r"lavfi\.idet\.multiple\.current_frame=(\w+)", line)
+            if time:
+                at = float(time[1])
+            elif kind and at is not None:
+                yield at, kind[1]
+    if proc.returncode != 0:
+        tail = "\n".join(last)
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {tail}")
+
+
 def _comb_lines(inp):
-    """True when the pictures are woven from two moments, as television and tape recordings are."""
-    log = _run(["-i", inp, "-map", "0:V:0", "-vf", "idet", "-frames:v", "300", "-f", "null", "-"])
-    seen = re.findall(r"Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)", log)
-    if not seen:
-        return False
-    top, bottom, whole = map(int, seen[-1])
-    return top + bottom > whole
+    """Where the pictures are woven from two moments, as television and tape recordings are.
+
+    None for nowhere, [] for the recording as a whole, else the stretches as (start, end) in seconds.
+    """
+    # Look at a full second every half second so a short stretch can cross a boundary.
+    step = COMB_WINDOW / 2
+    windows = {}
+    for at, kind in _frame_kinds(inp):
+        if kind in ("tff", "bff", "progressive"):
+            windows.setdefault(int(at // step), [0, 0])[kind == "progressive"] += 1
+    spans = []
+    starts = {n - n % 2 for n in windows}
+    starts.update(n for n in windows if n % 2 and n + 1 in windows)
+    for n in sorted(starts):
+        yes, no = windows.get(n, (0, 0))
+        more, clean = windows.get(n + 1, (0, 0))
+        yes, no = yes + more, no + clean
+        if yes < COMB_FRAMES or yes <= no:
+            continue
+        start, end = max(0.0, n * step - COMB_PAD), n * step + COMB_WINDOW + COMB_PAD
+        if spans and start <= spans[-1][1]:
+            start = spans.pop()[0]
+        spans.append((start, end))
+    if not spans:       # too short for a window to fill: judge the recording as a whole
+        woven, whole = (sum(count[side] for count in windows.values()) for side in (0, 1))
+        return [] if woven > whole else None
+    everywhere = len(spans) == 1 and spans[0][0] == 0 and spans[0][1] >= (max(windows) + 1) * step
+    return [] if everywhere else spans
 
 
 def video_restore_clean_up(inp, s, out_dir):
@@ -2077,10 +2125,14 @@ def video_restore_clean_up(inp, s, out_dir):
     if not info["has_video"]:
         raise Stop("video.no-picture", "this file has no picture to clean", "choose a video")
     noise, lines = float(s.get("noise", 0.4)), str(s.get("comb_lines", "auto"))
-    woven = lines == "remove" or lines == "auto" and _comb_lines(inp)
+    spans = [] if lines == "remove" else _comb_lines(inp) if lines == "auto" else None
+    woven, smooth = spans is not None, s.get("smooth_motion", False)
     steps = []
     if woven:           # first of all: every other step would smear the two moments together
-        steps.append(f"bwdif=mode={'send_field' if s.get('smooth_motion', False) else 'send_frame'}")
+        step = f"bwdif=mode={'send_field' if smooth else 'send_frame'}"
+        if spans and not smooth:    # twice as many pictures cannot be made for only a part of the video
+            step += ":enable='" + "+".join(f"gte(t,{start:g})*lt(t,{end:g})" for start, end in spans) + "'"
+        steps.append(step)
     if s.get("blocks", False):
         steps.append("deblock=filter=strong:block=8")
     if s.get("flicker", False):
@@ -2994,7 +3046,7 @@ def _first_picture(inp):
 def _follow(inp, faces, look, tw, th, out, out_dir):
     """Crop around the faces shot by shot; shots that cannot be framed show the whole picture over blur."""
     try:
-        with open(faces or "", encoding="utf-8") as f:
+        with open(faces or "", "rb") as f:
             seen = json.load(f)
         tracks = [face["boxes"] for face in seen["faces"]]
         duration = float(seen["duration"])
@@ -5050,7 +5102,7 @@ def _read_look_blueprint(path):
                 raise ValueError("the ZIP has no color-look.json")
             data = json.loads(zf.read(names[0]).decode("utf-8"))
     else:
-        with open(path, encoding="utf-8") as stream:
+        with open(path, "rb") as stream:
             data = json.load(stream)
     if not isinstance(data, dict) or data.get("kind") != "color-look-blueprint":
         raise ValueError("not a color look blueprint")
