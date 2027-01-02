@@ -3858,6 +3858,7 @@ class GrayscaleTests(AdapterTestCase):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_text_compare import TextCompareTests  # noqa: E402,F401
+from test_make_fillable import MakeFillableTests  # noqa: E402,F401
 
 class MiniZineTests(AdapterTestCase):
     def request(self, source, out_dir, **settings):
