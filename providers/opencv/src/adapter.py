@@ -406,6 +406,21 @@ def action_photo(path, settings, out_dir):
                             "and 'end' and adjust 'threshold'") from exc
 
 
+def place_product(path, settings, out_dir, background):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import place_product as place
+    try:
+        return {"image": place.apply(path, background, settings, out_dir)}
+    except place.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the product and the scene, or export them again") from exc
+    except place.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "use a product cut-out with transparency, a scene with a clear floor, and a product that is not tiny") from exc
+    except ValueError as exc:
+        raise ProviderError("input.invalid", str(exc), "see the description of the setting") from exc
+
+
 def stack_focus(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -422,6 +437,7 @@ def stack_focus(path, settings, out_dir, following):
 
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
+            "image.composite.place-product": ("image", place_product),
             "image.adjust.brighten-faces": ("image", brighten_faces),
             "image.composite.long-screenshot": ("image", long_screenshot),
             "image.composite.merge-exposures": ("image", merge_exposures),

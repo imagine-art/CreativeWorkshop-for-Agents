@@ -1,0 +1,18 @@
+capability: image.composite.place-product
+version: 1.0.0
+summary: Put a product cut-out into a scene with a contact shadow, a cast shadow, a floor reflection and light that matches the scene.
+inputs:
+  image: { type: Image, primary: true, description: "the product on a transparent background; a picture with no transparency is refused" }
+  background: { type: Image, description: "the scene the product is placed into" }
+outputs:
+  image: { type: Image, primary: true, description: "the scene at its own size with the product standing on the ground" }
+settings:
+  position: { type: string, default: "0.5,0.78", description: "where the bottom centre of the product sits, as x,y shares of the scene from the top left" }
+  height: { type: number, minimum: 0.05, maximum: 0.95, default: 0.38, description: "product height as a share of the scene height" }
+  ground: { type: string, default: "line,0.78", description: "line,y for a level floor, or four x,y corners of the floor clockwise from the far left" }
+  light: { type: string, default: auto, description: "auto reads the light from the scene, or an angle in degrees where 0 is light from the right, 90 from below, 180 from the left and 270 from above" }
+  shadow: { type: number, minimum: 0, maximum: 1, default: 0.7, description: "how dark the contact and cast shadows are, 0 for none" }
+  reflection: { type: number, minimum: 0, maximum: 1, default: 0.25, description: "how strong the floor reflection is, 0 for none" }
+  match_color: { type: number, minimum: 0, maximum: 1, default: 0.45, description: "how far the product moves toward the scene's colour and contrast, 0 leaves the product pixels" }
+  keep_brand_colors: { type: boolean, default: true, description: "keep the product hues and match only brightness and contrast" }
+deterministic: true
