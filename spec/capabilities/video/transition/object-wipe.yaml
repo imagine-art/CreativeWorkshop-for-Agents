@@ -1,0 +1,15 @@
+capability: video.transition.object-wipe
+version: 1.0.0
+summary: Reveal the next clip behind something that crosses the frame.
+inputs:
+  video: { type: Video, primary: true, description: "the clip where something passes the camera" }
+  next: { type: Video, description: "the clip that appears behind the passing object" }
+outputs:
+  video: { type: Video, primary: true, description: "the first clip, then the next clip behind the object" }
+settings:
+  object: { type: string, default: auto, description: "auto, or a box and time as x y width height at seconds" }
+  edge_softness: { type: number, minimum: 0, maximum: 40, default: 6, description: "pixels of soft edge behind the object" }
+  next_starts_at: { type: number, minimum: 0, maximum: 600, default: 0, description: "seconds into the next clip where it begins" }
+  blur_match: { type: boolean, default: true, description: "soften the next clip when it is sharper than the first" }
+  sound: { type: boolean, default: true, description: "keep the sound of the first clip" }
+deterministic: true

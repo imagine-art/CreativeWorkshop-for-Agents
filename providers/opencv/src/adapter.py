@@ -420,6 +420,17 @@ def stack_focus(path, settings, out_dir, following):
                             "use photos of one view from one place that differ only in their focus") from exc
 
 
+def wipe_with_object(path, settings, out_dir, next):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import object_wipe as wipe
+    try:
+        video = wipe.apply(path, next, settings, out_dir)
+    except wipe.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
+    return {"video": {"path": video, "format": "mp4"}}
+
+
 HANDLERS = {"image.background.signature": ("image", lift_signature),
             "image.composite.focus-stack": ("image", stack_focus),
             "image.adjust.brighten-faces": ("image", brighten_faces),
@@ -440,7 +451,8 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.restore.color-drift": ("video", correct_color_drift),
             "video.restore.texture-shimmer": ("video", reduce_texture_shimmer),
             "video.restore.repair-frames": ("video", repair_frames),
-            "video.timeline.join-continuation": ("video", join_continuation)}
+            "video.timeline.join-continuation": ("video", join_continuation),
+            "video.transition.object-wipe": ("video", wipe_with_object)}
 
 
 def describe(_params):
