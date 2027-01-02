@@ -1583,5 +1583,28 @@ class PaintByNumbers(AdapterTestCase):
             self.assertEqual(self.draw(picture)[0], self.draw(picture)[0])
 
 
+class CompareInStripsTests(AdapterTestCase):
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        import adapter
+        self.adapter = adapter
+
+    def test_comparing_in_strips_gives_the_scores_of_the_whole_picture(self):
+        noise = np.random.default_rng(3)
+        for height, width, layers in ((41, 30, 3), (43, 9, 3), (50, 21, 4), (8, 8, 3), (7, 40, 3), (5, 30, 3), (1, 1, 3), (1, 12, 3)):
+            one = noise.random((height, width, layers))
+            two = np.clip(one + noise.normal(0, 0.1, one.shape), 0, 1)
+            win = min(7, height, width)
+            win -= 1 - win % 2
+            whole = skimage.metrics.structural_similarity(one, two, data_range=1.0, channel_axis=-1, win_size=win,
+                                                          use_sample_covariance=win > 1)
+            for strip in (1, 10 * width, 1_000_000):
+                with self.subTest(size=(height, width, layers), strip=strip), mock.patch.object(self.adapter, "STRIP", strip):
+                    mse, ssim = self.adapter._scores(lambda a, b: one[a:b], lambda a, b: two[a:b], height, width)
+                    self.assertAlmostEqual(mse, float(((one - two) ** 2).mean()), places=12)
+                    self.assertAlmostEqual(ssim, float(whole), places=10)
+
+
 if __name__ == "__main__":
     unittest.main()
