@@ -5,6 +5,7 @@ ThorVG leaves out pictures and letters it cannot find and still reports success,
 import base64
 import binascii
 import gzip
+import io
 import json
 import math
 import os
@@ -13,6 +14,8 @@ import posixpath
 import unicodedata
 import zipfile
 import zlib
+
+from PIL import Image
 
 SCENE, PICTURE, TEXT, VIDEO = 0, 2, 5, 9        # layer types
 DAMAGED = (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, RecursionError, EOFError,
@@ -129,7 +132,7 @@ def _embed_pictures(lottie, layers, pictures):
             continue
         # ThorVG can read the raw picture yet omit it from the scene unless the URI is canonical.
         if data.startswith(b"\x89PNG\r\n\x1a\n"):
-            mime = "image/png"
+            mime, data = _true_colors(data)
         elif data.startswith(b"\xff\xd8\xff"):
             mime = "image/jpeg"
         asset["p"] = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
@@ -139,6 +142,22 @@ def _embed_pictures(lottie, layers, pictures):
         raise Stop("animation.missing-pictures", f"the animation needs pictures that are not in the file: {', '.join(missing)}",
                    "export it again with its images included, or as .lottie")
     return embedded
+
+
+def _true_colors(png):
+    """ThorVG draws the half-transparent parts of a PNG too dark, or too bright if it has a palette, but those of a WebP right."""
+    try:
+        with Image.open(io.BytesIO(png)) as picture:
+            # shortcut: a WebP has at most 16383 pixels on a side, so a larger PNG keeps the fault
+            if picture.has_transparency_data and max(picture.size) <= 16383:
+                picture = picture.convert("RGBA")
+                if any(picture.getchannel("A").histogram()[1:255]):
+                    made = io.BytesIO()
+                    picture.save(made, "WEBP", lossless=True, quality=0, method=0)     # 0 is the quickest, not the worst
+                    return "image/webp", made.getvalue()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        pass        # the engine names a picture that is damaged
+    return "image/png", png
 
 
 def _check_letters(lottie, layers):
