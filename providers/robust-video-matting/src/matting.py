@@ -80,7 +80,8 @@ class Clip:
     def __iter__(self):
         width, height = self.size
         args = [ffmpeg(), "-v", "error", "-xerror", "-abort_on", "empty_output", "-i", self.path, "-map", "0:v:0",
-                "-r", self.rate, "-vf", UPRIGHT, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+                # The option -r stays on one picture to the end once a picture has stood still for long.
+                "-vf", f"fps={self.rate}:start_time=0,{UPRIGHT}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
         with tempfile.TemporaryFile() as log, subprocess.Popen(args, stdout=subprocess.PIPE, stderr=log) as process:
             try:
                 while raw := process.stdout.read(width * height * 3):
