@@ -1,0 +1,23 @@
+source: github.com/GridSpace/grid-apps
+name: Kiri:Moto
+discovered: '2027-01-01'
+via:
+- research:3d-animation
+language: JavaScript
+license: MIT
+forms:
+- app
+- library
+integration: library
+install: source files of the slicer, run with Node.js from PyPI
+activity:
+  stars: 977
+  last_push: '2026-12-23'
+  latest_release: 4.7.3
+  archived: false
+status: integrated
+selected_for:
+- 3d.print.slice
+notes: 'Slicer for filament and resin printers, laser cutters and CNC mills that runs in
+  the browser. Its filament slicer also runs in Node.js without the page.'
+risks: The slicer is not published as a library, so the files it needs are pinned to one commit

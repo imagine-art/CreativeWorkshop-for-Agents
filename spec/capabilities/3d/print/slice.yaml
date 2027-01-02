@@ -1,0 +1,31 @@
+capability: 3d.print.slice
+version: 1.0.0
+summary: Turn a 3D model into G-code for a filament 3D printer, with walls, infill and supports where they are needed. Tells how long the print takes and how much filament it needs.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "a closed solid, in millimetres unless you give its height" }
+outputs:
+  toolpath: { type: Text, primary: true, description: "G-code for printers that run Marlin or Klipper, with the model in the middle of the bed" }
+settings:
+  material:     { type: string, enum: [pla, petg, abs, tpu], default: pla, description: "sets the temperatures, the fan and the top speed" }
+  layer_height: { type: number, minimum: 0.04, maximum: 1, default: 0.2, description: "millimetres per layer; thinner is finer and slower, and at most three quarters of the nozzle" }
+  infill:       { type: number, minimum: 0, maximum: 100, default: 15, description: "how full the inside is, in percent" }
+  pattern:      { type: string, enum: [gyroid, grid, triangles, honeycomb], default: gyroid, description: "shape of the infill" }
+  walls:        { type: integer, minimum: 1, maximum: 20, default: 3, description: "how many lines make the outer wall" }
+  supports:     { type: string, enum: [auto, none], default: auto, description: "auto builds supports under parts that would print in the air; none leaves them out" }
+  overhang:     { type: number, minimum: 20, maximum: 80, default: 50, description: "how far a surface may lean out from upright before it gets supports, in degrees" }
+  hold:         { type: string, enum: [skirt, brim, raft, none], default: skirt, description: "skirt draws a line around the model to start the flow, brim widens the first layer so that small parts hold, raft prints a base under the model" }
+  height:       { type: number, minimum: 0, maximum: 20000, default: 0, description: "height of the finished object in millimetres; 0 keeps the size of the model" }
+  up:           { type: string, enum: [auto, x, y, z], default: auto, description: "the direction that is up in the file; auto takes z for STL, 3MF and PLY, and y for GLB and OBJ" }
+  bed_width:    { type: number, minimum: 20, maximum: 5000, default: 220, description: "width of the printer's bed in millimetres" }
+  bed_depth:    { type: number, minimum: 20, maximum: 5000, default: 220, description: "depth of the printer's bed in millimetres" }
+  bed_height:   { type: number, minimum: 20, maximum: 5000, default: 250, description: "how high the printer can print in millimetres" }
+  center:       { type: string, enum: [corner, middle], default: corner, description: "where 0, 0 is on the bed: the front left corner on most printers, the middle on round beds" }
+  nozzle:       { type: number, minimum: 0.1, maximum: 2, default: 0.4, description: "width of the nozzle in millimetres" }
+  filament:     { type: number, minimum: 1, maximum: 4, default: 1.75, description: "thickness of the filament in millimetres" }
+  speed:        { type: number, minimum: 5, maximum: 500, default: 50, description: "millimetres per second while printing; the outer wall and the first layer are slower" }
+  nozzle_temperature: { type: integer, minimum: 0, maximum: 400, default: 0, description: "degrees Celsius; 0 takes the usual one for the material" }
+  bed_temperature:    { type: integer, minimum: -1, maximum: 150, default: -1, description: "degrees Celsius; 0 keeps the bed cold and -1 takes the usual one for the material" }
+  retraction:   { type: number, minimum: 0, maximum: 15, default: 1, description: "millimetres of filament pulled back before a move; about 1 when the motor sits on the nozzle and 5 when a long tube leads to it" }
+  start_code:   { type: string, default: "", description: "G-code your printer needs before printing, in place of heating and homing; separate commands with | and use {nozzle} and {bed} for the temperatures, such as START_PRINT BED={bed} EXTRUDER={nozzle}" }
+  end_code:     { type: string, default: "", description: "G-code for after printing, in place of cooling down and moving away" }
+deterministic: true

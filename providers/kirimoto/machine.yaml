@@ -1,0 +1,57 @@
+machine: kirimoto
+kind: provider
+implements: provider-protocol@1
+summary: Turns 3D models into G-code for filament printers with Kiri:Moto's slicer, run in Node.js without its web page. Fetches only the slicer's source files.
+
+upstream:
+  repo: https://github.com/GridSpace/grid-apps
+  version: "4.7.3"
+  license: MIT
+  forms: [app, library]
+  also:
+    - repo: https://github.com/mrdoob/three.js
+      version: "r182"
+      license: MIT
+    - repo: https://github.com/mapbox/earcut
+      version: "3.0.1"
+      license: ISC
+    - repo: https://github.com/ranjian0/assimp_py
+      version: "1.2.0"
+      license: MIT
+    - repo: https://github.com/assimp/assimp
+      license: BSD-3-Clause
+    - repo: https://github.com/elalish/manifold
+      version: "4.0.0"
+      license: Apache-2.0
+    - repo: https://github.com/njzjz/nodejs-wheel
+      version: "24.19.0"
+      license: MIT
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  source:
+    repo: https://github.com/GridSpace/grid-apps
+    ref: ff7692241c48c3495da0bb8eb7455f906f3abb2d
+    paths: [src/add, src/geo, src/ext/clip2.js, src/ext/clip2.esm.js, src/ext/jspoly.js, src/kiri/app/layers.js, src/kiri/core, src/kiri/mode/fdm, src/moto/license.js, license.md]
+    entry: "src/kiri/mode/fdm/work/init-work.js: FDM.slice, FDM.prepare, FDM.export"
+  files:       # two libraries that Kiri:Moto bundles with webpack; the slicer needs one file of each
+    - path: three.core.js
+      url: https://raw.githubusercontent.com/mrdoob/three.js/r182/build/three.core.js
+      sha256: 283be43b2229e15f46dac84cd19354ede5f06cac7ffb185e765cfcfb2c1eec90
+    - path: earcut.js
+      url: https://raw.githubusercontent.com/mapbox/earcut/v3.0.1/src/earcut.js
+      sha256: d9152e5a32a3b79ba633adaf07ebfe3cd9115455ccfe11bcbf631f76fd8fda93
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - 3d.print.slice@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

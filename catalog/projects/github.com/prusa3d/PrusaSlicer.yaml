@@ -16,7 +16,7 @@ activity:
   latest_release: version_2.9.8
   archived: false
 status: triaged
-selected_for:
+could_add:
 - 3d.print.slice
 notes: '3d-animation: Mature slicer with a documented CLI and printer profiles'
 risks: 'AGPL: separate process only; large GUI-bundled install'

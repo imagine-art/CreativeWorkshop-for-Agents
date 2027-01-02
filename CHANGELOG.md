@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: `3d.print.slice` turns a 3D model into the G-code that a filament 3D printer runs, with walls, infill and supports. It also tells how long the print takes and how much filament it needs.
 - Checking Content Credentials says when they are no longer valid, for example because the file was changed after it was signed. Before, such a file got the same status as an untouched one. The report also names the signer.
 - The name you give in `claim_by` is now saved in the Content Credentials. It used to be left out.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.

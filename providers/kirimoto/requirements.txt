@@ -1,0 +1,4 @@
+numpy==2.6.0
+assimp-py==1.2.0
+manifold3d==4.0.0
+nodejs-wheel-binaries==24.19.0

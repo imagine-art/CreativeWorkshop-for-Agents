@@ -2,6 +2,7 @@
 3d.format.slices: Slice a 3D model for laser cutting
 3d.mesh.boolean: Join, cut or intersect 3D meshes
 3d.print.ready-mesh: Prepare a mesh for 3D printing
+3d.print.slice: Turn a 3D model into G-code for a 3D printer
 3d.uv.unwrap: Unwrap and paint a 3D model
 animation.character.rig-after-effects: Rig a layered PSD for After Effects
 animation.rig-2d.after-effects: Create a 2D rig for After Effects

@@ -108,6 +108,7 @@ for Windows and other clients.
 | Scanned PDF OCR to Markdown | `document.scan.to-markdown` |
 | PDF digital signing & verification | `document.sign.apply` / `document.sign.verify` |
 | Watertight 3D mesh repair (GLB/OBJ/STL/3MF) | `3d.print.ready-mesh` |
+| G-code for a filament 3D printer | `3d.print.slice` |
 | WOFF2 web font subsetting | `font.web.optimize-latin` |
 | Rig a layered character (PSD or Illustrator) for After Effects: AI-placed joints, IK/FK, bendy limbs, tail and hair, walk cycle | `animation.character.rig-after-effects` |
 | Privacy-safe EXIF metadata stripping | `image.privacy.clean-share` |
