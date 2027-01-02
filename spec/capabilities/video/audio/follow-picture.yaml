@@ -1,0 +1,17 @@
+capability: video.audio.follow-picture
+version: 1.0.0
+summary: Move a clip's sound left and right, and nearer or further, as its source moves on screen.
+inputs:
+  video: { type: Video, primary: true }
+outputs:
+  video:  { type: Video, primary: true, description: "the same picture with the sound following the source" }
+  report: { type: Data, description: "the followed position on each frame" }
+settings:
+  follow:     { type: string, enum: [face, box], default: face, description: "follow a face, or the subject inside box on the first frame" }
+  box:        { type: string, default: "", description: "box around the subject on the first frame, as x,y,width,height in shares or pixels; needed for box, and when several faces are visible" }
+  width:      { type: number, minimum: 0, maximum: 1, default: 1, description: "how far the sound may travel from left to right; 0 keeps it in the centre" }
+  distance:   { type: number, minimum: 0, maximum: 1, default: 0, description: "how far away the source sounds; higher is quieter" }
+  smooth:     { type: number, minimum: 0, maximum: 1, default: 0.4, description: "how slowly the sound follows a sudden move" }
+  off_screen: { type: string, enum: [hold], default: hold, description: "hold the last side when the source is briefly lost" }
+  sound:      { type: string, enum: [follow, keep], default: follow, description: "follow the picture, or keep the sound in the centre" }
+deterministic: true
