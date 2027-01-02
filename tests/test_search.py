@@ -14,6 +14,8 @@ from compose import compose  # noqa: E402
 FIRST = {
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
+    "hide private text in a screenshot": "image.privacy.hide-text",
+    "cover phone numbers in a screenshot": "image.privacy.hide-text",
     "brighten a dark photo": "image.enhance.low-light",
     "photo too dark": "image.enhance.low-light",
     "convert nef to png": "image.format.develop-raw",

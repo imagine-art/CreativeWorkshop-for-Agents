@@ -19,4 +19,5 @@ status: integrated
 selected_for:
 - image.analyze.text
 - document.ocr.searchable-pdf
+- image.privacy.hide-text
 notes: 'Offline PP-OCRv4 ONNX OCR bundled in a single cross-platform wheel with zero system Tesseract dependency.'

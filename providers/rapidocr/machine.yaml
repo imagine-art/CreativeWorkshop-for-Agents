@@ -1,7 +1,7 @@
 machine: rapidocr
 kind: provider
 implements: provider-protocol@1
-summary: Offline OCR engine (PP-OCRv4 ONNX) for extracting text from images and building searchable PDFs.
+summary: Offline OCR engine (PP-OCRv4 ONNX) for extracting text from images, building searchable PDFs and covering private text in screenshots.
 
 upstream:
   repo: https://github.com/RapidAI/RapidOCR
@@ -22,8 +22,9 @@ fusable: false
 bindings:
   - image.analyze.text@1
   - document.ocr.searchable-pdf@1
+  - image.privacy.hide-text@1
 
-version: 0.1.3
+version: 0.1.4
 status: experimental
 license: Apache-2.0
 maintainers: []

@@ -13,6 +13,7 @@ from PIL import ExifTags, Image, ImageDraw, ImageOps
 from rapidocr_onnxruntime import RapidOCR
 
 _OCR = None
+_HIDING = None
 
 
 def _engine():
@@ -20,6 +21,14 @@ def _engine():
     if _OCR is None:
         _OCR = RapidOCR()
     return _OCR
+
+
+def _engine_for_hiding():
+    """Its own reader: this one must not shrink the picture, and its settings must not change the other utilities."""
+    global _HIDING
+    if _HIDING is None:
+        _HIDING = RapidOCR(max_side_len=100000)
+    return _HIDING
 
 
 def _from_32bit(image):
@@ -180,6 +189,12 @@ def invoke(params):
         return {"outputs": {"result": {"path": out, "format": "json",
                                        "props": {"lines": len(items), "characters": len(full_text)}}}}
 
+    if cap == "image.privacy.hide-text@1":
+        if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import hide_text
+        return {"outputs": {"image": hide_text.hide(params["inputs"]["image"]["path"], s, out_dir, _engine_for_hiding(), _from_32bit)}}
+
     if cap == "document.ocr.searchable-pdf@1":
         src = params["inputs"]["document"]["path"]
         dpi = int(s.get("dpi", 200))
@@ -237,7 +252,8 @@ def main():
         try:
             method = req.get("method")
             if method == "describe":
-                res = {"provider": 'rapidocr', "upstream_version": '1.4.4', "bindings": ['image.analyze.text@1', 'document.ocr.searchable-pdf@1']}
+                res = {"provider": 'rapidocr', "upstream_version": '1.4.4', "bindings": ['image.analyze.text@1', 'document.ocr.searchable-pdf@1',
+                                                                                                           'image.privacy.hide-text@1']}
             elif method == "invoke":
                 res = invoke(req.get("params") or {})
             elif method == "shutdown":

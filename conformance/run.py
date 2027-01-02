@@ -108,6 +108,7 @@ CAPABILITY_FIXTURES = {
     "video.effects.text-behind-subject": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "video.transform.reframe-smart": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
     "image.analyze.text": os.path.join(ROOT, "conformance", "fixtures", "image", "text-sample.png"),
+    "image.privacy.hide-text": os.path.join(ROOT, "conformance", "fixtures", "image", "private-text.png"),
     "image.animated.optimize": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
     "image.animated.extract-frames": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),
     "image.animated.color-adjust": os.path.join(ROOT, "conformance", "fixtures", "image", "anim.gif"),

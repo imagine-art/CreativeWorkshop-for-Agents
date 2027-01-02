@@ -12,6 +12,9 @@ from PIL import ExifTags, Image, ImageDraw, ImageFont
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import adapter  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(__file__))
+from test_hide_text import HideTextTests  # noqa: E402,F401
+
 
 class TestRapidOcrAdapter(unittest.TestCase):
     def setUp(self):

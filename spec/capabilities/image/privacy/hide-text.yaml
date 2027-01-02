@@ -1,0 +1,14 @@
+capability: image.privacy.hide-text
+version: 1.0.0
+summary: Cover emails, phone numbers, ID card numbers, bank card numbers and bank account numbers in a screenshot with solid black before sharing it. Review the result, because private text can be missed.
+inputs:
+  image: { type: Image, primary: true, description: "screenshot or picture with text in it" }
+outputs:
+  image: { type: Image, primary: true, description: "the same picture with the found details under solid black, as a PNG without location or camera details, and how many of each kind were hidden, never the text itself; looks the same when nothing was found" }
+settings:
+  emails:     { type: boolean, default: true, description: "cover email addresses" }
+  phones:     { type: boolean, default: true, description: "cover phone numbers, such as 0300-1234567, 042-35761234, +92 300 1234567 and other numbers with a country code" }
+  id_numbers: { type: boolean, default: true, description: "cover ID card numbers in the form of a Pakistani CNIC, such as 35202-1234567-1, with or without the dashes" }
+  cards:      { type: boolean, default: true, description: "cover bank card numbers; other long numbers that look like one are covered too, to be safe" }
+  bank_accounts: { type: boolean, default: true, description: "cover international bank account numbers (IBAN), such as PK36 SCBL 0000 0011 2345 6702" }
+deterministic: true
