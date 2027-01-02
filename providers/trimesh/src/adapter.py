@@ -12,6 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loose_parts  # noqa: E402
+import mold  # noqa: E402
 import papercraft  # noqa: E402
 import papersheets  # noqa: E402
 import hollow  # noqa: E402
@@ -630,6 +631,13 @@ def mesh_hollow(inp, s, out_dir):
     made["mesh"]["props"].update(props)
     return made
 
+
+def print_mold(inp, s, out_dir):
+    solid, _ = _solid(inp, "given", os.path.basename(inp))
+    out = os.path.join(out_dir, "mould.zip")
+    return {"archive": {"path": out, "format": "zip", "props": mold.write(solid, s, out)}}
+
+
 HANDLERS = {
     "3d.analyze.inspect": analyze_inspect,
     "3d.analyze.measure": analyze_measure,
@@ -643,6 +651,7 @@ HANDLERS = {
     "3d.mesh.split-parts": mesh_split_parts,
     "3d.mesh.transform": mesh_transform,
     "3d.mesh.voxelize": mesh_voxelize,
+    "3d.print.mold": print_mold,
     "image.convert.relief": image_convert_relief,
 }
 

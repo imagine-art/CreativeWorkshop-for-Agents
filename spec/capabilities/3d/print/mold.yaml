@@ -1,0 +1,13 @@
+capability: 3d.print.mold
+version: 1.0.0
+summary: Make a two-part mould (mold) of a 3D model to print, for casting it in silicone, wax, soap, plaster or chocolate.
+inputs:
+  mesh: { type: Mesh, primary: true, description: "a closed solid, in millimetres unless you give its size" }
+outputs:
+  archive: { type: Archive, primary: true, description: "both halves as STL, ready to print with the hollow side up, and a list with how much to pour and how well the mould opens" }
+settings:
+  size: { type: number, minimum: 0, maximum: 5000, default: 0, description: "longest side of the finished casting in millimetres; 0 keeps the size of the model" }
+  open: { type: string, enum: [auto, x, y, z], default: auto, description: "the direction of the file in which the halves come apart; auto takes the one that holds the casting least" }
+  wall: { type: number, minimum: 4, maximum: 100, default: 8, description: "thickness of the mould around the model in millimetres" }
+  pour: { type: number, minimum: 0, maximum: 100, default: 8, description: "width of the hole to pour into in millimetres; 0 leaves out the hole and the air vents" }
+deterministic: true
