@@ -26,6 +26,9 @@ a file like this:
 
 Colours that already pass stay exactly as they are. A see-through colour is
 judged as it looks on the background, and becomes solid when it has to change.
+The report shows the blend as a hex preview. Its contrast is measured before
+rounding that preview, so a small change in opacity can matter even when the
+two hex previews look identical.
 
 On a middle gray, not even black or white may reach the level. The run then says
 how much contrast is possible, so that you can choose another background.

@@ -400,8 +400,9 @@ def accessibility_fix_contrast(params):
         swatch = _swatch(color, source=item)
         if "alpha" in swatch:
             swatch["alpha"] = float(color.alpha())
-        seen = Color.layer([_swatch_color(swatch)[0], back])
-        before = Color(_swatch(seen)["hex"])
+        # The palette saves the foreground and its alpha. Measure their blend
+        # as in accessibility_contrast, rounding only the report's hex preview.
+        before = Color.layer([_swatch_color(swatch)[0], back])
         old = before.contrast(back)
         changed = old < wanted
         if changed:
