@@ -10,6 +10,7 @@ import unittest
 import wave
 import zipfile
 
+import imageio_ffmpeg
 import julius
 import lameenc
 import numpy as np
@@ -45,10 +46,22 @@ def write(path, samples, rate, channels=1):
     return path
 
 
+def ffmpeg(*args, **more):
+    return subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-nostdin", "-y", *args], capture_output=True, **more)
+
+
 def read(data):
+    """The samples of a 24-bit WAV, and its rate."""
     with wave.open(data) as file:
-        frames = np.frombuffer(file.readframes(file.getnframes()), dtype="<i2").astype(np.float64) / 32768
+        assert file.getsampwidth() == 3, f"{8 * file.getsampwidth()}-bit"
+        low = np.frombuffer(file.readframes(file.getnframes()), dtype=np.uint8).reshape(-1, 3)
+        frames = np.pad(low, ((0, 0), (1, 0))).copy().view("<i4").astype(np.float64) / 2 ** 31
         return frames.reshape(-1, file.getnchannels()), file.getframerate()
+
+
+def about(path):
+    """What FFmpeg says about a file: its tags and the kind of its sound."""
+    return ffmpeg("-i", path).stderr.decode("utf-8", "replace")
 
 
 def match(a, b):
@@ -82,15 +95,20 @@ class DemucsTests(unittest.TestCase):
             files = {name: archive.read(name) for name in archive.namelist()}
         return reply["result"]["outputs"]["archive"], files
 
-    def test_negative_full_scale_is_not_silence(self):
+    @staticmethod
+    def adapter():
         sys.path.insert(0, os.path.join(HERE, "..", "src"))
         try:
             import adapter
-            data, peak = adapter._wav(torch.tensor([[-1.0, 0.0, 0.0]]), 16000)
         finally:
             sys.path.pop(0)
+        return adapter
+
+    def test_negative_full_scale_is_not_silence(self):
+        path = os.path.join(self.tmp, "stem.wav")
+        peak = self.adapter()._save(torch.tensor([[-1.0, 0.0, 0.0]]), 16000, [], path)
         self.assertEqual(peak, 0.0)
-        samples, rate = read(io.BytesIO(data))
+        samples, rate = read(path)
         self.assertEqual(rate, 16000)
         self.assertEqual(float(samples[0, 0]), -1.0)
 
@@ -132,6 +150,45 @@ class DemucsTests(unittest.TestCase):
             self.assertGreater(match(out[:, 0], wanted), 0.9, keep)
             self.assertLess(abs(match(out[:, 0], unwanted)), 0.2, keep)
             self.assertAlmostEqual(np.abs(out[:, 1]).max() / np.abs(out[:, 0]).max(), 0.9, delta=0.05)  # stereo kept
+
+    def test_parts_of_a_loud_song_keep_their_peaks_and_its_tags(self):
+        mix, parts = song(16000, 4)
+        path = os.path.join(self.tmp, "song.wav")
+        made = ffmpeg("-f", "f32le", "-ar", "16000", "-ac", "1", "-i", "pipe:0", "-c:a", "pcm_f32le", "-metadata", "title=گانا",
+                      "-metadata", "artist=Sara Khan", path, input=(mix * 4).astype("<f4").tobytes())
+        self.assertEqual(made.returncode, 0, made.stderr)
+        _, files = self.stems(path)
+        peaks = {stem["name"]: stem["peak_dbfs"] for stem in json.loads(files["manifest.json"])["stems"]}
+        for name in ("vocals", "drums", "bass", "other"):
+            stem = os.path.join(self.tmp, f"{name}.wav")
+            with open(stem, "wb") as file:
+                file.write(files[f"{name}.wav"])
+            self.assertRegex(about(stem), r"title +: گانا", name)
+            self.assertRegex(about(stem), r"artist +: Sara Khan", name)
+            if name in parts:
+                sound = sphn.read(stem)[0][0]
+                self.assertGreater(np.abs(sound).max(), 1.2, name)
+                self.assertGreater(match(sound, parts[name]), 0.9, name)
+                self.assertAlmostEqual(peaks[name], 20 * np.log10(np.abs(sound).max()), delta=0.06)
+
+    def test_tags_are_found_in_every_kind_of_file(self):
+        adapter = self.adapter()
+        out, sound = os.path.join(self.tmp, "stem.wav"), torch.zeros(1, 16000)
+        for kind, codec in (("wav", "pcm_s16le"), ("flac", "flac"), ("mp3", "libmp3lame"), ("ogg", "libvorbis")):
+            with self.subTest(kind=kind):
+                path = os.path.join(self.tmp, f"song.{kind}")
+                made = ffmpeg("-i", SPEECH, "-t", "1", "-map_metadata", "-1", "-c:a", codec, "-metadata", "artist=Sara Khan", path)
+                self.assertEqual(made.returncode, 0, made.stderr)
+                adapter._save(sound, 16000, adapter._tags(path), out)
+                self.assertRegex(about(out), r"artist +: Sara Khan")
+        adapter._save(sound, 16000, ["-i", os.path.join(self.tmp, "gone.flac"), "-map", "0:a", "-map_metadata", "1"], out)
+        self.assertEqual(read(out)[0].shape, (16000, 1))        # the sound comes first
+
+    def test_quiet_parts_keep_their_detail(self):
+        adapter, out = self.adapter(), os.path.join(self.tmp, "stem.wav")
+        wave_ = 0.0005 * np.sin(np.arange(16000) / 20)          # -66 dB, where 16 bits leave 33 steps
+        self.assertEqual(adapter._save(torch.from_numpy(wave_[None]).float(), 16000, [], out), -66.0)
+        self.assertLess(np.abs(read(out)[0][:, 0] - wave_).max(), 2e-7)
 
     def test_mono_at_the_models_own_rate_and_mp3(self):
         mix, _ = song(44100, 2)

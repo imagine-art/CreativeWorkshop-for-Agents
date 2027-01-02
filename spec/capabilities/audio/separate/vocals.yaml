@@ -4,7 +4,7 @@ summary: Isolate the vocals of a song as an acapella, or remove the vocals to le
 inputs:
   audio: { type: Audio, primary: true }
 outputs:
-  audio: { type: Audio, primary: true, description: "16-bit WAV as long as the input, at its sample rate and channel count" }
+  audio: { type: Audio, primary: true, description: "WAV as long as the input, at its sample rate and channel count, with its title and other tags. 24-bit, or 32-bit float where the sound peaks above full scale" }
 settings:
   keep: { type: string, enum: [vocals, instrumental], default: vocals, description: "vocals for the voice alone, instrumental for everything but the voice" }
 deterministic: true

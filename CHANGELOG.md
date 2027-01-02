@@ -26,6 +26,7 @@
 - Mixing loud tracks no longer cuts their peaks off flat, which crackles. Mixes that fit are the same as before.
 - Setup works from PowerShell 7 on Windows.
 - Reverb, echo and chorus no longer cut the peaks of loud music off flat, which crackles.
+- Splitting a song into vocals, drums, bass and the rest saves 24-bit sound and keeps the title, artist and other tags. Parts that peak above full scale are saved as 32-bit float. They were 16-bit without tags before, and loud peaks were cut off.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
 - Converting older web pages keeps their text when they name an encoding such as `windows-1251` or `Shift_JIS`. Russian, Japanese, Arabic and other text became unreadable before, without a warning.
 
