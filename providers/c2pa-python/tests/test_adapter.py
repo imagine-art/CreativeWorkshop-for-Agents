@@ -113,6 +113,62 @@ class TestC2paAdapter(unittest.TestCase):
         parent = raw["manifests"][raw["active_manifest"]]["ingredients"][0]
         self.assertEqual((parent["relationship"], parent["title"]), ("parentOf", "art.png"))
 
+    def _credentials(self, key, *, form=None, password=None):
+        """A certificate chain for a key, in files as a certificate authority hands them over."""
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives import serialization
+        real, made = adapter.ec.generate_private_key, []
+
+        def generate(curve):
+            made.append(real(curve) if not made else key)
+            return made[-1]
+
+        with patch.object(adapter.ec, "generate_private_key", generate):
+            chain, _ = adapter._ephemeral_cert_and_key()
+        lock = serialization.BestAvailableEncryption(password) if password else serialization.NoEncryption()
+        paths = {"cert_path": os.path.join(self.tmp.name, "chain.pem"), "key_path": os.path.join(self.tmp.name, "key.pem")}
+        for path, data in ((paths["cert_path"], chain), (paths["key_path"], key.private_bytes(
+                serialization.Encoding.PEM, form or serialization.PrivateFormat.PKCS8, lock))):
+            with open(path, "wb") as f:
+                f.write(data)
+        return paths
+
+    def _sign(self, settings):
+        return adapter.invoke({"capability": "media.provenance.sign@1", "inputs": {"file": {"path": self.png}},
+                               "settings": settings, "output_dir": self.tmp.name})["outputs"]["file"]["path"]
+
+    def test_signs_with_every_kind_of_certificate_that_the_standard_allows(self):
+        from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+        from cryptography.hazmat.primitives.serialization import PrivateFormat
+        old = PrivateFormat.TraditionalOpenSSL
+        for name, key, form in (("Es256", ec.generate_private_key(ec.SECP256R1()), None),
+                                ("Es256", ec.generate_private_key(ec.SECP256R1()), old),
+                                ("Es384", ec.generate_private_key(ec.SECP384R1()), None),
+                                ("Es512", ec.generate_private_key(ec.SECP521R1()), None),
+                                ("Ed25519", ed25519.Ed25519PrivateKey.generate(), None),
+                                ("Ps256", rsa.generate_private_key(65537, 2048), None),
+                                ("Ps256", rsa.generate_private_key(65537, 3072), old)):
+            with self.subTest(name=name, form=form):
+                with adapter.c2pa.Reader(self._sign(self._credentials(key, form=form))) as reader:
+                    raw = json.loads(reader.json())
+                self.assertEqual(raw["validation_state"], "Valid", raw.get("validation_status"))
+                self.assertEqual(raw["manifests"][raw["active_manifest"]]["signature_info"]["alg"], name)
+
+    def test_credentials_that_cannot_sign_say_why(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        key = ec.generate_private_key(ec.SECP256R1())
+        with self.assertRaisesRegex(ValueError, "has a password"):
+            self._sign(self._credentials(key, password=b"secret"))
+        with self.assertRaisesRegex(ValueError, "P-256, P-384 or P-521"):
+            self._sign(self._credentials(ec.generate_private_key(ec.SECP256K1())))
+        paths = self._credentials(key)
+        with open(paths["key_path"], "wb") as f:
+            f.write(adapter._ephemeral_cert_and_key()[1])
+        with self.assertRaisesRegex(ValueError, "does not belong"):
+            self._sign(paths)
+        with self.assertRaisesRegex(ValueError, "private key in PEM form"):
+            self._sign({**paths, "key_path": paths["cert_path"]})
+
     def test_verify_unsigned_then_sign_and_verify(self):
         out_dir = os.path.join(self.tmp.name, "out")
         os.makedirs(out_dir)

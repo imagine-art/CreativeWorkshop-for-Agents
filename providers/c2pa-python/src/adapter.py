@@ -9,7 +9,7 @@ import sys
 import c2pa
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 _MIME_MAP = {
@@ -127,6 +127,35 @@ def _ephemeral_cert_and_key():
         serialization.NoEncryption(),
     )
     return cert_chain, key_pem
+
+
+def _signing_key(key_pem, cert_chain):
+    """The signing method that fits a private key, and the key in the one form the signer reads."""
+    try:
+        key = serialization.load_pem_private_key(key_pem, password=None)
+    except TypeError as exc:
+        raise ValueError("the private key has a password; save a copy of it without one for key_path") from exc
+    except ValueError as exc:
+        raise ValueError("key_path does not hold a private key in PEM form") from exc
+    try:
+        cert = x509.load_pem_x509_certificate(cert_chain)
+    except ValueError as exc:
+        raise ValueError("cert_path does not hold a certificate in PEM form") from exc
+    plain = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    if key.public_key().public_bytes(*plain) != cert.public_key().public_bytes(*plain):
+        raise ValueError("the private key does not belong to the first certificate in cert_path")
+    curves = {"secp256r1": b"es256", "secp384r1": b"es384", "secp521r1": b"es512"}
+    if isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name in curves:
+        alg = curves[key.curve.name]
+    elif isinstance(key, ed25519.Ed25519PrivateKey):
+        alg = b"ed25519"
+    elif isinstance(key, rsa.RSAPrivateKey) and key.key_size >= 2048:
+        alg = b"ps256"
+    else:
+        raise ValueError("Content Credentials need an RSA key of at least 2048 bits, an Ed25519 key, "
+                         "or an elliptic curve key of type P-256, P-384 or P-521")
+    return alg, key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                  serialization.NoEncryption())
 
 
 def _made_with(manifest):
@@ -251,8 +280,9 @@ def invoke(params):
                 }
             ],
         }
+        alg, key_pem = _signing_key(key_pem, cert_chain)
         signer_info = c2pa.C2paSignerInfo(
-            alg=b"es256",
+            alg=alg,
             sign_cert=cert_chain,
             private_key=key_pem,
             ta_url=None,
