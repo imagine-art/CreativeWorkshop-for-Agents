@@ -1,0 +1,19 @@
+capability: video.audio.sync-hits
+version: 1.0.0
+summary: Find visible impacts in a clip and place your own sounds on those frames, louder when the hit is stronger.
+inputs:
+  video:  { type: Video, primary: true }
+  sounds: { type: Archive, description: "a ZIP of WAV sounds, used in name order" }
+outputs:
+  video:  { type: Video, primary: true, description: "the same picture with the hit sounds placed" }
+  audio:  { type: Audio, description: "the placed sounds, and the original sound when background is keep" }
+  report: { type: Data, description: "each hit frame, time and force" }
+settings:
+  area:        { type: string, default: "", description: "optional box around the moving subject, as x,y,width,height in shares or pixels" }
+  sensitivity: { type: number, minimum: 0, maximum: 1, default: 0.55, description: "how small a bounce still counts; higher catches smaller hits" }
+  minimum_gap: { type: number, minimum: 0, maximum: 5, default: 0.12, description: "shortest time between two hits, in seconds" }
+  variation:   { type: number, minimum: 0, maximum: 1, default: 0.2, description: "how much the hit level changes from one hit to the next" }
+  times:       { type: string, default: "", description: "optional hit times in seconds, separated by commas; empty finds the hits" }
+  background:  { type: string, enum: [keep, replace], default: keep, description: "keep the original sound under the hits, or replace it" }
+  volume:      { type: number, minimum: 0, maximum: 1, default: 0.8, description: "level of the placed sounds" }
+deterministic: true

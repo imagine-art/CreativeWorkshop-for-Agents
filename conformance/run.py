@@ -97,6 +97,7 @@ CAPABILITY_FIXTURES = {
     "document.pdf.detach-attachments": os.path.join(ROOT, "conformance", "fixtures", "document", "attachments.pdf"),
     "document.convert.markdown-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "video.analyze.track-faces": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
+    "video.audio.sync-hits": os.path.join(ROOT, "conformance", "fixtures", "video", "bounce.mkv"),
     "video.audio.sync": os.path.join(ROOT, "conformance", "fixtures", "video", "take.mp4"),
     "video.timeline.multicam": os.path.join(ROOT, "conformance", "fixtures", "archive", "multicam.zip"),
     "video.timeline.export-edit": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit.json"),
@@ -117,6 +118,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "design.template.render": {"list": os.path.join(ROOT, "docs", "guides", "fill-a-design", "guests.csv"),
                                "photos": os.path.join(ROOT, "docs", "guides", "fill-a-design", "photos.zip")},
     "video.restore.lock-background": {"mask": os.path.join(ROOT, "conformance", "fixtures", "video", "background-mask.mkv")},
+    "video.audio.sync-hits": {"sounds": os.path.join(ROOT, "conformance", "fixtures", "archive", "hit-sounds.zip")},
     "font.inspect.compare": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},
     # the sample font names itself for old Macs only; nearly every font, and this copy, also does for Windows
     "document.generate.labels": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},

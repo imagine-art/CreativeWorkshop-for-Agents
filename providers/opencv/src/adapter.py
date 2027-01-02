@@ -287,6 +287,18 @@ def lift_signature(path, settings, out_dir):
         raise ProviderError("input.invalid", str(exc), "check the settings and the size of the photo") from exc
 
 
+def place_hits(path, settings, out_dir, sounds=None):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import sync_hits
+    try:
+        return sync_hits.apply(path, settings, out_dir, sounds)
+    except sync_hits.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), exc.fix) from exc
+    except sync_hits.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc), exc.fix) from exc
+
+
 def join_continuation(path, settings, out_dir, following):
     if os.path.dirname(__file__) not in sys.path:
         sys.path.insert(0, os.path.dirname(__file__))
@@ -440,7 +452,8 @@ HANDLERS = {"image.background.signature": ("image", lift_signature),
             "video.restore.color-drift": ("video", correct_color_drift),
             "video.restore.texture-shimmer": ("video", reduce_texture_shimmer),
             "video.restore.repair-frames": ("video", repair_frames),
-            "video.timeline.join-continuation": ("video", join_continuation)}
+            "video.timeline.join-continuation": ("video", join_continuation),
+            "video.audio.sync-hits": ("video", place_hits)}
 
 
 def describe(_params):
