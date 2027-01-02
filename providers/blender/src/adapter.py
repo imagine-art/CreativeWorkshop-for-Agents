@@ -14,7 +14,7 @@ import zipfile
 REPLIES = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
 os.dup2(2, 1)
 
-from PIL import Image, ImageColor, ImageOps  # noqa: E402
+from PIL import Image, ImageCms, ImageColor, ImageOps  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 
@@ -177,6 +177,37 @@ def remesh_model(path, settings, out_dir):
             "report": {"path": notes, "format": "json", "props": {"format": "json", **report}}}
 
 
+def make_mockup(path, settings, out_dir):
+    size, asked = _size(settings), {name: settings[name].strip().lower() for name in ("color", "background")}
+    colours = {name: _background(colour) for name, colour in asked.items() if colour != "auto"}
+    if "color" in colours and (colours["color"] or (0, 0, 0, 0))[3] < 255:
+        raise Stop("settings.unknown-color", f"a product cannot be {asked['color']}", "use a hex colour such as #ffffff, or auto")
+    _load_blender()
+    import products     # needs Blender
+    design = _read_picture(path, "design", managed=True)
+    if design.mode == "RGBA" and not design.getchannel("A").getbbox():
+        raise Stop("picture.empty", "nothing can be seen in this design, it is all see-through", "export it again with its colours")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        artwork = products.Artwork(design, settings["product"], colours.get("color", ())[:3], settings["fit"], settings["size"], work)
+        turn, height = products.build(settings["product"], artwork)
+        staged = {name: os.path.join(work, name) for name in ("image.png", "model.glb")}
+        bpy.ops.export_scene.gltf(filepath=staged["model.glb"], export_format="GLB", export_apply=True, export_animations=False)
+        scene, corners, ground, _ = _stage(staged["model.glb"], {**settings, "up": "y"}, size, SAMPLES["still"])       # what is photographed is the model
+        faces = sum(len(thing.data.polygons) for thing, _ in _surfaces() if thing.name != ground.name)
+        if settings["view"] == "above":
+            height = max(height + 12, 42)
+        elif settings["view"] != "best":
+            turn = {"front": 0, "left": -35, "right": 35}[settings["view"]]
+        _aim(scene, corners, turn, height)
+        _shoot(scene, work, colours.get("background", (*artwork.tint(), 255))).save(staged["image.png"])
+        outs = {name: os.path.join(out_dir, name) for name in staged}
+        for name, out in outs.items():
+            os.replace(staged[name], out)
+    return {"image": {"path": outs["image.png"], "format": "png", "props": {"width": size[0], "height": size[1], "format": "png"}},
+            "model": {"path": outs["model.glb"], "format": "glb", "props": {"faces": faces, "format": "glb"}}}
+
+
 def _as_glb(path, copy):
     """Open any other kind of model and save it as GLB, with a light grey where it has no colour."""
     _open(path, "auto")
@@ -188,7 +219,7 @@ def _as_glb(path, copy):
     return copy
 
 
-def _read_painting(path):
+def _read_picture(path, name, managed=False):
     try:
         with Image.open(path) as opened:
             picture = ImageOps.exif_transpose(opened)
@@ -196,11 +227,29 @@ def _read_painting(path):
                 picture = Image.fromarray((np.asarray(picture).clip(0, 65535) / 257).round().astype(np.uint8))
             if picture.mode == "F":
                 raise ValueError("it holds decimal numbers instead of colours")
-            picture = picture.convert("RGBA" if picture.has_transparency_data else "RGB")
+            kind, profile = "RGBA" if picture.has_transparency_data else "RGB", managed and picture.info.get("icc_profile")
+            return _to_srgb(picture, profile, kind) if profile else picture.convert(kind)
     except Image.DecompressionBombError:
-        raise Stop("picture.too-large", "the painted picture is too large", "make it smaller; the size of the layout is enough") from None
+        raise Stop("picture.too-large", f"the {name} is too large", "make it smaller; 4096 pixels on a side are enough") from None
     except (OSError, SyntaxError, ValueError) as exc:
-        raise Stop("picture.unreadable", f"the painted picture could not be read: {exc}", "save it as PNG or JPEG") from None
+        raise Stop("picture.unreadable", f"the {name} could not be read: {exc}", "save it as PNG or JPEG") from None
+
+
+def _to_srgb(picture, profile, kind):
+    """The colours as the program that made the picture showed them. Phones and print programs often use more colours than the web."""
+    plain = "CMYK" if picture.mode == "CMYK" else "L" if picture.mode in ("1", "L", "LA") else "RGB"
+    try:
+        profile = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        drawn = ImageCms.profileToProfile(picture.convert(plain), profile, ImageCms.createProfile("sRGB"), outputMode="RGB")
+    except (ImageCms.PyCMSError, OSError):      # a damaged profile, or one of another kind, is no reason to refuse the design
+        return picture.convert(kind)
+    if kind == "RGBA":
+        drawn.putalpha(picture.convert("RGBA").getchannel("A"))
+    return drawn
+
+
+def _read_painting(path):
+    picture = _read_picture(path, "painted picture")
     if picture.width != picture.height:
         raise Stop("picture.not-square", f"the painted picture is {picture.width} by {picture.height}, but the layout is square",
                    "paint on the picture that this utility makes and keep its shape")
@@ -607,7 +656,7 @@ def _visible(scene, ground, work):
 
 
 HANDLERS = {"3d.mesh.remesh": remesh_model, "3d.render.frames": render_frames, "3d.render.still": render_still,
-            "3d.uv.unwrap": unwrap_model}
+            "3d.uv.unwrap": unwrap_model, "design.compose.mockup": make_mockup}
 
 
 def invoke(params):
@@ -616,7 +665,7 @@ def invoke(params):
         raise Stop("provider.unsupported", f"Blender does not implement {capability}", "check machine.yaml bindings")
     inputs = params["inputs"]
     more = {"painting": inputs["painting"]["path"]} if inputs.get("painting") else {}
-    return {"outputs": HANDLERS[capability](inputs["mesh"]["path"], params["settings"], params["output_dir"], **more)}
+    return {"outputs": HANDLERS[capability]((inputs.get("mesh") or inputs["image"])["path"], params["settings"], params["output_dir"], **more)}
 
 
 def describe(_params):

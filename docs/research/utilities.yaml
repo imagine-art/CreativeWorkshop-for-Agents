@@ -892,10 +892,10 @@ utilities:
   input: Image
   output: Image
   priority: P2
-  implementation: null
+  implementation: github.com/blender/blender
   composed_of: null
-  how: ''
-  confidence: low
+  how: 'bpy: build the product in its real size with bmesh, lay the design on it, export GLB and render it with Cycles'
+  confidence: high
 - id: design.layout.render-html
   summary: Render an HTML/CSS layout to PNG, JPEG or PDF at an exact size.
   input: Text

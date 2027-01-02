@@ -3,6 +3,8 @@
 Take a photo of an empty product, such as a box, a poster frame, a phone or a
 mug, and mark where the design goes.
 
+You have no photo? `design.compose.mockup` [shows your design on a 3D product](3d-product-mockup.md).
+
 ```sh
 bin/cw run image.composite.mockup box.jpg --artwork label.png --corners "412,300 910,338 896,820 420,760" -o mockup.png
 ```

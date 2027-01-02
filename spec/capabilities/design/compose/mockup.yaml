@@ -1,0 +1,19 @@
+capability: design.compose.mockup
+version: 1.0.0
+summary: "Put a design, logo or screenshot on a product mockup: a realistic 3D mug, paper cup, can, bottle, packaging box, shopping bag, book, business card, phone, laptop or framed poster."
+inputs:
+  image: { type: Image, primary: true, description: "the design; a logo with a see-through background shows the product around it" }
+outputs:
+  image: { type: Image, primary: true, description: "the finished product picture" }
+  model: { type: Mesh, description: "the same product as a 3D model in its real size, for websites, videos and more pictures" }
+settings:
+  product:    { type: string, enum: [mug, cup, can, bottle, box, bag, book, card, phone, laptop, poster], default: mug, description: "what carries the design; a cup is a paper cup with a lid, and boxes, bags, books, cards and posters take the shape of the design" }
+  color:      { type: string, default: auto, description: "colour of the product, or of the screen or paper behind the design, as hex; auto continues the edge of the design, or picks white or dark so that a logo stands out" }
+  fit:        { type: string, enum: [auto, whole, fill, around], default: auto, description: "whole shows all of the design, fill covers the area and cuts what is too much, around goes all the way round a mug, cup, can or bottle; auto shows all of it and takes wide designs around" }
+  size:       { type: number, minimum: 0, maximum: 1, default: 0, description: "share of the area that the design takes, such as 0.5; 0 chooses 0.7 for a logo and 1 for a full design; not used with fill and around" }
+  view:       { type: string, enum: [best, front, left, right, above], default: best, description: "where the camera stands; best is the side that suits the product" }
+  background: { type: string, default: auto, description: "hex colour or transparent; auto takes a pale tint of the design" }
+  shadow:     { type: boolean, default: true, description: "a soft shadow on the ground" }
+  width:      { type: integer, minimum: 16, maximum: 4096, default: 1024, description: "width of the picture in pixels" }
+  height:     { type: integer, minimum: 16, maximum: 4096, default: 1024, description: "height of the picture in pixels" }
+deterministic: true

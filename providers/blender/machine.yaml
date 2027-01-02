@@ -24,8 +24,9 @@ bindings:
   - 3d.render.frames@1
   - 3d.render.still@1
   - 3d.uv.unwrap@1
+  - design.compose.mockup@1
 
-version: 0.2.0
+version: 0.3.0
 status: experimental
 license: Apache-2.0
 maintainers: []
