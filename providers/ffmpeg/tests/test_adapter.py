@@ -442,7 +442,19 @@ class FFmpegAdapterTests(unittest.TestCase):
             "output_dir": out_dir,
         }})[0]
 
-    def test_split_pauses_refuses_silence(self):
+    def test_split_pauses_keeps_the_title_and_artist(self):
+        source = os.path.join(self.tmp, "tagged.flac")
+        adapter._run(["-f", "lavfi", "-i", "sine=d=1", "-metadata", "title=Talk", "-metadata", "artist=Sara", source])
+        result = self.invoke("audio.edit.split-pauses@1", "audio", source)
+        folder = os.path.join(self.tmp, "takes")
+        with zipfile.ZipFile(result["result"]["outputs"]["archive"]["path"]) as package:
+            take = package.extract("take-0001.wav", folder)
+        with open(take, "rb") as f:
+            data = f.read()
+        self.assertIn(b"Talk", data)
+        self.assertIn(b"Sara", data)
+
+
         source = os.path.join(self.tmp, "quiet.wav")
         with wave.open(source, "wb") as f:
             f.setparams((1, 2, 8000, 0, "NONE", ""))
@@ -508,7 +520,8 @@ class FFmpegAdapterTests(unittest.TestCase):
             return {"silences": {"path": path}}
 
         with patch.object(adapter, "_run"), patch.object(adapter, "_probe", return_value={"wav_codec": "pcm_s24le"}), \
-                patch.object(adapter, "audio_analyze_silence", silences), patch.object(adapter, "open", pretend, create=True):
+                patch.object(adapter, "audio_analyze_silence", silences), patch.object(adapter, "open", pretend, create=True), \
+                patch.object(adapter, "_tag_takes"):
             try:
                 return folder, adapter.audio_edit_split_pauses("long.wav", {"padding": 0}, folder)["archive"]["path"]
             except Exception as exc:
