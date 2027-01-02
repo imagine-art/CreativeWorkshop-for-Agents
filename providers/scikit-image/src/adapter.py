@@ -19,6 +19,7 @@ import coloring_page  # noqa: E402
 import depth  # noqa: E402
 import connect_dots  # noqa: E402
 import low_light  # noqa: E402
+import pop_art  # noqa: E402
 import screen_print  # noqa: E402
 import string_art  # noqa: E402
 import surface_maker  # noqa: E402
@@ -662,6 +663,34 @@ def convert_coloring_page(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": props}}
 
 
+
+def _to_srgb(rgb, icc):
+    """Convert an RGB [0, 1] array with an embedded RGB ICC profile into sRGB."""
+    if not icc:
+        return rgb
+    try:
+        u8 = util.img_as_ubyte(np.clip(rgb, 0.0, 1.0))
+        im = ImageCms.profileToProfile(Image.fromarray(u8, "RGB"), memory.BytesIO(icc), ImageCms.createProfile("sRGB"))
+        return np.asarray(im, dtype=np.float64) / 255.0
+    except ImageCms.PyCMSError:
+        return rgb
+
+
+def convert_pop_art(inp, s, out_dir):
+    rgb, alpha = _load_rgb(inp)
+    icc_in = _profile(inp)
+    rgb = _to_srgb(rgb, icc_in)
+    canvas, out_alpha, details, notes = pop_art.render(rgb, alpha, s)
+    srgb_icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    dpi = _resolution(inp) or (300.0, 300.0)
+    res = _save_png(canvas, out_alpha, out_dir, name="pop-art", icc=srgb_icc, dpi=dpi)
+    res["image"]["props"].update(details)
+    res["image"]["props"]["dpi"] = [round(float(dpi[0]), 2), round(float(dpi[1]), 2)]
+    if notes:
+        res["image"]["props"]["warnings"] = notes
+    return res
+
+
 HANDLERS = {
     "image.composite.clean-plate": composite_clean_plate,
     "image.convert.connect-the-dots": connect_dots.make,
@@ -671,6 +700,7 @@ HANDLERS = {
     "image.composite.mockup": composite_mockup,
     "image.convert.coloring-page": convert_coloring_page,
     "image.convert.paint-by-numbers": convert_paint_by_numbers,
+    "image.convert.pop-art": convert_pop_art,
     "image.convert.screen-print": screen_print.separate,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
