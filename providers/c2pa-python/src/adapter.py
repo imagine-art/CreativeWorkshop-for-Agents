@@ -129,6 +129,15 @@ def _ephemeral_cert_and_key():
     return cert_chain, key_pem
 
 
+def _has_credentials(path, mime):
+    """Whether the file holds Content Credentials of its own, also when they no longer match it."""
+    try:
+        with open(path, "rb") as stream, c2pa.Reader(mime, stream, context=_offline()) as reader:
+            return bool(json.loads(reader.json()).get("active_manifest"))
+    except c2pa.C2paError:      # none, only at a web address, or not a format that can hold them
+        return False
+
+
 def _made_with(manifest):
     """Who made the claim. Version 2 of the C2PA claim keeps this in a list, version 1 in one text."""
     names = [str(entry["name"]) for entry in manifest.get("claim_generator_info") or [] if entry.get("name")]
@@ -234,10 +243,15 @@ def invoke(params):
             "action": "c2pa.created",
             "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCreation",
         }
-        if act == "c2pa.created":
+        # Signing replaces the credentials in a file. Take earlier ones along as its source, so that the history
+        # stays and a picture that someone else made is not declared newly created.
+        earlier = _has_credentials(src, mime)
+        from_source = earlier or act == "c2pa.opened"
+        opened_action = {"action": "c2pa.opened", "parameters": {"ingredientIds": ["source"]}}
+        if from_source:
+            actions = [opened_action] if act in ("c2pa.created", "c2pa.opened") else [opened_action, {"action": act}]
+        elif act == "c2pa.created":
             actions = [created_action]
-        elif act == "c2pa.opened":
-            actions = [{"action": "c2pa.opened", "parameters": {"ingredientIds": ["source"]}}]
         else:
             actions = [created_action, {"action": act}]
         manifest_def = {
@@ -260,7 +274,7 @@ def invoke(params):
         out = os.path.join(out_dir, f"signed.{ext}")
         with c2pa.Signer.from_info(signer_info) as signer:
             with c2pa.Builder(manifest_def, context=_offline()) as builder:
-                if act == "c2pa.opened":  # must point at the file that was opened
+                if from_source:  # must point at the file that was opened
                     ingredient = {"relationship": "parentOf", "label": "source", "title": os.path.basename(src)}
                     with open(src, "rb") as parent:
                         builder.add_ingredient(ingredient, mime, parent)
@@ -268,6 +282,7 @@ def invoke(params):
                     builder.sign(signer, mime, src_stream, dst_stream)
         props = _png_props(out) if ext == "png" else {"bytes": os.path.getsize(out)}
         props["ephemeral_cert"] = ephemeral
+        props["earlier_credentials_kept"] = earlier
         return {"outputs": {"file": {"path": out, "format": ext, "props": props}}}
 
     raise ValueError(f"unsupported capability: {cap}")

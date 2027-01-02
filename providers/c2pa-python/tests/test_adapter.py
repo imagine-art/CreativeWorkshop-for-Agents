@@ -113,6 +113,45 @@ class TestC2paAdapter(unittest.TestCase):
         parent = raw["manifests"][raw["active_manifest"]]["ingredients"][0]
         self.assertEqual((parent["relationship"], parent["title"]), ("parentOf", "art.png"))
 
+    def _sign(self, source, name, **settings):
+        out = os.path.join(self.tmp.name, name)
+        os.makedirs(out)
+        made = adapter.invoke({"capability": "media.provenance.sign@1", "inputs": {"file": {"path": source}},
+                               "settings": settings, "output_dir": out})["outputs"]["file"]
+        with adapter.c2pa.Reader(made["path"]) as reader:
+            return made, json.loads(reader.json())
+
+    def test_signing_again_keeps_the_earlier_credentials(self):
+        first, before = self._sign(self.png, "first", title="Original")
+        self.assertFalse(first["props"]["earlier_credentials_kept"])
+        for action, expected in (("c2pa.created", ["c2pa.opened"]), ("c2pa.opened", ["c2pa.opened"]),
+                                 ("c2pa.edited", ["c2pa.opened", "c2pa.edited"])):
+            with self.subTest(action=action):
+                made, raw = self._sign(first["path"], action, title="Second", action=action)
+                self.assertTrue(made["props"]["earlier_credentials_kept"])
+                self.assertEqual(raw["validation_state"], "Valid")
+                active = raw["manifests"][raw["active_manifest"]]
+                parent = active["ingredients"][0]
+                self.assertEqual((parent["relationship"], parent["active_manifest"]),
+                                 ("parentOf", before["active_manifest"]))
+                self.assertEqual(raw["manifests"][before["active_manifest"]]["title"], "Original")
+                told = next(a for a in active["assertions"] if a["label"].startswith("c2pa.actions"))
+                self.assertEqual([a["action"] for a in told["data"]["actions"]], expected)
+
+    def test_credentials_of_a_changed_file_stay_in_its_history(self):
+        first, before = self._sign(self.png, "first", title="Original")
+        with open(first["path"], "rb") as f:
+            data = f.read()
+        end = len(data) - 12
+        note = b"tEXt" + b"Comment\0changed"
+        chunk = struct.pack(">I", len(note) - 4) + note + struct.pack(">I", zlib.crc32(note))
+        changed = os.path.join(self.tmp.name, "changed.png")
+        with open(changed, "wb") as f:
+            f.write(data[:end] + chunk + data[end:])
+        made, raw = self._sign(changed, "second", action="c2pa.edited")
+        self.assertTrue(made["props"]["earlier_credentials_kept"])
+        self.assertIn(before["active_manifest"], raw["manifests"])
+
     def test_verify_unsigned_then_sign_and_verify(self):
         out_dir = os.path.join(self.tmp.name, "out")
         os.makedirs(out_dir)
