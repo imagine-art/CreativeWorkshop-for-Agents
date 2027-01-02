@@ -118,7 +118,9 @@ def encode(clip, target, settings, ink, color):
     start, end = settings["start"], settings["end"]
     src = clip.stream
     with av.open(str(target), "w") as output, closing(matting.people(clip)) as masks:
-        video = output.add_stream("libx264", rate=clip.rate, options={"crf": "17", "preset": "fast", "bf": "0"})
+        # With its macroblock tree on, x264 now and then stores the same pictures differently.
+        video = output.add_stream("libx264", rate=clip.rate, options={"crf": "17", "preset": "fast", "bf": "0",
+                                                                      "x264-params": "mbtree=0"})
         video.width, video.height = src.width, src.height
         video.pix_fmt = "yuv420p" if not (src.width % 2 or src.height % 2) else "yuv444p"
         video.time_base = video.codec_context.time_base = src.time_base

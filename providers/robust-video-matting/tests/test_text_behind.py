@@ -412,6 +412,7 @@ class TextBehind(unittest.TestCase):
                 self.assertEqual(clip.streams.video[0].frames, 6)
                 self.assertAlmostEqual(clip.duration / av.time_base, .4, places=2)
         self.assertEqual(*files)
+        self.assertIn(b"mbtree=0", files[0])        # x264 writes its settings into the video
 
     def ffmpeg(self, *args):
         subprocess.run([matting.ffmpeg(), "-y", "-v", "error", *map(str, args)], check=True)
