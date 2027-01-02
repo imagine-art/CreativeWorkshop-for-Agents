@@ -147,6 +147,66 @@ class TestC2paAdapter(unittest.TestCase):
         self.assertTrue(rep1["has_manifest"])
         self.assertEqual(rep1["title"], "Studio Render")
 
+    def _run(self, capability, path, **settings):
+        return adapter.invoke({"capability": capability, "inputs": {"file": {"path": path}},
+                               "settings": settings, "output_dir": self.tmp.name})["outputs"]
+
+    def _verify(self, path):
+        report = self._run("media.provenance.verify@1", path)["report"]
+        with open(report["path"], encoding="utf-8") as f:
+            return json.load(f), report["props"]
+
+    def _change_a_pixel(self, path):
+        """Edit the picture and keep the credentials. The PNG itself stays correct."""
+        with open(path, "rb") as f:
+            data = f.read()
+        start = data.index(b"IDAT")
+        size, = struct.unpack(">I", data[start - 4:start])
+        pixels = bytearray(zlib.decompress(data[start + 4:start + 4 + size]))
+        pixels[1] ^= 0xFF
+        body = b"IDAT" + zlib.compress(bytes(pixels))
+        changed = os.path.join(self.tmp.name, "changed.png")
+        with open(changed, "wb") as f:
+            f.write(data[:start - 4] + struct.pack(">I", len(body) - 4) + body + struct.pack(">I", zlib.crc32(body))
+                    + data[start + 8 + size:])
+        return changed
+
+    def test_a_file_changed_after_signing_is_invalid(self):
+        signed = self._run("media.provenance.sign@1", self.png)["file"]["path"]
+        intact, props = self._verify(signed)
+        self.assertEqual((intact["status"], intact["valid"], intact["problems"]), ("present", True, []))
+        self.assertEqual((props["valid"], props.get("warnings")), (True, None))
+
+        changed, props = self._verify(self._change_a_pixel(signed))
+        self.assertTrue(changed["has_manifest"])
+        self.assertEqual((changed["status"], changed["valid"]), ("invalid", False))
+        self.assertEqual(changed["problems"], ["the file was changed after it was signed"])
+        self.assertEqual((props["status"], props["valid"]), ("invalid", False))
+        self.assertIn("changed after it was signed", props["warnings"][0])
+
+    def test_a_valid_signature_does_not_make_the_signer_trusted(self):
+        signed = self._run("media.provenance.sign@1", self.png)["file"]["path"]
+        report, props = self._verify(signed)
+        self.assertEqual((report["valid"], report["trusted"], props["trusted"]), (True, False, False))
+        self.assertEqual((report["signer_name"], report["organization"]),
+                         ("CreativeWorkshop Local Signer", "CreativeWorkshop"))
+
+    def test_an_unsigned_file_is_not_valid(self):
+        report, props = self._verify(self.png)
+        self.assertEqual((report["status"], report["valid"], report["trusted"]), ("no_manifest", False, False))
+        self.assertNotIn("warnings", props)
+
+    def test_claim_by_is_recorded_and_reported(self):
+        for given, recorded in (("Studio North", "Studio North"), ("  ", "CreativeWorkshop"), (None, "CreativeWorkshop")):
+            with self.subTest(claim_by=given):
+                settings = {} if given is None else {"claim_by": given}
+                signed = self._run("media.provenance.sign@1", self.png, **settings)["file"]["path"]
+                self.assertEqual(self._verify(signed)[0]["claim_generator"], recorded)
+
+    def test_the_older_way_to_name_the_claim_generator_is_still_read(self):
+        self.assertEqual(adapter._made_with({"claim_generator": "Camera/1.0"}), "Camera/1.0")
+        self.assertIsNone(adapter._made_with({}))
+
     def test_sign_follows_the_content_not_the_extension(self):
         mislabeled = os.path.join(self.tmp.name, "photo.jpg")
         shutil.copyfile(self.png, mislabeled)
