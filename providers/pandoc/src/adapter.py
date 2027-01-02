@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+import xml.etree.ElementTree as ElementTree
 import zipfile
 from urllib.parse import quote
 
@@ -281,6 +282,18 @@ def _render(args, log):
     return {event["type"] for event in events}
 
 
+def _word_title(path):
+    """The title in a Word file's properties. Pandoc only reads one written in the Title style."""
+    if not path.lower().endswith(".docx"):
+        return ""
+    try:
+        with zipfile.ZipFile(path) as package:
+            found = ElementTree.fromstring(package.read("docProps/core.xml")).find("{http://purl.org/dc/elements/1.1/}title")
+    except (KeyError, OSError, zipfile.BadZipFile, ElementTree.ParseError):
+        return ""
+    return " ".join((found.text or "").split()) if found is not None else ""
+
+
 def convert_markup(inp, s, out_dir):
     fmt = s.get("format", "html")
     standalone = bool(s.get("standalone", True))
@@ -317,7 +330,7 @@ def convert_markup(inp, s, out_dir):
             args.append("--verbose")
         events = _render(args, log)
         if fmt == "html" and "NoTitleElement" in events:
-            _render([*args, "--metadata", "pagetitle=Document"], log)
+            _render([*args, "--metadata", f"pagetitle={_word_title(source) or 'Document'}"], log)
         if unpack:
             _embed_pictures(staged, tmp, fmt, media)
         if fmt == "docx" and source.lower().endswith(MARKDOWN):
