@@ -3,6 +3,7 @@
 Calls the bundled FFmpeg binary strictly as a separate subprocess (process boundary for LGPL/GPL).
 Knows only FFmpeg and the protocol; knows nothing about the rest of CreativeWorkshop.
 """
+import bisect
 import collections
 import functools
 import html
@@ -1398,6 +1399,39 @@ def video_color_adjust(inp, s, out_dir):
     out = os.path.join(out_dir, "video.mp4")
     _run(["-i", inp, "-vf", ",".join(vf)] + _video_encode_args() + _keep_tracks(inp) + [out])
     return {"video": _video_out(out, "mp4")}
+
+
+def _picture_times(inp):
+    """When each picture comes up, in seconds and in order. Packets are read but not decoded, so this is quick.
+    The sound is read along because FFmpeg counts from the first stream that is used."""
+    listed = subprocess.run([FFMPEG, "-hide_banner", "-v", "error", "-nostdin", "-i", inp, "-map", "0:V:0", "-map", "0:a:0?",
+                             "-c", "copy", "-copyinkf", "-f", "framecrc", "-"], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace").stdout
+    clock = re.search(r"^#tb 0: (\d+)/(\d+)", listed, re.MULTILINE)
+    if not clock or not int(clock[2]):
+        return []
+    tick = int(clock[1]) / int(clock[2])
+    return sorted(int(pts) * tick for pts in re.findall(r"^0,\s*-?\d+,\s*(-?\d+),", listed, re.MULTILINE))
+
+
+def _held_picture(times, at, rate):
+    """When the picture on screen at a time came up, if it stands still there, or None.
+
+    A screen recording holds no new pictures while nothing moves. Cutting inside such a pause leaves out the
+    picture on screen, so what follows starts too late, or comes before its sound.
+    """
+    after = bisect.bisect_right(times, at + 1e-6)
+    if not 0 < after < len(times) or times[after] - times[after - 1] <= max(0.1, 1.5 / rate) or at - times[after - 1] < 1e-3:
+        return None
+    return times[after - 1]
+
+
+def _hold_pictures(inp, info, cuts):
+    """A filter that repeats the picture on screen while it stands still, if one of the cuts needs it."""
+    times, rate = _picture_times(inp), _playback_rate(info)
+    if all(_held_picture(times, at, rate) is None for at in cuts):
+        return ""
+    return f"fps={rate:g}:start_time=0,"
 
 
 def _first_selected_pts_us(inp, start, end):
@@ -2841,9 +2875,11 @@ def video_timeline_replace_range(inp, s, out_dir, replacement):
             raise Stop("video.missing-picture", "Both files need moving picture streams",
                        "Use a video file for the original and the replacement")
     width, height = _even(_shown_width(source)), _even(source["height"])
-    base = _sdr(source) + f"scale={width}:{height},setsar=1,format=yuv420p"
+    # Keep the timing of the original, unless the whole interval lies inside one standing picture.
+    hold = "" if any(start <= at < end for at in _picture_times(inp)) else _hold_pictures(inp, source, (start, end))
+    base = hold + _sdr(source) + f"scale={width}:{height},setsar=1,format=yuv420p"
     patch = _repair_canvas(take, width, height, s.get("fit", "cover"))
-    anchor = _first_selected_pts_us(inp, start, end)
+    anchor = math.floor(start * 1_000_000) if hold else _first_selected_pts_us(inp, start, end)
     # Keep the original as the clock. The replacement can have a different
     # frame rate. A fine time base avoids rounding the cut to a replacement frame.
     # Extend only the secondary input. With shortest=1 the original picture
@@ -2874,17 +2910,18 @@ def video_timeline_cut_out(inp, s, out_dir):
     if info["duration"] and start >= info["duration"]:
         raise ValueError(f"start ({start}s) is past the end of the input ({info['duration']:.2f}s)")
     out = os.path.join(out_dir, "video.mp4")
+    hold = _hold_pictures(inp, info, (start, end))
     if info["has_audio"]:
-        fc = (f"[0:v]trim=0:{start},setpts=PTS-STARTPTS[v0];"
-              f"[0:v]trim={end},setpts=PTS-STARTPTS[v1];"
+        fc = (f"[0:v]{hold}trim=0:{start},setpts=PTS-STARTPTS[v0];"
+              f"[0:v]{hold}trim={end},setpts=PTS-STARTPTS[v1];"
               f"[0:a]{SOUND_FROM_START},asplit[s0][s1];"
               f"[s0]atrim=0:{start},asetpts=PTS-STARTPTS[a0];"
               f"[s1]atrim={end},asetpts=PTS-STARTPTS[a1];"
               f"[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]")
         _run(["-i", inp, "-filter_complex", fc, "-map", "[v]", "-map", "[a]"] + _video_encode_args() + [out])
     else:
-        fc = (f"[0:v]trim=0:{start},setpts=PTS-STARTPTS[v0];"
-              f"[0:v]trim={end},setpts=PTS-STARTPTS[v1];"
+        fc = (f"[0:v]{hold}trim=0:{start},setpts=PTS-STARTPTS[v0];"
+              f"[0:v]{hold}trim={end},setpts=PTS-STARTPTS[v1];"
               f"[v0][v1]concat=n=2:v=1:a=0[v]")
         _run(["-i", inp, "-filter_complex", fc, "-map", "[v]"] + _video_encode_args() + [out])
     return {"video": _video_out(out, "mp4")}
@@ -2951,36 +2988,54 @@ def video_timeline_freeze_frame(inp, s, out_dir):
 def video_timeline_trim(inp, s, out_dir):
     start, end = _trim_times(inp, s)
     out = os.path.join(out_dir, "video.mp4")
-    before, rest = _seek(_probe(inp), start)
+    info = _probe(inp)
+    before, rest = _seek(info, start)
     tracks = _tracks(inp)
+    times, rate = _picture_times(inp), _playback_rate(info)
+    shown = _held_picture(times, start, rate)
+    still = shown is not None or end > start and _held_picture(times, end, rate) is not None
+    if still and rest:
+        before, rest = [], start    # the place to read from can lie inside the pause too
     with tempfile.TemporaryDirectory(dir=out_dir) as stage:
         # Where the times have to be found while reading, FFmpeg cannot put captions in time with the picture.
         captions = [] if rest else _cut_subtitles(tracks["subtitles"], inp, start, end, stage)
         args = [*before, "-i", inp]
         for path, _ in captions:
             args += ["-i", path]
-        args += ["-map", tracks["picture"]]
+        look, picture = [], tracks["picture"]
+        if still:
+            hold = f"fps={rate:g}:start_time=0"
+            if rest:
+                look = [hold]
+            else:
+                # Read the picture a second time, from where the one on screen came up.
+                early = max(0.0, (start if shown is None else shown) - 0.001)
+                args += [*(["-ss", f"{early:.6f}"] if early else []), "-i", inp]
+                picture = f"{len(captions) + 1}:{picture.partition(':')[2]}"
+                look = [hold, f"trim=start={start - early:.6f}", "setpts=PTS-STARTPTS"]
+        args += ["-map", picture]
         for track in _sounds(tracks):
             args += ["-map", f"0:{track['index']}"]
         for n, (_, track) in enumerate(captions):
             args += ["-map", f"{n + 1}:0", f"-metadata:s:s:{n}", f"language={track['language'] or 'und'}"]
         if captions:
             args += ["-c:s", "mov_text"] + _flags("s", [track for _, track in captions])
-        args += _trim_limits(start, end, rest) + _video_encode_args() + [out]
+        args += _trim_limits(start, end, rest, look) + _video_encode_args() + [out]
         _run(args)
     return {"video": _video_out(out, "mp4")}
 
 
-def _trim_limits(start, end, rest):
-    args = []
+def _trim_limits(start, end, rest, look=()):
+    args, look = [], list(look)
     if rest:
         args += ["-ss", f"{rest:.6f}"]
         if end > start:     # -t here sometimes makes FFmpeg wait for itself forever, so let the filters stop
             stop = f"{rest + end - start:.6f}"
-            args += ["-vf", f"trim=end={stop}", "-af", f"atrim=end={stop}"]
+            look.append(f"trim=end={stop}")
+            args += ["-af", f"atrim=end={stop}"]
     elif end > start:
         args += ["-t", f"{end - start:.4f}"]
-    return args
+    return args + (["-vf", ",".join(look)] if look else [])
 
 
 def video_transform_crop(inp, s, out_dir):
@@ -5535,11 +5590,12 @@ def video_timeline_auto_clip(inp, s, out_dir):
                 raise Stop("video.clip-silent", "removing pauses would leave nothing, because this window is silent",
                            "choose a window where someone is speaking")
     width, height = _shown_width(info), info["height"]
+    hold = _hold_pictures(inp, info, [start + edge for segment in segments for edge in segment])
     filters = []
     for index, (seg_start, seg_end) in enumerate(segments):
         a, b = start + seg_start, start + seg_end
         zoom = clipping.PUNCH_ZOOM if punch_in and index % 2 == 1 else 1.0
-        picture = f"[0:v]trim=start={a:.4f}:end={b:.4f},{_square(info)}setpts=PTS-STARTPTS"
+        picture = f"[0:v]{hold}trim=start={a:.4f}:end={b:.4f},{_square(info)}setpts=PTS-STARTPTS"
         if zoom > 1.0:
             picture += (f",scale=trunc(iw*{zoom}/2)*2:trunc(ih*{zoom}/2)*2:flags=lanczos,"
                         f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
