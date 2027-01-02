@@ -1,0 +1,17 @@
+capability: image.convert.pop-art
+version: 1.0.0
+title: Turn a photo into Warhol-style pop art
+summary: "Turn a photo into Warhol-style pop art: repeat the subject in a 1x1, 2x2 or 3x3 grid where every panel gets its own bold flat colour scheme with separate subject and background colours, optional thick ink outlines, and print-ready output."
+inputs:
+  image: { type: Image, primary: true, description: "a single-frame photo or portrait; transparent areas become each panel's background colour, and translucent artwork keeps its opacity" }
+outputs:
+  image: { type: Image, primary: true, description: "a print-ready PNG with an embedded sRGB colour profile and print resolution; props report grid dimensions, panel size, gap, outline width, subject coverage, colour space, dpi and any warnings" }
+settings:
+  grid:      { type: string, enum: ["1x1", "2x2", "3x3"], default: "2x2", description: "panel layout: 1x1 for a single pop-art poster, 2x2 for the classic four-panel Warhol quad, or 3x3 for a nine-panel grid" }
+  palette:   { type: string, enum: [warhol, neon, pastel, monochrome, retro], default: warhol, description: "colour scheme family for the panels: warhol (classic bold silkscreen pops), neon (electric cyan, magenta and lime), pastel (soft pop mint, coral and lavender), retro (mid-century mustard, teal and burnt orange), or monochrome (high-contrast single-hue ink variations)" }
+  outlines:  { type: string, enum: [none, thin, medium, bold], default: medium, description: "thick dark ink outlines around the subject and major interior contours; none omits outlines, while thin, medium and bold stay distinct at every image size" }
+  tones:     { type: integer, minimum: 2, maximum: 5, default: 4, description: "number of flat ink tone levels inside the subject from deep shadow ink to highlight; 2 gives stark graphic silhouettes, 4 gives classic four-tone silkscreen pop art" }
+  gap:       { type: integer, minimum: 0, maximum: 100, default: 12, description: "gutter and outer border width in pixels between panels; 0 joins panels seamlessly edge to edge" }
+  gap_color: { type: string, enum: [white, black, auto], default: white, description: "colour of the gutter and outer frame: white for gallery print borders, black for bold comic framing, or auto for palette-matched contrast" }
+  vibrance:  { type: number, minimum: 0, maximum: 1, default: 1.0, description: "colour intensity from 0 (neutral luma-based greyscale across every palette) to 1 (full bold pop-art colour)" }
+deterministic: true
