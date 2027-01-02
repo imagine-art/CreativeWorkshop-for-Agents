@@ -1,4 +1,4 @@
-"""pdfplumber provider: speaks provider-protocol@1 for PDF table extraction to JSON or CSV."""
+"""pdfplumber provider: read PDF tables and named page regions."""
 import csv
 import importlib.metadata
 import json
@@ -18,6 +18,7 @@ from pdfplumber.table import Table
 from pdfplumber.utils import extract_text
 
 PROVIDER = "pdfplumber"
+DEFAULT_REGIONS = "header=0,0,100,20 | footer=0,80,100,100"
 
 
 def _parse_pages(spec, total):
@@ -446,12 +447,81 @@ def extract_tables(inp, s, out_dir):
                                  "bytes": os.path.getsize(out)}}}
 
 
+def _parse_regions(spec):
+    """Keep field names in the order supplied and reject ambiguous layouts."""
+    if not isinstance(spec, str) or not spec.strip():
+        raise ValueError("give at least one region, for example number=60,0,100,20")
+    regions = {}
+    for part in spec.split("|"):
+        name, _, coords = part.partition("=")
+        name = name.strip()
+        if not name or name in regions:
+            raise ValueError("give each region a distinct, non-empty name")
+        try:
+            left, top, right, bottom = map(float, coords.split(","))
+        except ValueError as exc:
+            raise ValueError(f"write {name}=left,top,right,bottom using four percentages") from exc
+        if not (0 <= left < right <= 100 and 0 <= top < bottom <= 100):
+            raise ValueError(f"region {name!r} must have positive width and height inside 0 to 100 percent")
+        regions[name] = (left, top, right, bottom)
+    return regions
+
+
+def _visible_box(page):
+    """Rotate the crop insets into the same top-left coordinate system as the letters."""
+    x0, y0, x1, y1 = page.page_obj.mediabox
+    a, b, c, d = page.page_obj.cropbox
+    insets = [max(0, min(a, c) - x0), max(0, y1 - max(b, d)),
+              max(0, x1 - max(a, c)), max(0, min(b, d) - y0)]
+    if page.rotation % 90:
+        raise ValueError(f"page {page.page_number} has an invalid rotation")
+    turns = page.rotation // 90
+    left, top, right, bottom = insets[-turns:] + insets[:-turns]
+    x0, top0, x1, bottom0 = page.mediabox
+    box = (x0 + left, top0 + top, x1 - right, bottom0 - bottom)
+    if box[0] >= box[2] or box[1] >= box[3]:
+        raise ValueError(f"page {page.page_number} has no visible area inside its crop")
+    return box
+
+
+def extract_regions(inp, s, out_dir):
+    regions = _parse_regions(s.get("regions", DEFAULT_REGIONS))
+    records, without_text = [], []
+    with _open(inp) as pdf:
+        pages = _parse_pages(s.get("pages", ""), len(pdf.pages))
+        for number in dict.fromkeys(pages):
+            page = pdf.pages[number - 1]
+            visible = _visible_box(page)
+            x0, y0, x1, y1 = visible
+            dx, dy = (x1 - x0) / 100, (y1 - y0) / 100
+            chars = [c for c in _single_letters(page).chars if _inside(c, visible)]
+            if not any(c["text"].strip() for c in chars):
+                without_text.append(number)
+            fields = {}
+            for name, (left, top, right, bottom) in regions.items():
+                box = (x0 + left * dx, y0 + top * dy, x0 + right * dx, y0 + bottom * dy)
+                letters = [c for c in chars if _inside(c, box)]
+                fields[name] = _cell_text(letters, _right_to_left(letters)).strip()
+            records.append({"page": number, "fields": fields})
+            page.close()
+
+    out = os.path.join(out_dir, "regions.json")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"regions_percent": regions, "pages_without_text": without_text, "pages": records},
+                  f, indent=2, ensure_ascii=False)
+    return {"report": {"path": out, "format": "json",
+                       "props": {"pages": len(records), "regions": len(regions), "bytes": os.path.getsize(out)}}}
+
+
+HANDLERS = {"document.extract.tables": extract_tables, "document.extract.regions": extract_regions}
+
+
 def invoke(params):
     cap = params["capability"].split("@")[0]
-    if cap != "document.extract.tables":
+    if cap not in HANDLERS:
         raise LookupError(cap)
-    return {"outputs": extract_tables(params["inputs"]["document"]["path"],
-                                      params.get("settings") or {}, params["output_dir"])}
+    return {"outputs": HANDLERS[cap](params["inputs"]["document"]["path"],
+                                    params.get("settings") or {}, params["output_dir"])}
 
 
 def describe(_params):
@@ -460,7 +530,7 @@ def describe(_params):
     except Exception:
         ver = "0.11.11"
     return {"provider": PROVIDER, "upstream_version": ver,
-            "bindings": ["document.extract.tables@1"]}
+            "bindings": [f"{cap}@1" for cap in HANDLERS]}
 
 
 METHODS = {"describe": describe, "invoke": invoke}

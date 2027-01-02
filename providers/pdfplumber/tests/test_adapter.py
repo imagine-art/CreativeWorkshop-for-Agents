@@ -79,6 +79,81 @@ class PdfplumberTests(unittest.TestCase):
         with open(out["path"], encoding="utf-8") as f:
             return [table["rows"] for table in json.load(f)["tables"]]
 
+    def regions(self, path, **settings):
+        reply = self.call({"method": "invoke", "params": {
+            "capability": "document.extract.regions@1", "settings": settings,
+            "inputs": {"document": {"path": path}}, "output_dir": self.tmp,
+        }})[0]
+        if "error" in reply:
+            raise ValueError(reply["error"]["message"])
+        output = reply["result"]["outputs"]["report"]
+        with open(output["path"], "rb") as f:
+            raw = f.read()
+        data = json.loads(raw)
+        self.assertEqual(output["props"]["pages"], len(data["pages"]))
+        return data, raw
+
+    def test_regions_read_borderless_fields_without_unrelated_text(self):
+        path = self.write_pdf(b"BT /F1 10 Tf 310 350 Td (INV-001) Tj ET "
+                              b"BT /F1 10 Tf 310.2 350 Td (INV-001) Tj ET "
+                              b"BT /F1 10 Tf 30 330 Td (Avery) Tj 0 -14 Td (Park Road) Tj ET "
+                              b"BT /F1 10 Tf 40 200 Td (Private note) Tj ET")
+        layout = "Invoice ID=65,0,100,25 | Ship to=0,0,50,25 | Total=50,80,100,100"
+        with open(path, "rb") as f:
+            original = f.read()
+        data, raw = self.regions(path, regions=layout)
+        self.assertEqual(data["pages"], [{"page": 1, "fields": {
+            "Invoice ID": "INV-001", "Ship to": "Avery\nPark Road", "Total": ""}}])
+        self.assertEqual(data["pages_without_text"], [])
+        self.assertNotIn(b"Private note", raw)
+        self.assertEqual(self.regions(path, regions=layout)[1], raw)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), original)
+
+    def test_regions_measure_from_the_visible_crop_after_rotation(self):
+        # The letter lies near the top left of an asymmetric crop, away from the sheet edges.
+        content = b"BT /F1 9 Tf 105 289 Td (A) Tj ET BT /F1 9 Tf 40 360 Td (Outside) Tj ET"
+        layout = "TL=0,0,10,10 | TR=90,0,100,10 | BR=90,90,100,100 | BL=0,90,10,100 | all=0,0,100,100"
+        for angle, corner in [(0, "TL"), (90, "TR"), (180, "BR"), (270, "BL")]:
+            with self.subTest(rotation=angle):
+                path = self.write_pdf(content, page=b"/CropBox[100 50 300 300]/Rotate %d" % angle)
+                data, _ = self.regions(path, regions=layout)
+                fields = data["pages"][0]["fields"]
+                self.assertEqual({k: v for k, v in fields.items() if v}, {corner: "A", "all": "A"})
+
+    def test_regions_keep_page_numbers_and_first_selection_order(self):
+        path = os.path.join(os.path.dirname(TABLE_PDF), "sample.pdf")
+        data, _ = self.regions(path, pages="l,1-2,odd")
+        self.assertEqual([p["page"] for p in data["pages"]], [2, 1])
+        first, second = [p["fields"] for p in data["pages"]]
+        self.assertIn("Second page sample text.", first["header"])
+        self.assertIn("Page one sample text.", second["header"])
+        self.assertEqual(first["footer"], "")
+
+    def test_regions_distinguish_empty_fields_from_an_image_only_page(self):
+        scan = os.path.join(os.path.dirname(TABLE_PDF), "scan.pdf")
+        for path, missing in [(scan, [1]), (TABLE_PDF, [])]:
+            data, _ = self.regions(path, regions="signature=0,95,100,100")
+            self.assertEqual(data["pages_without_text"], missing)
+            self.assertEqual(data["pages"][0]["fields"], {"signature": ""})
+
+    def test_regions_assign_adjacent_fields_by_character_centre(self):
+        path = self.write_pdf(b"BT /F1 10 Tf 196 200 Td (AB) Tj ET")
+        data, _ = self.regions(path, regions="left=0,0,50,100 | right=50,0,100,100")
+        self.assertEqual(data["pages"][0]["fields"], {"left": "A", "right": "B"})
+
+    def test_regions_reject_bad_layouts_before_creating_a_report(self):
+        for spec in ("", "=0,0,100,50", "x=0,0,10", "x=0,0,10,5| x=10,0,20,5",
+                     "x=-1,0,100,100", "x=0,0,50,101", "x=0,20,50,20", "x=80,0,60,100",
+                     "x=nan,0,100,100", "x=0,0,inf,100"):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                adapter.extract_regions(TABLE_PDF, {"regions": spec}, self.tmp)
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            self.regions(TABLE_PDF, pages="3")
+        with self.assertRaisesRegex(ValueError, "decrypt"):
+            self.regions(self.write_pdf(b"", trailer=LOCK))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "regions.json")))
+
     def test_bold_text_drawn_twice_is_read_once(self):
         grid = b"".join(b"%d 100 m %d 160 l S " % (x, x) for x in (50, 150, 250))
         grid += b"".join(b"50 %d m 250 %d l S " % (y, y) for y in (100, 130, 160))
@@ -180,8 +255,8 @@ class PdfplumberTests(unittest.TestCase):
             for page in pdf.pages:
                 self.assertEqual([adapter._table_rows(t) for t in page.find_tables()], page.extract_tables())
 
-    def seen(self, *rows, from_the_right=True):
-        """The rows read from a table whose cells show this text, given from left to right."""
+    def multilingual_pdf(self, *rows, from_the_right=True):
+        """Build a PDF whose cells show this text, given from left to right."""
         codes = {}
         draw = []
         for r, row in enumerate(rows):
@@ -200,7 +275,24 @@ class PdfplumberTests(unittest.TestCase):
         names = "\n".join(f"<{code:02x}> <{letter.encode('utf-16-be').hex()}>" for letter, code in codes.items())
         letters = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n1 begincodespacerange <00> <ff> endcodespacerange\n"
                    f"{len(codes)} beginbfchar\n{names}\nendbfchar\nendcmap end end")
-        return self.rows(self.write_pdf("\n".join(draw).encode(), letters=letters.encode()))[0]
+        return self.write_pdf("\n".join(draw).encode(), letters=letters.encode())
+
+    def seen(self, *rows, from_the_right=True):
+        return self.rows(self.multilingual_pdf(*rows, from_the_right=from_the_right))[0]
+
+    def test_regions_keep_urdu_names_and_numbers_in_reading_order(self):
+        path = self.multilingual_pdf(["یلع دمحم", "2024 روہال"], ["1250", "x"])
+        data, _ = self.regions(path, regions="نام=0,10,50,25 | City=50,10,100,25")
+        self.assertEqual(data["pages"][0]["fields"], {"نام": "محمد علی", "City": "لاہور 2024"})
+
+    def test_regions_ignore_text_outside_crop_and_reject_disjoint_crop(self):
+        content = b"BT /F1 10 Tf 15 375 Td (Outside) Tj ET"
+        path = self.write_pdf(content, page=b"/CropBox[50 50 350 350]")
+        data, _ = self.regions(path)
+        self.assertEqual(data["pages_without_text"], [1])
+        self.assertEqual(data["pages"][0]["fields"], {"header": "", "footer": ""})
+        with self.assertRaisesRegex(ValueError, "page 1.*visible area"):
+            self.regions(self.write_pdf(content, page=b"/CropBox[500 500 600 600]"))
 
     def test_reads_arabic_urdu_and_hebrew_from_the_right(self):
         for typed, shown in (
