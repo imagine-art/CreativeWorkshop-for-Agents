@@ -555,6 +555,8 @@ def convert_pdf(inp, s, out_dir):
     if root is None:
         raise ValueError("could not parse SVG file")
     _require_supported(root)
+    named = root.find("{http://www.w3.org/2000/svg}title")
+    title = " ".join("".join(named.itertext()).split()) if named is not None else ""
     if root.get("viewBox"):
         # svglib has nothing to take a percentage of, so "100%" becomes 100px; let the viewBox set the size
         for name in ("width", "height"):
@@ -569,7 +571,16 @@ def convert_pdf(inp, s, out_dir):
     with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
         staged = os.path.join(tmp, "document.pdf")
         # invariant: the same date and ID every time, not the current time and a random ID
-        renderPDF.drawToFile(drawing, staged, canvasMaker=_checked_canvas(missing), invariant=1)
+        canvas = _checked_canvas(missing)
+
+        def titled(*args, **options):
+            made = canvas(*args, **options)
+            if title:       # reportlab's drawToFile names every page after its own, empty, message
+                name = made.setTitle
+                made.setTitle = lambda _message: name(title)
+            return made
+
+        renderPDF.drawToFile(drawing, staged, canvasMaker=titled, invariant=1)
         _require_drawn(missing)
         os.replace(staged, out)
     return {"document": {"path": out, "format": "pdf",
