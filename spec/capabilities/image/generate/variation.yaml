@@ -1,0 +1,14 @@
+capability: image.generate.variation
+version: 1.0.0
+summary: "Make a similar picture, a new variation in the spirit of an existing one: another version with the same subject, kind of place, style and colors, seen in another way, for more pictures for a mood board or alternatives to a design."
+inputs:
+  image: { type: Image, primary: true, description: "the picture to take the subject and look from" }
+outputs:
+  image: { type: Image, primary: true, description: "the new picture, in the proportions of the given one, as a PNG that is marked as made by AI" }
+settings:
+  change:      { type: string, enum: [more, little], default: more, description: "more gives another viewpoint, framing and arrangement; little keeps the framing and changes the details" }
+  description: { type: string, default: "", maxLength: 4000, description: "what may be different, such as at sunset or in winter, if you want to say" }
+  longest:     { type: integer, minimum: 256, maximum: 1536, default: 1024, description: "the longer side of the new picture in pixels, also when the given one is smaller; the shorter side is at least 256, so a long narrow picture can come out longer, and it has at most about a million pixels" }
+  quality:     { type: string, enum: [quick, fine], default: quick, description: "fine takes about twice as long and gets more details right" }
+  seed:        { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: "another number gives another variation" }
+deterministic: true

@@ -63,10 +63,13 @@ image.enhance.low-light: Brighten a low-light photo
 image.filter.edge-detect: Detect image edges
 image.filter.vignette: Add a vignette
 image.format.convert: Convert image formats (PNG, JPEG, WebP, TIFF)
-image.generate.inpaint: Fill a masked area
+image.generate.edit: Edit an image with words
+image.generate.from-text: Generate an image from a description
+image.generate.inpaint: Remove or replace part of a photo
 image.generate.outpaint: Extend image borders
 image.generate.relight: Change image lighting
 image.generate.restyle: Restyle an image
+image.generate.variation: Make variations of a picture
 image.geometry.auto-orient: Correct image orientation
 image.geometry.perspective: Correct perspective
 image.organize.deduplicate: Remove duplicate photos from a ZIP

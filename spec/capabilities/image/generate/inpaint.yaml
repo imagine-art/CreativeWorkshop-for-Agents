@@ -1,0 +1,14 @@
+capability: image.generate.inpaint
+version: 1.0.0
+summary: "Remove an object from a photo or replace part of a picture with something else: the area marked white in a mask is filled with new content, described in words or matching the scene around it, as if erased. The rest of the picture stays as it is."
+inputs:
+  image: { type: Image, primary: true, description: "the picture to change" }
+  mask:  { type: Image, description: "a black and white picture with the same proportions, best of the same size: white where the new content goes, black where the picture stays" }
+outputs:
+  image: { type: Image, primary: true, description: "the changed picture at its own size, as a PNG that is marked as edited by AI" }
+settings:
+  description: { type: string, default: "", maxLength: 4000, description: "what the white area should show, such as a fried egg; by default what was there is removed and the scene goes on" }
+  margin:      { type: integer, minimum: 0, maximum: 200, default: 8, description: "how many pixels around the white area may change too, fading into the picture, so that no edge shows" }
+  quality:     { type: string, enum: [quick, fine], default: quick, description: "fine takes about twice as long and gets more details right" }
+  seed:        { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: "another number gives another version of the new content" }
+deterministic: true
