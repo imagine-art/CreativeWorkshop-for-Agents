@@ -1,7 +1,7 @@
 machine: transformers
 kind: provider
 implements: provider-protocol@1
-summary: Image understanding and relative depth estimation using pinned Transformers models.
+summary: Image understanding, relative depth estimation and photo relighting using pinned Transformers models.
 
 upstream:
   repo: https://github.com/huggingface/transformers
@@ -31,6 +31,7 @@ fusable: false
 
 bindings:
   - image.analyze.depth@1
+  - image.effects.relight@1
 
 version: 0.1.1
 status: experimental

@@ -1,0 +1,18 @@
+capability: image.effects.relight
+version: 1.0.0
+summary: Move the light in a finished photo by placing virtual lamps that follow the shape of faces and objects, with soft shadows.
+inputs:
+  image: { type: Image, primary: true, description: "a photo with visible shape, such as a face, a product or a room; a flat scan is refused" }
+outputs:
+  image: { type: Image, primary: true, description: "the same picture with the new light, keeping size and transparency" }
+  preview: { type: Image, description: "where the new light falls, brighter where a lamp hits the surface" }
+settings:
+  lights:
+    type: string
+    default: "0.22,0.18,0.85,#FFF1D6,1,0.4"
+    description: "lamps separated by spaces. Each is x,y or x,y,distance or x,y,distance,#RRGGBB,strength,softness. x and y are shares of the picture from the top left, distance is how far the lamp sits toward the camera from 0.05 to 4, strength is 0 to 2, softness is 0 to 1. Up to 8 lamps. Leave empty for ambient light only"
+  ambient: { type: number, minimum: 0, maximum: 1, default: 0.42, description: "fill light that reaches every side, from 0 (only the lamps) to 1 (the original brightness everywhere)" }
+  shadow: { type: number, minimum: 0, maximum: 1, default: 0.55, description: "how dark the soft shadows are, 0 for none" }
+  keep_colors: { type: boolean, default: true, description: "keep the original hues and change mostly brightness; turn off to let lamp colour tint the picture" }
+  subject_only: { type: boolean, default: false, description: "relight only the nearer subject and leave the far background as it was" }
+deterministic: true

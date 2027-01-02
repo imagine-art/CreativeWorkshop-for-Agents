@@ -11,6 +11,8 @@ from PIL import Image, ImageOps
 PROVIDER = "transformers"
 UPSTREAM_VERSION = "5.27.1"
 CAPABILITY = "image.analyze.depth@1"
+RELIGHT = "image.effects.relight@1"
+BINDINGS = [CAPABILITY, RELIGHT]
 MODEL_FILES = "depth-anything-v2-small"
 _PROCESSOR = None
 _MODEL = None
@@ -105,7 +107,7 @@ def _normalise_depth(prediction):
     return Image.fromarray(pixels)
 
 
-def _estimate(image):
+def _predict_depth(image):
     processor, model = _load_estimator()
     import torch
 
@@ -117,7 +119,16 @@ def _estimate(image):
     )
     if not processed or "predicted_depth" not in processed[0]:
         raise ValueError("depth model did not return predicted_depth")
-    return _normalise_depth(processed[0]["predicted_depth"])
+    values = np.asarray(processed[0]["predicted_depth"], dtype=np.float32)
+    while values.ndim > 2 and values.shape[0] == 1:
+        values = values[0]
+    if values.ndim != 2 or not values.size:
+        raise ValueError("depth model returned an invalid prediction shape")
+    return values
+
+
+def _estimate(image):
+    return _normalise_depth(_predict_depth(image))
 
 
 def _to_8bit(image):
@@ -141,12 +152,25 @@ def _to_8bit(image):
 
 def invoke(params):
     capability = params["capability"]
-    if capability != CAPABILITY:
+    if capability not in BINDINGS:
         raise LookupError(f"{PROVIDER} does not implement {capability}")
 
     source = params["inputs"]["image"]["path"]
     output_dir = params["output_dir"]
     os.makedirs(output_dir, exist_ok=True)
+
+    if capability == RELIGHT:
+        if os.path.dirname(__file__) not in sys.path:
+            sys.path.insert(0, os.path.dirname(__file__))
+        import relight
+        try:
+            return {"outputs": relight.apply(
+                source, params.get("settings") or {}, output_dir, _predict_depth
+            )}
+        except relight.Invalid as exc:
+            raise ValueError(str(exc)) from exc
+        except relight.Unsuitable:
+            raise
 
     with Image.open(source) as opened:
         image = _to_8bit(ImageOps.exif_transpose(opened)).convert("RGB")
@@ -178,7 +202,7 @@ def main():
             method = request.get("method")
             if method == "describe":
                 result = {"provider": PROVIDER, "upstream_version": UPSTREAM_VERSION,
-                          "bindings": [CAPABILITY]}
+                          "bindings": list(BINDINGS)}
             elif method == "invoke":
                 result = invoke(request.get("params") or {})
             elif method == "shutdown":
@@ -190,9 +214,18 @@ def main():
                 raise ValueError(f"unknown method: {method}")
             response = {"jsonrpc": "2.0", "id": request_id, "result": result}
         except Exception as exc:
+            code = "transformers.failed"
+            fix = "check the input image and provider installation"
+            name = type(exc).__name__
+            if name == "Unsuitable":
+                code = "input.unsuitable"
+                fix = "use a photo with visible shape, fewer than 9 lamps, or a smaller picture"
+            elif isinstance(exc, ValueError):
+                code = "input.invalid"
+                fix = "see the description of the setting"
             response = {"jsonrpc": "2.0", "id": request_id,
                         "error": {"code": -32000, "message": str(exc),
-                                  "data": {"code": "transformers.failed", "message": str(exc), "fix": "check the input image and provider installation"}}}
+                                  "data": {"code": code, "message": str(exc), "fix": fix}}}
         sys.stdout.write(json.dumps(response) + "\n")
         sys.stdout.flush()
 

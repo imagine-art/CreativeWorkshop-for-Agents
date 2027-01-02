@@ -11,7 +11,9 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
+sys.path.insert(0, HERE)
 import adapter  # noqa: E402
+from test_relight import Relight  # noqa: E402,F401
 
 
 class FakeTorch:
