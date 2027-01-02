@@ -210,7 +210,7 @@ def analyze(ffmpeg, path, info):
 
 
 def read_blueprint(path):
-    with open(path, encoding="utf-8") as stream:
+    with open(path, "rb") as stream:
         data = json.load(stream)
     if not isinstance(data, dict) or data.get("kind") != "sound-blueprint":
         raise ValueError("not a sound blueprint")

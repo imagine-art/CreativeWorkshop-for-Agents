@@ -29,7 +29,8 @@ def _unit(data, root):
     """Pixels of the page for one unit of the drawing. An icon of 100 units may be 50 mm wide, and everything the simplified
     drawing says is in pixels already."""
     try:
-        box = [float(n) for n in re.split(r"[\s,]+", ET.fromstring(data).get("viewBox", "").strip())]
+        drawing = icon_font.utf8(data).decode()          # as text, or the parser believes a first line that says UTF-16
+        box = [float(n) for n in re.split(r"[\s,]+", ET.fromstring(drawing).get("viewBox", "").strip())]
     except (ET.ParseError, ValueError):
         return 1.0
     if len(box) != 4 or min(box[2:]) <= 0:

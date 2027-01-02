@@ -3,6 +3,7 @@
 Calls the bundled FFmpeg binary strictly as a separate subprocess (process boundary for LGPL/GPL).
 Knows only FFmpeg and the protocol; knows nothing about the rest of CreativeWorkshop.
 """
+import collections
 import functools
 import html
 import json
@@ -222,6 +223,9 @@ def _probe(path, *, exclude_cover_art=False, select_audio=False):
     am = re.search(rf"Stream #{stream}[^:\n]*: Audio:.*?,\s*(\d+)\s*Hz", text)
     if am:
         info["has_audio"] = True
+        # Vorbis comments in Ogg belong to the selected stream, not the container.
+        if select_audio and re.search(r"^Input #0, ogg,", text, re.MULTILINE):
+            info["comment_stream"] = int(re.match(r"Stream #0:(\d+)", am[0])[1])
         info["sample_rate"] = int(am.group(1))
         line = text[am.start():].split("\n", 1)[0]
         info["audio_codec"] = re.search(r"Audio:\s*(\w+)", line).group(1)
@@ -293,6 +297,23 @@ def _atempo_chain(factor):
     return ",".join(parts)
 
 
+def _stretch(inp, info, factor, before="", same_length=False):
+    """Play `factor` times as fast at the same pitch, after other filters that each end in a comma.
+
+    atempo works in windows of about 50 ms. It starts with one that it leaves as it is, and is some windows short at the
+    end. That does not matter in a long recording. A shorter one gets silence at its end that is cut off again, and smaller
+    windows when it has only a few: atempo takes them from the sample rate, so it is told a lower one.
+    """
+    chain, samples = before + _atempo_chain(factor), _short_samples(inp, info, 10)
+    if not samples:
+        return chain
+    rate = info["sample_rate"]
+    window = 2 ** int(math.log2(max(16, samples / 8 / max(1, factor) ** 0.5)))
+    if window * 24 < rate:
+        chain = f"{before}asetrate={window * 24},{_atempo_chain(factor)},asetrate={rate}"
+    return f"apad=pad_len={rate},{chain},atrim=end_sample={max(1, samples if same_length else round(samples / factor))}"
+
+
 def _audio_out(path, fmt="wav"):
     info = _probe(path)
     return {"path": path, "format": fmt, "props": {"duration": round(info["duration"], 3),
@@ -322,8 +343,17 @@ def _video_out(path, fmt="mp4"):
 
 def _audio_filter(inp, af, out_dir, name="audio", *, codec=None):
     out = os.path.join(out_dir, f"{name}.wav")
-    _run(["-i", inp, "-vn", "-af", af, "-c:a", codec or _probe(inp)["wav_codec"], out])
+    _run(["-i", inp, "-vn", "-af", af, "-c:a", codec or _probe(inp, select_audio=True)["wav_codec"], out])
     return _audio_out(out, "wav")
+
+
+def _short_samples(inp, info, limit):
+    """How many samples a sound of less than `limit` seconds has, or 0 when it is longer."""
+    if info["duration"] > limit:
+        return 0
+    samples = len(subprocess.check_output([FFMPEG, "-v", "error", "-nostdin", "-i", inp, "-vn", "-t", str(limit + 0.01),
+                                           "-ac", "1", "-f", "u8", "-"], stderr=subprocess.PIPE))
+    return samples if samples < limit * info["sample_rate"] else 0
 
 
 # Opus knows only these layouts. The 5.1 that films use, with side speakers, becomes the 5.1 with back speakers.
@@ -481,10 +511,15 @@ def _measured(value):
     return number if math.isfinite(number) else None
 
 
-def audio_analyze_loudness(inp, s, out_dir):
-    stderr = _run(["-i", inp, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"])
+def _loudnorm(inp, before=""):
+    """What the loudness filter measures, after other filters that each end in a comma."""
+    stderr = _run(["-i", inp, "-vn", "-af", f"{before}loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"])
     match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr, re.DOTALL)
-    parsed = json.loads(match.group(0)) if match else {}
+    return json.loads(match.group(0)) if match else {}
+
+
+def audio_analyze_loudness(inp, s, out_dir):
+    parsed = _loudnorm(inp)
     data = {
         "integrated_lufs": _measured(parsed.get("input_i")),
         "true_peak_dbtp": _measured(parsed.get("input_tp")),
@@ -628,7 +663,7 @@ def audio_analyze_waveform(inp, s, out_dir):
 def _transcript_words(path, length):
     """The words of a transcript as (text, start, end). It must belong to this recording."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, "rb") as f:
             data = json.load(f)
         words = [(word["text"], word["start"], word["end"]) for part in data["segments"] for word in part["words"]]
         for text, start, end in words:
@@ -721,10 +756,11 @@ def audio_edit_fade(inp, s, out_dir):
 
 def audio_edit_pitch_shift(inp, s, out_dir):
     semi = float(s.get("semitones", 2))
-    sr = _probe(inp)["sample_rate"] or 44100
+    info = _probe(inp, select_audio=True)
+    sr = info["sample_rate"] or 44100
     ratio = 2.0 ** (semi / 12.0)
-    af = f"asetrate={sr * ratio:.2f},aresample={sr},{_atempo_chain(1.0 / ratio)}"
-    return {"audio": _audio_filter(inp, af, out_dir)}
+    af = _stretch(inp, info, 1.0 / ratio, f"asetrate={sr * ratio:.2f},aresample={sr},", same_length=True)
+    return {"audio": _audio_filter(inp, af, out_dir, codec=info["wav_codec"])}
 
 
 def audio_edit_remove_silence(inp, s, out_dir):
@@ -744,7 +780,9 @@ def audio_edit_remove_silence(inp, s, out_dir):
 
 
 def audio_edit_tempo(inp, s, out_dir):
-    return {"audio": _audio_filter(inp, _atempo_chain(float(s.get("factor", 1.25))), out_dir)}
+    factor = float(s.get("factor", 1.25))
+    info = _probe(inp, select_audio=True)
+    return {"audio": _audio_filter(inp, _stretch(inp, info, factor), out_dir, codec=info["wav_codec"])}
 
 
 def _trim_times(inp, s):
@@ -924,8 +962,18 @@ def audio_master_normalize(inp, s, out_dir):
     tp = float(s.get("true_peak_db", -1.5))
     lra = float(s.get("lra", 11.0))
     # loudnorm resamples to 192 kHz internally, so put the input rate back.
-    af = f"loudnorm=I={target}:TP={tp}:LRA={lra},aresample={_probe(inp)['sample_rate']}"
-    return {"audio": _audio_filter(inp, af, out_dir)}
+    info = _probe(inp, select_audio=True)
+    af = f"loudnorm=I={target}:TP={tp}:LRA={lra},aresample={info['sample_rate']}"
+    samples = _short_samples(inp, info, 0.4)
+    if samples:
+        # Loudness is measured over 0.4 seconds. Repeat a shorter sound for a second, only to measure it, and turn the
+        # sound itself up or down. Its highest peak is measured without repeats, which can add a jump where they meet.
+        level = _loudnorm(inp, f"aloop=loop=-1:size={samples},atrim=duration=1,")["input_i"]
+        peak = _loudnorm(inp, "apad=pad_dur=1,")["input_tp"]
+        # Below the loudness gate there is no measured level. Raising the noise floor to the peak limit is audible.
+        gain = min(target - float(level), tp - float(peak)) if math.isfinite(float(level)) else 0
+        af = f"volume={gain:.4f}dB:precision=double"
+    return {"audio": _audio_filter(inp, af, out_dir, codec=info["wav_codec"])}
 
 
 def _pan_surround(layout, pan):
@@ -979,7 +1027,7 @@ def audio_restore_denoise(inp, s, out_dir):
 
 
 def audio_synthesize_tone(spec_path, s, out_dir):
-    with open(spec_path, encoding="utf-8-sig") as f:
+    with open(spec_path, "rb") as f:
         overrides = json.load(f)
     if not isinstance(overrides, dict):
         raise ValueError("tone spec must be a JSON object")
@@ -1232,7 +1280,7 @@ def _edit_shot_filters(index, video_input, audio_input, info, trim, start, end, 
 
 def video_timeline_apply_edit_blueprint(inp, s, out_dir, blueprint):
     try:
-        with open(blueprint, encoding="utf-8") as stream:
+        with open(blueprint, "rb") as stream:
             data = json.load(stream)
     except (OSError, ValueError) as exc:
         raise Stop("video.invalid-blueprint", "The edit blueprint could not be read as JSON",
@@ -1686,7 +1734,7 @@ def _run_with_pictures(args, pictures, out_dir, coverage, offset, ticks):
 def _area_tracks(path):
     """Each row is time, x, y, width, height. Partially visible boxes may extend over an edge."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, "rb") as f:
             data = json.load(f)
         areas = data["faces"] + data.get("brief", []) if "faces" in data else data["areas"]
         tracks = []
@@ -2015,14 +2063,61 @@ def video_frames_thumbnail(inp, s, out_dir):
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
 
 
+COMB_WINDOW = 1.0        # seconds looked at together, so that one odd picture does not count
+COMB_FRAMES = 5          # fewest woven pictures that make a window woven
+COMB_PAD = 0.5           # seconds added around a stretch: the detector is a few pictures late
+
+
+def _frame_kinds(inp):
+    """Yield (seconds, kind) for each picture as the detector reads it, keeping only the last lines of its log."""
+    cmd = [FFMPEG, "-hide_banner", "-nostdin", "-nostats", "-i", inp, "-map", "0:V:0", "-vf",
+           "idet,metadata=mode=print:key=lavfi.idet.multiple.current_frame", "-f", "null", "-"]
+    last = collections.deque(maxlen=8)          # to say what went wrong
+    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                          errors="replace") as proc:
+        at = None
+        for line in proc.stderr:
+            last.append(line.rstrip())
+            time = re.search(r"pts_time:(\S+)", line)
+            kind = re.search(r"lavfi\.idet\.multiple\.current_frame=(\w+)", line)
+            if time:
+                at = float(time[1])
+            elif kind and at is not None:
+                yield at, kind[1]
+    if proc.returncode != 0:
+        tail = "\n".join(last)
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {tail}")
+
+
 def _comb_lines(inp):
-    """True when the pictures are woven from two moments, as television and tape recordings are."""
-    log = _run(["-i", inp, "-map", "0:V:0", "-vf", "idet", "-frames:v", "300", "-f", "null", "-"])
-    seen = re.findall(r"Multi frame detection:\s*TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)", log)
-    if not seen:
-        return False
-    top, bottom, whole = map(int, seen[-1])
-    return top + bottom > whole
+    """Where the pictures are woven from two moments, as television and tape recordings are.
+
+    None for nowhere, [] for the recording as a whole, else the stretches as (start, end) in seconds.
+    """
+    # Look at a full second every half second so a short stretch can cross a boundary.
+    step = COMB_WINDOW / 2
+    windows = {}
+    for at, kind in _frame_kinds(inp):
+        if kind in ("tff", "bff", "progressive"):
+            windows.setdefault(int(at // step), [0, 0])[kind == "progressive"] += 1
+    spans = []
+    starts = {n - n % 2 for n in windows}
+    starts.update(n for n in windows if n % 2 and n + 1 in windows)
+    for n in sorted(starts):
+        yes, no = windows.get(n, (0, 0))
+        more, clean = windows.get(n + 1, (0, 0))
+        yes, no = yes + more, no + clean
+        if yes < COMB_FRAMES or yes <= no:
+            continue
+        start, end = max(0.0, n * step - COMB_PAD), n * step + COMB_WINDOW + COMB_PAD
+        if spans and start <= spans[-1][1]:
+            start = spans.pop()[0]
+        spans.append((start, end))
+    if not spans:       # too short for a window to fill: judge the recording as a whole
+        woven, whole = (sum(count[side] for count in windows.values()) for side in (0, 1))
+        return [] if woven > whole else None
+    everywhere = len(spans) == 1 and spans[0][0] == 0 and spans[0][1] >= (max(windows) + 1) * step
+    return [] if everywhere else spans
 
 
 def video_restore_clean_up(inp, s, out_dir):
@@ -2030,10 +2125,14 @@ def video_restore_clean_up(inp, s, out_dir):
     if not info["has_video"]:
         raise Stop("video.no-picture", "this file has no picture to clean", "choose a video")
     noise, lines = float(s.get("noise", 0.4)), str(s.get("comb_lines", "auto"))
-    woven = lines == "remove" or lines == "auto" and _comb_lines(inp)
+    spans = [] if lines == "remove" else _comb_lines(inp) if lines == "auto" else None
+    woven, smooth = spans is not None, s.get("smooth_motion", False)
     steps = []
     if woven:           # first of all: every other step would smear the two moments together
-        steps.append(f"bwdif=mode={'send_field' if s.get('smooth_motion', False) else 'send_frame'}")
+        step = f"bwdif=mode={'send_field' if smooth else 'send_frame'}"
+        if spans and not smooth:    # twice as many pictures cannot be made for only a part of the video
+            step += ":enable='" + "+".join(f"gte(t,{start:g})*lt(t,{end:g})" for start, end in spans) + "'"
+        steps.append(step)
     if s.get("blocks", False):
         steps.append("deblock=filter=strong:block=8")
     if s.get("flicker", False):
@@ -2947,7 +3046,7 @@ def _first_picture(inp):
 def _follow(inp, faces, look, tw, th, out, out_dir):
     """Crop around the faces shot by shot; shots that cannot be framed show the whole picture over blur."""
     try:
-        with open(faces or "", encoding="utf-8") as f:
+        with open(faces or "", "rb") as f:
             seen = json.load(f)
         tracks = [face["boxes"] for face in seen["faces"]]
         duration = float(seen["duration"])
@@ -3170,30 +3269,46 @@ def audio_edit_split_pauses(inp, s, out_dir):
                         "props": {"format": "zip", "count": len(takes), "bytes": os.path.getsize(out)}}}
 
 
+def _cut_parts(inp, seconds, codec, quality, stage, fmt):
+    """Cut a recording into files of so many seconds. FFmpeg's own splitter cuts only between frames, and when it cuts
+    straight to MP3 or FLAC, parts can start with a gap or have no length. Decode once, then cut at the exact samples."""
+    whole = os.path.join(stage, "whole.wav")
+    info = _probe(inp, select_audio=True)
+    wav = info["wav_codec"]
+    tags = f":s:{info['comment_stream']}" if "comment_stream" in info else ""
+    if fmt == "wav":
+        codec = wav
+    _run(["-i", inp, "-vn", "-map_metadata", "-1", "-c:a", wav, "-rf64", "auto", whole])
+    with open(whole, "rb") as file:
+        sound = bleeps.Wav(file, None)
+    rate, total = sound.rate, sound.frames
+    cuts = [0]
+    while cuts[-1] < total:
+        cuts.append(min(total, round(len(cuts) * seconds * rate)))
+    parts = list(enumerate(zip(cuts, cuts[1:])))
+    for at in range(0, len(parts), 50):  # many parts a run, within the command line limit of Windows
+        batch = parts[at:at + 50]
+        # Read the tags from the original once per batch. The temporary WAV cannot represent all of them.
+        _run([arg for _, (start, _) in batch for arg in ("-ss", f"{start / rate:.6f}", "-i", "whole.wav")] +
+             ["-i", os.path.abspath(inp)] +
+             [arg for i, (number, (start, end)) in enumerate(batch) for arg in (
+                 "-map", str(i), "-map_metadata", str(len(batch)) + tags, "-map_chapters", "-1",
+                 "-af", f"atrim=end_sample={end - start}", "-c:a", codec, *quality, f"part_{number:04d}.{fmt}")],
+             cwd=stage)
+    os.remove(whole)
+
+
 def audio_edit_split(inp, s, out_dir):
     seg = max(0.25, float(s.get("segment_seconds", 1.0)))
     fmt = str(s.get("format", "wav")).lower()
     codec, lossy = _audio_codec(fmt, inp)
     stage = tempfile.mkdtemp(dir=out_dir)
     try:
-        pattern = _numbered(stage, f"part_%04d.{fmt}")
-        args = ["-i", inp, "-vn", "-f", "segment", "-segment_time", f"{seg:.3f}", "-c:a", codec]
-        if lossy:
-            _encode_lossy(args, codec, "192k", pattern)
-        elif fmt == "flac":
-            # Cut straight to FLAC, every part keeps its place in the recording and has no length. Cut to WAV first.
-            args[-1] = _probe(inp)["wav_codec"]
-            _run(args + [_numbered(stage, "part_%04d.wav")])
-            waves = sorted(name for name in os.listdir(stage) if name.endswith(".wav"))
-            for at in range(0, len(waves), 50):  # many files a run, within the command line limit of Windows
-                batch = waves[at:at + 50]
-                _run([arg for name in batch for arg in ("-i", name)] +
-                     [arg for n, name in enumerate(batch) for arg in ("-map", str(n), "-c:a", "flac", name[:-3] + "flac")],
-                     cwd=stage)
-            for name in waves:
-                os.remove(os.path.join(stage, name))
+        if fmt in ("wav", "flac", "mp3"):
+            _cut_parts(inp, seg, codec, ["-b:a", "192k"] if lossy else [], stage, fmt)
         else:
-            _run(args + [pattern])
+            _encode_lossy(["-i", inp, "-vn", "-f", "segment", "-segment_time", f"{seg:.3f}", "-c:a", codec], codec, "192k",
+                          _numbered(stage, f"part_%04d.{fmt}"))
         out = os.path.join(out_dir, "audio-parts.zip")
         files = _pack_zip(stage, out, {"segment_seconds": seg, "format": fmt})
     finally:
@@ -4987,7 +5102,7 @@ def _read_look_blueprint(path):
                 raise ValueError("the ZIP has no color-look.json")
             data = json.loads(zf.read(names[0]).decode("utf-8"))
     else:
-        with open(path, encoding="utf-8") as stream:
+        with open(path, "rb") as stream:
             data = json.load(stream)
     if not isinstance(data, dict) or data.get("kind") != "color-look-blueprint":
         raise ValueError("not a color look blueprint")

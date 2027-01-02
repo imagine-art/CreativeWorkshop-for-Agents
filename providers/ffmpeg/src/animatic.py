@@ -62,7 +62,7 @@ def _text(shot, key, name):
 def read_shots(path):
     """The shots of a shot list: {"shots": [...]} or just the list."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, "rb") as f:
             data = json.load(f)
     except (OSError, ValueError, RecursionError) as exc:
         raise Stop("shots.unreadable", f"the shot list is not JSON: {exc}", "save it as UTF-8 JSON") from exc

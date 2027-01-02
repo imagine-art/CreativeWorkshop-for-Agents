@@ -17,7 +17,7 @@ def dimensions(source_width, source_height, width, height):
 def read_beats(path):
     """The beat times of a beats.json, in rising order."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, "rb") as f:
             times = json.load(f)["beats_sec"]
         times = [float(t) for t in times]
     except (OSError, ValueError, KeyError, TypeError) as exc:
