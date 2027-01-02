@@ -1,0 +1,15 @@
+capability: animation.generate.draw-on
+version: 1.0.0
+summary: Make an SVG draw itself line by line, for a logo reveal, a signature, handwriting or a whiteboard animation (Lottie).
+inputs:
+  vector: { type: Vector, primary: true, description: "a logo, drawing, icon or signature" }
+outputs:
+  animation: { type: Animation, primary: true, description: "Lottie that ends on the finished drawing, with a see-through background" }
+settings:
+  duration:   { type: number, minimum: 0.2, maximum: 120, default: 3, description: "seconds until the drawing is finished" }
+  hold:       { type: number, minimum: 0, maximum: 60, default: 1, description: "seconds to show the finished drawing" }
+  overlap:    { type: number, minimum: 0, maximum: 1, default: 0, description: "0 draws one line after another, 1 draws all lines at the same time" }
+  line_color: { type: string, default: "", description: "hex colour of the pen for shapes without an outline; empty takes the colour of each shape" }
+  line_width: { type: number, minimum: 0, maximum: 200, default: 0, description: "width in pixels of the pen for shapes without an outline; 0 picks one that suits the size" }
+  size:       { type: integer, minimum: 16, maximum: 4096, default: 1080, description: "longest side of the animation in pixels" }
+deterministic: true
