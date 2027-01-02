@@ -6474,6 +6474,20 @@ class ReverseTests(VideoFixture):
                                                capture_output=True, check=True).stdout)
         return [n / 8000 for n in range(0, len(data) - 799, 800) if max(map(abs, data[n:n + 800])) > 3000]
 
+    def test_the_title_stays_and_old_chapters_do_not(self):
+        notes = os.path.join(self.dir, "notes.txt")
+        with open(notes, "w", encoding="utf-8") as f:
+            f.write(";FFMETADATA1\ntitle=My Film\nartist=Sara\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Intro\n")
+        plain = self.counting()
+        tagged = self.clip("tagged.mp4", "-i", plain, "-i", notes, "-map_metadata", "1", "-map_chapters", "1", "-c", "copy")
+        for settings in {}, {"mode": "boomerang"}, {"repeat": 2}, {"sound": "none"}:
+            made = self.play(tagged, **settings)["path"]
+            read = subprocess.run([FFMPEG, "-v", "error", "-i", made, "-f", "ffmetadata", "-"],
+                                  capture_output=True, check=True, text=True).stdout
+            self.assertIn("title=My Film", read, settings)
+            self.assertIn("artist=Sara", read, settings)
+            self.assertNotIn("[CHAPTER]", read, settings)
+
     def test_backwards_in_one_piece_and_in_many(self):
         path = self.counting()
         forward = self.shades({"path": path})
