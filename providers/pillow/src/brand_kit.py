@@ -1,4 +1,5 @@
 """Extract a palette and export a design token archive or a branded layout."""
+import codecs
 import colorsys
 import io
 import json
@@ -110,7 +111,7 @@ def _brand_clean_text(text):
     cleaned = " ".join(unicodedata.normalize("NFC", str(text)).split())
     if len(cleaned) > 4096:
         raise ValueError("Shorten this text to 4096 characters or fewer")
-    _text_font(16, cleaned)
+    _text_font(16, cleaned)     # refuses what no font here can draw
     return cleaned
 
 
@@ -139,8 +140,9 @@ def _brand_fit_text(text, max_width, max_lines, start_size, min_size=14):
     clean = _brand_clean_text(text)
     if not clean:
         return (_brand_font(start_size), [])
+    font = _text_font(start_size, clean)
     for size in range(start_size, min_size - 1, -2):
-        font = _brand_font(size)
+        font = font.font_variant(size=size)
         lines = _brand_wrap(clean, font, max_width)
         if len(lines) <= max_lines and all(font.getlength(ln) <= max_width + 2 for ln in lines):
             return (font, lines)
@@ -632,7 +634,7 @@ def _load_brand_source(source_path):
     if ext == ".json":
         if os.path.getsize(source_path) > 1024 * 1024:
             raise ValueError("The brief exceeds 1 MB")
-        with open(source_path, "r", encoding="utf-8") as f:
+        with open(source_path, "rb") as f:      # json finds out by itself whether it is UTF-8 or UTF-16
             data = json.load(f)
         if not isinstance(data, dict):
             raise ValueError("JSON brief must be a JSON object")
@@ -648,8 +650,9 @@ def _load_brand_source(source_path):
 
     if os.path.getsize(source_path) > 1024 * 1024:
         raise ValueError("The brief exceeds 1 MB")
-    with open(source_path, "r", encoding="utf-8") as f:
-        raw = f.read().strip()
+    with open(source_path, "rb") as f:
+        raw = f.read()
+    raw = raw.decode("utf-16" if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig").strip()
     if raw.startswith("{"):
         data = json.loads(raw)
         if isinstance(data, dict):

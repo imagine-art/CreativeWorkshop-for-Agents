@@ -170,12 +170,42 @@ def _from_32bit(image):
     return image.point(lambda value: value * 65535 + 0.5).convert("I").convert("I;16")     # both conversions clip
 
 
+def _several_frames(image):
+    """Whether using only the first picture would lose a frame, a page or a view.
+
+    Phones and cameras add previews, depth maps and gain maps to a photo. Pillow calls such a JPEG an MPO, but so it
+    does the two views of a stereo photo. An extra picture is only a companion of the photo if the file calls it a
+    preview, or says nothing about it and it is smaller than the photo on both sides. When in doubt, it is a view.
+    """
+    if getattr(image, "n_frames", 1) == 1:
+        return False
+    if image.format != "MPO":
+        return True
+    width, height = image.size
+    kinds = [entry["Attribute"]["MPType"] for entry in image.mpinfo.get(0xB002, ())]
+    try:
+        for n in range(1, image.n_frames):
+            try:
+                image.seek(n)
+            except (OSError, ValueError, SyntaxError, EOFError):
+                continue                    # listed, but cut off: there is nothing to lose
+            smaller = image.width < width and image.height < height
+            kind = kinds[n] if n < len(kinds) else "Unknown"
+            if not (kind.startswith("Large Thumbnail") or kind == "Undefined" and smaller):
+                return True
+        return False
+    finally:
+        image.seek(0)
+
+
 def apply_lut(inp, s, out_dir):
     lut_path = str(s.get("lut_path") or "").strip()
     preset = str(s.get("preset", "warm"))
     strength = max(0.0, min(1.0, float(s.get("strength", 1.0))))
     lut = _read_lut(lut_path) if lut_path else _build_preset_lut(preset, size=17, strength=1.0)
     with Image.open(inp) as im:
+        if _several_frames(im):
+            raise ValueError("This operation requires a single-frame image to avoid losing pages, frames or views")
         im.load()
         dpi = im.info.get("dpi")
         ImageOps.exif_transpose(im, in_place=True)

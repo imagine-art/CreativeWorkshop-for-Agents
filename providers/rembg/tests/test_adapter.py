@@ -158,6 +158,32 @@ class TestRembgAdapter(unittest.TestCase):
                     else:
                         self.assertEqual(out.mode, "RGB")
 
+    def test_animations_and_pages_are_refused_before_writing(self):
+        frames = [Image.new("RGB", (64, 64), c) for c in ("red", "blue", "green")]
+        for ext in ("gif", "webp", "png", "tiff", "mpo"):
+            path = os.path.join(self.tmp.name, f"moving.{ext}")
+            frames[0].save(path, save_all=True, append_images=frames[1:], duration=100)
+            for cap in ("image.background.remove@1", "image.segment.subject@1", "image.geometry.crop-to-subject@1"):
+                with self.subTest(ext=ext, cap=cap):
+                    out_dir = os.path.join(self.tmp.name, f"out-{ext}-{cap[:-2]}")
+                    os.makedirs(out_dir)
+                    with self.assertRaisesRegex(ValueError, "single-frame"):
+                        adapter.invoke({"capability": cap, "inputs": {"image": {"path": path, "format": ext}},
+                                        "settings": {}, "output_dir": out_dir})
+                    self.assertEqual(os.listdir(out_dir), [])
+
+    def test_a_phone_photo_with_a_small_preview_is_still_read(self):
+        path = os.path.join(self.tmp.name, "phone.jpg")
+        with Image.open(self.img) as im:
+            im.convert("RGB").save(path, "MPO", save_all=True, append_images=[Image.new("RGB", (16, 16), "red")])
+        with Image.open(path) as photo:
+            self.assertEqual((photo.format, photo.n_frames), ("MPO", 2))
+        out_dir = os.path.join(self.tmp.name, "out-phone")
+        os.makedirs(out_dir)
+        cut = adapter.invoke({"capability": "image.background.remove@1", "inputs": {"image": {"path": path, "format": "jpg"}},
+                              "settings": {}, "output_dir": out_dir})["outputs"]["image"]
+        self.assertEqual((cut["props"]["width"], cut["props"]["height"]), (160, 160))
+
     def test_32_bit_grays_keep_their_brightness(self):
         def run(cap, path):
             res = adapter.invoke({"capability": cap, "inputs": {"image": {"path": path}}, "output_dir": self.tmp.name})

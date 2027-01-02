@@ -56,7 +56,7 @@ bindings:
   - vector.convert.mesh@1
   - vector.convert.shadow-sculpture@1
 
-version: 0.1.0
+version: 0.1.1
 status: experimental
 license: Apache-2.0
 maintainers: []

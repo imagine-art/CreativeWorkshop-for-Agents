@@ -1487,7 +1487,9 @@ def _text_points(text, style, own, parents, ids, canvas, fixed):
     letters, pts = _text_letters(text, style, own, parents, ids, canvas, fixed)
     vertical = style["writing-mode"].startswith(("tb", "vertical"))
     along, across = ("y", "x") if vertical else ("x", "y")
-    backwards = style["direction"] == "rtl" or any(unicodedata.bidirectional(item["char"]) in ("R", "AL") for item in letters)
+    # Urdu, Arabic or Hebrew letters alone do not move a text: it still starts at x and runs right, unless
+    # its direction says otherwise.
+    backwards = style["direction"] == "rtl" or any(item["style"]["direction"] == "rtl" for item in letters)
 
     def wide(item):
         return max(_letter_width(item["char"]), 1.1 if vertical else 0.0)

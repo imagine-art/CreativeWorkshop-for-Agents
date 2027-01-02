@@ -622,11 +622,11 @@ class FillDesignTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def fill(self, inside, rows, photos=None, head='width="200" height="100"', **settings):
+    def fill(self, inside, rows, photos=None, head='width="200" height="100"', save=str.encode, **settings):
         """({name: picture or bytes}, props), or the error message. `rows` is a CSV, as text or bytes."""
         inputs = {}
         design = f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" {head}>{inside}</svg>'
-        for port, name, data in (("template", "design.svg", design), ("list", "list.csv", rows)):
+        for port, name, data in (("template", "design.svg", save(design)), ("list", "list.csv", rows)):
             path = os.path.join(self.tmp, name)
             with open(path, "wb") as f:
                 f.write(data if isinstance(data, bytes) else data.encode())
@@ -673,6 +673,16 @@ class FillDesignTests(unittest.TestCase):
         # the same words set directly give the same picture
         same, _ = self.fill(text.replace("{First Name}", "Mia") + '<text x="-99">{first name}</text>', "first name\nMia")
         self.assertEqual(same["Mia.png"].tobytes(), files["Mia.png"].tobytes())
+
+    def test_designs_saved_in_utf_16(self):
+        text = '<text x="10" y="50" font-size="20">{name} 45\u00b0</text>'
+        plain = self.fill(text, "name\nMia")[0]["Mia.png"].tobytes()
+        # PowerShell makes the first one: UTF-16 under a line that says UTF-8. An editor that saves UTF-16 again as UTF-8 makes the third.
+        for said, encoding, mark in (("UTF-8", "utf-16-le", "\ufeff"), ("UTF-8", "utf-16-be", "\ufeff"), ("UTF-16", "utf-8", "\ufeff"),
+                                    ("ISO-8859-1", "latin-1", "")):
+            with self.subTest(said=said, encoding=encoding):
+                made = self.fill(text, "name\nMia", save=lambda svg: f'{mark}<?xml version="1.0" encoding="{said}"?>{svg}'.encode(encoding))
+                self.assertEqual(made if isinstance(made, str) else made[0]["Mia.png"].tobytes(), plain)
 
     def test_lists_from_different_spreadsheets(self):
         text = '<rect width="{size}" height="100" fill="{colour}"/><text y="-50">{name}</text>'
