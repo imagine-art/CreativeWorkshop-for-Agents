@@ -77,7 +77,18 @@ class Pdf2DocxTests(unittest.TestCase):
             page.set_rotation(rotation)
         return draw
 
-    def test_keeps_text_whichever_way_the_page_is_turned(self):
+    def test_keeps_the_title_and_author(self):
+        def draw(pdf):
+            pdf.new_page().insert_text((72, 72), "Words")
+            pdf.set_metadata({"title": "Fair report", "author": "Sara"})
+        made = self.convert(draw).core_properties
+        self.assertEqual((made.title, made.author, made.comments), ("Fair report", "Sara", ""))
+
+    def test_does_not_name_the_library_as_the_author(self):
+        made = self.convert(lambda pdf: pdf.new_page().insert_text((72, 72), "Words") and None).core_properties
+        self.assertEqual((made.title, made.author), ("", ""))
+
+
         for angle in (0, 0.05, -0.5, 2, -7, 30, 90, 180, 270):
             for rotation in (0, 90, 180, 270):
                 with self.subTest(angle=angle, rotation=rotation):
