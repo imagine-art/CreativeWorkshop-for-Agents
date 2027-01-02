@@ -82,8 +82,54 @@ def _norm_hex(val):
     return s
 
 
-def _recolor_value(val, src_norm, dst_hex):
+_VAR_RE = re.compile(r"\bvar\(\s*(--[\w-]+)", re.I)
+_COLOR_FUNCTIONS = ("rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch(", "color(", "color-mix(")
+
+
+def _is_color(val):
+    """Whether a CSS variable holds a colour, and not a width or the bare numbers of one."""
     cur = _norm_hex(val)
+    return cur.startswith(("#", "var(", *_COLOR_FUNCTIONS)) or cur in scour_mod.colors
+
+
+def _variable_call(val):
+    """(name, fallback) of a value that is one var(), with None for no fallback, or nothing when it is something else."""
+    tokens = [token for token in tinycss2.parse_component_value_list(val) if token.type not in ("comment", "whitespace")]
+    if len(tokens) != 1 or tokens[0].type != "function" or tokens[0].lower_name != "var":
+        return None
+    name, comma, fallback = tinycss2.serialize(tokens[0].arguments).partition(",")
+    return name.strip(), fallback.strip() if comma else None
+
+
+def _filled_in(val, known, done=None):
+    """The value with the variables in it replaced by what they hold, as far as that is known."""
+    done, parts = {} if done is None else done, []
+    for token in tinycss2.parse_component_value_list(val):
+        text = token.serialize()
+        if token.type == "function":
+            call = _variable_call(text)
+            if not call:
+                text = f"{token.name}({_filled_in(tinycss2.serialize(token.arguments), known, done)})"
+            elif call[0] in known:
+                if call[0] not in done:
+                    done[call[0]] = text        # one that leads back to itself stays as it is
+                    done[call[0]] = _filled_in(known[call[0]], known, done)
+                text = done[call[0]]
+            elif call[1] is not None:
+                text = _filled_in(call[1], known, done)
+        parts.append(text)
+    filled = "".join(parts)
+    return filled if len(filled) < 5000 else val
+
+
+def _recolor_value(val, src_norm, dst_hex, known=None):
+    cur = _norm_hex(val)
+    if "var(" in cur:
+        call = _variable_call(val)
+        if call:        # the colour is changed where the variable gets its value. Only the spare one is here
+            spare, did = _recolor_value(call[1], src_norm, dst_hex, known) if call[1] else ("", False)
+            return (f"var({call[0]}, {spare})", True) if did else (val, False)
+        cur = _norm_hex(_filled_in(val, known or {}))       # such as hsl(var(--brand)), which holds bare numbers
     if (not cur or cur in ("none", "transparent", "inherit", "initial", "unset", "revert", "revert-layer", "context-fill", "context-stroke")
             or cur == "currentcolor" and src_norm or cur.startswith(("url(", "var("))):
         return val, False
@@ -123,7 +169,9 @@ def _css_rules(tokens):
 
 def _css_values(tokens, names):
     for declaration in tinycss2.parse_declaration_list(tokens, skip_comments=True, skip_whitespace=True):
-        if declaration.type != "declaration" or declaration.lower_name not in names:
+        if declaration.type != "declaration":
+            continue
+        if (declaration.name if declaration.name.startswith("--") else declaration.lower_name) not in names:     # variables are case-sensitive
             continue
         value = [token for token in declaration.value if token.type not in ("comment", "whitespace")]
         if value:
@@ -184,12 +232,36 @@ def _paints_default_black(root, rules):
     return False
 
 
-def _replace_css(tokens, names, src_color, dst_color):
+def _variables(root, sheets, inline):
+    """The CSS variables that colours go through, and the value of each that has only one."""
+    values, uses = {}, {name for elem in root.iter() for paint in _PAINT for name in _VAR_RE.findall(elem.get(paint) or "")}
+    blocks = [*inline.values(), *(rule.content for _, rules in sheets.values() for rule, _ in rules)]
+    for tokens in blocks:
+        for declaration in tinycss2.parse_declaration_list(tokens, skip_comments=True, skip_whitespace=True):
+            if declaration.type != "declaration":
+                continue
+            value = tinycss2.serialize(declaration.value).strip()
+            if declaration.name.startswith("--"):
+                values.setdefault(declaration.name, set()).add(value)
+            elif declaration.lower_name in _PAINT:
+                uses.update(_VAR_RE.findall(value))
+    found, waiting = set(), list(uses)
+    while waiting:
+        name = waiting.pop()
+        if name not in found:
+            found.add(name)
+            waiting += [other for value in values.get(name, ()) for other in _VAR_RE.findall(value)]
+    return tuple(sorted(found)), {name: next(iter(own)) for name, own in values.items() if len(own) == 1}
+
+
+def _replace_css(tokens, names, src_color, dst_color, known):
     """Change declaration values while retaining the surrounding CSS tokens, including !important."""
     edits = {}
     changed = 0
-    for _, value, value_tokens in _css_values(tokens, names):
-        replacement, did = _recolor_value(value, src_color, dst_color)
+    for declaration, value, value_tokens in _css_values(tokens, names):
+        if declaration.name.startswith("--") and not _is_color(value):
+            continue
+        replacement, did = _recolor_value(value, src_color, dst_color, known)
         if did:
             changed += 1
             edits.update({id(token): [] for token in value_tokens})
@@ -211,13 +283,15 @@ def _recolor_svg(svg_text, from_color, to_color):
             sheets[elem] = tokens, list(_css_rules(tokens))
         if elem.get("style"):
             inline[elem] = tinycss2.parse_component_value_list(elem.get("style"))
+    variables, known = _variables(root, sheets, inline)
+    paints = (*_PAINT, *variables)
     # `color` paints through currentColor. Comments and unrelated declarations do not use it.
     follows_color = src_norm and (
         any((elem.get(name) or "").strip().lower() == "currentcolor" for elem in root.iter() for name in _PAINT)
-        or any(value.lower() == "currentcolor" for tokens in inline.values() for _, value, _ in _css_values(tokens, _PAINT))
+        or any(value.lower() == "currentcolor" for tokens in inline.values() for _, value, _ in _css_values(tokens, paints))
         or any(value.lower() == "currentcolor" for _, rules in sheets.values() for rule, _ in rules
-               for _, value, _ in _css_values(rule.content, _PAINT)))
-    names = (*_PAINT, "color") if follows_color else _PAINT
+               for _, value, _ in _css_values(rule.content, paints)))
+    names = (*paints, "color") if follows_color else paints
     # The shades of a mask say how much shows through. They are not colours of the picture.
     masks = [elem for elem in root.iter() if _name(elem) == "mask"]
     shades = {elem for mask in masks for elem in mask.iter()}
@@ -225,7 +299,13 @@ def _recolor_svg(svg_text, from_color, to_color):
     conditional = any(elem.get("media", "all") not in ("all", "") or any(not unconditional for _, unconditional in rules)
                       for elem, (_, rules) in sheets.items())
     for elem in shades:
-        found = rules[elem]
+        # A variable that is about to change must not change a shade with it.
+        for name in _PAINT:
+            if _VAR_RE.search(elem.get(name) or ""):
+                elem.set(name, _filled_in(elem.get(name), known))
+        if _VAR_RE.search(elem.get("style") or ""):
+            elem.set("style", _filled_in(elem.get("style"), known))
+        found = [(_filled_in(fill, known), important, plain) for fill, important, plain in rules[elem]]
         # Write the shade on the element when its rule is about to change, and it is clear that this rule decides.
         if len(found) == 1 and not conditional:
             fill, important, plain = found[0]
@@ -248,7 +328,7 @@ def _recolor_svg(svg_text, from_color, to_color):
     for elem in root.iter():
         if elem in sheets:
             tokens, sheet_rules = sheets[elem]
-            edits = sum(_replace_css(rule.content, names, src_norm, dst_hex) for rule, _ in sheet_rules)
+            edits = sum(_replace_css(rule.content, names, src_norm, dst_hex, known) for rule, _ in sheet_rules)
             if edits:
                 elem.text = tinycss2.serialize(tokens)
                 changed += edits
@@ -256,13 +336,13 @@ def _recolor_svg(svg_text, from_color, to_color):
             continue
         for attr in names:
             if attr in elem.attrib:
-                new_val, did = _recolor_value(elem.attrib[attr], src_norm, dst_hex)
+                new_val, did = _recolor_value(elem.attrib[attr], src_norm, dst_hex, known)
                 if did:
                     elem.attrib[attr] = new_val
                     changed += 1
         if elem in inline:
             tokens = inline[elem]
-            edits = _replace_css(tokens, names, src_norm, dst_hex)
+            edits = _replace_css(tokens, names, src_norm, dst_hex, known)
             if edits:
                 elem.set("style", tinycss2.serialize(tokens))
                 changed += edits

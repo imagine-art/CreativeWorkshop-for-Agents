@@ -992,6 +992,26 @@ class TestScourAdapter(unittest.TestCase):
                 self.assertEqual(count, 0)
                 self.assertTrue(svg.startswith(root + ">"))
 
+    def test_recolor_colours_kept_in_css_variables(self):
+        sheet = "<style>:root{--brand:#ff0066;--ink:var(--deep);--deep:rgb(0,68,204);--wide:2px;--hsl:120 100% 25%;--Brand:#ff0066}.b{fill:var(--ink)}</style>"
+        art = (sheet + '<path d="M0 0h9v9z" fill="var(--brand)" stroke-width="var(--wide)"/><path class="b" d="M0 0h9v9z"/>'
+               '<path d="M0 0h9v9z" style="fill:var(--none, #0a0)"/><path d="M0 0h9v9z" fill="hsl(var(--hsl))"/>')
+        for source, changes in (("#ff0066", {"--brand:#ff0066": "--brand:#123456"}), ("#0044cc", {"rgb(0,68,204)": "#123456"}),
+                                ("#00aa00", {"#0a0": "#123456"}), ("#008000", {"hsl(var(--hsl))": "#123456"}), ("#abcdef", {})):
+            expected = art
+            for old, new in changes.items():
+                expected = expected.replace(old, new)
+            _, svg = self.recolor(art, {"from_color": source, "to_color": "#123456"})
+            self.assertIn(expected.replace("/>", " />"), svg, source)
+        _, svg = self.recolor(art, {"from_color": "", "to_color": "#123456"})
+        for kept in ("--wide:2px", "--hsl:120 100% 25%", "--Brand:#ff0066", 'fill="var(--brand)"', "--brand:#123456", "--deep:#123456"):
+            self.assertIn(kept, svg)
+        # a shade of a mask that shares the variable stays as it was
+        _, svg = self.recolor('<style>:root{--w:#fff}</style><mask id="m"><path d="M0 0h9v9z" fill="var(--w)"/></mask>'
+                              '<path mask="url(#m)" d="M0 0h9v9z" fill="var(--w)"/>', {"from_color": "#fff", "to_color": "#123456"})
+        self.assertIn('<mask id="m"><path d="M0 0h9v9z" fill="#fff" /></mask>', svg)
+        self.assertIn("--w:#123456", svg)
+
     def test_recolor_leaves_masks_alone(self):
         mask = '<mask id="m"{}><rect width="9" height="9" fill="#fff" /><circle r="3" /></mask>'
         for source in ("", "#fff", "#000"):
@@ -1013,9 +1033,10 @@ class TestScourAdapter(unittest.TestCase):
         self.assertEqual(self.recolor('<path style="color:#000;fill:red"/>', {"from_color": "#000", "to_color": "#0000ff"})[0], 0)
 
     def test_recolor_is_quick_on_a_long_style_sheet(self):
-        for sheet in ("a" * 200_000, "@import url(data:text/css;base64," + "A" * 200_000 + ");.a{fill:red}", "/*" * 100_000, "{" * 200_000):
+        for sheet in ("a" * 200_000, "@import url(data:text/css;base64," + "A" * 200_000 + ");.a{fill:red}", "/*" * 100_000, "{" * 200_000,
+                      ":root{" + "".join(f"--a{n}:" + f"var(--a{n + 1})" * 9 + ";" for n in range(60)) + "}"):
             started = time.monotonic()
-            self.recolor(f"<style>{sheet}</style><path/>", {"to_color": "#0000ff"})
+            self.recolor(f"<style>{sheet}</style><path fill='hsl(var(--a0))'/>", {"to_color": "#0000ff"})
             self.assertLess(time.monotonic() - started, 5)
 
     def test_recolor_matches_every_spelling_of_a_colour(self):
