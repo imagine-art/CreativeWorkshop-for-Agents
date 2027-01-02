@@ -23,4 +23,4 @@ Each field is named after the words next to it, and the Tab key goes from top to
 
 **Fill it in from a list.** `document.pdf.read-form` shows the names of the fields, `document.pdf.fill-form` fills them in from a JSON file, and `document.pdf.mail-merge` makes a copy for every row of a CSV file.
 
-**Scans** are pictures, so there are no lines to find. Use the PDF that the word processor or design app exported. A signed PDF is refused, because a new field would break the signature.
+**Scans** are pictures, so there are no lines to find. Use the PDF that the word processor or design app exported. A signed PDF is refused, because a new field would break the signature. So is a form that holds XFA data, as many government forms do: those are fillable already, and Acrobat would not show the new fields.
