@@ -174,16 +174,62 @@ def _escape(text):
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _rising(times, low, high, step):
+    """Millisecond times put in order, each at least `step` after the one before and inside low..high.
+    The longest run already in order stays as it is, so one wild time cannot drag good ones along. The others
+    move to the nearest free place, or become None where there is none."""
+    from bisect import bisect_right
+    tails, runs = [], []                  # runs[n]: best run of n + 1 times, as (index, rest of the run)
+    for i in range(len(times) - 1, -1, -1):     # from the back, so that of two equal choices the earlier time stays
+        if low + step <= times[i] <= high - step:
+            n = bisect_right(tails, -times[i] - step)
+            tails[n:n + 1] = [-times[i]]
+            runs[n:n + 1] = [(i, runs[n - 1] if n else None)]
+    run, out, last = runs[-1] if runs else None, [], low
+    for i, time in enumerate(times):
+        if run and run[0] == i:
+            run = run[1]
+        else:
+            latest = (times[run[0]] if run else high) - step
+            time = min(max(time, last + step), latest)
+            if time < last + step:
+                out.append(None)
+                continue
+        out.append(time)
+        last = time
+    return out
+
+
 def to_vtt(captions, word_times):
+    """WebVTT wants cue start < word times < cue end, all rising, and cue starts that never go back.
+    Compare whole milliseconds, as written: different times can round to the same one.
+    A word with no free millisecond keeps its text but gets no tag, so players light it up with the word
+    before it; readers of word times must not expect a tag for every word."""
     blocks = ["WEBVTT"]
-    for line in captions:
+    firsts = [max(0, round(line[0][1] * 1000)) for line in captions]
+    starts = _rising(firsts, 0, max(firsts, default=0), 0)
+    for line, first, start in zip(captions, firsts, starts):
+        end = line[-1][2]
+        if end < line[-1][1]:             # a reversed last word: do not cut off the good words before it
+            # Use only their ends, each trimmed at the next word's start, so one wild time makes no very long cue.
+            # A next word that starts no later than this one is out of order and trims nothing.
+            for word, after in zip(line, line[1:]):
+                if word[1] <= word[2]:
+                    end = max(end, min(word[2], after[1]) if after[1] > word[1] else word[2])
+        end = round(end * 1000)
+        if start < first <= end:          # a caption moved back keeps its length, not its far-off end
+            end -= first - start
+        if end - start < 50:
+            end = start + 50
+        tags = [None] * (len(line) - 1)
+        if word_times:
+            tags = _rising([round(word[1] * 1000) for word in line[1:]], start, end, 1)
         text = _escape(line[0][0].lstrip())
-        for word, start, _ in line[1:]:
+        for (word, _, _), tag in zip(line[1:], tags):
             spoken = word.lstrip()
             gap = word[:len(word) - len(spoken)]
-            text += gap + (f"<{_stamp(start)}>" if word_times else "") + _escape(spoken)
-        end = max(line[-1][2], line[0][1] + 0.05)
-        blocks.append(f"{_stamp(line[0][1])} --> {_stamp(end)}\n{text.rstrip()}")
+            text += gap + (f"<{_stamp(tag / 1000)}>" if tag is not None else "") + _escape(spoken)
+        blocks.append(f"{_stamp(start / 1000)} --> {_stamp(end / 1000)}\n{text.rstrip()}")
     return "\n\n".join(blocks) + "\n"
 
 
