@@ -54,6 +54,7 @@ CAPABILITY_FIXTURES = {
     "design.diagram.from-text": os.path.join(ROOT, "conformance", "fixtures", "text", "diagram.txt"),
     "design.typeset.sheet-music": os.path.join(ROOT, "conformance", "fixtures", "text", "song.txt"),
     "document.generate.labels": os.path.join(ROOT, "conformance", "fixtures", "data", "addresses.csv"),
+    "document.generate.photo-booth-strip": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),
     "image.background.signature": os.path.join(ROOT, "conformance", "fixtures", "image", "signature.jpg"),
     "design.code.qr-batch": os.path.join(ROOT, "conformance", "fixtures", "data", "forms.csv"),
     "video.composite.twin-takes": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-first.mp4"),
@@ -120,6 +121,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "font.inspect.compare": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},
     # the sample font names itself for old Macs only; nearly every font, and this copy, also does for Windows
     "document.generate.labels": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
+    "document.generate.photo-booth-strip": {"font": os.path.join(ROOT, "conformance", "fixtures", "font", "windows-names.ttf")},
     "document.generate.photo-calendar": {"events": os.path.join(ROOT, "conformance", "fixtures", "data", "dates.csv")},
     "video.timeline.chapters": {"chapters": os.path.join(ROOT, "conformance", "fixtures", "text", "chapters.txt")},
     "video.timeline.join-continuation": {"following": os.path.join(ROOT, "conformance", "fixtures", "video", "continuation-following.mp4")},

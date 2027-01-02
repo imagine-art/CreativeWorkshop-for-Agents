@@ -1,0 +1,19 @@
+capability: document.generate.photo-booth-strip
+version: 1.0.0
+summary: Turn 3 or 4 photos into classic 2x6 in photo-booth strips, laid out two to a 4x6 in (10x15 cm) print sheet at 300 DPI as PDF and PNG with cut marks, ready to print and slice down the middle.
+inputs:
+  photos: { type: Archive, primary: true, description: "a ZIP with 3 or 4 photos, placed in the strip in the order of their names (2 before 10). Always pass a ZIP at the CLI and in recipes." }
+  font: { type: Font, optional: true, description: "a TTF or OTF for the footer caption or date; without one it uses built-in fallback fonts" }
+outputs:
+  document: { type: Document, primary: true, description: "a print-ready 4x6 in (101.6 by 152.4 mm) PDF in sRGB at 300 DPI with two identical 2x6 in strips and cut marks, to print at actual size (100 percent)" }
+  sheet: { type: Image, description: "a 300 DPI PNG of the 4x6 in sheet (1200 by 1800 px vertical, or 1800 by 1200 px horizontal) in sRGB, ready for photo-kiosk printing" }
+settings:
+  frames: { type: integer, enum: [3, 4], default: 4, description: "number of photo frames in each strip (3 or 4); the ZIP must contain that many photos" }
+  orientation: { type: string, enum: [vertical, horizontal], default: vertical, description: "vertical lays out two 2x6 in strips side by side on a 4x6 in sheet; horizontal stacks two 6x2 in strips on a 6x4 in sheet" }
+  border_mm: { type: number, minimum: 1.5, maximum: 8, default: 3.5, description: "outer border around the frames inside each strip, in millimetres" }
+  gap_mm: { type: number, minimum: 0, maximum: 8, default: 2.5, description: "space between adjacent photo frames inside each strip, in millimetres" }
+  strip_color: { type: string, default: white, description: "background colour of the strip: white, cream, black, pink, blue, mint, yellow, or a hex colour such as #1d1d1d" }
+  color_mode: { type: string, enum: [color, bw, sepia], default: color, description: "color keeps the photos in sRGB colour; bw converts to black-and-white using BT.709 luma; sepia applies a warm sepia tone over BT.709 luma" }
+  caption: { type: string, default: "", description: "optional caption or date printed in the strip footer (supports Unicode and right-to-left text such as Persian)" }
+  cut_marks: { type: boolean, default: true, description: "short cut marks and a subtle centre cut guide showing where to slice the 4x6 in sheet into two 2x6 in strips" }
+deterministic: true

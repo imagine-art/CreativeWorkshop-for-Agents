@@ -176,6 +176,15 @@ def crossword(inp, s, out_dir):
     return puzzles.write(_read_text(inp), s, out_dir, UNDATED, _language)
 
 
+
+def photo_booth_strip(params):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import photo_booth_strip as strips
+    inputs = params["inputs"]
+    return strips.write(inputs["photos"]["path"], params.get("settings") or {}, params["output_dir"],
+                        (inputs.get("font") or {}).get("path"), UNDATED, _language)
+
+
 def invoke(params):
     if params["capability"].split("@")[0] == "document.generate.labels":
         return {"outputs": labels(params)}
@@ -186,6 +195,8 @@ def invoke(params):
     cap = params["capability"].split("@")[0]
     if cap == "document.generate.flipbook":
         return {"outputs": flipbook(params["inputs"]["frames"]["path"], params.get("settings") or {}, params["output_dir"])}
+    if cap == "document.generate.photo-booth-strip":
+        return {"outputs": photo_booth_strip(params)}
     if cap == "design.template.render":
         return {"outputs": fill_design(params["inputs"], params.get("settings") or {}, params["output_dir"])}
     if cap == "document.generate.crossword":

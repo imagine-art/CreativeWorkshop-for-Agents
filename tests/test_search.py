@@ -111,6 +111,9 @@ FIRST = {
     "make a coloring page from a photo": "image.convert.coloring-page",
     "colouring page": "image.convert.coloring-page",
     "photo to coloring book page": "image.convert.coloring-page",
+    "photo booth strip": "document.generate.photo-booth-strip",
+    "make photo booth strips": "document.generate.photo-booth-strip",
+    "2x6 photo strip": "document.generate.photo-booth-strip",
 }
 NEAR_THE_TOP = {
     "turn a 3D model into a paper model": "3d.format.papercraft",
@@ -125,6 +128,7 @@ NEAR_THE_TOP = {
     "kids coloring sheet": "image.convert.coloring-page",
     "print address labels": "document.generate.labels",
     "name badges from a list": "document.generate.labels",
+    "photo strip to print and cut": "document.generate.photo-booth-strip",
 }
 NOT_BUILT = ("translate a pdf", "convert docx to pdf")
 
