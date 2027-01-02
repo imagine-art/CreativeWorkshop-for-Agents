@@ -1,0 +1,13 @@
+capability: 3d.generate.from-photos
+version: 1.0.0
+summary: Turn photos from all around a real thing into a 3D model with its colours (photogrammetry, 3D scan).
+inputs:
+  photos: { type: Archive, primary: true, description: "ZIP file with at least 5 JPEG, PNG, WebP or TIFF photos of a thing that did not move, taken while walking around it, each showing much of what the one before shows" }
+outputs:
+  mesh:   { type: Mesh, primary: true, description: "GLB model that stands upright, in the middle and facing the way the first photo saw it, with one picture for its colours" }
+  report: { type: Data, description: "JSON with the photos that were used and those that did not fit, the size of the model, and what to doubt" }
+settings:
+  keep:   { type: string, enum: [object, everything], default: object, description: "object cuts out the thing that all photos look at, without the table or floor it stands on; everything also keeps what is around it" }
+  detail: { type: string, enum: [low, normal, high], default: normal, description: "how fine the surface and its picture are; low takes a few minutes on a laptop, high can take an hour" }
+  height: { type: number, minimum: 0.001, maximum: 1000, default: 1, description: "how tall the model should be in metres, because photos cannot tell how large a thing is" }
+deterministic: false

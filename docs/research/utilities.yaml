@@ -90,8 +90,8 @@ utilities:
   priority: P2
   implementation: github.com/colmap/colmap
   composed_of: null
-  how: colmap automatic_reconstructor --image_path ... --workspace_path ... (dense + Poisson/Delaunay mesh needs
-    CUDA)
+  how: 'pycolmap: extract_features, match_exhaustive, incremental_mapping, then depths with OpenCV StereoSGBM instead of patch_match_stereo
+    (which needs CUDA), stereo_fusion, poisson_meshing and a picture made of the photos'
   confidence: medium
 - id: 3d.generate.from-text
   summary: Generate a textured 3D asset from a text prompt.

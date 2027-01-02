@@ -1,5 +1,6 @@
 3d.format.papercraft: Turn a 3D model into a paper model
 3d.format.slices: Slice a 3D model for laser cutting
+3d.generate.from-photos: Make a 3D model from photos
 3d.mesh.boolean: Join, cut or intersect 3D meshes
 3d.print.ready-mesh: Prepare a mesh for 3D printing
 3d.uv.unwrap: Unwrap and paint a 3D model

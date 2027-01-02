@@ -1,0 +1,4 @@
+pycolmap==4.2.1
+opencv-python-headless==5.1.0.95
+numpy==2.6.0
+pillow==13.0.0

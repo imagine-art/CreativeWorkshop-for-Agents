@@ -8,17 +8,17 @@ license: BSD-3-Clause
 forms:
 - cli
 - library
-integration: cli
+integration: library
 install: apt/brew/conda/vcpkg packages, prebuilt Windows binaries, pip install pycolmap
 activity:
   stars: 13476
   last_push: '2026-12-17'
   latest_release: 4.2.1
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - 3d.generate.from-photos
 could_add:
 - 3d.camera.estimate-poses
 notes: '3d-animation: De facto standard structure-from-motion and MVS pipeline with a full CLI'
-risks: dense reconstruction needs CUDA; some dependencies have other licenses
+risks: its own dense stereo needs CUDA, so the provider measures depth with OpenCV instead; some dependencies have other licenses

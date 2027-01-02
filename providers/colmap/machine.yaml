@@ -1,0 +1,30 @@
+machine: colmap
+kind: provider
+implements: provider-protocol@1
+summary: COLMAP, which finds out where photos were taken and joins them into a 3D model. Works without a graphics card. A download of about 130 MB.
+
+upstream:
+  repo: https://github.com/colmap/colmap
+  package: pypi:pycolmap
+  version: "4.2.1"
+  license: BSD-3-Clause
+  forms: [cli, library]
+  also:
+    - { package: pypi:opencv-python-headless, version: "5.1.0.95", license: Apache-2.0, repo: https://github.com/opencv/opencv-python }
+integration: library
+
+runtime:
+  type: venv
+  python: "3.13"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - 3d.generate.from-photos@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []
