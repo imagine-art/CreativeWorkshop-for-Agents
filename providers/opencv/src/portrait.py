@@ -284,7 +284,9 @@ def brighten(path, settings, out_dir, detector_factory):
 
     output_image = np.dstack([result, alpha]) if alpha is not None else result
     out = os.path.join(out_dir, "brightened.png")
-    photos.write(out, output_image, icc)
+    with open(path, "rb") as f:
+        size = photos.print_size(f.read())
+    photos.write(out, output_image, icc, size)
     return {"path": out, "format": "png", "props": {
         "width": int(output_image.shape[1]),
         "height": int(output_image.shape[0]),

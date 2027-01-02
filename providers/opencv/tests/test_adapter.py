@@ -1342,6 +1342,17 @@ class BrightenFaces(unittest.TestCase):
             return float(cv2.cvtColor(rgb, cv2.COLOR_BGR2LAB)[..., 0].mean())
         return float(cv2.cvtColor(rgb.astype(np.float32) / np.iinfo(rgb.dtype).max, cv2.COLOR_BGR2LAB)[..., 0].mean() * 2.55)
 
+    def test_keeps_the_print_size(self):
+        jpeg = bytearray(cv2.imencode(".jpg", cv2.imread(self.portrait))[1].tobytes())
+        jpeg[13:18] = struct.pack(">BHH", 1, 300, 300)              # the JFIF header: 300 dots per inch
+        path = os.path.join(self.dir, "print.jpg")
+        with open(path, "wb") as f:
+            f.write(jpeg)
+        with open(self.run_brighten(path)["image"]["path"], "rb") as f:
+            made = f.read()
+        self.assertIn(b"pHYs" + struct.pack(">IIB", 11811, 11811, 1), made)
+        self.assertIsNotNone(cv2.imdecode(np.frombuffer(made, np.uint8), cv2.IMREAD_COLOR))
+
     def test_face_gets_brighter_while_background_stays_unchanged(self):
         before = cv2.imread(self.portrait)
         out = self.run_brighten(self.portrait)["image"]
