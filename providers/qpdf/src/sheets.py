@@ -35,7 +35,7 @@ def _layout(paper, size, s, margin, overlap):
     return paper, share, counts[0], counts[1]
 
 
-def write(page, s, out):
+def write(page, s, out, described):
     margin, overlap, marks = float(s.get("margin", 8)), float(s.get("overlap", 10)), bool(s.get("marks", True))
     paper = PAPERS[str(s.get("paper", "a4"))]
     with pikepdf.new() as poster:
@@ -74,6 +74,9 @@ def write(page, s, out):
                 if marks:
                     draw += _marks(paper, margin, overlap, column, row, columns, rows)
                 sheet.Contents = poster.make_stream("\n".join(draw).encode())
+        for key in ("/Title", "/Author", "/Subject", "/Keywords"):     # the poster is still the same work
+            if key in described:
+                poster.docinfo[key] = str(described[key])
         poster.save(out, deterministic_id=True)
     return {"pages": columns * rows, "columns": columns, "rows": rows, "poster_mm": [round(side, 1) for side in full],
             "enlarged_percent": round(share * 100), "sheet": "landscape" if paper[0] > paper[1] else "portrait"}

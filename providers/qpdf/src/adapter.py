@@ -538,7 +538,7 @@ def poster(inp, s, out_dir):
             raise ValueError(f"page {number} does not exist, the PDF has {len(pdf.pages)}")
         # A page can have visible annotations without any form fields.
         pdf.flatten_annotations("all")
-        props = sheets.write(pdf.pages[number - 1], s, out)
+        props = sheets.write(pdf.pages[number - 1], s, out, pdf.docinfo)
     return {"document": {"path": out, "format": "pdf", "props": {**props, "bytes": os.path.getsize(out)}}}
 
 
