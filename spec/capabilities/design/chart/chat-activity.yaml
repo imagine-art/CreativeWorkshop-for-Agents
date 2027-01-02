@@ -1,0 +1,20 @@
+capability: design.chart.chat-activity
+version: 1.0.0
+# Written as Whatsapp, because search takes a capital inside a word for the start of another word.
+summary: Make charts from a Whatsapp chat export. Shows how many messages were sent over time, by hour of the day and by person, and never shows what was written.
+inputs:
+  chat: { type: Text, primary: true, description: "the text file that WhatsApp makes with Export chat, from any phone; unzip it first if it is a ZIP" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words, such as one with the letters of the names" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the three charts in one picture, with letters as outlines" }
+  report: { type: Data, description: "the number of messages for each day, hour and person" }
+settings:
+  title: { type: string, default: "" }
+  date_order: { type: string, enum: [auto, day-first, month-first, year-first], default: auto, description: "how the dates in the file are written; auto finds it from the whole chat, and asks when 03/04 could be two days" }
+  group: { type: string, enum: [auto, day, week, month], default: auto, description: "what one column of the first chart stands for; auto takes days while they fit, then weeks, then months" }
+  people: { type: integer, minimum: 1, maximum: 50, default: 10, description: "how many people to show; the others are added up" }
+  names: { type: string, enum: [show, hide], default: show, description: "hide writes Person 1, Person 2 in the picture and the data, before you share them" }
+  theme: { type: string, enum: [light, dark], default: light }
+  background: { type: string, enum: [solid, transparent], default: solid }
+  width: { type: integer, minimum: 360, maximum: 4000, default: 960, description: "in pixels; the height follows from the number of people" }
+deterministic: true

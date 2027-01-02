@@ -12,22 +12,24 @@ if not os.access(sys.prefix, os.W_OK):
 import matplotlib  # noqa: E402
 
 import chart  # noqa: E402
+import chat_activity  # noqa: E402
 from table import Stop  # noqa: E402
 
 PROVIDER = "matplotlib"
-CAPABILITY = "design.chart.from-table"
+CAPABILITIES = {"design.chart.from-table": ("table", chart.write), "design.chart.chat-activity": ("chat", chat_activity.write)}
 
 
 def describe(_params):
-    return {"provider": PROVIDER, "upstream_version": matplotlib.__version__, "bindings": [f"{CAPABILITY}@1"]}
+    return {"provider": PROVIDER, "upstream_version": matplotlib.__version__, "bindings": [f"{name}@1" for name in CAPABILITIES]}
 
 
 def invoke(params):
-    if params["capability"].split("@")[0] != CAPABILITY:
+    port, write = CAPABILITIES.get(params["capability"].split("@")[0], (None, None))
+    if write is None:
         raise LookupError(params["capability"])
     inputs = params["inputs"]
     font = inputs["font"]["path"] if inputs.get("font") else None
-    return {"outputs": chart.write(inputs["table"]["path"], params.get("settings") or {}, params["output_dir"], font)}
+    return {"outputs": write(inputs[port]["path"], params.get("settings") or {}, params["output_dir"], font)}
 
 
 METHODS = {"describe": describe, "invoke": invoke}
