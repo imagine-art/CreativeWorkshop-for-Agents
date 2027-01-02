@@ -1,10 +1,10 @@
 """demucs provider: speaks provider-protocol@1 to split songs into stems with Demucs v4 (htdemucs) on the CPU."""
-import io
 import json
 import math
 import os
+import re
+import subprocess
 import sys
-import wave
 import zipfile
 from fractions import Fraction
 from pathlib import Path
@@ -15,6 +15,7 @@ if os.name == "nt" and not os.environ.get("USERNAME"):
     os.environ["USERNAME"] = "creativeworkshop"
 
 import demucs
+import imageio_ffmpeg
 import sphn
 import torch
 from demucs.api import Separator
@@ -107,31 +108,51 @@ def _back(stem, rate, channels, samples):
     return torch.nn.functional.pad(stem, (0, samples - stem.shape[1]))
 
 
-def _wav(stem, rate):
-    """16-bit WAV bytes and the peak level in dBFS (None for silence)."""
-    pcm = (stem * 2 ** 15).round().clamp(-2 ** 15, 2 ** 15 - 1).to(torch.int16)
-    peak = int(pcm.int().abs().max()) if pcm.numel() else 0
-    out = io.BytesIO()
-    with wave.open(out, "wb") as file:
-        file.setnchannels(pcm.shape[0])
-        file.setsampwidth(2)
-        file.setframerate(rate)
-        file.writeframes(pcm.T.contiguous().numpy().astype("<i2").tobytes())
-    return out.getvalue(), (round(20 * math.log10(peak / 2 ** 15), 1) if peak else None)
+def _ffmpeg(*args, **more):
+    return subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", *args], capture_output=True, **more)
+
+
+def _tags(path):
+    """What FFmpeg needs to copy the title, artist and other tags of the song. Nothing when it has none."""
+    about = _ffmpeg("-nostdin", "-i", path).stderr.decode("utf-8", "replace")
+    if "Metadata:" not in about:
+        return []
+    # Ogg files have their tags in the stream and not in the file.
+    stream = re.search(r"^Input #0, ogg,.*?Stream #0:(\d+)[^\n]*Audio:", about, re.DOTALL | re.MULTILINE)
+    return ["-i", path, "-map", "0:a", "-map_metadata", f"1:s:{stream[1]}" if stream else "1", "-map_chapters", "-1"]
+
+
+def _save(stem, rate, tags, out):
+    """Write a WAV and return its peak level in dBFS (None for silence).
+
+    24 bits hold all that can be heard. Parts of a loud song can peak above full scale, which only 32-bit float holds.
+    """
+    peak = float(stem.abs().max()) if stem.numel() else 0.0
+    sound = ["-v", "error", "-y", "-f", "f32le", "-ar", str(rate), "-ac", str(stem.shape[0]), "-i", "pipe:0"]
+    kind = ["-c:a", "pcm_f32le" if peak > 1 else "pcm_s24le", out]
+    data = stem.T.contiguous().numpy().astype("<f4").tobytes()
+    done = _ffmpeg(*sound, *tags, *kind, input=data)
+    if done.returncode and tags:                # the sound is right without its tags
+        done = _ffmpeg(*sound, *kind, input=data)
+    if done.returncode:
+        raise RuntimeError((done.stderr.decode("utf-8", "replace").strip().splitlines() or ["the sound could not be written"])[-1])
+    return round(20 * math.log10(peak), 1) if peak >= 2 ** -16 else None
 
 
 def stems(params):
-    found, rate, channels, samples = _separate(params["inputs"]["audio"]["path"])
-    out = os.path.join(params["output_dir"], "stems.zip")
-    listed = []
+    source = params["inputs"]["audio"]["path"]
+    found, rate, channels, samples = _separate(source)
+    out, part = (os.path.join(params["output_dir"], name) for name in ("stems.zip", "stem.wav"))
+    listed, tags = [], _tags(source)
     with zipfile.ZipFile(out, "w") as archive:     # WAV barely compresses, so the stems are stored as they are
         for name in STEMS:
-            data, peak = _wav(_back(found[name], rate, channels, samples), rate)
-            archive.writestr(zipfile.ZipInfo(f"{name}.wav", date_time=STAMP), data)
+            peak = _save(_back(found[name], rate, channels, samples), rate, tags, part)
+            archive.writestr(zipfile.ZipInfo(f"{name}.wav", date_time=STAMP), Path(part).read_bytes())
             listed.append({"name": name, "file": f"{name}.wav", "peak_dbfs": peak})
         manifest = {"model": "htdemucs", "sample_rate": rate, "channels": channels,
                     "seconds": round(samples / rate, 3), "stems": listed}
         archive.writestr(zipfile.ZipInfo("manifest.json", date_time=STAMP), json.dumps(manifest, indent=2) + "\n")
+    os.remove(part)
     return {"outputs": {"archive": {"path": out, "format": "zip",
                                     "props": {"stems": len(listed), "seconds": manifest["seconds"],
                                               "sample_rate": rate, "channels": channels}}}}
@@ -142,12 +163,11 @@ def vocals(params):
     if keep not in ("vocals", "instrumental"):
         raise Refusal(f"keep must be vocals or instrumental, not {keep!r}",
                       "use keep=vocals for the voice alone or keep=instrumental for the music without it")
-    found, rate, channels, samples = _separate(params["inputs"]["audio"]["path"])
+    source = params["inputs"]["audio"]["path"]
+    found, rate, channels, samples = _separate(source)
     part = found["vocals"] if keep == "vocals" else found["drums"] + found["bass"] + found["other"]
-    data, peak = _wav(_back(part, rate, channels, samples), rate)
     out = os.path.join(params["output_dir"], f"{keep}.wav")
-    with open(out, "wb") as file:
-        file.write(data)
+    peak = _save(_back(part, rate, channels, samples), rate, _tags(source), out)
     return {"outputs": {"audio": {"path": out, "format": "wav",
                                   "props": {"keep": keep, "seconds": round(samples / rate, 3), "sample_rate": rate,
                                             "channels": channels, "peak_dbfs": peak}}}}
