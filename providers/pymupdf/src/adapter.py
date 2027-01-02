@@ -21,6 +21,7 @@ from urllib.parse import unquote, unquote_plus
 import fitz
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deep_gray  # noqa: E402
+import make_fillable  # noqa: E402
 import table_of_contents  # noqa: E402
 from fitz import mupdf
 from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, ImageSequence, ImageStat
@@ -2042,6 +2043,30 @@ def _fill_form(inp, s, out, answers, *, csv_values=False):
     return props
 
 
+def pdf_make_fillable(inp, s, out_dir):
+    with fitz.open(inp) as doc:
+        if not doc.is_pdf:
+            raise ValueError("the document is not a PDF")
+        _require_unlocked(doc)
+        if doc.get_sigflags() > 0:
+            raise ValueError("this PDF is signed, and new fields would break the signature")
+        counts, without, empty = make_fillable.add_fields(doc, s)
+        if not sum(counts.values()):
+            raise ValueError("found no line, box or tick box to fill in" + (
+                ". The pages have no text, so they are probably scans, which this cannot read" if empty else ""))
+        out = os.path.join(out_dir, "fillable.pdf")
+        doc.save(out, garbage=3, deflate=True, no_new_id=True)
+        props = {"text_fields": counts["text"], "tick_boxes": counts["tick"], "pages": len(doc)}
+    warnings = []
+    if empty:
+        warnings.append(f"No text on pages {', '.join(map(str, empty))}. If they are scans, their fields cannot be found.")
+    if without:
+        warnings.append(f"Found nothing to fill in on pages {', '.join(map(str, without))}.")
+    if warnings:
+        props["warnings"] = warnings
+    return {"document": {"path": out, "format": "pdf", "props": props}}
+
+
 def _csv_rows(path):
     """The rows of a CSV as Excel saves it: semicolons where the comma is the decimal mark, or tabs in UTF-16."""
     with open(path, "rb") as f:
@@ -2517,6 +2542,7 @@ def pdf_grayscale(inp, s, out_dir):
 
 
 HANDLERS = {
+    "document.pdf.make-fillable": pdf_make_fillable,
     "image.convert.cross-stitch": image_to_cross_stitch,
     "image.convert.pdf": images_to_pdf,
     "image.layers.to-psd": layers_to_psd,
@@ -2599,6 +2625,8 @@ def main():
                 fix = "use a PDF with files attached, each under its own plain file name"
             elif (req.get("params") or {}).get("capability", "").split("@")[0] == "image.convert.pdf":
                 fix = "open the named picture in an image viewer, save it again as JPEG or PNG and retry"
+            elif capability == "document.pdf.make-fillable" and not isinstance(exc, PasswordProtected):
+                fix = "use the PDF that a word processor or design app exported, not a scan, and write pages as in 1,3-5"
             elif capability in ("document.pdf.grayscale", "document.pdf.trim-margins"):
                 fix = "use a PDF that opens without a password, and write pages as in 1,3-5"
             elif capability == "document.pdf.mini-zine":

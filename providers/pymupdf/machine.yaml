@@ -25,6 +25,7 @@ bindings:
   - image.layers.to-psd@1
   - document.pdf.redact@1
   - document.pdf.fill-form@1
+  - document.pdf.make-fillable@1
   - document.pdf.mail-merge@1
   - document.pdf.compress@1
   - document.pdf.grayscale@1
@@ -46,7 +47,7 @@ bindings:
   - document.extract.attachments@1
   - vector.convert.to-svg@1
 
-version: 0.15.5
+version: 0.16.0
 status: experimental
 license: Apache-2.0
 maintainers: []

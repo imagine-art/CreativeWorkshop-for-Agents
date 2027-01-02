@@ -1,0 +1,11 @@
+capability: document.pdf.make-fillable
+version: 1.0.0
+summary: Make a PDF form fillable. Finds the lines, boxes and tick boxes to fill in and puts form fields on them.
+inputs:
+  document: { type: Document, primary: true, description: "a form that was exported as an ordinary PDF; a scan has no lines to find" }
+outputs:
+  document: { type: Document, primary: true, description: "the same pages with fields to type in and boxes to tick, each named after the words next to it" }
+settings:
+  pages:     { type: string, default: "", description: "pages to look at, such as 1,3-5; empty means all" }
+  font_size: { type: number, minimum: 0, maximum: 72, default: 0, description: "size of the letters that people type, in points; 0 fits them to the field" }
+deterministic: true
