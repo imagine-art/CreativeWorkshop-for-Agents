@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Straightening a picture by corners that lie on its right or bottom edge, such as `480,320` in a picture of 480 x 320 pixels, no longer adds a black line there.
 - Checking Content Credentials says when they are no longer valid, for example because the file was changed after it was signed. Before, such a file got the same status as an untouched one. The report also names the signer.
 - The name you give in `claim_by` is now saved in the Content Credentials. It used to be left out.
 - Optimizing an SVG keeps the shapes of a drawing that is far from zero, such as a map or an icon on a moved Inkscape layer. They were shifted or lost before.

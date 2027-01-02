@@ -500,6 +500,29 @@ class ScikitImageTests(AdapterTestCase):
         json.dumps(report["props"], allow_nan=False)
         self.assertEqual(report["props"]["assessment"], "blurry")
 
+    def test_perspective_up_to_the_edge_of_the_picture_adds_no_black_line(self):
+        plain = np.full((40, 60, 3), (200, 120, 40), np.uint8)
+        clear = np.dstack([plain, np.full((40, 60), 255, np.uint8)])
+        requests, cases = [], []
+        for name, pixels in (("plain", plain), ("clear", clear)):
+            path = os.path.join(self.tmp, f"{name}-edges.png")
+            Image.fromarray(pixels).save(path)
+            # The last corners reach past the picture, and what lies there is still empty.
+            for corners in ("0,0;60,0;60,40;0,40", "0,0;59.5,0;59.5,39.5;0,39.5", "10,5;60,0;60,40;4,30", "0,0;80,0;80,40;0,40"):
+                for size in ({}, {"width": 30, "height": 20}):
+                    cases.append((name, pixels[0, 0], corners, size))
+                    requests.append({"method": "invoke", "params": {
+                        "capability": "image.geometry.perspective@1", "settings": {"corners": corners, **size},
+                        "inputs": {"image": {"path": path}}, "output_dir": tempfile.mkdtemp(dir=self.tmp)}})
+        for (name, colour, corners, size), res in zip(cases, self.call(*requests), strict=True):
+            with self.subTest(name, corners=corners, **size):
+                with Image.open(res["result"]["outputs"]["image"]["path"]) as image:
+                    made = np.asarray(image).astype(int)
+                if corners.startswith("0,0;80"):
+                    self.assertFalse(made[:, -5:].any())
+                else:
+                    self.assertLessEqual(np.abs(made - colour).max(), 1)
+
     def test_perspective_warps_alpha_with_image(self):
         path = os.path.join(self.tmp, "gray.png")
         Image.new("LA", (16, 16), (200, 128)).save(path)

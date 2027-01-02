@@ -259,6 +259,10 @@ def _marked(text, size, flat=False):
     if np.abs(points).max() <= 1:
         # Perspective maps the first and last pixel centres. Mockups use outer edges.
         points *= np.subtract(size, 1) if flat else size
+    elif flat:
+        # The right edge of a picture 300 pixels wide is often given as 300. Its last pixel centre is 299, and there is only black after it.
+        last = np.subtract(size, 1)
+        points = np.where((points > last) & (points <= size), last, points)
     quad, middles = (points[[0, 2, 3, 5]], points[[1, 4]]) if len(points) == 6 else (points, None)
     side = np.roll(quad, -1, 0) - quad
     after = np.roll(side, -1, 0)
