@@ -97,6 +97,7 @@ CAPABILITY_FIXTURES = {
     "document.pdf.detach-attachments": os.path.join(ROOT, "conformance", "fixtures", "document", "attachments.pdf"),
     "document.convert.markdown-to-pdf": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.md"),
     "video.analyze.track-faces": os.path.join(ROOT, "conformance", "fixtures", "video", "face.mp4"),
+    "video.analyze.screen-direction": os.path.join(ROOT, "conformance", "fixtures", "video", "clip.mp4"),
     "video.audio.sync": os.path.join(ROOT, "conformance", "fixtures", "video", "take.mp4"),
     "video.timeline.multicam": os.path.join(ROOT, "conformance", "fixtures", "archive", "multicam.zip"),
     "video.timeline.export-edit": os.path.join(ROOT, "conformance", "fixtures", "data", "export-edit.json"),
