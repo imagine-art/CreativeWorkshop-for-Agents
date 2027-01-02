@@ -95,12 +95,19 @@ class Clip:
                                encoding="utf-8", errors="replace").stderr
         if "Input #0, mov," in about:
             _check_mp4_length(path)
-        self.bt709 = "bt709" in next((line for line in about.splitlines() if "Video:" in line), "")
+        told = next((line for line in about.splitlines() if "Video:" in line), "")
+        self.bt709 = "bt709" in told
+        # Screen recordings and phones leave out pictures while little moves. Their average rate is too low for the
+        # parts that do move, so use the rate of their clock. Recordings from a browser claim up to 1000 a second.
+        clock = re.search(r"([\d.]+) tbr", told)
+        if clock and self.fps * 1.01 < float(clock[1]) <= 120:
+            self.fps = float(clock[1])
 
     def __iter__(self):
         width, height = self.size
         args = [ffmpeg(), "-v", "error", "-xerror", "-abort_on", "empty_output", "-i", self.path,
-                "-map", "0:v:0", "-r", f"{self.fps:.6f}", *EXACT, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+                # The option -r stays on one picture to the end once a picture has stood still for long.
+                "-map", "0:v:0", "-vf", f"fps={self.fps:.6f}:start_time=0", *EXACT, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
         with tempfile.TemporaryFile() as log, subprocess.Popen(args, stdout=subprocess.PIPE, stderr=log) as process:
             try:
                 while raw := process.stdout.read(width * height * 3):
