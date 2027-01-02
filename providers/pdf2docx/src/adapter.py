@@ -13,6 +13,7 @@ import unicodedata
 import zipfile
 from collections import Counter
 
+import docx
 import fitz
 from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml import OxmlElement
@@ -916,6 +917,7 @@ def convert_pdf_to_docx(inp, s, out_dir):
                 cv.convert(out, start=start_page, end=end, ignore_page_error=False)
             finally:
                 library_docx.add_hyperlink = original
+            _describe(out, cv.fitz_doc.metadata or {})
             _undate_parts(out)
         except (ConversionException, MakedocxException) as exc:
             raise ValueError(f"{exc}. Use start_page and end_page to convert the other pages") from exc
@@ -923,6 +925,16 @@ def convert_pdf_to_docx(inp, s, out_dir):
             cv.close()
     return {"document": {"path": out, "format": "docx",
                          "props": {"format": "docx", "bytes": os.path.getsize(out)}}}
+
+
+def _describe(path, told):
+    """Give the Word file the title and author of the PDF, not those of the empty template it starts from."""
+    made = docx.Document(path)
+    for ours, theirs in (("title", "title"), ("author", "author"), ("subject", "subject"),
+                         ("keywords", "keywords"), ("comments", None)):
+        words = "".join(c for c in told.get(theirs) or "" if c >= " " and c not in "\ufffe\uffff")
+        setattr(made.core_properties, ours, words[:255])      # Word allows no more
+    made.save(path)
 
 
 def _undate_parts(path):
