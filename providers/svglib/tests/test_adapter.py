@@ -57,7 +57,16 @@ class SvglibTests(unittest.TestCase):
             "inputs": {"vector": {"path": path, "format": "svg"}}, "output_dir": self.tmp,
         }})[0]
 
-    def test_artwork_the_pdf_would_lose_is_refused(self):
+    def test_keeps_the_title_of_the_drawing(self):
+        source = os.path.join(self.tmp, "map.svg")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><title>Fair map</title>'
+                    '<rect width="10" height="10"/></svg>')
+        made = adapter.convert_pdf(source, {}, self.tmp)["document"]["path"]
+        with open(made, "rb") as f:
+            self.assertIn(b"/Title (Fair map)", f.read())
+
+
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
                '<defs><{0} id="a"{1}>{2}</{0}></defs><path d="M0 0H20V20z" {3}/></svg>')
         box = '<rect width="20" height="20" fill="#fff"/>'
