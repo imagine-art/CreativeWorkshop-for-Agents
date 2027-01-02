@@ -1,0 +1,17 @@
+capability: design.chart.model-report
+version: 1.0.0
+summary: See how well a classifier did. Draws a confusion matrix from a table with true and predicted labels, and gives accuracy, precision, recall and F1 for every class.
+inputs:
+  table: { type: Document, primary: true, description: "a CSV with one example on each line, its true label in one column and its predicted label in another" }
+  font: { type: Font, optional: true, description: "TTF or OTF font for all words; without it, Latin, Greek, Cyrillic, Arabic and Urdu letters work" }
+outputs:
+  vector: { type: Vector, primary: true, description: "the confusion matrix, with true labels down the side, predicted labels along the top and letters as outlines" }
+  report: { type: Data, description: "accuracy, precision, recall, F1 and number of examples for every class, their averages and the counts of the matrix" }
+settings:
+  true_column: { type: string, default: "", description: "heading of the column with the true labels; empty finds it by a usual heading such as true or actual, or takes the first of two columns" }
+  predicted_column: { type: string, default: "", description: "heading of the column with the predicted labels; empty finds it by a usual heading such as predicted, or takes the second of two columns" }
+  numbers: { type: string, enum: [count, share], default: count, description: "write how many examples are in each square, or which share of its row that is" }
+  title: { type: string, default: "" }
+  theme: { type: string, enum: [light, dark], default: light }
+  width: { type: integer, minimum: 300, maximum: 4000, default: 960, description: "in pixels; the height follows from the number of classes" }
+deterministic: true

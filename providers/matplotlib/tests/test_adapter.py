@@ -19,6 +19,9 @@ import numpy as np  # noqa: E402
 from matplotlib import colors  # noqa: E402
 from table import Stop, Table, number  # noqa: E402
 
+sys.path.insert(0, HERE)
+from test_model_report import PictureTests, ReadingTests, ReportProtocolTests, ScoreTests  # noqa: E402,F401
+
 SALES = "Region,2024,2025\nNorth,12,14\nSouth,9,8\nEast,15,16\n"
 
 
@@ -293,7 +296,7 @@ class ProtocolTests(Files):
         done = subprocess.run([sys.executable, "-I", os.path.join(SRC, "adapter.py")], input="\n".join(map(json.dumps, requests)),
                               capture_output=True, text=True, encoding="utf-8")
         answers = [json.loads(line) for line in done.stdout.splitlines()]
-        self.assertEqual(answers[0]["result"]["bindings"], ["design.chart.from-table@1"])
+        self.assertEqual(answers[0]["result"]["bindings"], ["design.chart.from-table@1", "design.chart.model-report@1"])
         self.assertEqual(answers[1]["error"]["data"]["code"], "protocol.unknown-method")
         self.assertTrue(os.path.isfile(answers[2]["result"]["outputs"]["vector"]["path"]))
         self.assertEqual(answers[3]["error"]["data"]["code"], "table.too-many-series")

@@ -50,6 +50,7 @@ CAPABILITY_FIXTURES = {
     "video.generate.animatic": os.path.join(ROOT, "conformance", "fixtures", "data", "shots.json"),
     "image.segment.sheet-panels": os.path.join(ROOT, "conformance", "fixtures", "image", "sheet-panels.png"),
     "design.chart.from-table": os.path.join(ROOT, "conformance", "fixtures", "data", "visitors.csv"),
+    "design.chart.model-report": os.path.join(ROOT, "conformance", "fixtures", "data", "predictions.csv"),
     "design.chart.map": os.path.join(ROOT, "conformance", "fixtures", "data", "countries.csv"),
     "design.diagram.from-text": os.path.join(ROOT, "conformance", "fixtures", "text", "diagram.txt"),
     "design.typeset.sheet-music": os.path.join(ROOT, "conformance", "fixtures", "text", "song.txt"),

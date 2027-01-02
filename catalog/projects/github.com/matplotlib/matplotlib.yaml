@@ -17,4 +17,5 @@ activity:
 status: integrated
 selected_for:
 - design.chart.from-table
+- design.chart.model-report
 notes: 'design: The standard Python library for charts. Works offline and writes vector drawings.'

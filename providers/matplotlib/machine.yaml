@@ -1,7 +1,7 @@
 machine: matplotlib
 kind: provider
 implements: provider-protocol@1
-summary: Draws charts from tables with Matplotlib.
+summary: Draws charts from tables with Matplotlib. A font with Arabic and Urdu letters is downloaded once on first use, checksum-verified.
 
 upstream:
   repo: https://github.com/matplotlib/matplotlib
@@ -9,6 +9,10 @@ upstream:
   version: "3.11.2"
   license: PSF-2.0
   forms: [library]
+  also:
+    - repo: https://github.com/rastikerdar/vazirmatn
+      version: Vazirmatn, label font
+      license: OFL-1.1
 integration: library
 
 runtime:
@@ -16,11 +20,17 @@ runtime:
   python: "3.12"
   requirements: requirements.txt
   network: none
+  files:
+    # SIL Open Font License 1.1
+    - path: font/Vazirmatn.ttf
+      url: https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf
+      sha256: 696249a2c74b39ffdef55de4df2809c5b639d3ff80d618d8160a095d2fd49dca
 entry: src/adapter.py
 fusable: false
 
 bindings:
   - design.chart.from-table@1
+  - design.chart.model-report@1
 
 version: 0.1.0
 status: experimental
