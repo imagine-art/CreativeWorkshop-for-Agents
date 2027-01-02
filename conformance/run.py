@@ -91,6 +91,7 @@ CAPABILITY_FIXTURES = {
     "document.generate.photo-calendar": os.path.join(ROOT, "conformance", "fixtures", "archive", "photos.zip"),
     "document.generate.crossword": os.path.join(ROOT, "conformance", "fixtures", "text", "crossword.txt"),
     "document.pdf.fill-form": os.path.join(ROOT, "conformance", "fixtures", "document", "form.pdf"),
+    "document.pdf.make-fillable": os.path.join(ROOT, "conformance", "fixtures", "document", "blank-form.pdf"),
     "document.pdf.mail-merge": os.path.join(ROOT, "conformance", "fixtures", "document", "form.pdf"),
     "document.extract.tables": os.path.join(ROOT, "conformance", "fixtures", "document", "table.pdf"),
     "document.extract.attachments": os.path.join(ROOT, "conformance", "fixtures", "document", "attachments.pdf"),
